@@ -13,6 +13,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 )
@@ -143,6 +144,7 @@ func handleLogVerificationCall(log *slog.Logger, a app.Application) http.Handler
 		}
 
 		out, err := a.Commands.LogVerificationCall.Handle(r.Context(), command.LogVerificationCallCommand{
+			ConsentGiven:          req.ConsentGiven,
 			ContactID:             unverifiedcontact.ID(contactID),
 			Outcome:               outcome,
 			Notes:                 req.Notes,
@@ -171,17 +173,27 @@ func handleVerifyUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
-		out, err := a.Commands.VerifyUnverifiedContact.Handle(r.Context(), command.VerifyUnverifiedContactCommand{
-			ContactID:  unverifiedcontact.ID(contactID),
-			VerifiedBy: unverifiedcontact.MembershipID(membershipID),
+		var req VerifyUnverifiedContactRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		_, err := a.Commands.VerifyUnverifiedContact.Handle(r.Context(), command.VerifyUnverifiedContactCommand{
+			ContactID:          unverifiedcontact.ID(contactID),
+			VerifiedBy:         unverifiedcontact.MembershipID(membershipID),
+			Tier:               platformlead.Tier(req.Tier),
+			SaleLimit:          req.SaleLimit,
+			PriceOverridePaisa: req.PriceOverridePaisa,
+			GstVerified:        req.GstVerified,
+			ConsentGiven:       req.ConsentGiven,
+			PublicNote:         req.PublicNote,
 		})
 		if err != nil {
 			contactFault(w, r, log, "verify unverified contact", err, ErrCodeInvalidCallOutcome)
 			return
 		}
-		httpanswer.WriteJSON(w, http.StatusCreated, VerifyUnverifiedContactResponse{
-			PlatformLeadID: out.PlatformLeadID.String(),
-		})
+		// the addressed resource is the contact (its lead is written by event and shows as publishing)
+		readContact(w, r, log, a, contactID)
 	})
 }
 
@@ -196,8 +208,12 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "request body is not valid JSON")
 			return
 		}
+		if !unverifiedcontact.ReasonCode(req.ReasonCode).IsValid() {
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, httpanswer.ErrCodeValidationFailed, map[string][]string{"reason_code": {"invalid"}})
+			return
+		}
 		if strings.TrimSpace(req.Reason) == "" {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidBody, "reason required")
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, httpanswer.ErrCodeValidationFailed, map[string][]string{"reason": {"required"}})
 			return
 		}
 		membershipID, ok := membershipIDFromCtx(r)
@@ -207,6 +223,7 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		}
 		err := a.Commands.RejectUnverifiedContact.Handle(r.Context(), command.RejectUnverifiedContactCommand{
 			ContactID:  unverifiedcontact.ID(contactID),
+			ReasonCode: unverifiedcontact.ReasonCode(req.ReasonCode),
 			Reason:     req.Reason,
 			RejectedBy: unverifiedcontact.MembershipID(membershipID),
 		})
@@ -214,7 +231,7 @@ func handleRejectUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 			contactFault(w, r, log, "reject unverified contact", err, ErrCodeInvalidBody)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		readContact(w, r, log, a, contactID)
 	})
 }
 

@@ -28,6 +28,9 @@ var supplyMobileSeq atomic.Int64
 
 const contactsPath = "/api/v1/platform/unverified-contacts"
 
+// verifyBody is what staff send to verify a contact: the standard tier, consent confirmed on the call.
+var verifyBody = platformports.VerifyUnverifiedContactRequest{Tier: "standard", ConsentGiven: true}
+
 func supplyForm(name string) platformports.CreateUnverifiedContactRequest {
 	return platformports.CreateUnverifiedContactRequest{
 		ContactName: name, MobileE164: fmt.Sprintf("+9197654%05d", supplyMobileSeq.Add(1)), Email: "supply@pharmacy.test", Pincode: "411001", City: "Pune",
@@ -63,12 +66,8 @@ func (f platformE2E) verifiedContact(t *testing.T, op string, req platformports.
 	if c := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+contactID+"/calls", op, platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "rang out"}); c.status != http.StatusCreated {
 		t.Fatalf("log call: %d %s", c.status, c.body)
 	}
-	r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+contactID+"/verify", op, nil)
-	var v platformports.VerifyUnverifiedContactResponse
-	if r.status != http.StatusCreated || json.Unmarshal(r.body, &v) != nil {
-		t.Fatalf("verify: %d %s", r.status, r.body)
-	}
-	return contactID, v.PlatformLeadID
+	f.startPublishStep(t)
+	return contactID, f.verifyAndAwaitLead(t, op, contactID)
 }
 
 // The console reads the whole contact and its calls; the list is oldest first and filters by state, by callback and by what staff type.
@@ -212,7 +211,7 @@ func TestE2E_Supply_DuplicateMobile(t *testing.T) {
 	// a rejected contact's number is free again, with a warning
 	rej := f.createContact(t, op, supplyForm("Rejected Pharma Traders"))
 	rejForm := f.contactDetail(t, op, rej.ID)
-	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+rej.ID+"/reject", op, platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+rej.ID+"/reject", op, platformports.RejectUnverifiedContactRequest{ReasonCode: "other", Reason: "wrong number"}); r.status != http.StatusOK {
 		t.Fatalf("reject: %d %s", r.status, r.body)
 	}
 	again := supplyForm("Rejected Pharma Again")
@@ -271,7 +270,7 @@ func TestE2E_Supply_DoNotContactUnlistsTheLead(t *testing.T) {
 	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+queued+"/calls", op, platformports.LogVerificationCallRequest{Outcome: "no_answer"}); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
 		t.Errorf("a call on a marked contact: %d %s, want 409 do_not_contact", r.status, r.body)
 	}
-	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+queued+"/verify", op, nil); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+queued+"/verify", op, verifyBody); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
 		t.Errorf("verify of a marked contact: %d %s, want 409 do_not_contact", r.status, r.body)
 	}
 
@@ -424,8 +423,8 @@ func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
 		"PATCH /api/v1/platform/unverified-contacts/{id}":     supplyForm("Guarded Pharma Renamed"),
 		"GET /api/v1/platform/unverified-contacts/{id}/calls": nil,
 		base + "/{id}/calls":                                  platformports.LogVerificationCallRequest{Outcome: "no_answer"},
-		base + "/{id}/verify":                                 nil,
-		base + "/{id}/reject":                                 platformports.RejectUnverifiedContactRequest{Reason: "x"},
+		base + "/{id}/verify":                                 verifyBody,
+		base + "/{id}/reject":                                 platformports.RejectUnverifiedContactRequest{ReasonCode: "other", Reason: "x"},
 		base + "/{id}/do-not-contact":                         platformports.DoNotContactRequest{Reason: "x"},
 		base + "/{id}/do-not-contact/lift":                    platformports.DoNotContactRequest{Reason: "x"},
 	}
@@ -516,7 +515,7 @@ func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
 	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/do-not-contact", op, platformports.DoNotContactRequest{Reason: "asked us to stop"}); r.status != http.StatusOK {
 		t.Fatalf("mark: %d %s", r.status, r.body)
 	}
-	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/reject", op, platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/reject", op, platformports.RejectUnverifiedContactRequest{ReasonCode: "other", Reason: "wrong number"}); r.status != http.StatusOK {
 		t.Fatalf("reject of a marked new contact: %d %s, want 204", r.status, r.body)
 	}
 	if d := f.contactDetail(t, op, c); d.State != "rejected" || !d.DoNotContact {
@@ -528,9 +527,9 @@ func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
 		status     int
 		code       string
 	}{
-		{"verify", "/verify", nil, http.StatusConflict, "contact_already_terminal"},
+		{"verify", "/verify", verifyBody, http.StatusConflict, "contact_already_terminal"},
 		{"a call", "/calls", platformports.LogVerificationCallRequest{Outcome: "no_answer"}, http.StatusConflict, "do_not_contact"},
-		{"reject again", "/reject", platformports.RejectUnverifiedContactRequest{Reason: "again"}, http.StatusNoContent, ""},
+		{"reject again", "/reject", platformports.RejectUnverifiedContactRequest{ReasonCode: "other", Reason: "again"}, http.StatusOK, ""},
 		{"an edit", "", supplyForm("Renamed"), http.StatusConflict, "contact_not_editable"},
 	} {
 		method := http.MethodPost
@@ -542,7 +541,7 @@ func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
 			t.Errorf("%s on a rejected marked contact: %d %s, want %d %s", rt.name, r.status, r.body, rt.status, rt.code)
 		}
 	}
-	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/verify", op, nil); r.status == http.StatusInternalServerError {
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/verify", op, verifyBody); r.status == http.StatusInternalServerError {
 		t.Errorf("verify answered 500")
 	}
 }
@@ -561,7 +560,7 @@ func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
 	if r := post("/"+c+"/do-not-contact", platformports.DoNotContactRequest{Reason: "asked us to stop"}); r.status != http.StatusOK {
 		t.Fatalf("mark: %d %s", r.status, r.body)
 	}
-	if r := post("/"+c+"/reject", platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
+	if r := post("/"+c+"/reject", platformports.RejectUnverifiedContactRequest{ReasonCode: "other", Reason: "wrong number"}); r.status != http.StatusOK {
 		t.Fatalf("reject: %d %s", r.status, r.body)
 	}
 	if r := f.id.authedJSON(t, http.MethodPost, contactsPath, op, req); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
@@ -605,5 +604,66 @@ func TestE2E_Supply_ASearchFindsAnyWordOfACityOrARange(t *testing.T) {
 	}
 	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads?page_size=100&q=pharma", buyer.AccessToken, nil); strings.Contains(string(r.body), lead) {
 		t.Errorf("q=pharma listed the lead; a word that is on no card field must not")
+	}
+}
+
+// Verify answers the contact at once; the worker step then publishes the lead, with the tier's defaults snapshotted and the
+// price override kept. The same X-Command-Id replays the first answer and writes one verification.
+func TestE2E_Supply_VerifyPublishesWithTierAndConsent(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	f.startPublishStep(t)
+	c := f.createContact(t, op, supplyForm("Tiered Pharma Traders"))
+	override := int64(12345)
+	body := platformports.VerifyUnverifiedContactRequest{Tier: "premium", PriceOverridePaisa: &override, GstVerified: true, ConsentGiven: true, PublicNote: "GST seen"}
+	hdr := map[string]string{"X-Command-Id": "0190f1e2-0000-7000-8000-0000000d0010"}
+	first := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/verify", op, body, hdr)
+	second := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/verify", op, body, hdr)
+	if first.status != http.StatusOK || second.status != http.StatusOK || second.header.Get("X-Idempotent-Replay") != "true" || string(first.body) != string(second.body) {
+		t.Fatalf("first %d %s, replay %d %s", first.status, first.body, second.status, second.body)
+	}
+	var d platformports.ContactDetailDto
+	if err := json.Unmarshal(first.body, &d); err != nil || d.State != "verified" {
+		t.Fatalf("verify answer: state %q err %v, want the verified contact", d.State, err)
+	}
+	if got := f.awaitLead(t, op, c.ID); got == "" {
+		t.Fatal("no lead published")
+	}
+	// a verify without the consent answer is a field refusal and writes nothing
+	n := f.createContact(t, op, supplyForm("No Consent Traders"))
+	r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+n.ID+"/verify", op, platformports.VerifyUnverifiedContactRequest{Tier: "standard"})
+	if r.status != http.StatusUnprocessableEntity || !jsonHasField(r.body, "consent_given") {
+		t.Fatalf("verify without consent: %d %s, want 422 naming consent_given", r.status, r.body)
+	}
+}
+
+// Reject takes a closed reason code and answers the contact; a call logs the consent answer; both replay once.
+func TestE2E_Supply_RejectAndCallReplayWriteOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := f.mintPlatformOperatorToken(t)
+	c := f.createContact(t, op, supplyForm("Reject Replay Traders"))
+	yes := true
+	call := platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "agreed", ConsentGiven: &yes}
+	hdr := map[string]string{"X-Command-Id": "0190f1e2-0000-7000-8000-0000000d0011"}
+	first := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/calls", op, call, hdr)
+	second := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/calls", op, call, hdr)
+	if first.status != http.StatusCreated || second.header.Get("X-Idempotent-Replay") != "true" || string(first.body) != string(second.body) {
+		t.Fatalf("call: first %d %s, replay %d %s", first.status, first.body, second.status, second.body)
+	}
+	if d := f.contactDetail(t, op, c.ID); d.CallsCount != 1 {
+		t.Fatalf("calls = %d, want 1", d.CallsCount)
+	}
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c.ID+"/reject", op, platformports.RejectUnverifiedContactRequest{ReasonCode: "bogus", Reason: "x"}); r.status != http.StatusUnprocessableEntity || !jsonHasField(r.body, "reason_code") {
+		t.Fatalf("reject with an unknown code: %d %s, want 422 naming reason_code", r.status, r.body)
+	}
+	rej := platformports.RejectUnverifiedContactRequest{ReasonCode: "no_consent", Reason: "declined"}
+	hdr = map[string]string{"X-Command-Id": "0190f1e2-0000-7000-8000-0000000d0012"}
+	first = f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/reject", op, rej, hdr)
+	second = f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/reject", op, rej, hdr)
+	if first.status != http.StatusOK || second.status != http.StatusOK || second.header.Get("X-Idempotent-Replay") != "true" || string(first.body) != string(second.body) {
+		t.Fatalf("reject: first %d %s, replay %d %s", first.status, first.body, second.status, second.body)
+	}
+	if d := f.contactDetail(t, op, c.ID); d.State != "rejected" || d.RejectionReasonCode != "no_consent" {
+		t.Fatalf("after reject: state %q code %q", d.State, d.RejectionReasonCode)
 	}
 }

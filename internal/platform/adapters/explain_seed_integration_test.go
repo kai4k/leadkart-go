@@ -27,7 +27,7 @@ func ownerConn(t *testing.T) *pgx.Conn {
 
 // contactCopyColumns are the columns of a contact a bulk copy writes: every one but the generated name and city keys, which Postgres
 // computes.
-const contactCopyColumns = `id, state, rejection_reason, busy_callback_at, busy_callback_end_at, platform_lead_id, contact_name, mobile_e164, email,
+const contactCopyColumns = `id, state, rejection_reason, rejection_reason_code, busy_callback_at, busy_callback_end_at, platform_lead_id, contact_name, mobile_e164, email,
 	pincode, city, district, state_geo, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system,
 	product_ranges, dosage_forms, order_value, buy_timeline, created_at, created_by_membership_id, verified_at, verified_by_membership_id,
 	rejected_at, rejected_by_membership_id`

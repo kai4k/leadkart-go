@@ -33,7 +33,7 @@ func TestDoNotContact_TheMarkOfARejectedContactReachesItsLiveTwin(t *testing.T) 
 	mobile := uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	x := rig.created(t, "Xavier Pharma", mobile)
-	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: x, Reason: "wrong", RejectedBy: agent}); err != nil {
+	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: x, ReasonCode: unverifiedcontact.ReasonOther, Reason: "wrong", RejectedBy: agent}); err != nil {
 		t.Fatal(err)
 	}
 	yOut, err := rig.create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: contactForm(t, "Yash Pharma", mobile), CreatedBy: agent})

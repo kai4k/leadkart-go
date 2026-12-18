@@ -59,7 +59,11 @@ func newDNCRig(t *testing.T, withLead bool) dncRig {
 
 func (r dncRig) addLead(t *testing.T, id platformlead.ID, mobile string) {
 	t.Helper()
-	l, err := platformlead.NewFromUnverifiedContact(id, r.contact, dncForm(t, mobile), r.agent, platformleadtest.Publish(), testNow)
+	source := r.contact // a contact publishes one lead (uq_pl_source_contact): a second lead of the number comes from another contact
+	if id != r.lead {
+		source = unverifiedcontact.ID(ids.NewV7().String())
+	}
+	l, err := platformlead.NewFromUnverifiedContact(id, source, dncForm(t, mobile), r.agent, platformleadtest.Publish(), testNow)
 	if err != nil {
 		t.Fatal(err)
 	}

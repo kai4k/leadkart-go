@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
@@ -362,3 +363,31 @@ func (l *PlatformLead) FollowDoNotContact(version int64, on bool, now time.Time)
 
 // DoNotContactOn reports whether the lead's own record of its number's mark is on: the last change it applied turned it on.
 func (l *PlatformLead) DoNotContactOn() bool { return l.listing.dncOn }
+
+// ErrExists says the lead is already stored, by its id or by the contact it was published from (a contact publishes once). A
+// publish that meets it is a replay and does nothing.
+var ErrExists = errors.New("platformlead: already published")
+
+// The bounds of what staff publish a lead with.
+const (
+	// MaxSaleLimit is the most companies one lead may be sold to.
+	MaxSaleLimit = 50
+	// MaxPricePaisa is the highest base price staff may set by hand (₹100,000).
+	MaxPricePaisa = 10_000_000
+)
+
+// CheckPublishInput refuses what staff typed when they published a lead: a tier outside the closed set, a sale limit outside
+// 1..[MaxSaleLimit] and a price override outside 0..[MaxPricePaisa]. Each refusal names its field (a fieldcheck error matching
+// [ErrInvalid]) so the port answers errors[field] = [code]. A nil limit or override is "the tier's own".
+func CheckPublishInput(tier Tier, saleLimit *int, override *int64) error {
+	if !tier.IsValid() {
+		return fieldcheck.Invalid(ErrInvalid, "tier", "invalid", "tier %q is not offered", tier)
+	}
+	if saleLimit != nil && (*saleLimit < 1 || *saleLimit > MaxSaleLimit) {
+		return fieldcheck.Invalid(ErrInvalid, "sale_limit", "out_of_range", "sale_limit must be 1 to %d", MaxSaleLimit)
+	}
+	if override != nil && (*override < 0 || *override > MaxPricePaisa) {
+		return fieldcheck.Invalid(ErrInvalid, "price_override_paisa", "out_of_range", "price_override_paisa must be 0 to %d", MaxPricePaisa)
+	}
+	return nil
+}

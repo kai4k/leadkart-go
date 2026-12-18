@@ -2,6 +2,7 @@
 package main
 
 import (
+	"slices"
 	"time"
 
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
@@ -14,7 +15,7 @@ import (
 // saga (ADR 0086): platform.lead_purchase_requested.v1 → the account answers (a charge or a recorded decline),
 // platform.lead_purchase_charged.v1 → the lead confirms, platform.lead_purchase_declined.v1 → the lead fails the purchase
 // and releases its slot. And platform.contact_do_not_contact_set.v1 → every lead of the number
-// comes off the marketplace, applied by the register's version. Each step is its own transaction on one aggregate.
+// comes off the marketplace, and platform.contact_verified.v1 → the verified contact's lead is published, applied by the register's version. Each step is its own transaction on one aggregate.
 func wirePlatform(deps hostDeps) moduleWiring {
 	pool, tx := deps.Pool, deps.Tx
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
@@ -27,6 +28,9 @@ func wirePlatform(deps hostDeps) moduleWiring {
 		platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, time.Now),
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
-	return moduleWiring{handlers: platformsubscribers.Handlers(registered, renamed, purchases,
-		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now)))}
+	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
+	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, leads, outboxEnq, time.Now))
+	return moduleWiring{handlers: slices.Concat(platformsubscribers.Handlers(registered, renamed, purchases,
+		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))),
+		platformsubscribers.SupplyHandlers(publish))}
 }

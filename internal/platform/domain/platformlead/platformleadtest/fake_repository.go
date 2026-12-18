@@ -72,6 +72,11 @@ func (r *FakeRepository) Add(_ context.Context, l *platformlead.PlatformLead) er
 		r.FailAddOnce = nil
 		return err
 	}
+	for _, held := range r.Store {
+		if held.ID() == l.ID() || held.SourceContactID() == l.SourceContactID() {
+			return platformlead.ErrExists
+		}
+	}
 	r.Store[l.ID()] = l
 	r.DrainedEvents = append(r.DrainedEvents, l.PullEvents()...)
 	return nil

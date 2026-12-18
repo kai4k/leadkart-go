@@ -158,7 +158,7 @@ func contactDtoOf(v query.UnverifiedContactView) UnverifiedContactDto {
 
 func contactDetailDtoOf(d query.ContactDetail) ContactDetailDto {
 	dto := ContactDetailDto{
-		UnverifiedContactDto: contactDtoOf(d.UnverifiedContactView), RejectionReason: d.RejectionReason, Email: d.Email, Pincode: d.Pincode,
+		UnverifiedContactDto: contactDtoOf(d.UnverifiedContactView), RejectionReason: d.RejectionReason, RejectionReasonCode: d.RejectionReasonCode, Publishing: d.Publishing, Email: d.Email, Pincode: d.Pincode,
 		District: d.District, Street: d.Street, HasDrugLicence: d.HasDrugLicence, HasGst: d.HasGst, GstNumber: d.GstNumber, HasPan: d.HasPan,
 		PanNumber: d.PanNumber, BusinessType: d.BusinessType, MedicineSystem: d.MedicineSystem, ProductRanges: nonNil(d.ProductRanges),
 		DosageForms: nonNil(d.DosageForms), OrderValue: d.OrderValue, BuyTimeline: d.BuyTimeline, CallsCount: d.CallsCount, DuplicatesMore: d.DuplicatesMore,
@@ -237,7 +237,7 @@ func handleListContactCalls(log *slog.Logger, a app.Application) http.Handler {
 		}
 		out := ListContactCallsResponse{Items: make([]VerificationCallDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: sort.Sort.String()}
 		for _, c := range page.Items {
-			dto := VerificationCallDto{ID: c.ID, Outcome: c.Outcome, Notes: c.Notes, LoggedAt: c.LoggedAt, LoggedByMembershipID: c.LoggedByMembership}
+			dto := VerificationCallDto{ID: c.ID, Outcome: c.Outcome, Notes: c.Notes, LoggedAt: c.LoggedAt, LoggedByMembershipID: c.LoggedByMembership, ConsentGiven: c.ConsentGiven}
 			if c.CallbackStartAt != nil && c.CallbackEndAt != nil {
 				dto.CallbackWindow = &CallbackWindowDto{StartAt: *c.CallbackStartAt, EndAt: *c.CallbackEndAt}
 			}

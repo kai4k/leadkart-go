@@ -83,7 +83,7 @@ func TestCreate_WarnsPreviouslyRejected(t *testing.T) {
 	if err := old.StartCall(nowFunc()); err != nil {
 		t.Fatal(err)
 	}
-	if err := old.MarkRejected("wrong number", agent, nowFunc()); err != nil {
+	if err := old.MarkRejected(unverifiedcontact.ReasonWrongNumber, "wrong number", agent, nowFunc()); err != nil {
 		t.Fatal(err)
 	}
 	if err := contacts.Add(t.Context(), old); err != nil {
@@ -191,7 +191,7 @@ func TestCreate_RefusedWhileAContactOnTheNumberCarriesTheMark(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
-	if err := reject.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: first.ContactID, Reason: "wrong number", RejectedBy: agent}); err != nil {
+	if err := reject.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: first.ContactID, ReasonCode: unverifiedcontact.ReasonWrongNumber, Reason: "wrong number", RejectedBy: agent}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -329,7 +329,7 @@ func TestSetDoNotContact_MarksTheNumberSoALiveTwinObeysIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := command.NewRejectUnverifiedContactHandler(contacts, nowFunc).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: x.ContactID, Reason: "wrong", RejectedBy: agent}); err != nil {
+	if err := command.NewRejectUnverifiedContactHandler(contacts, nowFunc).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: x.ContactID, ReasonCode: unverifiedcontact.ReasonWrongNumber, Reason: "wrong", RejectedBy: agent}); err != nil {
 		t.Fatal(err)
 	}
 	y, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Y", mobile), CreatedBy: agent})
@@ -351,9 +351,9 @@ func TestSetDoNotContact_MarksTheNumberSoALiveTwinObeysIt(t *testing.T) {
 	if got, _ := contacts.GetByID(t.Context(), y.ContactID); !got.DoNotContact().On || got.State() != unverifiedcontact.StateNew {
 		t.Errorf("Y shows mark %v in state %s; want the number's mark on and the contact untouched", got.DoNotContact().On, got.State())
 	}
-	verify := command.NewVerifyUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(contacts), contacts, platformtest.NewFakePlatformLeadRepository(),
+	verify := command.NewVerifyUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(contacts), contacts,
 		platformtest.NewFakeTierReader(), platformtest.NewFakeOutbox(), nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
-	if _, err := verify.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: y.ContactID, VerifiedBy: agent}); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+	if _, err := verify.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: y.ContactID, VerifiedBy: agent, Tier: platformlead.TierStandard, ConsentGiven: true}); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 		t.Errorf("verify of the live twin of a marked number = %v, want ErrDoNotContact", err)
 	}
 

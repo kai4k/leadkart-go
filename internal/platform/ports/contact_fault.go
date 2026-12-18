@@ -34,7 +34,10 @@ func writeContactFault(w http.ResponseWriter, err error, invalidCode string) boo
 	case errors.Is(err, leadform.ErrInvalid):
 		writeLeadFormFault(w, err)
 	case errors.Is(err, platformlead.ErrInvalid):
-		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, "the lead cannot be built from this contact's form")
+		// what staff typed to publish (the tier, a limit, a price, consent) is a field refusal; anything else is a form that cannot build a lead
+		if !httpanswer.WriteInputRefusal(w, err) {
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeInvalidLeadForm, "the lead cannot be built from this contact's form")
+		}
 	case errors.Is(err, unverifiedcontact.ErrInvalid), errors.Is(err, verificationcall.ErrInvalid):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, invalidCode, err.Error())
 	default:

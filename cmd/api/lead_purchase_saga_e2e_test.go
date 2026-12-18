@@ -52,34 +52,40 @@ func startLeadPurchaseStack(t *testing.T, pool *pgxpool.Pool) {
 	startLeadPurchaseSteps(t, pool)
 }
 
+// leadPurchaseStack answers the pool's pubsub, starting its one outbox forwarder on first use.
+func leadPurchaseStack(t *testing.T, pool *pgxpool.Pool) policyStack {
+	t.Helper()
+	log := silentLogger()
+	if v, loaded := leadPurchaseStacks.Load(pool); loaded {
+		s, _ := v.(policyStack)
+		return s
+	}
+	s := policyStack{pool: pool, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log)), tx: pg.NewTransactor(pool)}
+	t.Cleanup(func() { _ = s.pubsub.Close() })
+	leadPurchaseStacks.Store(pool, s)
+	forwarder, err := messaging.NewOutboxForwarder(pool, s.pubsub, watermill.NewSlogLogger(log))
+	if err != nil {
+		t.Fatalf("messaging.NewOutboxForwarder: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			t.Logf("forwarder: %v", err)
+		}
+	}()
+	t.Cleanup(func() { cancel(); <-done; _ = forwarder.Close() })
+	return s
+}
+
 // startLeadPurchaseSteps runs the pool's outbox forwarder (once) and a router with the named saga steps (every step when
 // none is named). An event whose step is not running is lost, as a lost answer is in production (the pubsub keeps nothing
 // for a handler that is not subscribed); starting the step later and sending the request again must heal it.
 func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	t.Helper()
-	log := silentLogger()
-	tx := pg.NewTransactor(pool)
-	v, loaded := leadPurchaseStacks.Load(pool)
-	if !loaded {
-		s := policyStack{pool: pool, pubsub: messaging.NewPubSub(watermill.NewSlogLogger(log)), tx: tx}
-		t.Cleanup(func() { _ = s.pubsub.Close() })
-		v = s
-		leadPurchaseStacks.Store(pool, s)
-		forwarder, err := messaging.NewOutboxForwarder(pool, s.pubsub, watermill.NewSlogLogger(log))
-		if err != nil {
-			t.Fatalf("messaging.NewOutboxForwarder: %v", err)
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			if err := forwarder.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				t.Logf("forwarder: %v", err)
-			}
-		}()
-		t.Cleanup(func() { cancel(); <-done; _ = forwarder.Close() })
-	}
-	s, _ := v.(policyStack)
+	s := leadPurchaseStack(t, pool)
+	tx := s.tx
 
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
@@ -121,12 +127,8 @@ func (f platformE2E) verifiedLeadOf(t *testing.T, opToken string, req platformpo
 	if c := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ID+"/calls", opToken, platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "rang out"}); c.status != http.StatusCreated {
 		t.Fatalf("log call: %d %s", c.status, c.body)
 	}
-	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ID+"/verify", opToken, nil)
-	var verified platformports.VerifyUnverifiedContactResponse
-	if r.status != http.StatusCreated || json.Unmarshal(r.body, &verified) != nil || verified.PlatformLeadID == "" {
-		t.Fatalf("verify: %d %s", r.status, r.body)
-	}
-	return verified.PlatformLeadID
+	f.startPublishStep(t)
+	return f.verifyAndAwaitLead(t, opToken, created.ID)
 }
 
 // buyerWithAllowance registers a company with a buyer token and a free allowance of n purchases.
@@ -566,5 +568,51 @@ func TestE2E_Marketplace_TryAgainOnAConfirmedPurchaseLeavesOneCRMLead(t *testing
 	}
 	if used := f.walletUsed(t, b); used != 1 {
 		t.Errorf("allowance used = %d, want 1: Try again spends nothing", used)
+	}
+}
+
+var publishSteps sync.Map // *pgxpool.Pool -> struct{}: the pool already runs the publish step
+
+// startPublishStep runs, once per pool, the step that publishes a lead when its contact is verified, as cmd/worker wires it.
+func (f platformE2E) startPublishStep(t *testing.T) {
+	t.Helper()
+	if _, loaded := publishSteps.LoadOrStore(f.Pool, struct{}{}); loaded {
+		return
+	}
+	tx := pg.NewTransactor(f.Pool)
+	contacts := platformadapters.NewUnverifiedContactRepository(f.Pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(f.Pool, tx)
+	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, leads, platformadapters.NewOutboxEnqueuer(), time.Now))
+	s := leadPurchaseStack(t, f.Pool)
+	s.runRouter(t, platformsubscribers.SupplyHandlers(publish))
+}
+
+// verifyAndAwaitLead has staff verify the contact (tier standard, consent given) and waits for the worker step to publish
+// its lead; it answers the lead's id.
+func (f platformE2E) verifyAndAwaitLead(t *testing.T, opToken, contactID string) string {
+	t.Helper()
+	path := "/api/v1/platform/unverified-contacts/" + contactID
+	r := f.id.authedJSON(t, http.MethodPost, path+"/verify", opToken, platformports.VerifyUnverifiedContactRequest{Tier: "standard", ConsentGiven: true})
+	if r.status != http.StatusOK {
+		t.Fatalf("verify: %d %s", r.status, r.body)
+	}
+	return f.awaitLead(t, opToken, contactID)
+}
+
+// awaitLead waits for the worker step to publish the verified contact's lead and answers the lead's id.
+func (f platformE2E) awaitLead(t *testing.T, opToken, contactID string) string {
+	t.Helper()
+	path := "/api/v1/platform/unverified-contacts/" + contactID
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var d platformports.ContactDetailDto
+		g := f.id.authedJSON(t, http.MethodGet, path, opToken, nil)
+		if g.status == http.StatusOK && json.Unmarshal(g.body, &d) == nil && !d.Publishing && d.PlatformLeadID != nil {
+			return *d.PlatformLeadID
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the lead of contact %s was not published: %d %s", contactID, g.status, g.body)
+		}
+		time.Sleep(100 * time.Millisecond) // arch-test:wait-justified — polls the worker step that publishes the lead; nothing in the API signals it
 	}
 }

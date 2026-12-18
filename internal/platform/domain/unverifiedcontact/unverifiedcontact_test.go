@@ -203,7 +203,7 @@ func TestMarkRejected_HappyPath(t *testing.T) {
 	_ = c.StartCall(now) // arch-test:ignore-err — domain test seed
 	_ = c.PullEvents()
 	at := now.Add(2 * time.Minute)
-	if err := c.MarkRejected("Wrong number", agentID, at); err != nil {
+	if err := c.MarkRejected(unverifiedcontact.ReasonOther, "Wrong number", agentID, at); err != nil {
 		t.Fatalf("unexpected: %v", err)
 	}
 	if c.State() != unverifiedcontact.StateRejected {
@@ -225,7 +225,7 @@ func TestMarkRejected_RequiresReason(t *testing.T) {
 	t.Parallel()
 	c := freshContact(t)
 	_ = c.StartCall(now) // arch-test:ignore-err — domain test seed
-	err := c.MarkRejected("   ", agentID, now.Add(time.Minute))
+	err := c.MarkRejected(unverifiedcontact.ReasonOther, "   ", agentID, now.Add(time.Minute))
 	if !errors.Is(err, unverifiedcontact.ErrInvalid) {
 		t.Errorf("expected ErrInvalid, got %v", err)
 	}
@@ -304,5 +304,28 @@ func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
 	}
 	if c.PlatformLeadID() != snap.PlatformLeadID {
 		t.Errorf("PlatformLeadID round-trip failed")
+	}
+}
+
+// A rejection names its reason from a closed set beside the free text.
+func TestMarkRejected_ReasonCodeClosedSet(t *testing.T) {
+	t.Parallel()
+	for _, code := range unverifiedcontact.ReasonCodes() {
+		c := freshContact(t)
+		_ = c.StartCall(now) // arch-test:ignore-err — domain test seed
+		if err := c.MarkRejected(code, "no reason typed", agentID, now.Add(time.Minute)); err != nil {
+			t.Errorf("code %q refused: %v", code, err)
+			continue
+		}
+		if c.RejectionReasonCode() != code {
+			t.Errorf("code = %q, want %q", c.RejectionReasonCode(), code)
+		}
+	}
+	for _, code := range []unverifiedcontact.ReasonCode{"", "bad", "OTHER"} {
+		c := freshContact(t)
+		_ = c.StartCall(now) // arch-test:ignore-err — domain test seed
+		if err := c.MarkRejected(code, "x", agentID, now.Add(time.Minute)); !errors.Is(err, unverifiedcontact.ErrInvalid) {
+			t.Errorf("code %q: %v, want ErrInvalid", code, err)
+		}
 	}
 }

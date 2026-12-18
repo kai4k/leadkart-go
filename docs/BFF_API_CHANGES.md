@@ -1659,6 +1659,15 @@ All of it is platform staff only: `platform.unverified_contacts.manage` on a pla
 - **The response names its `view`** (`browse`, `name`, `number`): use it to pick the sort menu instead of parsing `q`. `sort=callback_at:asc` with a `state` filter that leaves out `busy` is `400 sort_not_offered` (the queue lists busy contacts): drop the callback sort from the menu while a state filter without busy is set.
 - **The detail lists at most 50 other holders of the number** (`duplicates`, oldest first) and sets `duplicates_more` when there are more: show "and more" beside the list.
 
+## 5ba. Verify sets the tier, limit, price and consent; reject takes a code (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 10)
+
+OpenAPI is the contract; this is what the web must do:
+
+- **`POST /platform/unverified-contacts/{id}/verify` takes a body and answers the contact.** Body `{tier, sale_limit?, price_override_paisa?, gst_verified, consent_given, public_note?}`. `tier` is `standard`, `priority` or `premium`; `sale_limit` (1 to 50) and `price_override_paisa` (0 to 10,000,000) are omitted to take the tier's defaults. **`consent_given` must be `true`** (the one consent question the staff member asked on the call); anything else is `422 validation_failed` with `errors.consent_given = ["required"]`. An unknown tier is `errors.tier = ["invalid"]`, a limit or price out of range `errors.sale_limit` / `errors.price_override_paisa = ["out_of_range"]`. A body that is not JSON is `400`. Answers **`200` with the contact as `GET /platform/unverified-contacts/{id}` reads it** (it was `201 {platform_lead_id}`); `409 contact_already_terminal` and `409 do_not_contact` are unchanged. The same `X-Command-Id` replays the first answer.
+- **The lead appears a moment later.** The marketplace lead is written by a worker step off the verified contact, not in the request. The contact detail carries `publishing: true` from the verify until the lead exists (`platform_lead_id` is set at once; the browse does not list it until `publishing` is `false`). Show "Publishing" and read the contact again; never poll the marketplace.
+- **`POST .../reject` takes `{reason_code, reason}` and answers `200` with the contact** (it was `204`). `reason_code` is one of `wrong_number`, `not_a_buyer`, `no_consent`, `duplicate`, `unreachable`, `other`; an unknown one is `422 validation_failed` with `errors.reason_code = ["invalid"]`. The detail returns it as `rejection_reason_code`. Rejecting a rejected contact again answers `200` with it. ADR 0074 §4 is updated: reject and verify left the 204 list.
+- **`POST .../calls` takes an optional `consent_given`** (`true`, `false`, or omitted when the call did not ask); the call item in `GET .../calls` returns it (`null` when not asked). It is asked once per call and kept as written.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

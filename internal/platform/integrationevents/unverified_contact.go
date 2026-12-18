@@ -72,3 +72,40 @@ var (
 	_ Platform = ContactDoNotContactSetV1{}
 	_          = register(ContactDoNotContactSetV1{})
 )
+
+// ContactVerifiedV1 signals staff verified a contact and set what its lead is published with (design 2.4, call 27): the lead is
+// a second aggregate, written by the subscriber that consumes this event, so verify itself writes the contact only. The tier's
+// default sale limit and base price are read at verify, so the snapshot is the verifier's moment. It carries no personal data:
+// the subscriber reads the contact's form. Platform-scoped.
+type ContactVerifiedV1 struct {
+	platformMarker
+
+	ContactID          string `json:"contact_id"`
+	PlatformLeadID     string `json:"platform_lead_id"`
+	Tier               string `json:"tier"`
+	SaleLimit          int    `json:"sale_limit"`
+	BasePricePaisa     int64  `json:"base_price_paisa"`
+	PriceOverridePaisa *int64 `json:"price_override_paisa,omitzero"`
+	GstVerified        bool   `json:"gst_verified"`
+	// VerifiedVia is "call" for a person's verify and "batch" for an approved upload.
+	VerifiedVia string `json:"verified_via"`
+	// ConsentAskedBy and ConsentAt are set when the contact agreed to share its details (the one consent question).
+	ConsentAskedBy string    `json:"consent_asked_by,omitzero"`
+	ConsentAt      time.Time `json:"consent_at,omitzero"`
+	PublicNote     string    `json:"public_note,omitzero"`
+	// DoNotContactVersion is the register's version the contact was verified at: the lead follows only the changes after it.
+	DoNotContactVersion    int64     `json:"do_not_contact_version,omitzero"`
+	VerifiedByMembershipID string    `json:"verified_by_membership_id"`
+	OccurredAtUTC          time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the wire alias.
+func (ContactVerifiedV1) Topic() string { return "platform.contact_verified.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e ContactVerifiedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+var (
+	_ Platform = ContactVerifiedV1{}
+	_          = register(ContactVerifiedV1{})
+)

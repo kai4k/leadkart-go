@@ -192,7 +192,7 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 		return err
 	}
 	f, li := l.Form(), l.Listing()
-	err = q.InsertPlatformLead(ctx, db.InsertPlatformLeadParams{
+	added, err := q.InsertPlatformLead(ctx, db.InsertPlatformLeadParams{
 		ID:                     pgconv.PgUUID(id),
 		SourceContactID:        pgconv.PgUUID(srcID),
 		Tier:                   l.Tier().String(),
@@ -241,6 +241,9 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 	})
 	if err != nil {
 		return fmt.Errorf("platform lead repo: insert: %w", err)
+	}
+	if added == 0 {
+		return platformlead.ErrExists
 	}
 	return nil
 }

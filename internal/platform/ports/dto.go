@@ -53,6 +53,8 @@ type LogVerificationCallRequest struct {
 	Notes                 string    `json:"notes,omitzero"`
 	CallbackWindowStartAt time.Time `json:"callback_window_start_at,omitzero"`
 	CallbackWindowEndAt   time.Time `json:"callback_window_end_at,omitzero"`
+	// ConsentGiven answers the one consent question; omit it when the call did not ask.
+	ConsentGiven *bool `json:"consent_given,omitzero"`
 }
 
 // LogVerificationCallResponse — 201 body, call ID.
@@ -60,17 +62,20 @@ type LogVerificationCallResponse struct {
 	CallID string `json:"call_id"`
 }
 
-// VerifyUnverifiedContactRequest — empty body (intent comes from URL).
-type VerifyUnverifiedContactRequest struct{}
-
-// VerifyUnverifiedContactResponse — 201 body, new PlatformLead ID.
-type VerifyUnverifiedContactResponse struct {
-	PlatformLeadID string `json:"platform_lead_id"`
+// VerifyUnverifiedContactRequest is the POST .../{id}/verify body: what the lead is published with. Consent is required.
+type VerifyUnverifiedContactRequest struct {
+	Tier               string `json:"tier"`
+	SaleLimit          *int   `json:"sale_limit,omitzero"`
+	PriceOverridePaisa *int64 `json:"price_override_paisa,omitzero"`
+	GstVerified        bool   `json:"gst_verified"`
+	ConsentGiven       bool   `json:"consent_given"`
+	PublicNote         string `json:"public_note,omitzero"`
 }
 
-// RejectUnverifiedContactRequest carries the audit reason.
+// RejectUnverifiedContactRequest carries the closed-set reason code and the words staff typed.
 type RejectUnverifiedContactRequest struct {
-	Reason string `json:"reason"`
+	ReasonCode string `json:"reason_code"`
+	Reason     string `json:"reason"`
 }
 
 // UnverifiedContactDto is the GET /unverified-contacts wire shape.
@@ -124,7 +129,11 @@ type DoNotContactDto struct {
 // contact became (null until verified).
 type ContactDetailDto struct {
 	UnverifiedContactDto
-	RejectionReason  string             `json:"rejection_reason"`
+	RejectionReason string `json:"rejection_reason"`
+	// RejectionReasonCode is the closed-set reason a rejected contact carries; empty otherwise.
+	RejectionReasonCode string `json:"rejection_reason_code"`
+	// Publishing is true while the verified contact has the id of a lead that is not yet written (the publish step runs by event).
+	Publishing       bool               `json:"publishing"`
 	Email            string             `json:"email"`
 	Pincode          string             `json:"pincode"`
 	District         string             `json:"district"`
@@ -164,6 +173,8 @@ type VerificationCallDto struct {
 	CallbackWindow       *CallbackWindowDto `json:"callback_window"`
 	LoggedAt             time.Time          `json:"logged_at"`
 	LoggedByMembershipID string             `json:"logged_by_membership_id"`
+	// ConsentGiven is the call's answer to the consent question; null when it did not ask.
+	ConsentGiven *bool `json:"consent_given"`
 }
 
 // ListContactCallsResponse is the cursor-paginated envelope of a contact's calls.

@@ -103,7 +103,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
@@ -253,19 +253,9 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 		t.Fatalf("log call: status %d body %s", callResp.status, callResp.body)
 	}
 
-	// Step 3: Verify the contact → creates PlatformLead.
-	verifyResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/unverified-contacts/"+created.ID+"/verify", opToken, nil)
-	if verifyResp.status != http.StatusCreated {
-		t.Fatalf("verify: status %d body %s", verifyResp.status, verifyResp.body)
-	}
-	var verified platformports.VerifyUnverifiedContactResponse
-	if err := json.Unmarshal(verifyResp.body, &verified); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if verified.PlatformLeadID == "" {
-		t.Fatal("PlatformLeadID missing")
-	}
+	// Step 3: Verify the contact → the worker step publishes the PlatformLead.
+	f.startPublishStep(t)
+	verified := struct{ PlatformLeadID string }{PlatformLeadID: f.verifyAndAwaitLead(t, opToken, created.ID)}
 
 	// Step 4: Buyer browses the marketplace.
 	browseResp := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer.AccessToken, nil)

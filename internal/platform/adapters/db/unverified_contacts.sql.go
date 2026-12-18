@@ -150,7 +150,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key
+       contact_name_key, city_key, rejection_reason_code
 FROM   platform.unverified_contacts
 WHERE  id = $1
 `
@@ -192,6 +192,7 @@ func (q *Queries) GetUnverifiedContactByID(ctx context.Context, id pgtype.UUID) 
 		&i.RejectedByMembershipID,
 		&i.ContactNameKey,
 		&i.CityKey,
+		&i.RejectionReasonCode,
 	)
 	return i, err
 }
@@ -206,7 +207,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key
+       contact_name_key, city_key, rejection_reason_code
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE
@@ -251,6 +252,7 @@ func (q *Queries) GetUnverifiedContactByIDForUpdate(ctx context.Context, id pgty
 		&i.RejectedByMembershipID,
 		&i.ContactNameKey,
 		&i.CityKey,
+		&i.RejectionReasonCode,
 	)
 	return i, err
 }
@@ -258,7 +260,7 @@ func (q *Queries) GetUnverifiedContactByIDForUpdate(ctx context.Context, id pgty
 const insertUnverifiedContact = `-- name: InsertUnverifiedContact :exec
 
 INSERT INTO platform.unverified_contacts (
-    id, state, rejection_reason,
+    id, state, rejection_reason, rejection_reason_code,
     busy_callback_at, busy_callback_end_at, platform_lead_id,
     contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
     has_drug_licence, has_gst, gst_number, has_pan, pan_number,
@@ -268,7 +270,7 @@ INSERT INTO platform.unverified_contacts (
     verified_at, verified_by_membership_id,
     rejected_at, rejected_by_membership_id
 ) VALUES (
-    $1, $2, $3,
+    $1, $2, $3, $32,
     $4, $5, $6,
     $7, $8, $9, $10, $11, $12, $13, $14,
     $15, $16, $17, $18, $19,
@@ -312,6 +314,7 @@ type InsertUnverifiedContactParams struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
+	RejectionReasonCode    string
 }
 
 // Platform module — UnverifiedContact queries. Per ADR 0059.
@@ -348,12 +351,13 @@ func (q *Queries) InsertUnverifiedContact(ctx context.Context, arg InsertUnverif
 		arg.VerifiedByMembershipID,
 		arg.RejectedAt,
 		arg.RejectedByMembershipID,
+		arg.RejectionReasonCode,
 	)
 	return err
 }
 
 const listContactCallsNewest = `-- name: ListContactCallsNewest :many
-SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id, consent_given
 FROM   platform.verification_calls
 WHERE  contact_id = $1::uuid
 AND    (logged_at, id) < ($2::timestamptz, $3::uuid)
@@ -391,6 +395,7 @@ func (q *Queries) ListContactCallsNewest(ctx context.Context, arg ListContactCal
 			&i.CallbackWindowEndAt,
 			&i.LoggedAt,
 			&i.LoggedByMembershipID,
+			&i.ConsentGiven,
 		); err != nil {
 			return nil, err
 		}
@@ -403,7 +408,7 @@ func (q *Queries) ListContactCallsNewest(ctx context.Context, arg ListContactCal
 }
 
 const listContactCallsOldest = `-- name: ListContactCallsOldest :many
-SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id, consent_given
 FROM   platform.verification_calls
 WHERE  contact_id = $1::uuid
 AND    (logged_at, id) > ($2::timestamptz, $3::uuid)
@@ -441,6 +446,7 @@ func (q *Queries) ListContactCallsOldest(ctx context.Context, arg ListContactCal
 			&i.CallbackWindowEndAt,
 			&i.LoggedAt,
 			&i.LoggedByMembershipID,
+			&i.ConsentGiven,
 		); err != nil {
 			return nil, err
 		}
@@ -587,7 +593,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key
+       contact_name_key, city_key, rejection_reason_code
 FROM   platform.unverified_contacts
 WHERE  id = ANY($1::uuid[])
 `
@@ -636,6 +642,7 @@ func (q *Queries) ListContactsByIDs(ctx context.Context, ids []pgtype.UUID) ([]P
 			&i.RejectedByMembershipID,
 			&i.ContactNameKey,
 			&i.CityKey,
+			&i.RejectionReasonCode,
 		); err != nil {
 			return nil, err
 		}
@@ -1130,6 +1137,7 @@ const updateUnverifiedContact = `-- name: UpdateUnverifiedContact :exec
 UPDATE platform.unverified_contacts SET
     state                     = $2,
     rejection_reason          = $3,
+    rejection_reason_code     = $30,
     busy_callback_at          = $4,
     busy_callback_end_at      = $5,
     platform_lead_id          = $6,
@@ -1174,6 +1182,7 @@ type UpdateUnverifiedContactParams struct {
 	DosageForms            []string
 	OrderValue             string
 	BuyTimeline            string
+	RejectionReasonCode    string
 }
 
 func (q *Queries) UpdateUnverifiedContact(ctx context.Context, arg UpdateUnverifiedContactParams) error {
@@ -1207,6 +1216,7 @@ func (q *Queries) UpdateUnverifiedContact(ctx context.Context, arg UpdateUnverif
 		arg.DosageForms,
 		arg.OrderValue,
 		arg.BuyTimeline,
+		arg.RejectionReasonCode,
 	)
 	return err
 }

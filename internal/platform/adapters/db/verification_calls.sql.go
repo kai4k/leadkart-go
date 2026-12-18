@@ -16,11 +16,11 @@ const insertVerificationCall = `-- name: InsertVerificationCall :exec
 INSERT INTO platform.verification_calls (
     id, contact_id, outcome_code, notes,
     callback_window_start_at, callback_window_end_at,
-    logged_at, logged_by_membership_id
+    logged_at, logged_by_membership_id, consent_given
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
-    $7, $8
+    $7, $8, $9
 )
 `
 
@@ -33,6 +33,7 @@ type InsertVerificationCallParams struct {
 	CallbackWindowEndAt   pgtype.Timestamptz
 	LoggedAt              pgtype.Timestamptz
 	LoggedByMembershipID  pgtype.UUID
+	ConsentGiven          *bool
 }
 
 // Platform module — VerificationCall queries. Per ADR 0059.
@@ -46,6 +47,7 @@ func (q *Queries) InsertVerificationCall(ctx context.Context, arg InsertVerifica
 		arg.CallbackWindowEndAt,
 		arg.LoggedAt,
 		arg.LoggedByMembershipID,
+		arg.ConsentGiven,
 	)
 	return err
 }
@@ -53,7 +55,7 @@ func (q *Queries) InsertVerificationCall(ctx context.Context, arg InsertVerifica
 const listVerificationCallsByContact = `-- name: ListVerificationCallsByContact :many
 SELECT id, contact_id, outcome_code, notes,
        callback_window_start_at, callback_window_end_at,
-       logged_at, logged_by_membership_id
+       logged_at, logged_by_membership_id, consent_given
 FROM   platform.verification_calls
 WHERE  contact_id = $1
 ORDER  BY logged_at DESC
@@ -77,6 +79,7 @@ func (q *Queries) ListVerificationCallsByContact(ctx context.Context, contactID 
 			&i.CallbackWindowEndAt,
 			&i.LoggedAt,
 			&i.LoggedByMembershipID,
+			&i.ConsentGiven,
 		); err != nil {
 			return nil, err
 		}

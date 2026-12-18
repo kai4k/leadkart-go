@@ -1,0 +1,86 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
+)
+
+// PublishLeadCommand is a verified contact's event: what its lead is published with.
+type PublishLeadCommand struct {
+	Event integrationevents.ContactVerifiedV1
+}
+
+// PublishLeadHandler writes the marketplace lead of a verified contact: ONE aggregate, the lead (design call 27). It reads the
+// contact's form (a verified contact no longer changes), builds the lead with the id the verify minted and the facts the event
+// carries (their snapshot is the verifier's moment, not today's tier), and enqueues platform.lead_verified.v1. A lead that exists,
+// by that id or for that contact, is a replay: nothing is written or sent.
+type PublishLeadHandler struct {
+	uow       pg.UnitOfWork
+	contacts  unverifiedcontact.Repository
+	leads     platformlead.Repository
+	outboxEnq OutboxEnqueuer
+	now       func() time.Time
+}
+
+// NewPublishLeadHandler wires the handler. now is the fallback for an event that carries no time.
+func NewPublishLeadHandler(uow pg.UnitOfWork, contacts unverifiedcontact.Repository, leads platformlead.Repository, outboxEnq OutboxEnqueuer, now func() time.Time) PublishLeadHandler {
+	if now == nil {
+		panic("command: NewPublishLeadHandler now required")
+	}
+	return PublishLeadHandler{uow: uow, contacts: contacts, leads: leads, outboxEnq: outboxEnq, now: now}
+}
+
+// Handle publishes the lead of the event's contact.
+func (h PublishLeadHandler) Handle(ctx context.Context, cmd PublishLeadCommand) error {
+	ev := cmd.Event
+	at := ev.OccurredAtUTC
+	if at.IsZero() {
+		at = h.now()
+	}
+	return h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
+		c, err := h.contacts.GetByID(ctx, unverifiedcontact.ID(ev.ContactID))
+		if err != nil {
+			if errors.Is(err, unverifiedcontact.ErrNotFound) {
+				return ErrContactNotFound
+			}
+			return fmt.Errorf("publish lead: load contact: %w", err)
+		}
+		if c.State() != unverifiedcontact.StateVerified {
+			return fmt.Errorf("publish lead: contact %s is %s, not verified: %w", ev.ContactID, c.State(), ErrContactAlreadyTerminal)
+		}
+		verifiedBy := unverifiedcontact.MembershipID(ev.VerifiedByMembershipID)
+		publish := platformlead.Publish{
+			Tier: platformlead.Tier(ev.Tier), SaleLimit: ev.SaleLimit, BasePricePaisa: ev.BasePricePaisa, PriceOverridePaisa: ev.PriceOverridePaisa,
+			GstVerified: ev.GstVerified, VerifiedVia: platformlead.VerifiedVia(ev.VerifiedVia), PublicNote: ev.PublicNote,
+			DoNotContactVersion: ev.DoNotContactVersion,
+		}
+		if ev.ConsentAskedBy != "" {
+			publish.Consent = &platformlead.Consent{AskedBy: unverifiedcontact.MembershipID(ev.ConsentAskedBy), At: ev.ConsentAt}
+		}
+		lead, err := platformlead.NewFromUnverifiedContact(platformlead.ID(ev.PlatformLeadID), unverifiedcontact.ID(ev.ContactID), c.Form(), verifiedBy, publish, at)
+		if err != nil {
+			return fmt.Errorf("publish lead: construct: %w", err)
+		}
+		if err := h.leads.Add(ctx, lead); err != nil {
+			if errors.Is(err, platformlead.ErrExists) {
+				return nil // a replay: the lead is already published
+			}
+			return fmt.Errorf("publish lead: persist: %w", err)
+		}
+		lv := integrationevents.LeadVerifiedV1{
+			PlatformLeadID: ev.PlatformLeadID, VerifiedAt: at.UTC(), VerifiedByMembershipID: ev.VerifiedByMembershipID,
+			LeadSnapshot: integrationevents.SnapshotFromForm(c.Form()),
+		}
+		if err := h.outboxEnq.EnqueueInTx(ctx, lv); err != nil {
+			return fmt.Errorf("publish lead: enqueue lead-verified: %w", err)
+		}
+		return nil
+	})
+}

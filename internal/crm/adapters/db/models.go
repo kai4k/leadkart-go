@@ -1695,6 +1695,7 @@ type PlatformUnverifiedContact struct {
 	RejectedByMembershipID pgtype.UUID
 	ContactNameKey         *string
 	CityKey                *string
+	RejectionReasonCode    string
 }
 
 // Append-only call log. Each row immutable post-insert. Callback window populated when outcome=busy (auto-creates a Reminder downstream in Phase 2.2).
@@ -1707,6 +1708,7 @@ type PlatformVerificationCall struct {
 	CallbackWindowEndAt   pgtype.Timestamptz
 	LoggedAt              pgtype.Timestamptz
 	LoggedByMembershipID  pgtype.UUID
+	ConsentGiven          *bool
 }
 
 type PurchaseAlertEmission struct {

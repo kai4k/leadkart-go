@@ -74,7 +74,7 @@ func TestEdit_OnlyOpenStates(t *testing.T) {
 		if err := c.StartCall(now); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.MarkRejected("not a pharma buyer", agentID, now); err != nil {
+		if err := c.MarkRejected(unverifiedcontact.ReasonOther, "not a pharma buyer", agentID, now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := c.Edit(edited, agentID, now); !errors.Is(err, unverifiedcontact.ErrNotEditable) {
@@ -160,7 +160,7 @@ func TestDoNotContact_BlocksCallsAndVerify(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.SeeDoNotContact(unverifiedcontact.DoNotContact{On: true, Reason: "asked us to stop", SetAt: now, SetBy: agentID, Version: 1})
-		if err := c.MarkRejected("do not contact", agentID, now); err != nil {
+		if err := c.MarkRejected(unverifiedcontact.ReasonOther, "do not contact", agentID, now); err != nil {
 			t.Errorf("MarkRejected = %v, want it allowed", err)
 		}
 	})
@@ -183,7 +183,7 @@ func TestMarkRejected_FromNewNeedsNoCall(t *testing.T) {
 			if mark {
 				c = markedContact(t)
 			}
-			if err := c.MarkRejected("wrong number", agentID, now); err != nil {
+			if err := c.MarkRejected(unverifiedcontact.ReasonOther, "wrong number", agentID, now); err != nil {
 				t.Fatalf("MarkRejected from new = %v, want it allowed", err)
 			}
 			evs := c.PullEvents()

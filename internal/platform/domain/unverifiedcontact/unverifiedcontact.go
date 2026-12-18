@@ -20,6 +20,7 @@ package unverifiedcontact
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,6 +65,27 @@ func (s State) IsValid() bool {
 // String returns the wire form.
 func (s State) String() string { return string(s) }
 
+// ReasonCode is why staff rejected a contact: a closed set beside the free text, so rejections can be counted.
+type ReasonCode string
+
+// The closed set of rejection reasons (marketplace 10).
+const (
+	ReasonWrongNumber ReasonCode = "wrong_number"
+	ReasonNotABuyer   ReasonCode = "not_a_buyer"
+	ReasonNoConsent   ReasonCode = "no_consent"
+	ReasonDuplicate   ReasonCode = "duplicate"
+	ReasonUnreachable ReasonCode = "unreachable"
+	ReasonOther       ReasonCode = "other"
+)
+
+// ReasonCodes lists every [ReasonCode], in the order the console offers them.
+func ReasonCodes() []ReasonCode {
+	return []ReasonCode{ReasonWrongNumber, ReasonNotABuyer, ReasonNoConsent, ReasonDuplicate, ReasonUnreachable, ReasonOther}
+}
+
+// IsValid reports whether r is in the closed set.
+func (r ReasonCode) IsValid() bool { return slices.Contains(ReasonCodes(), r) }
+
 // MembershipID is the FK to identity.tenant_memberships.id. A string,
 // not the foreign type, to avoid a cross-module domain import.
 type MembershipID string
@@ -76,14 +98,15 @@ func (m MembershipID) String() string { return string(m) }
 
 // UnverifiedContact is the aggregate root.
 type UnverifiedContact struct {
-	id                ID
-	form              leadform.Form
-	state             State
-	rejectionReason   string
-	busyCallbackAt    time.Time // window start
-	busyCallbackEndAt time.Time // window end
-	platformLeadID    string    // backfilled on Verified transition
-	dnc               DoNotContact
+	id                  ID
+	form                leadform.Form
+	state               State
+	rejectionReason     string
+	rejectionReasonCode ReasonCode
+	busyCallbackAt      time.Time // window start
+	busyCallbackEndAt   time.Time // window end
+	platformLeadID      string    // backfilled on Verified transition
+	dnc                 DoNotContact
 
 	createdAt              time.Time
 	createdByMembershipID  MembershipID
@@ -143,6 +166,7 @@ type Snapshot struct {
 	Form                   leadform.Form
 	State                  State
 	RejectionReason        string
+	RejectionReasonCode    ReasonCode
 	BusyCallbackAt         time.Time
 	BusyCallbackEndAt      time.Time
 	PlatformLeadID         string
@@ -162,6 +186,7 @@ func UnmarshalFromDB(s Snapshot) *UnverifiedContact {
 		form:                   s.Form,
 		state:                  s.State,
 		rejectionReason:        s.RejectionReason,
+		rejectionReasonCode:    s.RejectionReasonCode,
 		busyCallbackAt:         s.BusyCallbackAt,
 		busyCallbackEndAt:      s.BusyCallbackEndAt,
 		platformLeadID:         s.PlatformLeadID,
@@ -188,6 +213,9 @@ func (c *UnverifiedContact) State() State { return c.state }
 
 // RejectionReason returns the audit reason; empty unless rejected.
 func (c *UnverifiedContact) RejectionReason() string { return c.rejectionReason }
+
+// RejectionReasonCode returns the closed-set reason; empty unless rejected.
+func (c *UnverifiedContact) RejectionReasonCode() ReasonCode { return c.rejectionReasonCode }
 
 // BusyCallbackAt returns the callback window start; zero unless [StateBusy].
 func (c *UnverifiedContact) BusyCallbackAt() time.Time { return c.busyCallbackAt }
@@ -278,9 +306,12 @@ func (c *UnverifiedContact) MarkVerified(platformLeadID string, verifiedBy Membe
 	return nil
 }
 
-// MarkRejected moves a New or InCall contact to the Rejected terminal state. A rejection does not contact the person, so it needs
+// MarkRejected moves a New or InCall contact to the Rejected terminal state, naming why from the closed set. A rejection does not contact the person, so it needs
 // no call and the do-not-contact mark does not block it (the mark stays on the contact). reason is required for audit.
-func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID, now time.Time) error {
+func (c *UnverifiedContact) MarkRejected(code ReasonCode, reason string, rejectedBy MembershipID, now time.Time) error {
+	if !code.IsValid() {
+		return fmt.Errorf("%w: rejection reason code %q is not one of the offered", ErrInvalid, code)
+	}
 	if strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("%w: rejection reason required", ErrInvalid)
 	}
@@ -295,11 +326,13 @@ func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID,
 	}
 	c.state = StateRejected
 	c.rejectionReason = strings.TrimSpace(reason)
+	c.rejectionReasonCode = code
 	c.rejectedAt = now
 	c.rejectedByMembershipID = rejectedBy
 	c.recordEvent(RejectedEvent{
 		ContactID:              c.id,
 		Reason:                 c.rejectionReason,
+		ReasonCode:             code,
 		RejectedAt:             now,
 		RejectedByMembershipID: rejectedBy,
 	})
@@ -388,6 +421,7 @@ func (VerifiedEvent) isUnverifiedContactEvent() {}
 type RejectedEvent struct {
 	ContactID              ID
 	Reason                 string
+	ReasonCode             ReasonCode
 	RejectedAt             time.Time
 	RejectedByMembershipID MembershipID
 }

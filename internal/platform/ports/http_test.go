@@ -122,7 +122,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
@@ -265,7 +265,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
@@ -328,7 +328,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 	if err := c.StartCall(now()); err != nil {
 		t.Fatalf("start call: %v", err)
 	}
-	if err := c.MarkRejected("test", agentID, now()); err != nil {
+	if err := c.MarkRejected(unverifiedcontact.ReasonOther, "test", agentID, now()); err != nil {
 		t.Fatalf("reject: %v", err)
 	}
 	if err := contacts.Add(t.Context(), c); err != nil {
@@ -339,7 +339,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 		Commands: app.Commands{
 			CreateUnverifiedContact: command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     command.NewLogVerificationCallHandler(uow, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, leads, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: command.NewVerifyUnverifiedContactHandler(uow, contacts, platformtest.NewFakeTierReader(), outbox, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: command.NewRejectUnverifiedContactHandler(contacts, now),
 			RequestPurchase:         command.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
 		},
@@ -351,7 +351,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 	}
 	mux := wireMux(t, claims, a)
 
-	rec := doRequest(t, mux, "POST", "/api/v1/platform/unverified-contacts/"+cID.String()+"/verify", nil)
+	rec := doRequest(t, mux, "POST", "/api/v1/platform/unverified-contacts/"+cID.String()+"/verify", ports.VerifyUnverifiedContactRequest{Tier: "standard", ConsentGiven: true})
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status=%d body=%s want 409", rec.Code, rec.Body.String())
 	}

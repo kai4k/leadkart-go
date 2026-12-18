@@ -4359,23 +4359,31 @@ paths:
   /api/v1/platform/unverified-contacts/{id}/verify:
     post:
       tags: [Platform]
-      summary: Promote contact to a marketplace PlatformLead
+      summary: Verify a contact; the worker then lists its lead
       description: |
-        Refuses with 409 (`contact_already_terminal`) when the contact
-        is already in a terminal state (Verified or Rejected) — the
-        handler will NOT emit a duplicate `LeadVerifiedV1` /
-        fabricate a phantom PlatformLead. Per ADR 0059 review-pass
-        H11.
+        Staff verify a contact on the call: the body names the `tier`, may name a `sale_limit` (1 to 50; the tier's own default
+        when omitted) and a `price_override_paisa` (0 to 10000000; the tier's base price when omitted), says whether the GST
+        number was checked (`gst_verified`) and carries the one consent answer (`consent_given`, required `true`: the contact
+        agreed to share its details). The tier's defaults are snapshotted now. Answers 200 with the contact as `GET` reads it
+        (`state` `verified`, `publishing` `true` until the worker step has written its marketplace lead). A `consent_given` that
+        is not `true`, an unknown tier or an out-of-range limit or price is 422 `validation_failed` with the field named.
+        Refuses with 409 (`contact_already_terminal`) when the contact is already Verified or Rejected, and 409
+        (`do_not_contact`) when its number carries the mark. The same `X-Command-Id` replays the first answer.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifyUnverifiedContactRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '201':
-          description: Promoted; new PlatformLead ID returned
+        '200':
+          description: Verified; the contact as GET reads it
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/VerifyUnverifiedContactResponse' }
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -4392,7 +4400,7 @@ paths:
       tags: [Platform]
       summary: Terminally reject an unverified contact
       description: |
-        Closes a `new`, `in_call` or `busy` contact for good (reason required). A contact marked do-not-contact can be rejected
+        Closes a `new`, `in_call` or `busy` contact for good (`reason_code` from the closed set and a `reason` required; an unknown code is 422 `validation_failed` naming `reason_code`). Answers 200 with the contact as `GET` reads it. A contact marked do-not-contact can be rejected
         straight from `new` (a rejection contacts nobody) and keeps its mark: the mark stays on the number.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -4404,7 +4412,11 @@ paths:
             schema: { $ref: '#/components/schemas/RejectUnverifiedContactRequest' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
-        '204': { description: Rejected }
+        '200':
+          description: Rejected; the contact as GET reads it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -15927,6 +15939,7 @@ components:
         notes:                     { type: string }
         callback_window_start_at:  { type: string, format: date-time, description: 'Required when outcome=busy' }
         callback_window_end_at:    { type: string, format: date-time, description: 'Required when outcome=busy' }
+        consent_given:             { type: boolean, description: 'The answer to the one consent question; omit when the call did not ask' }
 
     LogVerificationCallResponse:
       type: object
@@ -16400,16 +16413,22 @@ components:
         due_at: { type: string, format: date-time, description: "The new time; must be after now" }
         notes:  { type: string, description: "Replaces the reminder's note when present; absent keeps it" }
 
-    VerifyUnverifiedContactResponse:
+    VerifyUnverifiedContactRequest:
       type: object
-      required: [platform_lead_id]
+      required: [tier, consent_given]
       properties:
-        platform_lead_id: { type: string, format: uuid }
+        tier:                 { type: string, enum: [standard, priority, premium] }
+        sale_limit:           { type: integer, minimum: 1, maximum: 50, description: "Omit for the tier's default" }
+        price_override_paisa: { type: integer, format: int64, minimum: 0, maximum: 10000000, description: "Omit for the tier's base price" }
+        gst_verified:         { type: boolean }
+        consent_given:        { type: boolean, description: 'Must be true: the contact agreed to share its details' }
+        public_note:          { type: string }
 
     RejectUnverifiedContactRequest:
       type: object
-      required: [reason]
+      required: [reason_code, reason]
       properties:
+        reason_code: { type: string, enum: [wrong_number, not_a_buyer, no_consent, duplicate, unreachable, other] }
         reason: { type: string, minLength: 1 }
 
     UnverifiedContactDto:
@@ -16482,9 +16501,11 @@ components:
       allOf:
         - $ref: '#/components/schemas/UnverifiedContactDto'
         - type: object
-          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, duplicates_more, calls_count]
+          required: [rejection_reason, rejection_reason_code, publishing, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, duplicates_more, calls_count]
           properties:
             rejection_reason: { type: string }
+            rejection_reason_code: { type: string, description: 'One of the reject codes; empty unless rejected' }
+            publishing:       { type: boolean, description: 'True from the verify until the worker step has written the marketplace lead' }
             email:            { type: string }
             pincode:          { type: string }
             district:         { type: string }
@@ -16520,7 +16541,7 @@ components:
 
     VerificationCallDto:
       type: object
-      required: [id, outcome, notes, callback_window, logged_at, logged_by_membership_id]
+      required: [id, outcome, notes, callback_window, consent_given, logged_at, logged_by_membership_id]
       properties:
         id:                      { type: string, format: uuid }
         outcome:                 { type: string, enum: [verified, rejected, busy, no_answer, wrong_number] }
@@ -16528,6 +16549,7 @@ components:
         callback_window:         { allOf: [{ $ref: '#/components/schemas/CallbackWindowDto' }], nullable: true }
         logged_at:               { type: string, format: date-time }
         logged_by_membership_id: { type: string, format: uuid }
+        consent_given:           { type: boolean, nullable: true, description: 'The consent answer, as asked; null when it did not ask' }
 
     ListContactCallsResponse:
       type: object
