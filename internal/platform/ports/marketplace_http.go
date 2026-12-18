@@ -27,6 +27,7 @@ import (
 //	GET  /api/v1/marketplace/purchases  My purchases (marketplace.purchases.read)
 //	GET  /api/v1/marketplace/purchases/{purchaseId}  read a purchase (marketplace.purchases.read, or marketplace.leads.purchase for one's own)
 //	POST /api/v1/marketplace/purchases/{purchaseId}/retry  try again on a pending purchase (marketplace.leads.purchase; refuses operator scope)
+//	POST /api/v1/marketplace/checkouts  buy a cart of leads (marketplace.leads.purchase; refuses operator scope and impersonation)
 //
 // The browse is a read: an operator's X-Tenant-Id reads the scoped company's view, as everywhere on the
 // tenant plane. The purchase spends the buyer's own allowance, so it carries no scope and no impersonation.
@@ -45,6 +46,7 @@ func AddMarketplaceRoutes(mux *http.ServeMux, log *slog.Logger, a app.Applicatio
 	mux.Handle("GET /api/v1/marketplace/purchases", listPurchases(handleListPurchases(log, a)))
 	mux.Handle("GET /api/v1/marketplace/purchases/{purchaseId}", readPurchase(handleGetPurchase(log, a)))
 	mux.Handle("POST /api/v1/marketplace/purchases/{purchaseId}/retry", authn.RejectTenantScope(purchase(handleRetryPurchase(log, a))))
+	mux.Handle("POST /api/v1/marketplace/checkouts", authn.RejectTenantScope(purchase(handleCheckout(log, a))))
 }
 
 // handleRequestPurchase starts the purchase saga: the early refusals are courtesy reads (no lock), the request itself

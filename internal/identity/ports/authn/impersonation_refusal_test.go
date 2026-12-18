@@ -90,6 +90,7 @@ func TestImpersonationRefused_FailsClosedOnShapesItCannotParse(t *testing.T) {
 		"GET /api/v1/auth/sessions":          true,  // pinned list
 		"/api/v1/platform":                   false, // the prefix needs its trailing slash
 		"POST /api/v1/marketplace/purchases": true,
+		"POST /api/v1/marketplace/checkouts": true,
 	}
 	for pattern, want := range cases {
 		if got := authn.ImpersonationRefused(pattern); got != want {
@@ -113,6 +114,7 @@ func TestSessionPolicy_NoOpenPlatformReads(t *testing.T) {
 		"GET /api/v1/platform/catalogue/leads",
 		"GET /api/v1/platform/stats",
 		"POST /api/v1/marketplace/purchases",
+		"POST /api/v1/marketplace/checkouts",
 	} {
 		if !authn.ImpersonationRefused(pattern) {
 			t.Errorf("%s must be refused to an impersonation session", pattern)

@@ -100,6 +100,8 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 	uploads := platformadapters.NewContactUploadRepository(pool, tx)
 
+	requestPurchase := platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
+	getAccount := platformquery.NewGetLeadAccountHandler(accounts, now)
 	platformApp := platformapp.Application{
 		LeadTeam: newProductionHierarchyReader(tx),
 		Members:  newProductionHierarchyReader(tx),
@@ -110,7 +112,8 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
-			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+			RequestPurchase:         requestPurchase,
+			Checkout:                platformcommand.NewCheckoutHandler(requestPurchase, platformadapters.NewAccountCapacity(getAccount)),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
@@ -132,7 +135,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
 			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
 			LeadVisible:            platformquery.NewLeadVisibleHandler(browse),
-			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			GetLeadAccount:         getAccount,
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(platformadapters.NewLeadAccountReader(pool, tx), now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 			GetPurchase:            platformquery.NewGetPurchaseHandler(platformadapters.NewPurchaseReader(pool, tx), now),

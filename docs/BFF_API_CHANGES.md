@@ -1731,6 +1731,17 @@ OpenAPI is the contract; this is what the web must do. All routes are platform-s
 - A lead's do-not-contact is read-only here (`do_not_contact`); it is set in the supply console.
 - New permission `platform.marketplace.catalogue.manage`; new codes `limit_below_buyers`, `already_unlisted`, `already_listed`, `tier_not_found`; `do_not_contact` also answers relist and reverify.
 
+## 5bg. Checkout of a cart (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 16)
+
+OpenAPI is the contract; this is what the web must do:
+
+- **`POST /marketplace/checkouts`** `{lead_ids: [uuid] (1..50, distinct), assign_to_membership_id?}` (`marketplace.leads.purchase`; refused to an operator scope with 403 `tenant_scope_not_supported` and to an impersonation session with 403 `impersonation_not_allowed`). There is no `confirm_in_crm` and no `lead_in_crm` result: the answer never depends on what the company's CRM holds (a number the company already has attaches to the lead that holds it).
+- **Answer `200 {lines: [{lead_id, result, purchase_id?}]}`**, one line per lead, in the order sent. `result`: `requested` (with `purchase_id`; the purchase is pending, poll it as a single purchase's), `lead_sold_out`, `already_owned`, `purchase_pending`, `lead_not_found` (unknown or unlisted: one answer), `allowance_exhausted`, `daily_cap_reached` (the allowance or the day's cap was taken by the lines before it; those leads were not requested). Show per-line outcomes; a refused line never stops the others and nothing is rolled back.
+- **The whole cart is refused, with nothing written**, when the company may not buy now (409 `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`), when `assign_to_membership_id` names anyone but the caller without `crm.leads.assign` (403 `assign_not_allowed`) or someone the caller may not assign to (422 `assignee_not_eligible`; same rule as a single purchase). These answers do not depend on the leads, so they never say whether a lead exists.
+- **422 `lead_ids: invalid_lines`** for no lead, more than fifty or a lead twice; 400 `invalid_lead_id` for a value that is not a UUID.
+- Send `X-Command-Id`: a retry of the same command answers the first answer (`X-Idempotent-Replay: true`) and buys nothing twice. A checkout sent again with a new id is a new command: leads bought already answer `already_owned`.
+- An unexpected failure on a line stops the checkout with a 500; the lines requested before it are real pending purchases the buyer finds in My purchases.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

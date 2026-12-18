@@ -35,6 +35,7 @@ type Commands struct {
 	EditUnverifiedContact   command.EditUnverifiedContactHandler
 	SetDoNotContact         command.SetDoNotContactHandler
 	RequestPurchase         command.RequestPurchaseHandler
+	Checkout                command.CheckoutHandler
 	RetryPurchase           command.RetryPurchaseHandler
 	ChargeAccount           command.ChargeAccountHandler
 	ConfirmPurchase         command.ConfirmPurchaseHandler

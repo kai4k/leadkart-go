@@ -514,3 +514,85 @@ func TestE2E_Marketplace_BuyAndAssignReplayWritesOnce(t *testing.T) {
 		t.Errorf("wallet %s: allowance used %d, want 1", w.body, wallet.AllowanceUsed)
 	}
 }
+
+// ----- Checkout of a cart (design call 2.13) ---------------------------------
+
+func (f platformE2E) checkout(t *testing.T, b registeredTenant, body platformports.CheckoutBody, hdr map[string]string) (int, platformports.CheckoutResponse, []byte) {
+	t.Helper()
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", b.AccessToken, body, hdr)
+	var out platformports.CheckoutResponse
+	if r.status == http.StatusOK && json.Unmarshal(r.body, &out) != nil {
+		t.Fatalf("checkout answer: %s", r.body)
+	}
+	return r.status, out, r.body
+}
+
+// A cart buys each lead on its own: the first two are requested and settle, the unknown one is a line of its own, and a replay of
+// the command writes once.
+func TestE2E_Marketplace_CheckoutReplayWritesOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	one, two := f.verifiedLead(t, op, "Cart Pharmacy One"), f.verifiedLead(t, op, "Cart Pharmacy Two")
+	b := f.buyerWithAllowance(t, "cartbuyer", 5)
+	body := platformports.CheckoutBody{LeadIDs: []string{one, unknownTenantID, two}}
+	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-00000000c0df"}
+
+	st, first, raw := f.checkout(t, b, body, hdr)
+	if st != http.StatusOK || len(first.Lines) != 3 {
+		t.Fatalf("checkout: %d %s", st, raw)
+	}
+	if first.Lines[0].Result != "requested" || first.Lines[1].Result != "lead_not_found" || first.Lines[2].Result != "requested" || first.Lines[0].PurchaseID == "" || first.Lines[1].PurchaseID != "" {
+		t.Fatalf("lines = %+v", first.Lines)
+	}
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", b.AccessToken, body, hdr)
+	if r.status != http.StatusOK || r.header.Get("X-Idempotent-Replay") != "true" || string(r.body) != string(raw) {
+		t.Fatalf("replay: %d %s (replay header %q)", r.status, r.body, r.header.Get("X-Idempotent-Replay"))
+	}
+	f.waitPurchase(t, b, first.Lines[0].PurchaseID, "confirmed")
+	f.waitPurchase(t, b, first.Lines[2].PurchaseID, "confirmed")
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 2 {
+		t.Errorf("wallet %s: allowance used %d, want 2 (a replayed checkout writes once)", w.body, wallet.AllowanceUsed)
+	}
+	// the same cart again is what each line says it is: both leads are the company's already
+	st, again, raw := f.checkout(t, b, body, nil)
+	if st != http.StatusOK || again.Lines[0].Result != "already_owned" || again.Lines[2].Result != "already_owned" {
+		t.Errorf("a second checkout = %d %s, want already_owned lines", st, raw)
+	}
+}
+
+// A cart that is none, too long or repeats a lead is refused before anything is bought.
+func TestE2E_Marketplace_CheckoutRefusesABadCart(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.buyerWithAllowance(t, "badcart", 5)
+	repeat := platformports.CheckoutBody{LeadIDs: []string{unknownTenantID, unknownTenantID}}
+	none := platformports.CheckoutBody{LeadIDs: []string{}}
+	for name, body := range map[string]platformports.CheckoutBody{"a repeated lead": repeat, "no lead": none} {
+		if st, _, raw := f.checkout(t, b, body, nil); st != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "invalid_lines") {
+			t.Errorf("%s = %d %s, want 422 invalid_lines", name, st, raw)
+		}
+	}
+}
+
+// A checkout spends the buyer's own allowance, so an operator's X-Tenant-Id is refused.
+func TestE2E_Marketplace_CheckoutRefusesOperatorScope(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.id.registerAndLogin(t, "mkcartscope")
+	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", op,
+		platformports.CheckoutBody{LeadIDs: []string{unknownTenantID}}, scopeHdr(b.TenantID))
+	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_not_supported" {
+		t.Fatalf("checkout under scope: %d %s", r.status, r.body)
+	}
+}
+
+// An impersonation session never buys, a cart included.
+func TestE2E_Marketplace_CheckoutRefusedWhileImpersonating(t *testing.T) {
+	f := newE2EFixture(t)
+	target := f.registerAndLogin(t, "mkcartimp")
+	_, sess := f.openImpersonation(t, target.TenantID)
+	f.requireImpersonationRefused(t, "marketplace checkout", http.MethodPost, "/api/v1/marketplace/checkouts", sess.AccessToken,
+		platformports.CheckoutBody{LeadIDs: []string{unknownTenantID}})
+}

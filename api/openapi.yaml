@@ -4723,6 +4723,51 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
+  /api/v1/marketplace/checkouts:
+    post:
+      tags: [Marketplace]
+      summary: Buy a cart of marketplace leads in one checkout
+      description: |
+        Requires `marketplace.leads.purchase`. Refuses an operator scope (`tenant_scope_not_supported`) and an impersonation session
+        (`impersonation_not_allowed`). One to fifty distinct leads, bought in the order given. The account's early refusals and the
+        assignee check (`assign_to_membership_id`, as a single purchase) run once for the cart and answer the whole checkout, with nothing
+        written; past them every lead is its own purchase request (ADR 0086: one lead, one transaction, the saga settles each), so a
+        refusal of one lead never stops the others. The answer is `200` with a line for every lead, in order: `requested` (with its
+        `purchase_id`, pending, as `POST /marketplace/purchases` answers) or why not: `lead_sold_out`, `already_owned`, `purchase_pending`,
+        `lead_not_found` (an unknown or unlisted lead), and, once the allowance or the day's cap the account holds is taken by the lines
+        before it, `allowance_exhausted` or `daily_cap_reached`. A replay of the same `X-Command-Id` answers the first answer.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckoutBody' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: A line for every lead of the cart
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckoutResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: "Operator scope or an impersonation session (error: tenant_scope_not_supported, impersonation_not_allowed), or the caller may not assign leads (error: assign_not_allowed)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: "The company may not buy now (error: allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "The cart is none, more than fifty or names a lead twice (lead_ids: invalid_lines), or the named colleague cannot receive the leads (error: assignee_not_eligible)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/marketplace/purchases/{purchaseId}:
     get:
       tags: [Marketplace]
@@ -17123,6 +17168,27 @@ components:
       properties:
         lead_id:                  { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
         assign_to_membership_id:  { type: string, format: uuid, description: "The colleague who receives the bought lead in the CRM (omit to leave it in the company's pool). Anyone but the caller needs `crm.leads.assign`; the member must be one the caller may assign to. Rides the purchase to the CRM." }
+
+    CheckoutBody:
+      type: object
+      required: [lead_ids]
+      properties:
+        lead_ids:                 { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: string, format: uuid }, description: "The leads to buy, in the order they are bought." }
+        assign_to_membership_id:  { type: string, format: uuid, description: "The colleague who receives every bought lead in the CRM (omit to leave them in the company's pool); the rule of a single purchase." }
+
+    CheckoutLineDto:
+      type: object
+      required: [lead_id, result]
+      properties:
+        lead_id:     { type: string, format: uuid }
+        result:      { type: string, enum: [requested, lead_sold_out, already_owned, purchase_pending, lead_not_found, allowance_exhausted, daily_cap_reached] }
+        purchase_id: { type: string, format: uuid, description: Set when the line was requested; the purchase is pending until the saga settles it. }
+
+    CheckoutResponse:
+      type: object
+      required: [lines]
+      properties:
+        lines: { type: array, items: { $ref: '#/components/schemas/CheckoutLineDto' }, description: "A line for every lead of the cart, in the order given." }
 
     PurchaseLeadDto:
       type: object

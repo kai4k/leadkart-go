@@ -23,7 +23,8 @@ import (
 //
 // The assign verdict comes first and the lead's visibility only when the verdict refuses, to choose the lead's 404 over a 403 or 422
 // (the verdict must not be a way to learn that an unlisted lead exists, ADR 0075): one light existence probe, never the detail read.
-// A purchase that passes the verdict leaves the lead's own answer (404, sold out) to the purchase.
+// A purchase that passes the verdict leaves the lead's own answer (404, sold out) to the purchase. A checkout passes no lead: its verdict
+// refuses the whole cart alike, so there is nothing to probe.
 func purchasePrechecks(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tenant platformlead.TenantID, lead platformlead.ID, buyer, assignee string) bool {
 	if assignee != "" && assignee != buyer {
 		status, code, detail, err := assignVerdict(r.Context(), a, tenant, assignee)
@@ -33,6 +34,10 @@ func purchasePrechecks(w http.ResponseWriter, r *http.Request, log *slog.Logger,
 			return false
 		}
 		if status != 0 {
+			if lead == "" { // a checkout: the verdict is the same for every lead of the cart, so it tells nothing of any one
+				httpanswer.WriteProblem(w, status, code, detail)
+				return false
+			}
 			visible, err := a.Queries.LeadVisible.Handle(r.Context(), query.LeadVisibleQuery{TenantID: tenant, LeadID: lead})
 			switch {
 			case err != nil:

@@ -49,6 +49,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 
 	tree := newProductionHierarchyReader(tx)
 
+	requestPurchase := platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID)
+	getAccount := platformquery.NewGetLeadAccountHandler(accounts, now)
 	return platformapp.Application{
 		// the buyer's reach judges who a purchase may be assigned to (ADR 0076 W5), as the CRM's own assign does
 		LeadTeam: tree,
@@ -60,7 +62,8 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, mobiles, now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
-			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID),
+			RequestPurchase:         requestPurchase,
+			Checkout:                platformcommand.NewCheckoutHandler(requestPurchase, platformadapters.NewAccountCapacity(getAccount)),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
@@ -81,7 +84,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
 			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
 			LeadVisible:            platformquery.NewLeadVisibleHandler(browse),
-			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			GetLeadAccount:         getAccount,
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 			GetPurchase:            platformquery.NewGetPurchaseHandler(purchases, now),

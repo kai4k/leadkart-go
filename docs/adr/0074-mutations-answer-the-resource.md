@@ -39,6 +39,7 @@ After a command returned success, a failed follow-up read is logged at ERROR and
 * Creates that answer their own envelope (`POST /crm/leads/{id}/calls`, `/reminders`, `POST /tasks/work-items`, `POST /orders/quotations`, `/payments`, `/credit-notes`, `POST /inventory/products`, `/batches`, `/movements`, `POST /dispatch/consignment-notes`, `POST /permission-requests`): they return the new id and facts the create alone knows (an `already_existed` flag, warnings), not the resource. `POST /orders/quotations/{id}/approve` answers the new order's id.
 * Bulk calls that answer their own envelope (ADR 0076): `POST /users/{userId}/reports/transfer` returns who moved and who was skipped with a code (`{ moved, skipped }`); the lead and task bulk transfers of Phase B answer `{ batch_id, assigned, skipped, remaining }`. There is no single resource to read back.
 * `POST /platform/unverified-contacts/bulk` answers the bulk import envelope of every kind (per-row verdicts), and `POST /platform/contact-uploads/{id}/approvals` answers `200` with the upload as its `GET` reads it.
+* `POST /marketplace/checkouts` answers `200 { lines }` (a result for every lead of the cart: `requested` with its `purchase_id`, or why not): the cart is no resource, each line is its own purchase request and one line's refusal never undoes another.
 
 ### 5. Idempotency replay
 
