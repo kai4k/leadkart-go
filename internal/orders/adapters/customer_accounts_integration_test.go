@@ -498,7 +498,7 @@ func TestCustomerExposure_NetsTheCreditToApplyAndTheHeldTokens(t *testing.T) {
 // and 8,000 receipts over 4,000 customers each, the orders' payments, the confirmed and packed orders' held tokens, beside
 // a tail of 5,000 small companies (lane CR). Exact index sets (plan 2 Task 12): the open bills by the customer index; the
 // unbilled orders by their partial index, each one's payments by the order key and its held token by
-// idx_orders_receipts_order_earmarked; the awaiting-receivable arm by its open-window index and each order's receivable
+// idx_orders_receipts_order_amount (the held arm: an order's receipts, bounded by the order); the awaiting-receivable arm by its open-window index and each order's receivable
 // by its invoice key. The credit to apply is orders.customer_credit_to_apply_paise; a SQL function with sub-selects is
 // never inlined, so its body is planned here too, on this gate's statistics: both arms on their partial indexes.
 func TestCustomerExposure_PlanGate(t *testing.T) {
@@ -587,7 +587,7 @@ func TestCustomerExposure_PlanGate(t *testing.T) {
 	st := pgtest.ShippedStatement(t, "sql/customer_accounts.sql", "CustomerExposure")
 	args := st.Args(t, nil, map[string]any{"tenant_id": tid, "customer_lead_id": lead, "overdue_before": "2027-01-01"})
 	want := []string{"idx_orders_orders_customer_invoicing", "idx_orders_orders_customer_unbilled", "idx_orders_payments_tenant_order_received",
-		"idx_orders_receipts_order_earmarked", "idx_orders_receivables_customer", "uq_orders_receivables_invoice"}
+		"idx_orders_receipts_order_amount", "idx_orders_receivables_customer", "uq_orders_receivables_invoice"}
 	for mode, plan := range st.PlanBoth(t, ordersPool(t), tid, args...) {
 		require.Equal(t, want, pgtest.IndexNames(plan), "%s plan reads another index set:\n%s", mode, plan)
 		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, plan)

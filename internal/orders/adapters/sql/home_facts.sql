@@ -121,7 +121,7 @@ LIMIT  sqlc.arg('row_limit');
 -- since it (a fixed UTC offset has 24-hour days); a receipt's day is its date less received_on_from. No timestamptz is
 -- cast to a date, so the database session's TimeZone never matters (review RG1-I5).
 -- The receipts arm sums each day inside the arm (fix round, review M1): a walk of idx_orders_receipts_tenant_date
--- feeds that grouping in index order with no Sort, which keeps a generic plan off idx_orders_receipts_customer_received
+-- feeds that grouping in index order with no Sort, which keeps a generic plan off the customers' indexes
 -- (cancelled receipts and order transfers are a residual of the window's few rows: one index on the received date serves the list and the Home); the reader plans it as any other read.
 SELECT x.day_index, sum(x.paise)::bigint AS paise
 FROM (
@@ -189,7 +189,7 @@ LIMIT  sqlc.arg('row_limit');
 -- name: HomeRecentPaymentsOfLeads :many
 -- The same list for a restricted scope: for each of the caller's customer leads, its newest row_limit payments
 -- (idx_orders_payments_customer_received: a payment names its order's customer, migration 20261217010015) and its newest
--- row_limit receipts (idx_orders_receipts_customer_received), each walked in the list's order (newest first) and stopped
+-- row_limit receipts (idx_orders_receipts_customer_date, walked backwards: a receipt's id is a UUIDv7 minted with its created_at, so within a day id order is creation order; cancelled receipts and order transfers are a residual), each walked in the list's order (newest first) and stopped
 -- at its LIMIT (fix round, review M6: the payments arm once read each lead's orders and all their payments, and sorted
 -- them); then the newest row_limit of those, in the one order HomeRecentPayments uses (F28). Per lead, so the planner
 -- can never trade it for a walk of the company's newest money filtered row by row (review RG1-I3): the cost is
@@ -213,7 +213,7 @@ CROSS  JOIN LATERAL (
      AND    c.customer_lead_id = l.id
      AND    c.cancelled_at IS NULL
      AND    c.method <> 'order_transfer'
-     ORDER  BY c.received_on DESC, c.created_at DESC, c.id DESC
+     ORDER  BY c.received_on DESC, c.id DESC
      LIMIT  sqlc.arg('row_limit'))
 ) x
 ORDER  BY x.day_index DESC, x.at DESC, x.id DESC

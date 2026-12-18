@@ -455,7 +455,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"idx_orders_orders_tenant_pipeline": "(state = ",
 		// the collections window: the payments' instants, the receipts' dates; a payment's order by its key
 		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_date": "(received_on >= ", "orders_pkey": "(id = ",
-		"idx_orders_receipts_customer_received": "(received_on >= ",
+		"idx_orders_receipts_customer_date": "(received_on >= ",
 	}
 	bounded := map[string]bool{
 		"HomeOrderStateCounts": true, "HomeQueues": true, "HomeSalesBySeller": true, "HomeTopProducts": true, "HomeCollectedByDay": true,
@@ -474,8 +474,8 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		// a scope: per lead, its newest payments and its newest receipts, each walked in the list's order under its LIMIT
 		// (fix round, review M6: the payments arm read and sorted each lead's whole payment history through its orders),
 		// then one sort of what those LIMITs bounded; exactly these indexes, in both plan modes
-		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_received"}, restricted: true,
-			orderedArms: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_received"}, boundedSort: true}},
+		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_date"}, restricted: true,
+			orderedArms: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_date"}, boundedSort: true}},
 		"HomeTopProducts":   {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller": {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		// bill-wise, at the stored outstanding (plan 2 Task 11): the open rows alone
@@ -493,14 +493,14 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		// scope also probes each payment's order by its key). The receipts arm sums each day inside the arm (fix round,
 		// review M1), so the company's walk of idx_orders_receipts_tenant_date feeds its sorted grouping in index
 		// order, with no Sort: under a generic plan, which prices the company at 1 / n_distinct(tenant_id), that order is
-		// what keeps it off idx_orders_receipts_customer_received (both partial on cancelled_at IS NULL, both tenant-led).
+		// what keeps it off idx_orders_receipts_customer_date (both tenant-led).
 		// Planned both ways, as the reader ships it plain. A generic plan cannot fold the catch-all scope arm, so it
 		// keeps the payment's order probe (orders_pkey) as a filter that never runs for the company. A rep's scope under a
 		// custom plan reads its 40 customers' receipts through the customer index, the window in the Index Cond.
 		"HomeCollectedByDay": {
 			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"},
 				genericGroupedArms: []string{"idx_orders_receipts_tenant_date"}},
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_received", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"}, restricted: true},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_date", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"}, restricted: true},
 		},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
 	}

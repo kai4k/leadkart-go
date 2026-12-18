@@ -435,7 +435,7 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 //   - a cancel's refund reference probes uq_orders_payments_external_reference (IsPaymentReferenceTaken; a third of the
 //     payments carry a reference);
 //   - the cheque returns after a settlement read the order's payments through idx_orders_payments_tenant_order_received,
-//     and its transfer receipt the customer's receipts through idx_orders_receipts_customer_created from the settlement's
+//     and its transfer receipt the customer's receipts through idx_orders_receipts_from_order from the settlement's
 //     moment, the order probed by its key (GetReturnsAfterSettlement);
 //   - GetReceiptOrderEffect probes the ledger's key.
 //
@@ -569,11 +569,11 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		what := "GetReturnsAfterSettlement " + mode
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what)
 		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"idx_orders_payments_tenant_order_received": "order_id"})
-		requireOnlyThroughIndexes(t, plan, what, "receipts", map[string]string{"idx_orders_receipts_customer_created": "customer_lead_id"})
-		// the receipt range is bounded on both sides (a lower bound alone walks every later receipt of the customer)
+		requireOnlyThroughIndexes(t, plan, what, "receipts", map[string]string{"idx_orders_receipts_from_order": "from_order_id"})
+		// the receipts are those the order came from: its key is the Index Cond (the customer and the moment are residual of its one or two)
 		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
 			if n.Relation == "receipts" {
-				require.Regexp(t, `created_at >= .*created_at <= `, n.IndexCond, "%s walks the customer's receipts from the settlement on, unbounded:\n%s", what, plan)
+				require.Contains(t, n.IndexCond, "from_order_id = ", "%s reads receipts without the order they came from:\n%s", what, plan)
 			}
 		})
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.order_cancel_settlements", "order_id").RequireProbes(t, plan, what)

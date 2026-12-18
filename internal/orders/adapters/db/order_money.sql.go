@@ -111,9 +111,9 @@ SELECT (SELECT COALESCE(SUM(p.amount_paise), 0)
         JOIN   orders.order_cancel_settlements s ON s.tenant_id = o.tenant_id AND s.order_id = o.id AND s.money = 'keep_as_advance'
         CROSS  JOIN LATERAL (SELECT x.id, x.cancelled_at
                              FROM   orders.receipts x
-                             WHERE  x.tenant_id = o.tenant_id AND x.customer_lead_id = o.customer_lead_id
+                             WHERE  x.tenant_id = o.tenant_id AND x.from_order_id = o.id
+                             AND    x.customer_lead_id = o.customer_lead_id
                              AND    x.created_at BETWEEN $3::timestamptz AND $3::timestamptz + interval '1 second'
-                             AND    x.from_order_id = o.id
                              LIMIT  1) r
         WHERE  o.tenant_id = $1 AND o.id = $2
         AND    r.cancelled_at IS NULL)::uuid AS transfer_receipt_id
@@ -132,11 +132,11 @@ type GetReturnsAfterSettlementRow struct {
 
 // What the bank returned on a cancelled order after its settlement (owner ruling, the late bounce): the cheque_return
 // payments recorded after the settlement's moment, through idx_orders_payments_tenant_order_received (the order's
-// payments); and the settlement's order_transfer receipt while it stands, through idx_orders_receipts_customer_created
+// payments); and the settlement's order_transfer receipt while it stands, through idx_orders_receipts_from_order (the order it came from)
 // at the settlement's moment (the transfer is written in the settlement's transaction with the same clock reading, so its
 // created_at is settled_at; a second of slack for the clock's rounding), only for a keep_as_advance settlement (joined by
 // its key; a refund or none never walks the receipts), one per settlement, judged standing outside the walk so it stays
-// on that index, the order's customer probed by orders_pkey.
+// on that index, the order's customer probed by orders_pkey (the customer and the moment are residual of the one or two receipts an order came from).
 func (q *Queries) GetReturnsAfterSettlement(ctx context.Context, arg GetReturnsAfterSettlementParams) (GetReturnsAfterSettlementRow, error) {
 	row := q.db.QueryRow(ctx, getReturnsAfterSettlement, arg.TenantID, arg.OrderID, arg.SettledAt)
 	var i GetReturnsAfterSettlementRow

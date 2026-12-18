@@ -1035,7 +1035,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1054,7 +1053,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1201,7 +1199,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1220,7 +1217,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1367,7 +1363,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1386,7 +1381,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1533,7 +1527,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1552,7 +1545,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
              AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
              AND    ($8::uuid IS NULL OR y.supplier_id = $8)
@@ -1699,7 +1691,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -1715,7 +1706,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -1816,7 +1806,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -1832,7 +1821,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -1933,7 +1921,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -1949,7 +1936,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -2050,7 +2036,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = f.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
@@ -2066,7 +2051,6 @@ WITH RECURSIVE walk AS (
              FROM   purchase.supplier_payments y
              WHERE  y.tenant_id = $2
              AND    y.supplier_id = w.party
-             AND    y.status IS NOT NULL
              AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
              AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
              AND    ($8::date IS NULL OR y.paid_on >= $8::date)
