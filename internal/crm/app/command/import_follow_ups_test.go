@@ -28,7 +28,7 @@ type followUpsRig struct {
 func newFollowUpsRig(o owners) *followUpsRig {
 	r := &followUpsRig{leads: crmleadtest.NewFakeRepository(), calls: calllogtest.NewFakeRepository(), events: &chunkLog{},
 		actor: bulkimport.Actor{MembershipID: uuid.New()}}
-	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, heldRows{}, r.events,
+	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, r.leads, heldRows{}, r.events,
 		func() time.Time { return importAt }, func() calllog.ID { return calllog.ID(uuid.NewString()) }, uuid.New).WithMembers(o)
 	return r
 }
@@ -84,7 +84,7 @@ func TestImportFollowUps_ByMatchesOrKeepsTheName(t *testing.T) {
 	t.Parallel()
 	member := uuid.NewString()
 	r := newFollowUpsRig(owners{member: crmlead.OwnerKeys{Mobile: ownMobile, Email: ownEmail}})
-	r.keyedLead(t, "L1")
+	lead := r.keyedLead(t, "L1")
 
 	res := r.land(t,
 		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01", ByMobile: ownMobile},
@@ -98,7 +98,7 @@ func TestImportFollowUps_ByMatchesOrKeepsTheName(t *testing.T) {
 		byKey[c.SourceKey()] = c
 	}
 	require.Equal(t, member, byKey["F1"].LoggedByMembershipID())
-	require.Equal(t, r.actor.MembershipID.String(), byKey["F2"].LoggedByMembershipID())
+	require.Equal(t, lead.CreatedByMembershipID(), byKey["F2"].LoggedByMembershipID()) // unmatched: the lead's creator, before the importer
 	require.Equal(t, "Ghost Rep", byKey["F2"].ByName())
 	require.Equal(t, calllog.OutcomeOther, byKey["F3"].Outcome())
 	require.Equal(t, "mapped_to_other", res.Rows[2].Notes[0].Code)
@@ -160,7 +160,7 @@ func TestImportFollowUps_ADateAloneForTodayIsNotFutureBeforeTenIST(t *testing.T)
 	t.Parallel()
 	early := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC) // 08:30 IST
 	r := newFollowUpsRig(owners{})
-	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, heldRows{}, r.events,
+	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, r.leads, heldRows{}, r.events,
 		func() time.Time { return early }, func() calllog.ID { return calllog.ID(uuid.NewString()) }, uuid.New).WithMembers(owners{})
 	r.keyedLead(t, "L1")
 	res := r.land(t,
@@ -185,4 +185,42 @@ func TestImportFollowUps_LeadKeyNeverBindsToACustomer(t *testing.T) {
 	r.keyedLead(t, "17")
 	res = r.land(t, command.ImportFollowUpRow{Key: "F2", LeadKey: "17", Date: "2026-12-01"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateCreated}, states(res))
+}
+
+// Who a call is filed under: the member named, else the lead's owner, else the lead's creator, else the importer;
+// a staff import holds a row only when all four are empty.
+func TestImportFollowUps_AuthorFallsBackToOwnerCreatorImporter(t *testing.T) {
+	t.Parallel()
+	r := newFollowUpsRig(owners{})
+	r.actor = bulkimport.Actor{OperatorPersonID: uuid.New()} // a LeadKart staff import: no importing member
+	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, r.leads, heldRows{}, r.events,
+		func() time.Time { return importAt }, func() calllog.ID { return calllog.ID(uuid.NewString()) }, uuid.New).WithMembers(owners{})
+	creator, owner := uuid.NewString(), uuid.NewString()
+	mk := func(key, createdBy string, operator uuid.UUID) *crmlead.CrmLead {
+		l, err := crmlead.NewImportedLead(crmlead.ID(uuid.NewString()), importTenant, crmlead.Profile{ContactName: "A"},
+			bulkimport.Origin{ImportID: uuid.New(), SourceKey: key}, crmlead.ImportedState{Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm}, createdBy, operator, importAt)
+		require.NoError(t, err)
+		require.NoError(t, r.leads.Add(t.Context(), l))
+		return l
+	}
+	owned := mk("OWNED", creator, uuid.Nil)
+	require.NoError(t, r.leads.UpdateByID(t.Context(), importTenant, owned.ID(), func(l *crmlead.CrmLead) (bool, error) {
+		return true, l.Assign(owner, creator, "", importAt)
+	}))
+	mk("MADE", creator, uuid.Nil)
+	mk("STAFF", "", uuid.New())
+
+	res := r.land(t,
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "OWNED", Date: "2026-12-01", ByName: "Ghost"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "MADE", Date: "2026-12-01"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "STAFF", Date: "2026-12-01", ByName: "Ghost"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
+	require.Equal(t, bulkimport.Reason{Code: bulkimport.CodeRequired, Field: "by_mobile"}, res.Rows[2].Reasons[0])
+	by := map[string]*calllog.CallLog{}
+	for _, c := range r.calls.ByID {
+		by[c.SourceKey()] = c
+	}
+	require.Equal(t, owner, by["F1"].LoggedByMembershipID())
+	require.Equal(t, "Ghost", by["F1"].ByName(), "the name the file gave stays")
+	require.Equal(t, creator, by["F2"].LoggedByMembershipID())
 }

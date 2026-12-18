@@ -777,6 +777,46 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 	return err
 }
 
+const listCrmLeadFilersByIDs = `-- name: ListCrmLeadFilersByIDs :many
+SELECT id, assignee_membership_id, created_by_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = ANY($2::uuid[])
+`
+
+type ListCrmLeadFilersByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListCrmLeadFilersByIDsRow struct {
+	ID                    pgtype.UUID
+	AssigneeMembershipID  pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+}
+
+// The member each of the leads is assigned to now and the one who created it: who a follow-up call no one is named
+// for is filed under (the follow-ups import, one statement for a chunk). Served by the primary key.
+func (q *Queries) ListCrmLeadFilersByIDs(ctx context.Context, arg ListCrmLeadFilersByIDsParams) ([]ListCrmLeadFilersByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listCrmLeadFilersByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCrmLeadFilersByIDsRow
+	for rows.Next() {
+		var i ListCrmLeadFilersByIDsRow
+		if err := rows.Scan(&i.ID, &i.AssigneeMembershipID, &i.CreatedByMembershipID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCrmLeadIDsAssignedTo = `-- name: ListCrmLeadIDsAssignedTo :many
 SELECT id
 FROM   crm.crm_leads

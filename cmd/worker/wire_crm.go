@@ -44,7 +44,7 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7).WithPersons(ownerDirectory))
 	crmImportLeads := crmcommand.NewImportLeadsHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7).
 		WithOwners(ownerDirectory, crmHistory, newCrmHistoryID)
-	crmImportFollowUps := crmcommand.NewImportFollowUpsHandler(tx, crmadapters.NewCallLogRepository(pool, tx), crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now,
+	crmImportFollowUps := crmcommand.NewImportFollowUpsHandler(tx, crmadapters.NewCallLogRepository(pool, tx), crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now,
 		func() calllog.ID { return calllog.ID(ids.NewV7().String()) }, ids.NewV7).WithMembers(ownerDirectory)
 	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger).WithLeads(crmImportLeads).WithFollowUps(crmImportFollowUps)
 	// A lead's imported row names its next step (a note, a follow-up date): the lead's note and one reminder follow the chunk event.

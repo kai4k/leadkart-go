@@ -9610,7 +9610,7 @@ paths:
 
         `outcome` is a label of the call catalogue (Connected, No answer, Busy, Wrong number, Not interested, Interested,
         Callback requested, Converted, Other, in any case); another label lands as `other` with a `mapped_to_other` note.
-        The call is filed under the member `by_mobile` or `by_email` names (matched as an owner is), else under the importer;
+        The call is filed under the member `by_mobile` or `by_email` names (matched as an owner is), else under the lead's current owner, else the lead's creator, else the importer (held `required` on `by_mobile` only when all four are empty);
         `by_name` is kept on it when nobody matched. A past call makes no reminder and no callback; the chunk raises each
         lead's last contact (`last_contacted_at`), asynchronously.
 

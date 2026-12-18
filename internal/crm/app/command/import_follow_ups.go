@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -85,6 +86,7 @@ type ImportFollowUpsHandler struct {
 	uow        pg.TenantUnitOfWork
 	calls      calllog.Repository
 	leads      crmlead.Repository
+	filers     crmlead.FilerFinder
 	held       HeldRowReader
 	events     ImportEventEnqueuer
 	now        func() time.Time
@@ -94,13 +96,13 @@ type ImportFollowUpsHandler struct {
 }
 
 // NewImportFollowUpsHandler wires the handler; every dependency is required.
-func NewImportFollowUpsHandler(uow pg.TenantUnitOfWork, calls calllog.Repository, leads crmlead.Repository, held HeldRowReader,
+func NewImportFollowUpsHandler(uow pg.TenantUnitOfWork, calls calllog.Repository, leads crmlead.Repository, filers crmlead.FilerFinder, held HeldRowReader,
 	events ImportEventEnqueuer, now func() time.Time, newID func() calllog.ID, newChunkID func() uuid.UUID,
 ) ImportFollowUpsHandler {
-	if uow == nil || calls == nil || leads == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
+	if uow == nil || calls == nil || leads == nil || filers == nil || held == nil || events == nil || now == nil || newID == nil || newChunkID == nil {
 		panic("command: NewImportFollowUpsHandler all dependencies required")
 	}
-	return ImportFollowUpsHandler{uow: uow, calls: calls, leads: leads, held: held, events: events, now: now, newID: newID, newChunkID: newChunkID}
+	return ImportFollowUpsHandler{uow: uow, calls: calls, leads: leads, filers: filers, held: held, events: events, now: now, newID: newID, newChunkID: newChunkID}
 }
 
 // WithMembers wires the directory a row's by_mobile and by_email are matched in. Production always wires it; a
@@ -229,6 +231,10 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		return nil, nil, nil, nil, err
 	}
 	importer := bulkimport.AuthorOf(actor)
+	filers, err := h.filersOf(ctx, tenantID, parsed, leadOf, matches)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	var made []*calllog.CallLog
 	var touches []integrationevents.FollowUpTouch
 	for i := range rows {
@@ -240,9 +246,9 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		if by != "" {
 			byName = ""
 		} else {
-			by = importer
+			by = filedUnder(filers[crmlead.ID(leadOf[i])], importer)
 		}
-		if by == "" { // a LeadKart staff import naming nobody: the call has no member to be filed under
+		if by == "" { // nobody to file the call under: not the member, the lead's owner or creator, nor the importer
 			out[i].State, out[i].Reasons = bulkimport.StateToFix, []bulkimport.Reason{{Code: bulkimport.CodeRequired, Field: "by_mobile"}}
 			continue
 		}
@@ -265,6 +271,27 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		return nil, nil, nil, nil, err
 	}
 	return out, made, touches, holds, nil
+}
+
+// filedUnder is the member a call no one is named for is filed under: the lead's owner, else its creator, else the
+// importer; "" when all three are empty.
+func filedUnder(f crmlead.Filer, importer string) string {
+	return cmp.Or(f.Assignee, f.Creator, importer)
+}
+
+// filersOf reads, in one statement, who the leads of the rows no member was matched for are filed under.
+func (h ImportFollowUpsHandler) filersOf(ctx context.Context, tenantID tenant.ID, parsed map[int]parsedCall, leadOf map[int]string, matches OwnerMatches) (map[crmlead.ID]crmlead.Filer, error) {
+	var ids []crmlead.ID
+	for i, p := range parsed {
+		if matches.memberOf(p.by.keys) == "" {
+			ids = append(ids, crmlead.ID(leadOf[i]))
+		}
+	}
+	out, err := h.filers.FilersOf(ctx, tenantID, ids)
+	if err != nil {
+		return nil, fmt.Errorf("import follow-ups: who the leads are filed under: %w", err)
+	}
+	return out, nil
 }
 
 // matchMembers finds the members the parsed rows name as the caller, by mobile or email.

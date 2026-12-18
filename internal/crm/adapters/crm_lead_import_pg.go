@@ -214,3 +214,38 @@ func nonNil(s []string) []string {
 	}
 	return s
 }
+
+// FilersOf satisfies [crmlead.FilerFinder]; it joins the transaction on ctx when there is one.
+func (r *CrmLeadRepository) FilersOf(ctx context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
+	out := map[crmlead.ID]crmlead.Filer{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	tid, err := pgconv.ParseUUID("tenant id", tenantID.String())
+	if err != nil {
+		return nil, fmt.Errorf("crm lead repo: %w", err)
+	}
+	raw := make([]string, len(ids))
+	for i, id := range ids {
+		raw[i] = id.String()
+	}
+	leadIDs, err := pgconv.ParseUUIDs("crm lead repo: lead id", raw)
+	if err != nil {
+		return nil, err
+	}
+	run := func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListCrmLeadFilersByIDs(ctx, db.ListCrmLeadFilersByIDsParams{TenantID: tid, Ids: leadIDs})
+		if err != nil {
+			return fmt.Errorf("crm lead repo: filers by ids: %w", err)
+		}
+		for _, row := range rows {
+			out[crmlead.ID(pgconv.UUIDFromPg(row.ID).String())] = crmlead.Filer{
+				Assignee: uuidStringOrEmpty(row.AssigneeMembershipID), Creator: uuidStringOrEmpty(row.CreatedByMembershipID)}
+		}
+		return nil
+	}
+	if tx, ok := pg.TxFromContext(ctx); ok {
+		return out, run(ctx, tx)
+	}
+	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}

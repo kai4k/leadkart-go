@@ -552,3 +552,11 @@ SET    pending_note = NULL, pending_follow_up_at = NULL
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = sqlc.arg('lead_id')
   AND  (pending_note IS NOT NULL OR pending_follow_up_at IS NOT NULL);
+
+-- name: ListCrmLeadFilersByIDs :many
+-- The member each of the leads is assigned to now and the one who created it: who a follow-up call no one is named
+-- for is filed under (the follow-ups import, one statement for a chunk). Served by the primary key.
+SELECT id, assignee_membership_id, created_by_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = ANY(sqlc.arg('ids')::uuid[]);

@@ -238,3 +238,18 @@ func (o OwnerFilter) Allows(assignee string) bool {
 	}
 	return slices.Contains(o.Members, assignee)
 }
+
+// Filer is who a lead's records are filed under when nobody else is named: the member it is assigned to now and
+// the one who created it ("" for none, a lead nobody owns or one a LeadKart staff import landed).
+type Filer struct {
+	Assignee string
+	Creator  string
+}
+
+// FilerFinder answers "who is each of these leads filed under" for the follow-ups import: one read for a chunk. It
+// is apart from [Repository] because only that import asks it.
+type FilerFinder interface {
+	// FilersOf answers, for each of ids that is a lead of tenantID, its [Filer]; an id that is no lead of the
+	// company is absent from the map.
+	FilersOf(ctx context.Context, tenantID tenant.ID, ids []ID) (map[ID]Filer, error)
+}

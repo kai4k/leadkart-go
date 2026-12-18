@@ -463,3 +463,14 @@ func (r *FakeRepository) ListSorted(_ context.Context, tenantID tenant.ID, f crm
 	}
 	return out, nil
 }
+
+// FilersOf mirrors the adapter: the assignee and creator of each of ids that is a lead of tenantID.
+func (r *FakeRepository) FilersOf(_ context.Context, tenantID tenant.ID, ids []crmlead.ID) (map[crmlead.ID]crmlead.Filer, error) {
+	out := map[crmlead.ID]crmlead.Filer{}
+	for _, id := range ids {
+		if l, ok := r.ByID[id]; ok && l.TenantID() == tenantID {
+			out[id] = crmlead.Filer{Assignee: l.AssigneeMembershipID(), Creator: l.CreatedByMembershipID()}
+		}
+	}
+	return out, nil
+}

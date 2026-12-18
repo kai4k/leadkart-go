@@ -36,6 +36,6 @@ The calls already made on a lead, sent to `POST /api/v1/crm/follow-ups/bulk`. Se
 | `date` | `YYYY-MM-DD` (10:00 India time; today is allowed), `YYYY-MM-DD HH:MM` (India time) or RFC 3339; required, never in the future. |
 | `outcome` | connected, busy, interested, converted or other. Blank or unknown lands as other (unknown with a `mapped_to_other` note). |
 | `notes` | The call's notes, at most 4000 bytes. |
-| `by_mobile`, `by_email`, `by_name` | The member who called, by mobile or sign-in email, never by name; the name is kept when nobody matches. With none of them the call is filed under the importer. |
+| `by_mobile`, `by_email`, `by_name` | The member who called, by mobile or sign-in email, never by name; the name is kept when nobody matches. With none of them, or no match, the call is filed under the lead's current owner, else the lead's creator, else the importer. |
 
 A staff import (no importing member) of a lead whose owner is not a member yet keeps the row's `notes` and `next_follow_up` on the lead and answers the row note `next_step_waiting_for_owner`; the owner files the note and gets the reminder when the lead is given to them.
