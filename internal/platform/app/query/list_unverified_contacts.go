@@ -12,11 +12,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
 
-// The sort keys of the supply console's list of contacts (its OpenAPI enum values are "created_at:asc", "created_at:desc" and
-// "callback_at:asc").
+// The sort keys of the supply console's list of contacts (its OpenAPI enum values are "created_at:asc", "created_at:desc",
+// "callback_at:asc" and "contact_name:asc"). The name order is the order of a name search, and only of one.
 const (
 	SortContactCreatedAt  = "created_at"
 	SortContactCallbackAt = "callback_at"
+	SortContactName       = "contact_name"
 )
 
 // ContactFilter narrows the list of contacts; the zero value is no filter. From and To are instants, [From, To): the caller turns
@@ -44,6 +45,7 @@ type UnverifiedContactView struct {
 	StateGeo              string // geo: Indian state name (e.g. "Maharashtra")
 	CreatedAt             time.Time
 	CreatedByMembershipID string
+	NameKey               string // the stored lower-cased name the name order sorts by (the cursor of that sort carries it)
 	DoNotContact          bool
 	CallbackAt            *time.Time // the busy window, nil outside it
 	CallbackEndAt         *time.Time
@@ -58,10 +60,32 @@ type ContactScan struct {
 	Resume *ContactResume
 }
 
-// ContactResume is the key of the last row a list read scanned: the sort's value (created_at, or the callback time) and the id.
+// ContactResume is the key of a row of the list in its sort: the value (created_at, or the callback time; or, in the name order, the name
+// key as Text) and the id. A read that stopped at its scan budget answers the key of the last row it scanned.
 type ContactResume struct {
-	At time.Time
-	ID string
+	At   time.Time
+	Text string
+	ID   string
+}
+
+// ContactKey is the key of a contact in the sort: the value the sort orders by and its id.
+func ContactKey(v UnverifiedContactView, sortKey string) ContactResume {
+	switch {
+	case sortKey == SortContactName:
+		return ContactResume{Text: v.NameKey, ID: v.ID}
+	case sortKey == SortContactCallbackAt && v.CallbackAt != nil:
+		return ContactResume{At: *v.CallbackAt, ID: v.ID}
+	}
+	return ContactResume{At: v.CreatedAt, ID: v.ID}
+}
+
+// Cursor is the cursor that resumes the sort after this key.
+func (k ContactResume) Cursor(sort listquery.Sort) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), SortValue: k.At, ID: k.ID}
+	if sort.Key == SortContactName {
+		c.Text = &k.Text
+	}
+	return c
 }
 
 // ContactLister is the read side of the list, declared with its consumer: up to limit contacts in the sort after the cursor.
@@ -102,17 +126,13 @@ func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverif
 	}
 	if len(scan.Rows) <= size && scan.Resume != nil {
 		// the read stopped at its scan budget before the page filled: a short, even empty, page, and the walk goes on after the last key scanned
-		next, err := pagination.Encode(pagination.Cursor{Key: q.Sort.String(), SortValue: scan.Resume.At, ID: scan.Resume.ID})
+		next, err := pagination.Encode(scan.Resume.Cursor(q.Sort))
 		if err != nil {
 			return pagination.Page[UnverifiedContactView]{}, fmt.Errorf("list unverified contacts: %w", err)
 		}
 		return pagination.Page[UnverifiedContactView]{Items: scan.Rows, HasMore: true, NextCursor: next}, nil
 	}
 	return pagination.BuildPage(scan.Rows, size, func(v UnverifiedContactView) pagination.Cursor {
-		at := v.CreatedAt
-		if q.Sort.Key == SortContactCallbackAt && v.CallbackAt != nil {
-			at = *v.CallbackAt
-		}
-		return pagination.Cursor{Key: q.Sort.String(), SortValue: at, ID: v.ID}
+		return ContactKey(v, q.Sort.Key).Cursor(q.Sort)
 	})
 }

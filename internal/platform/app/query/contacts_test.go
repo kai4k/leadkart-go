@@ -15,8 +15,8 @@ import (
 type fakeContacts struct {
 	rows   []query.UnverifiedContactView
 	resume *query.ContactResume // where the read stopped at its scan budget, if it did
-	calls []query.ContactCall
-	seen  query.ContactFilter
+	calls  []query.ContactCall
+	seen   query.ContactFilter
 }
 
 func (f *fakeContacts) ListContacts(_ context.Context, _ listquery.Sort, flt query.ContactFilter, _ pagination.Cursor, limit int) (query.ContactScan, error) {
