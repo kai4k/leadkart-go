@@ -1129,14 +1129,14 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 	}
 	var receiptCancelled, heldOrder, stockOrder string
 	states := map[string]state{
-		"a token the order has not answered": {paused: func() scenario {
+		"token_pending": {paused: func() scenario {
 			pendingOrder := ordersApprovedOrder(t, f, tok)
 			o := readOrder(t, f, tok, idOf(pendingOrder))
 			pending := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
 				Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: idOf(pendingOrder)})
 			return scenario{receiptsPath + "/" + pending + "/retry", func() bool { return stalledReceipt(pending) }}
 		}},
-		"a held token at its order's invoice": {
+		"token_held": {
 			running: func() { heldOrder = ordersConfirmedOrder(t, f, tok) },
 			paused: func() scenario {
 				if r := f.authedJSON(t, http.MethodPost, heldOrder+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}); r.status != http.StatusOK {
@@ -1149,7 +1149,7 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 				return scenario{receiptsPath + "/" + held + "/retry", func() bool { return stalledReceipt(held) }}
 			},
 		},
-		"a receipt cancel the order has not answered": {
+		"receipt_cancel": {
 			running: func() { receiptCancelled = payToken(t, f, tok, idOf(ordersApprovedOrder(t, f, tok)), 25_000) },
 			paused: func() scenario {
 				if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receiptCancelled+"/cancellations", tok,
@@ -1159,7 +1159,7 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 				return scenario{receiptsPath + "/" + receiptCancelled + "/cancellations/retry", func() bool { return stalledReceipt(receiptCancelled) }}
 			},
 		},
-		"a cancel whose settlement has not run": {paused: func() scenario {
+		"cancel_settlement": {paused: func() scenario {
 			cancelled := ordersApprovedOrder(t, f, tok)
 			if r := f.authedJSON(t, http.MethodPost, cancelled+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
 				t.Fatalf("cancel the order: %d %s", r.status, r.body)
@@ -1169,7 +1169,7 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 				return c != nil && c.Stalled
 			}}
 		}},
-		"a stock release Inventory has not answered": {
+		"stock_release": {
 			running: func() {
 				stockOrder = ordersConfirmedOrder(t, f, tok)
 				receipt := readOrder(t, f, tok, idOf(stockOrder)).Token.ReceiptID
@@ -1192,9 +1192,9 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 	}
 	registered := map[string]string{}
 	for _, s := range ordersports.StalledStates {
-		registered[s.Name] = s.Retry
-		if _, ok := states[s.Name]; !ok {
-			t.Errorf("%q is a stalled state of ordersports.StalledStates with no scenario here: add its way out", s.Name)
+		registered[string(s.Cause)] = s.Retry
+		if _, ok := states[string(s.Cause)]; !ok {
+			t.Errorf("%q is a stalled state of ordersports.StalledStates with no scenario here: add its way out", s.Cause)
 		}
 	}
 	for name := range states {
@@ -1207,14 +1207,14 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 	}
 
 	for _, s := range ordersports.StalledStates {
-		if r := states[s.Name].running; r != nil {
+		if r := states[string(s.Cause)].running; r != nil {
 			r()
 		}
 	}
 	events.pause()
 	scenarios := make([]scenario, 0, len(ordersports.StalledStates))
 	for _, s := range ordersports.StalledStates {
-		sc := states[s.Name].paused()
+		sc := states[string(s.Cause)].paused()
 		// the route the scenario tries is the state's own: {receiptId} / {orderId} filled in
 		method, pattern, _ := strings.Cut(s.Retry, " ")
 		tail := pattern[strings.LastIndex(pattern, "}")+1:]

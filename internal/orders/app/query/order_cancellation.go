@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cancelsettlement"
 )
@@ -97,7 +96,7 @@ func (h OrderCancellationHandler) Handle(ctx context.Context, q OrderCancellatio
 	s, err := h.settlements.GetByID(ctx, q.TenantID, cancelsettlement.ID(o.ID))
 	switch {
 	case errors.Is(err, cancelsettlement.ErrNotFound):
-		v.Stalled = messaging.SagaStalled(true, o.CancelRequestedAt, h.now())
+		v.Stalled = stalled(StallCancelSettlement, true, o.CancelRequestedAt, h.now())
 		return OrderCancellationResult{Cancellation: v}, nil
 	case err != nil:
 		return OrderCancellationResult{}, fmt.Errorf("orders cancellation: %w", err)

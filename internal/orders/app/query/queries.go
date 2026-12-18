@@ -11,7 +11,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -523,11 +522,11 @@ func QuotationViewOf(quo *quotation.Quotation) (QuotationView, error) {
 }
 
 // markStalledReleases reads, at now, whether each view's stock release has waited past the saga's stall time
-// (messaging.SagaStalled): the single read and the list row show the same wait (apply credit plan 2 T8).
+// (stalled): the single read and the list row show the same wait (apply credit plan 2 T8).
 func markStalledReleases(views []OrderView, now time.Time) {
 	for i := range views {
 		if r := views[i].StockRelease; r != nil {
-			r.Stalled = messaging.SagaStalled(true, r.RequestedAt, now)
+			r.Stalled = stalled(StallStockRelease, true, r.RequestedAt, now)
 		}
 	}
 }

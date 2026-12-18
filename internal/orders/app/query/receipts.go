@@ -10,7 +10,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -83,11 +82,11 @@ type ReceiptRow struct {
 func (r *ReceiptRow) stall(now time.Time) {
 	switch {
 	case r.CancelledAt != nil:
-		r.Stalled = messaging.SagaStalled(r.OrderEffectPending, r.PendingSince, now)
+		r.Stalled = stalled(StallReceiptCancel, r.OrderEffectPending, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkPending):
-		r.Stalled = messaging.SagaStalled(true, r.PendingSince, now)
+		r.Stalled = stalled(StallTokenPending, true, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkHeld) && r.OrderInvoicedAt != nil:
-		r.Stalled = messaging.SagaStalled(true, receipt.HeldSince(*r.OrderInvoicedAt, r.PendingSince), now)
+		r.Stalled = stalled(StallTokenHeld, true, receipt.HeldSince(*r.OrderInvoicedAt, r.PendingSince), now)
 	}
 }
 

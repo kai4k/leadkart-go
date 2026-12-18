@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -139,10 +138,10 @@ func (h OrderTokenHandler) Handle(ctx context.Context, q OrderTokenQuery) (Order
 func receiptStall(o OrderView, r *receipt.Receipt, now time.Time) (time.Time, bool) {
 	switch {
 	case r.Earmark() == receipt.EarmarkPending:
-		return r.PendingSince(), messaging.SagaStalled(true, r.PendingSince(), now)
+		return r.PendingSince(), stalled(StallTokenPending, true, r.PendingSince(), now)
 	case r.Earmark() == receipt.EarmarkHeld && o.InvoiceID != "" && o.InvoicedAt != nil:
 		since := receipt.HeldSince(*o.InvoicedAt, r.PendingSince())
-		return since, messaging.SagaStalled(true, since, now)
+		return since, stalled(StallTokenHeld, true, since, now)
 	}
 	return time.Time{}, false
 }
