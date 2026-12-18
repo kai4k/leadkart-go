@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 )
@@ -167,4 +168,32 @@ func (r importRig) markNumber(t *testing.T, mobile string) error {
 	t.Helper()
 	r.contacts.Numbers.Store[donotcontact.ID(mobile)] = donotcontact.Snapshot{ID: donotcontact.ID(mobile), On: true, Reason: "asked us to stop", Version: 1, By: r.by, At: nowFunc()}
 	return nil
+}
+
+// An approved upload takes no more chunks: its approval covered the contacts that existed then, and a later one would sit unverified
+// in an upload that reads approved.
+func TestImportContacts_AnApprovedUploadTakesNoMoreChunks(t *testing.T) {
+	t.Parallel()
+	rig := newImportRig()
+	_, err := rig.h.Handle(t.Context(), rig.chunk(false, importRow("+919811100041")))
+	require.NoError(t, err)
+	require.NoError(t, rig.uploads.UpdateByID(t.Context(), contactupload.ID(rig.importID.String()), func(u *contactupload.Upload) (bool, error) {
+		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "ok"}, rig.by, nowFunc())
+	}))
+	_, err = rig.h.Handle(t.Context(), rig.chunk(false, importRow("+919811100042")))
+	require.ErrorIs(t, err, contactupload.ErrAlreadyApproved)
+	require.Len(t, rig.contacts.Store, 1, "the refused chunk wrote nothing")
+}
+
+// A second staff member cannot add to someone else's upload by guessing or reusing its import id.
+func TestImportContacts_AnotherStaffMembersChunkIsRefused(t *testing.T) {
+	t.Parallel()
+	rig := newImportRig()
+	_, err := rig.h.Handle(t.Context(), rig.chunk(false, importRow("+919811100051")))
+	require.NoError(t, err)
+	other := rig.chunk(false, importRow("+919811100052"))
+	other.By = unverifiedcontact.MembershipID(ids.NewV7().String())
+	_, err = rig.h.Handle(t.Context(), other)
+	require.ErrorIs(t, err, contactupload.ErrNotUploader)
+	require.Len(t, rig.contacts.Store, 1)
 }

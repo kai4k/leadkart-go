@@ -12,6 +12,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 	"github.com/leadkart/leadkart-go/internal/platform/ports"
 )
 
@@ -35,12 +38,36 @@ func (t team) IsCurrentMember(_ context.Context, _ tenancy.ID, member string) (b
 
 func buyAssigning(t *testing.T, perms []string, tm team, assignee string) (int, string) {
 	t.Helper()
+	return buyAssigningLead(t, perms, tm, assignee, true)
+}
+
+// buyAssigningLead is buyAssigning for a lead the company can see (visible) or one it cannot (unknown or unlisted).
+func buyAssigningLead(t *testing.T, perms []string, tm team, assignee string, visible bool) (int, string) {
+	t.Helper()
 	claims := tenantClaims(perms)
 	a, _, _ := buildApp(t)
 	a.LeadTeam, a.Members = tm, tm
+	leadID := ids.NewV7().String()
+	market := platformtest.NewFakeMarketplace()
+	if visible {
+		market.Details[platformlead.ID(leadID)] = query.MarketplaceLeadDetail{}
+	}
+	a.Queries.GetMarketplaceLead = query.NewGetMarketplaceLeadHandler(market)
 	rec := doRequest(t, wireMux(t, claims, a), "POST", "/api/v1/marketplace/purchases",
-		ports.RequestPurchaseBody{LeadID: ids.NewV7().String(), AssignToMembershipID: assignee})
+		ports.RequestPurchaseBody{LeadID: leadID, AssignToMembershipID: assignee})
 	return rec.Code, rec.Body.String()
+}
+
+// A lead the company may not see is 404 whatever the assignment says: the assign verdict (403, 422) is not a way to learn the lead exists (ADR 0075).
+func TestPurchase_AnInvisibleLeadIsNotFoundBeforeTheAssignVerdict(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	rep, gone := ids.NewV7().String(), ids.NewV7().String()
+	tm := team{under: []string{rep}, current: map[string]bool{rep: true}}
+	code, body := buyAssigningLead(t, buyerPerms, tm, rep, false) // no assign permission
+	require.Equal(t, http.StatusNotFound, code, body)
+	code, body = buyAssigningLead(t, append([]string{crm.Assign, crm.Read, crm.ReadAll}, buyerPerms...), tm, gone, false) // a leaver
+	require.Equal(t, http.StatusNotFound, code, body)
 }
 
 var buyerPerms = []string{permission.IdentityPermissions.Marketplace.Leads.Purchase}

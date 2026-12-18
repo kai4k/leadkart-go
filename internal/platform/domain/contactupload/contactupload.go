@@ -26,6 +26,12 @@ var ErrNotFound = errors.New("contactupload: not found")
 // ErrAlreadyApproved says the upload has its approval: it is given once.
 var ErrAlreadyApproved = errors.New("contactupload: already approved")
 
+// ErrNotUploader says a chunk came from a staff member other than the one who started the upload.
+var ErrNotUploader = errors.New("contactupload: another staff member's upload")
+
+// ErrExists says an upload with the id was written already (two first chunks raced): the caller retries and finds it.
+var ErrExists = errors.New("contactupload: already exists")
+
 // MaxFileNameRunes bounds the file name, as the bulk import contract does.
 const MaxFileNameRunes = 255
 

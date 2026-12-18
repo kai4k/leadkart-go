@@ -135,8 +135,27 @@ func TestContactUploadStatements_WalkTheirIndex(t *testing.T) {
 		}
 		rows = append(rows, pgtest.SortGateRow{
 			Name: stmt, Statement: pgtest.ShippedStatement(t, "sql/contact_uploads.sql", stmt), Named: named,
-			Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_cu_uploaded"},
+			Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_cu_uploaded"},
 		})
 	}
 	pgtest.SortGate(t, conn.Conn(), rows)
+}
+
+// Two first chunks of one import race: the second insert is the retryable ErrExists, not an anonymous failure.
+func TestContactUpload_ASecondFirstChunkIsErrExists(t *testing.T) {
+	sharedPG.TruncateAll(t)
+	pool := platformPool(t)
+	uploads := adapters.NewContactUploadRepository(pool, pg.NewTransactor(pool))
+	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
+	id := contactupload.ID(ids.NewV7().String())
+	for i := range 2 {
+		up, err := contactupload.New(id, "twice.xlsx", staff, nowUTC())
+		require.NoError(t, err)
+		err = uploads.Add(t.Context(), up)
+		if i == 0 {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, contactupload.ErrExists)
+		}
+	}
 }

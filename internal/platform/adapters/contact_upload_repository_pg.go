@@ -54,6 +54,9 @@ func (r *ContactUploadRepository) Add(ctx context.Context, u *contactupload.Uplo
 			ID: pgconv.PgUUID(id), FileName: u.FileName(), RowCount: int32(u.Rows()), CreatedCount: int32(u.Created()), //nolint:gosec // G115: a chunk holds at most 500 rows
 			UploadedByMembershipID: pgconv.PgUUID(by), UploadedAt: pgconv.PgRequiredTimestamp(u.UploadedAt()),
 		}); err != nil {
+			if isUniqueViolation(err) {
+				return fmt.Errorf("contact upload repo: insert: %w", contactupload.ErrExists)
+			}
 			return fmt.Errorf("contact upload repo: insert: %w", err)
 		}
 		return nil

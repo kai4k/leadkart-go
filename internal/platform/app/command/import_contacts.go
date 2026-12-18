@@ -195,6 +195,9 @@ func (h ImportContactsHandler) write(ctx context.Context, cmd ImportContactsComm
 // recordChunk extends the upload's log with the chunk, starting it with the import's first chunk. It runs before the contacts, which carry the upload's id.
 func (h ImportContactsHandler) recordChunk(ctx context.Context, cmd ImportContactsCommand, uploadID string, n int, now time.Time) error {
 	err := h.uploads.UpdateByID(ctx, contactupload.ID(uploadID), func(u *contactupload.Upload) (bool, error) {
+		if u.UploadedBy() != cmd.By {
+			return false, contactupload.ErrNotUploader
+		}
 		return true, u.AddChunk(n, n)
 	})
 	if errors.Is(err, contactupload.ErrNotFound) {

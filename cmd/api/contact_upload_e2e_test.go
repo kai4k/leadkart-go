@@ -131,10 +131,17 @@ func TestE2E_Supply_UploadThenApprovePublishesBatch(t *testing.T) {
 	if again := f.id.authedJSON(t, http.MethodPost, uploadsPath+"/"+importID.String()+"/approvals", op, platformports.ApproveUploadRequest{Tier: "standard", Reason: "again"}); again.status != http.StatusConflict || !jsonHasCode(again.body, "already_approved") {
 		t.Fatalf("a second approval: %d %s, want 409 already_approved", again.status, again.body)
 	}
+	// an approved upload takes no more chunks
+	if late := f.sendChunk(t, op, importID, false, uuid.NewString(), uploadRow("Late Traders")); late.status != http.StatusConflict || !jsonHasCode(late.body, "already_approved") {
+		t.Fatalf("a chunk after the approval: %d %s, want 409 already_approved", late.status, late.body)
+	}
 	list := f.id.authedJSON(t, http.MethodGet, uploadsPath+"?sort=uploaded_at:asc", op, nil)
 	var page platformports.ListContactUploadsResponse
 	if list.status != http.StatusOK || json.Unmarshal(list.body, &page) != nil || len(page.Items) != 1 || page.Sort != "uploaded_at:asc" {
 		t.Fatalf("list uploads: %d %s", list.status, list.body)
+	}
+	if strings.Contains(string(list.body), "state_counts") || strings.Contains(string(list.body), "approved_count") || page.Items[0].State != "approved" {
+		t.Fatalf("the list counts an upload's contacts or misreads its state: %s", list.body)
 	}
 }
 

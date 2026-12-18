@@ -4102,6 +4102,8 @@ paths:
         (a live contact or a lead holds it) or `do_not_contact`; a rule that names no field is `row: [invalid_lead_form]`.
         Contacts arrive unverified. A commit needs `X-Command-Id` (400 `command_id_required`); the same id replays the answer.
         One upload is the import: its chunks share `import_id` and are listed as one upload (`GET /platform/contact-uploads`).
+        Once the upload is approved it takes no more chunks (409 `already_approved`); a chunk from another staff member than the one
+        who started it is 409 `upload_not_yours`; the loser of two first chunks racing is 409 `write_conflict` (send it again).
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       requestBody:
@@ -4160,6 +4162,9 @@ paths:
     get:
       tags: [Platform]
       summary: Read one bulk contact upload
+      description: |
+        With `state_counts` and `approval.approved_count` (the contacts the approval verified: verified at or after it); the list
+        answers neither, so it never counts an upload's contacts.
       parameters:
         - $ref: '#/components/parameters/PathID'
       responses:
@@ -4182,7 +4187,7 @@ paths:
         One approval per upload (409 `already_approved` after). The body names the `tier`, optional `sale_limit` and
         `price_override_paisa` (as verify) and a required `reason`. Answers 200 with the upload (`state` `approving` until the
         worker has verified every open contact, which publishes their leads). Contacts verified this way carry
-        `verified_via=batch` and no consent answer. A rejected field is 422 `validation_failed`. The same `X-Command-Id`
+        `verified_via=batch` and no consent answer. A rejected field is 422 `validation_failed` (`errors.reason` `reason_required`, `errors.tier` `invalid_tier`, `errors.sale_limit` `invalid_sale_limit`, `errors.price_override_paisa` `invalid_price`). The same `X-Command-Id`
         replays the first answer.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -4482,7 +4487,7 @@ paths:
         number was checked (`gst_verified`) and carries the one consent answer (`consent_given`, required `true`: the contact
         agreed to share its details). The tier's defaults are snapshotted now. Answers 200 with the contact as `GET` reads it
         (`state` `verified`, `publishing` `true` until the worker step has written its marketplace lead). A `consent_given` that
-        is not `true`, an unknown tier or an out-of-range limit or price is 422 `validation_failed` with the field named.
+        is not `true` (`errors.consent_given` `consent_required`), a consent the latest call recorded as declined (`consent_declined`), an unknown tier (`errors.tier` `invalid_tier`) or an out-of-range limit (`invalid_sale_limit`) or price (`invalid_price`) is 422 `validation_failed` with the field and code named.
         Refuses with 409 (`contact_already_terminal`) when the contact is already Verified or Rejected, and 409
         (`do_not_contact`) when its number carries the mark. The same `X-Command-Id` replays the first answer.
       parameters:
@@ -15216,7 +15221,7 @@ components:
 
     ContactUploadApprovalDto:
       type: object
-      required: [tier, sale_limit, price_override_paisa, reason, by, at, approved_count]
+      required: [tier, sale_limit, price_override_paisa, reason, by, at]
       properties:
         tier: { type: string }
         sale_limit: { type: integer, nullable: true }
@@ -15224,11 +15229,11 @@ components:
         reason: { type: string }
         by: { type: string, format: uuid }
         at: { type: string, format: date-time }
-        approved_count: { type: integer, description: "The upload's contacts verified so far." }
+        approved_count: { type: integer, description: "The contacts the approval verified (verified at or after it, not by a call before it). Only on the single upload, never on the list." }
 
     ContactUploadDto:
       type: object
-      required: [id, file_name, rows, created, uploaded_by_membership_id, uploaded_at, state, state_counts, approval]
+      required: [id, file_name, rows, created, uploaded_by_membership_id, uploaded_at, state, approval]
       properties:
         id: { type: string, format: uuid }
         file_name: { type: string }
@@ -15237,7 +15242,7 @@ components:
         uploaded_by_membership_id: { type: string, format: uuid }
         uploaded_at: { type: string, format: date-time }
         state: { type: string, enum: [open, approving, approved] }
-        state_counts: { $ref: '#/components/schemas/ContactUploadStateCountsDto' }
+        state_counts: { allOf: [{ $ref: '#/components/schemas/ContactUploadStateCountsDto' }], description: "Only on the single upload (GET by id and the approval's answer); the list never counts contacts." }
         approval: { allOf: [{ $ref: '#/components/schemas/ContactUploadApprovalDto' }], nullable: true }
 
     ListContactUploadsResponse:

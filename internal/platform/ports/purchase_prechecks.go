@@ -13,14 +13,25 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
+	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 )
 
 // purchasePrechecks is every courtesy refusal of a purchase, in one place: what the buyer may not do (hand the lead to a
 // member), then what the company's account cannot do. All are read before a slot is taken and before any charge, so a refusal
 // costs nothing. The account's own answer, in the saga, stays the decision. It writes the refusal and reports false.
-func purchasePrechecks(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tenant platformlead.TenantID, buyer, assignee string) bool {
+func purchasePrechecks(w http.ResponseWriter, r *http.Request, log *slog.Logger, a app.Application, tenant platformlead.TenantID, lead platformlead.ID, buyer, assignee string) bool {
 	if assignee != "" && assignee != buyer {
+		// the lead's own 404 comes first: the assign verdict must not be a way to learn that an unlisted lead exists (ADR 0075)
+		if _, err := a.Queries.GetMarketplaceLead.Handle(r.Context(), query.GetMarketplaceLeadQuery{TenantID: tenant, LeadID: lead}); err != nil {
+			if errors.Is(err, platformlead.ErrNotFound) {
+				httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeLeadNotFound, "")
+			} else {
+				log.ErrorContext(r.Context(), "purchase lead check failed", "err", err)
+				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			}
+			return false
+		}
 		if !authn.Satisfies(r.Context(), permission.IdentityPermissions.Crm.Leads.Assign) {
 			httpanswer.WriteProblem(w, http.StatusForbidden, ErrCodeAssignNotAllowed, "assigning a lead needs the assign permission")
 			return false

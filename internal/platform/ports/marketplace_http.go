@@ -78,7 +78,7 @@ func handleRequestPurchase(log *slog.Logger, a app.Application) http.Handler {
 		}
 		// Courtesy prechecks: a buyer or account that cannot go on is told so before a slot is taken. The account's own answer, in
 		// the saga, stays the decision (a refusal there is recorded and the purchase fails).
-		if !purchasePrechecks(w, r, log, a, tenant, membershipID, assignee) {
+		if !purchasePrechecks(w, r, log, a, tenant, platformlead.ID(leadID), membershipID, assignee) {
 			return
 		}
 		member := unverifiedcontact.MembershipID(membershipID)

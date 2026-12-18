@@ -26,6 +26,7 @@ const (
 	ErrCodeUploadNotFound  = "upload_not_found"
 	ErrCodeInvalidUploadID = "invalid_upload_id"
 	ErrCodeAlreadyApproved = "already_approved"
+	ErrCodeUploadNotYours  = "upload_not_yours"
 	uploadsPath            = "/api/v1/platform/contact-uploads"
 	contactsBulkPath       = "/api/v1/platform/unverified-contacts/bulk"
 )
@@ -144,6 +145,9 @@ func handleImportContacts(log *slog.Logger, a app.Application, budget bulkimport
 			})
 		}
 		if err != nil {
+			if writeUploadFault(w, err) {
+				return
+			}
 			if bulkimporthttp.WriteError(w, err) {
 				return
 			}
@@ -247,6 +251,10 @@ func writeUploadFault(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeUploadNotFound, "")
 	case errors.Is(err, contactupload.ErrAlreadyApproved):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeAlreadyApproved, "this upload was approved already")
+	case errors.Is(err, contactupload.ErrNotUploader):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeUploadNotYours, "this upload was started by another staff member; start your own")
+	case errors.Is(err, contactupload.ErrExists):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeWriteConflict, "another chunk of this upload was being written; send the chunk again")
 	case errors.Is(err, contactupload.ErrInvalid), errors.Is(err, platformlead.ErrInvalid):
 		// a field staff typed (reason, tier, limit, price) is a field refusal
 		if !httpanswer.WriteInputRefusal(w, err) {
