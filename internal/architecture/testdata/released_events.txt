@@ -1872,6 +1872,13 @@ platform.contact_do_not_contact_set.v1 occurred_at_utc string required
 platform.contact_do_not_contact_set.v1 on boolean required
 platform.contact_do_not_contact_set.v1 reason string required
 platform.contact_do_not_contact_set.v1 version integer required
+platform.contact_reverified.v1 $ object required
+platform.contact_reverified.v1 call_id string required
+platform.contact_reverified.v1 consent_asked_by string required
+platform.contact_reverified.v1 consent_at string required
+platform.contact_reverified.v1 contact_id string required
+platform.contact_reverified.v1 occurred_at_utc string required
+platform.contact_reverified.v1 platform_lead_id string required
 platform.contact_upload_approved.v1 $ object required
 platform.contact_upload_approved.v1 by_membership_id string required
 platform.contact_upload_approved.v1 occurred_at_utc string required

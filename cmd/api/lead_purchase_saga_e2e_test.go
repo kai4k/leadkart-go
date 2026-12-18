@@ -597,7 +597,7 @@ func (f platformE2E) startPublishStep(t *testing.T) {
 	verifyUpload := platformsubscribers.NewVerifyUploadContacts(platformcommand.NewVerifyUploadContactsHandler(
 		platformadapters.NewContactUploadReader(f.Pool, tx),
 		platformcommand.NewVerifyUploadContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(f.Pool, tx), platformadapters.NewLeadTierReader(f.Pool), platformadapters.NewOutboxEnqueuer(), time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }), 2))
-	s.runRouter(t, platformsubscribers.SupplyHandlers(publish, verifyUpload))
+	s.runRouter(t, platformsubscribers.SupplyHandlers(publish, verifyUpload, platformsubscribers.NewReverifyLeadOnContactReverified(platformcommand.NewReverifyLeadHandler(leads))))
 }
 
 // verifyAndAwaitLead has staff verify the contact (tier standard, consent given) and waits for the worker step to publish

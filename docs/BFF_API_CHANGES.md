@@ -1717,6 +1717,20 @@ OpenAPI is the contract; this is what the web must do:
 - The colleague gets the CRM's usual "lead assigned" notice; the lead's assignment history shows the buyer as the assigner.
 - No new route, no new permission; two new error codes: `assign_not_allowed` (403) and `assignee_not_eligible` (422).
 
+## 5bf. Staff manage the catalogue and the tiers (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 15)
+
+OpenAPI is the contract; this is what the web must do. All routes are platform-staff only (a company or an operator in a tenant scope is refused), every write is idempotent through `X-Command-Id` (a replay answers the first answer with `X-Idempotent-Replay: true` and writes nothing) and answers the resource as its `GET` (ADR 0074).
+
+- **`GET /platform/catalogue/leads`** (`platform.marketplace.catalogue.manage`): every lead, listed or not, open or sold out, with the facts only staff see (name, number, address, whether consent is recorded). Sorts `last_verified_at:desc` (default), `purchase_count:desc`, `slots:asc`. Filters: `listing_state` (`listed`, `unlisted`), `availability` (`open`, `sold_out`), `tier`, `verified_via` (`call`, `batch`), `gst_verified`, `verified_from` / `verified_to` (dates, IST), `q` (a ten-digit mobile is one exact number; otherwise the words of a lead's place and products, 2 characters or more). A cursor belongs to its sort and filters (400 `invalid_cursor` otherwise).
+- **`GET /platform/catalogue/leads/{id}`**: the lead plus `street`, `dosage_forms` and `buyers[]` (company name, state, price paid; a failed purchase is not a buyer).
+- **`PATCH /platform/catalogue/leads/{id}`**: `{tier?, sale_limit?, price_override_paisa? (null clears), gst_verified?, public_note?, reason}`; `reason` is required (1..500). Moving the tier takes that tier's defaults unless a `sale_limit` comes with it. A sale limit below the companies that bought is **409 `limit_below_buyers`**; a field refusal is 422 with the field's key: `reason` (`required`, `too_long`), `tier` (`invalid_tier`), `sale_limit` (`invalid_sale_limit`), `price_override_paisa` (`invalid_price`), `public_note` (`too_long`). 404 for an unknown lead.
+- **`POST /platform/catalogue/leads/{id}/unlist`** and **`/relist`**: `{reason}` (1..500). Unlisting a lead already off the marketplace is **409 `already_unlisted`**; relisting a listed one **409 `already_listed`**. Relisting a lead whose number is on the do-not-contact list is **409 `do_not_contact`**. An unlisted lead leaves every company's browse and cannot be bought; companies that already bought it keep it.
+- **`POST /platform/catalogue/leads/{id}/reverifications`**: `{consent_given, notes?}`: staff called the contact again. Without consent **422 `consent_given: consent_required`**; a number on the do-not-contact list **409 `do_not_contact`**. The answer is the lead; its `last_verified_at` moves a moment later (the lead follows the call by an event), so refetch rather than trust the first answer.
+- **`GET /platform/catalogue/tiers`** (`platform.marketplace.catalogue.manage` or `platform.unverified_contacts.manage`: the verify form reads the defaults): `[{code, default_sale_limit, base_price_paisa, updated_at, updated_by}]`, cheapest first.
+- **`PUT /platform/catalogue/tiers/{tierId}`** (`platform.marketplace.catalogue.manage`): `{default_sale_limit, base_price_paisa, reason}`; 404 `tier_not_found` for a code that is not a tier; 422 `default_sale_limit: invalid_sale_limit` (below 1), `base_price_paisa: invalid_price` (negative). It applies to leads **published after** the change; a lead keeps the limit and price it was published with.
+- A lead's do-not-contact is read-only here (`do_not_contact`); it is set in the supply console.
+- New permission `platform.marketplace.catalogue.manage`; new codes `limit_below_buyers`, `already_unlisted`, `already_listed`, `tier_not_found`; `do_not_contact` also answers relist and reverify.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

@@ -96,6 +96,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	tiers := platformadapters.NewLeadTierReader(pool)
 	reader := platformadapters.NewUnverifiedContactReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
+	catalogue := platformadapters.NewCatalogueReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 	uploads := platformadapters.NewContactUploadRepository(pool, tx)
 
@@ -117,6 +118,12 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
+			EditListing:             platformcommand.NewEditListingHandler(leads, tiers, now),
+			UnlistLead:              platformcommand.NewUnlistLeadHandler(leads, now),
+			RelistLead:              platformcommand.NewRelistLeadHandler(leads, now),
+			// staff re-verify an hour after the fixed clock verified the lead, so the lead has a newer time to move to
+			ReverifyContact: platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, func() time.Time { return now().Add(time.Hour) }, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
+			SetTier:         platformcommand.NewSetTierHandler(catalogue, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader, now),
@@ -133,6 +140,9 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
 			ListUploads:            platformquery.NewListUploadsHandler(platformadapters.NewContactUploadReader(pool, tx)),
 			GetUpload:              platformquery.NewGetUploadHandler(platformadapters.NewContactUploadReader(pool, tx)),
+			ListCatalogue:          platformquery.NewListCatalogueHandler(catalogue),
+			GetCatalogueLead:       platformquery.NewGetCatalogueLeadHandler(catalogue),
+			GetTiers:               platformquery.NewGetTiersHandler(catalogue),
 		},
 	}
 
@@ -198,6 +208,7 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 		permission.IdentityPermissions.Marketplace.Leads.Browse,
 		permission.IdentityPermissions.Marketplace.Leads.Purchase,
 		permission.IdentityPermissions.PlatformLeadEntitlements.Manage,
+		permission.IdentityPermissions.PlatformMarketplaceCatalogue.Manage,
 		permission.IdentityPermissions.Marketplace.Wallet.Read,
 	}, false)
 }

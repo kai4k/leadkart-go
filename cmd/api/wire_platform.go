@@ -45,6 +45,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	uploadReader := platformadapters.NewContactUploadReader(pool, tx)
 	purchases := platformadapters.NewPurchaseReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
+	catalogue := platformadapters.NewCatalogueReader(pool, tx)
 
 	tree := newProductionHierarchyReader(tx)
 
@@ -67,6 +68,11 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, mobiles, now, newContactID),
 			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
+			EditListing:             platformcommand.NewEditListingHandler(leads, tiers, now),
+			UnlistLead:              platformcommand.NewUnlistLeadHandler(leads, now),
+			RelistLead:              platformcommand.NewRelistLeadHandler(leads, now),
+			ReverifyContact:         platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
+			SetTier:                 platformcommand.NewSetTierHandler(catalogue, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader, now),
@@ -83,6 +89,9 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
 			ListUploads:            platformquery.NewListUploadsHandler(uploadReader),
 			GetUpload:              platformquery.NewGetUploadHandler(uploadReader),
+			ListCatalogue:          platformquery.NewListCatalogueHandler(catalogue),
+			GetCatalogueLead:       platformquery.NewGetCatalogueLeadHandler(catalogue),
+			GetTiers:               platformquery.NewGetTiersHandler(catalogue),
 		},
 	}
 }

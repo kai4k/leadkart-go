@@ -135,3 +135,28 @@ var (
 	_ Platform = ContactUploadApprovedV1{}
 	_          = register(ContactUploadApprovedV1{})
 )
+
+// ContactReverifiedV1 signals staff verified a published lead's contact again, with the consent they asked (design calls 24, 27): the
+// call is logged on the contact (its one aggregate) and the lead follows by this event, moving its verification time and consent.
+// It carries no personal data. Platform-scoped.
+type ContactReverifiedV1 struct {
+	platformMarker
+
+	ContactID      string    `json:"contact_id"`
+	PlatformLeadID string    `json:"platform_lead_id"`
+	CallID         string    `json:"call_id"`
+	ConsentAskedBy string    `json:"consent_asked_by"`
+	ConsentAt      time.Time `json:"consent_at"`
+	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the wire alias.
+func (ContactReverifiedV1) Topic() string { return "platform.contact_reverified.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e ContactReverifiedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+var (
+	_ Platform = ContactReverifiedV1{}
+	_          = register(ContactReverifiedV1{})
+)

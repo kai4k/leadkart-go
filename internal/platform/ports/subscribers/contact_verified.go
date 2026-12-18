@@ -37,7 +37,7 @@ func (h *PublishLeadOnContactVerified) Handle(ctx context.Context, evt *platform
 }
 
 // SupplyHandlers returns the supply console's cqrs handlers; a nil argument is skipped.
-func SupplyHandlers(publish *PublishLeadOnContactVerified, uploads *VerifyUploadContacts) []cqrs.EventHandler {
+func SupplyHandlers(publish *PublishLeadOnContactVerified, uploads *VerifyUploadContacts, reverify *ReverifyLeadOnContactReverified) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if publish != nil {
 		// idempotent (a lead that exists is a no-op), so a dead letter may be replayed at any time
@@ -45,6 +45,10 @@ func SupplyHandlers(publish *PublishLeadOnContactVerified, uploads *VerifyUpload
 	}
 	if uploads != nil {
 		handlers = append(handlers, uploadHandler(uploads))
+	}
+	if reverify != nil {
+		// idempotent (an older re-verify is a no-op), so a dead letter may be replayed at any time
+		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerReverifyLeadOnContactReverified, reverify.Handle)))
 	}
 	return handlers
 }

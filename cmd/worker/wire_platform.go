@@ -39,9 +39,10 @@ func wirePlatform(deps hostDeps) moduleWiring {
 		platformadapters.NewContactUploadReader(pool, tx),
 		platformcommand.NewVerifyUploadContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(pool, tx), platformadapters.NewLeadTierReader(pool), outboxEnq, time.Now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 		uploadVerifyPage))
+	reverify := platformsubscribers.NewReverifyLeadOnContactReverified(platformcommand.NewReverifyLeadHandler(leads))
 	linkPurchase := platformcommand.NewLinkPurchaseToCrmHandler(leads, leads)
 	return moduleWiring{handlers: slices.Concat(platformsubscribers.Handlers(registered, renamed, purchases,
 		platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))),
-		platformsubscribers.SupplyHandlers(publish, verifyUpload),
+		platformsubscribers.SupplyHandlers(publish, verifyUpload, reverify),
 		platformsubscribers.CrmPurchaseLinkHandlers(platformsubscribers.NewLinkPurchaseOnCrmLeadRegistered(linkPurchase), platformsubscribers.NewLinkPurchaseOnCrmPurchaseAttached(linkPurchase)))}
 }

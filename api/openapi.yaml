@@ -4936,6 +4936,231 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/ValidationError' }
 
+  /api/v1/platform/catalogue/leads:
+    get:
+      tags: [Platform]
+      x-list-key: platform.catalogue_leads
+      summary: List every lead of the marketplace catalogue (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`; platform staff only, never inside a company's scope. Every lead, listed or
+        not, open or sold out, with the facts only staff see (the contact's name, number and address). Filters: `listing_state`,
+        `tier`, `verified_via` (each repeated), `availability` (`open` or `sold_out`, repeated; both is no filter), `gst_verified=true`,
+        `verified_from` and `verified_to` (IST days, inclusive, of the last verification), `q` (a ten-digit mobile number, or words of a
+        lead's place and products, 2 to 100 characters).
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['last_verified_at:desc', 'purchase_count:desc', 'slots:asc']
+            default: 'last_verified_at:desc'
+        - { name: listing_state, in: query, required: false, schema: { type: array, items: { type: string, enum: [listed, unlisted] } }, style: form, explode: true }
+        - { name: availability, in: query, required: false, schema: { type: array, items: { type: string, enum: [open, sold_out] } }, style: form, explode: true }
+        - { name: tier, in: query, required: false, schema: { type: array, items: { type: string, enum: [standard, priority, premium] } }, style: form, explode: true }
+        - { name: verified_via, in: query, required: false, schema: { type: array, items: { type: string, enum: [call, batch] } }, style: form, explode: true }
+        - { name: gst_verified, in: query, required: false, schema: { type: boolean } }
+        - { name: verified_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: verified_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCatalogueResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/platform/catalogue/leads/{id}:
+    get:
+      tags: [Platform]
+      summary: Get one catalogue lead with the companies that bought it (staff)
+      description: Requires `platform.marketplace_catalogue.manage`. A failed purchase released its slot and is not a buyer. 404 `lead_not_found`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogueLeadDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Platform]
+      summary: Change what a lead is listed with (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. Only the fields sent change; `price_override_paisa: null` clears the
+        override. A new `tier` takes that tier's base price and, without a `sale_limit`, its default limit. Answers 200 with the lead
+        as the GET (ADR 0074). 409 `limit_below_buyers` (the limit is below the slots already held). 422 `validation_failed` with
+        `errors{<field>: [<rule>]}` for `tier` (`invalid_tier`), `sale_limit` (`invalid_sale_limit`), `price_override_paisa`
+        (`invalid_price`), `public_note` (`too_long`), `reason` (`required`, `too_long`). 404 `lead_not_found`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditListingRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogueLeadDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/platform/catalogue/leads/{id}/unlist:
+    post:
+      tags: [Platform]
+      summary: Take a lead off the marketplace (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. The lead and its purchases are kept; a company that owns it still sees it.
+        Answers 200 with the lead as the GET. 409 `already_unlisted`. 422 `reason` (`required`, `too_long`). 404 `lead_not_found`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffReasonRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogueLeadDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/platform/catalogue/leads/{id}/relist:
+    post:
+      tags: [Platform]
+      summary: Put an unlisted lead back on the marketplace (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. Answers 200 with the lead as the GET. 409 `already_listed`; 409
+        `do_not_contact` while the lead's number carries the do-not-contact mark. 422 `reason`. 404 `lead_not_found`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffReasonRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogueLeadDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/platform/catalogue/leads/{id}/reverifications:
+    post:
+      tags: [Platform]
+      summary: Verify a published lead's contact again (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. Logs a call with the consent answer on the lead's source contact and
+        publishes `platform.contact_reverified.v1`; the lead's `last_verified_at` and consent move a moment later, by that event, so
+        the answer is the lead as it stands and the web refetches. 422 `validation_failed` with `errors.consent_given: [consent_required]`
+        when the contact did not consent. 409 `do_not_contact` while the number carries the mark. 404 `lead_not_found`.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReverifyRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogueLeadDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /api/v1/platform/catalogue/tiers:
+    get:
+      tags: [Platform]
+      summary: List the tiers' defaults (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage` or `platform.unverified_contacts.manage` (the verifiers read the defaults for
+        Verify and Approve). Cheapest first.
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TierDto' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/platform/catalogue/tiers/{tierId}:
+    put:
+      tags: [Platform]
+      summary: Set a tier's defaults (staff)
+      description: |
+        Requires `platform.marketplace_catalogue.manage`. Applies to leads published after it: a lead keeps the sale limit and base price
+        it was published with (design call 6). Answers 200 with the tier as the list. 404 `tier_not_found`. 422 `validation_failed` with
+        `errors{<field>: [<rule>]}` for `default_sale_limit` (`invalid_sale_limit`), `base_price_paisa` (`invalid_price`), `reason`.
+      parameters:
+        - { name: tierId, in: path, required: true, schema: { type: string, enum: [standard, priority, premium] } }
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetTierRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TierDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
   /api/v1/inventory/products:
     post:
       parameters:
@@ -17001,6 +17226,119 @@ components:
         has_more:    { type: boolean }
         next_cursor: { type: string }
         sort:        { type: string, description: "The sort the server applied." }
+
+    CatalogueLeadDto:
+      type: object
+      required: [id, source_contact_id, contact_name, mobile_e164, email, pincode, city, district, state, business_type, medicine_system, product_ranges, order_value, buy_timeline, has_drug_licence, has_gst, gst_verified, tier, sale_limit, purchase_count, slots_left, base_price_paisa, price_override_paisa, current_price_paisa, listing_state, unlisted_reason, last_verified_at, verified_via, consent_recorded, public_note, do_not_contact]
+      properties:
+        id:                   { type: string, format: uuid }
+        source_contact_id:    { type: string, format: uuid }
+        contact_name:         { type: string }
+        mobile_e164:          { type: string }
+        email:                { type: string }
+        pincode:              { type: string }
+        city:                 { type: string }
+        district:             { type: string }
+        state:                { type: string }
+        business_type:        { type: string }
+        medicine_system:      { type: string }
+        product_ranges:       { type: array, items: { type: string } }
+        order_value:          { type: string }
+        buy_timeline:         { type: string }
+        has_drug_licence:     { type: boolean }
+        has_gst:              { type: boolean }
+        gst_verified:         { type: boolean }
+        tier:                 { type: string, enum: [standard, priority, premium] }
+        sale_limit:           { type: integer }
+        purchase_count:       { type: integer }
+        slots_left:           { type: integer }
+        base_price_paisa:     { type: integer, format: int64 }
+        price_override_paisa: { type: integer, format: int64, nullable: true }
+        current_price_paisa:  { type: integer, format: int64 }
+        listing_state:        { type: string, enum: [listed, unlisted] }
+        unlisted_reason:      { type: string, nullable: true }
+        last_verified_at:     { type: string, format: date-time }
+        verified_via:         { type: string, enum: [call, batch] }
+        consent_recorded:     { type: boolean }
+        public_note:          { type: string }
+        do_not_contact:       { type: boolean }
+
+    LeadBuyerDto:
+      type: object
+      required: [tenant_id, company_name, purchased_at, state, pricing_mode, amount_paisa, list_price_paisa]
+      properties:
+        tenant_id:        { type: string, format: uuid }
+        company_name:     { type: string }
+        purchased_at:     { type: string, format: date-time }
+        state:            { type: string, enum: [pending, confirmed] }
+        pricing_mode:     { type: string, nullable: true, enum: [paid, complimentary] }
+        amount_paisa:     { type: integer, format: int64, nullable: true }
+        list_price_paisa: { type: integer, format: int64, nullable: true }
+
+    CatalogueLeadDetailDto:
+      allOf:
+        - $ref: '#/components/schemas/CatalogueLeadDto'
+        - type: object
+          required: [street, dosage_forms, buyers]
+          properties:
+            street:       { type: string }
+            dosage_forms: { type: array, items: { type: string } }
+            buyers:       { type: array, items: { $ref: '#/components/schemas/LeadBuyerDto' } }
+
+    ListCatalogueResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/CatalogueLeadDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string }
+
+    EditListingRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        tier:                 { type: string, enum: [standard, priority, premium] }
+        sale_limit:           { type: integer, minimum: 1 }
+        price_override_paisa: { type: integer, format: int64, nullable: true, minimum: 0, description: "Absent leaves the override; null clears it." }
+        gst_verified:         { type: boolean }
+        public_note:          { type: string, maxLength: 500 }
+        reason:               { type: string, minLength: 1, maxLength: 500 }
+
+    StaffReasonRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    ReverifyRequest:
+      type: object
+      additionalProperties: false
+      required: [consent_given]
+      properties:
+        consent_given: { type: boolean, description: "The contact's answer to the one consent question; false is 422 consent_required." }
+        notes:         { type: string }
+
+    TierDto:
+      type: object
+      required: [code, default_sale_limit, base_price_paisa, updated_at, updated_by]
+      properties:
+        code:               { type: string, enum: [standard, priority, premium] }
+        default_sale_limit: { type: integer }
+        base_price_paisa:   { type: integer, format: int64 }
+        updated_at:         { type: string, format: date-time }
+        updated_by:         { type: string, format: uuid, nullable: true }
+
+    SetTierRequest:
+      type: object
+      additionalProperties: false
+      required: [default_sale_limit, base_price_paisa, reason]
+      properties:
+        default_sale_limit: { type: integer, minimum: 1 }
+        base_price_paisa:   { type: integer, format: int64, minimum: 0 }
+        reason:             { type: string, minLength: 1, maxLength: 500 }
 
     ListEntitlementsResponse:
       type: object

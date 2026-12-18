@@ -42,6 +42,11 @@ type Commands struct {
 	SetEntitlement          command.SetEntitlementHandler
 	ImportContacts          command.ImportContactsHandler
 	ApproveUpload           command.ApproveUploadHandler
+	EditListing             command.EditListingHandler
+	UnlistLead              command.UnlistLeadHandler
+	RelistLead              command.RelistLeadHandler
+	ReverifyContact         command.ReverifyContactHandler
+	SetTier                 command.SetTierHandler
 }
 
 // Queries aggregates the Platform read-side query handlers.
@@ -60,6 +65,9 @@ type Queries struct {
 	ListWalletEntries      query.ListWalletEntriesHandler
 	ListUploads            query.ListUploadsHandler
 	GetUpload              query.GetUploadHandler
+	ListCatalogue          query.ListCatalogueHandler
+	GetCatalogueLead       query.GetCatalogueLeadHandler
+	GetTiers               query.GetTiersHandler
 }
 
 // TeamReader answers who reports to a member: the team tier of the lead scope a purchase's assignee is judged in.

@@ -13,7 +13,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{contactCallsSpec, contactUploadsSpec, contactsSpec, entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
+	return []*listquery.ListSpec{cataloguesSpec, contactCallsSpec, contactUploadsSpec, contactsSpec, entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
 }
 
 // contactUploadsSpec is the staff's list of bulk contact uploads (platform.contact_uploads): the newest upload first is the default, or the
@@ -25,6 +25,20 @@ var contactUploadsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "uploaded_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 		{Sort: listquery.Sort{Key: "uploaded_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 	},
+}
+
+// cataloguesSpec is the staff's catalogue of every lead (platform.catalogue_leads): the newest verified first is the default, then the most
+// bought and the fewest slots left. The verified dates are `verified_from` and `verified_to` (IST days, inclusive); q is a mobile number or the
+// words of a lead's place and products.
+var cataloguesSpec = &listquery.ListSpec{
+	Key:   "platform.catalogue_leads",
+	Route: "GET /api/v1/platform/catalogue/leads",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "last_verified_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "purchase_count", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "slots", Dir: listquery.Asc}, Kind: pagination.ValueNum},
+	},
+	Filters: []string{"listing_state", "availability", "tier", "verified_via", "gst_verified", "verified_from", "verified_to", "q"},
 }
 
 // entitlementsSpec is the staff's list of company entitlements (platform.lead_entitlements): the allowance

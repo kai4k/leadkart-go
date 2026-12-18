@@ -1622,6 +1622,8 @@ type PlatformLeadTier struct {
 	DefaultSaleLimit int32
 	BasePricePaisa   int64
 	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	UpdatedBy        pgtype.UUID
 }
 
 // Verified leads in the marketplace, resold to multiple tenants up to a sale limit (ADR 0065). RLS: platform, or you hold a lead_purchases row, or the lead is still openly listed (purchases < effective sale limit).
