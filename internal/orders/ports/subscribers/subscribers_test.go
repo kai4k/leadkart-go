@@ -411,10 +411,12 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	require.Len(t, notes, 1)
 	require.Equal(t, 1, f.settlements.Len())
 
-	// A malformed event (no member) and an order that is not there are never retried.
+	// The settlement is judged on the order's stored request (review m1), so an event that lost its member is no malformed one: it acks
+	// and settles nothing twice. An order that is not there is never retried.
 	bad := f.cancelledEvent(order.StateInvoiced, "x")
 	bad.CancelledByMembership = ""
-	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), bad)))
+	require.NoError(t, f.cancelComp.Handle(t.Context(), bad))
+	require.Equal(t, 1, f.settlements.Len())
 	gone := f.cancelledEvent(order.StateInvoiced, "x")
 	gone.OrderID = uuid.NewString()
 	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), gone)))
