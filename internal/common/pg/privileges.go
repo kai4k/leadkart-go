@@ -33,7 +33,7 @@ var privilegeRevokingMigrations = []string{
 	"20261217010013_orders_receipt_order_effects_kept.sql",
 	"20261220020004_identity_impersonation_sessions_kept.sql", "20261220020006_identity_mfa_kept.sql",
 	"20261225010002_crm_lead_notes_kept.sql",
-	"20261226010001_platform_lead_accounts.sql",
+	"20261226010001_platform_lead_accounts.sql", "20261226010008_platform_do_not_contact_register.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -134,6 +134,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// A lead and a purchase of it are business records, never deleted: a purchase is failed, a lead unlisted (ADR 0071).
 		"platform.platform_leads": {"SELECT", "INSERT", "UPDATE"},
 		"platform.lead_purchases": {"SELECT", "INSERT", "UPDATE"},
+		// A number on the do-not-contact register is marked and unmarked (a version), never deleted (ADR 0071).
+		"platform.do_not_contact_numbers": {"SELECT", "INSERT", "UPDATE"},
 		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
 		"crm.lead_notes": {"SELECT", "INSERT"},
 	}

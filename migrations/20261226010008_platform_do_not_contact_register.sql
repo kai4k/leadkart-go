@@ -10,6 +10,7 @@
 -- (dnc_version) with the state it set (dnc_on), so it follows the register by version and a late or repeated event does nothing.
 -- The reason, who and when are the last change's; the outbox rows of the events are the audit trail of every change (no history
 -- table). Pre-launch: no backfill; every number is "off" and every lead has applied no change.
+-- The Up block can be run again (the privilege repair re-runs it): the table, the policy and the columns are created only if missing.
 -- +goose Up
 -- +goose StatementBegin
 
@@ -25,10 +26,17 @@ CREATE TABLE IF NOT EXISTS platform.do_not_contact_numbers (
 ALTER TABLE platform.do_not_contact_numbers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.do_not_contact_numbers FORCE  ROW LEVEL SECURITY;
 
-CREATE POLICY dnc_platform_only ON platform.do_not_contact_numbers
-    FOR ALL
-    USING (app.is_platform())
-    WITH CHECK (app.is_platform());
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'platform' AND tablename = 'do_not_contact_numbers'
+                   AND policyname = 'dnc_platform_only') THEN
+        CREATE POLICY dnc_platform_only ON platform.do_not_contact_numbers
+            FOR ALL
+            USING (app.is_platform())
+            WITH CHECK (app.is_platform());
+    END IF;
+END
+$$;
 
 COMMENT ON TABLE platform.do_not_contact_numbers IS
     'The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.';

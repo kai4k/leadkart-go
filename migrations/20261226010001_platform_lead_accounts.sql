@@ -123,6 +123,8 @@ BEGIN
         REVOKE DELETE ON platform.lead_accounts FROM leadkart_app;
         GRANT SELECT, INSERT ON platform.lead_account_entries TO leadkart_app;
         REVOKE UPDATE, DELETE ON platform.lead_account_entries FROM leadkart_app;
+        GRANT SELECT, INSERT, UPDATE ON platform.platform_leads, platform.lead_purchases TO leadkart_app;
+        REVOKE DELETE ON platform.platform_leads, platform.lead_purchases FROM leadkart_app;
     END IF;
 END
 $$;
