@@ -57,3 +57,35 @@ func TestBuildWalkPage(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, end.HasMore)
 }
+
+// Several walks of one sort (a rep's customers, a request's states) merge into one page that is complete only up to the earliest key a walk
+// stopped at before the end of its index: past it a walk has not looked, so the keys there are read again by the next page.
+func TestMergeWalks_CutsAtTheEarliestStop(t *testing.T) {
+	t.Parallel()
+	asc := func(a, b int) int { return a - b }
+	stop := func(n int) *int { return &n }
+	for name, tc := range map[string]struct {
+		outcomes []pagination.WalkOutcome[int]
+		limit    int
+		keys     []int
+		horizon  *int
+	}{
+		"all walks reached their end": {
+			[]pagination.WalkOutcome[int]{{Keys: []int{1, 5, 9}}, {Keys: []int{2, 3}}}, 10, []int{1, 2, 3, 5, 9}, nil},
+		"the page cuts the merge": {
+			[]pagination.WalkOutcome[int]{{Keys: []int{1, 5, 9}}, {Keys: []int{2, 3}}}, 3, []int{1, 2, 3}, nil},
+		"a walk that stopped hides what lies past its stop": {
+			[]pagination.WalkOutcome[int]{{Keys: []int{1, 5}, Stop: stop(6)}, {Keys: []int{2, 7, 8}}}, 10, []int{1, 2, 5}, stop(6)},
+		"the earliest stop is the horizon": {
+			[]pagination.WalkOutcome[int]{{Keys: []int{4}, Stop: stop(9)}, {Keys: []int{1, 3}, Stop: stop(3)}}, 10, []int{1, 3}, stop(3)},
+		"no keys, a stop": {
+			[]pagination.WalkOutcome[int]{{Stop: stop(40)}}, 10, nil, stop(40)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			keys, horizon := pagination.MergeWalks(tc.outcomes, asc, tc.limit)
+			require.Equal(t, tc.keys, keys)
+			require.Equal(t, tc.horizon, horizon)
+		})
+	}
+}

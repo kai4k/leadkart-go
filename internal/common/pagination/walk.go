@@ -58,3 +58,26 @@ func BuildWalkPage[T any](items []T, pageSize int, resume *Cursor, cursorFn func
 	}
 	return BuildPage(items, pageSize, cursorFn)
 }
+
+// WalkOutcome is one resolved walk of a read that merges several ([ResolveWalk]): its matching keys and where it stopped before the end of its index.
+type WalkOutcome[K any] struct { // arch-test:bare-any-generic — pure container; K is a list's own key type.
+	Keys []K
+	Stop *K
+}
+
+// MergeWalks merges the walks of one sort, compare ordering two keys as the sort does: the keys in order, cut at the earliest key a walk stopped
+// at before the end of its index (past it that walk has not looked, so a key there may be missing others; the next page reads them again) and at
+// limit. The horizon is that earliest stop, nil when every walk reached its end; a caller whose merged page came out short resumes after it.
+func MergeWalks[K any](outcomes []WalkOutcome[K], compare func(a, b K) int, limit int) (keys []K, horizon *K) { // arch-test:bare-any-generic — pure helper; K is a list's own key type.
+	for _, o := range outcomes {
+		keys = append(keys, o.Keys...)
+		if o.Stop != nil && (horizon == nil || compare(*o.Stop, *horizon) < 0) {
+			horizon = o.Stop
+		}
+	}
+	slices.SortFunc(keys, compare)
+	if horizon != nil {
+		keys = slices.DeleteFunc(keys, func(k K) bool { return compare(*horizon, k) < 0 })
+	}
+	return keys[:min(len(keys), limit)], horizon
+}
