@@ -24,7 +24,7 @@ import (
 // has already made stale (the review's race: two live contacts on one number).
 func TestUnverifiedContactRepository_UpdateByIDLocksTheContactRow(t *testing.T) {
 	rig := newSupplyRig(t)
-	const m1, m2 = "+919811100601", "+919811100602"
+	m1, m2 := uniqueMobile(), uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	x := rig.created(t, "Xavier Pharma", m1)
 

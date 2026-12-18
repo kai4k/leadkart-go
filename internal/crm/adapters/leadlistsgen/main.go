@@ -118,6 +118,17 @@ var customerStatement = listsqlgen.Statement{
 	Order: []string{"created_at", "id"}, Desc: true,
 }
 
+// importedMemberStatement is one member's imported leads, newest first (created:desc), as a walk of idx_crm_leads_tenant_imported_assignee_created:
+// every step a LIMIT 1 seek after the previous row, at most a page of steps. Through the ordinary statement the planner priced the
+// member's range from table-wide statistics and, by the seed's stats and sample, either walked the index or read the member's rows and
+// sorted them (a flip TestImportedLeadsRead_ASmallBookWalksUnderAPage met under -shuffle). The walk reads a page, never the book.
+var importedMemberStatement = listsqlgen.Statement{
+	Name:  "ListImportedMemberCrmLeadsPage",
+	Doc:   "One member's imported leads (source imported, the owner arm naming the member), newest first, as a LIMIT 1 seek walk, unordered (pageUnit sorts the page).",
+	Seek:  "imported_assignee_membership_id = sqlc.narg('owner_member')::uuid",
+	Order: []string{"created_at", "id"}, Desc: true,
+}
+
 var spec = listsqlgen.Spec{
 	Command: "go generate ./internal/crm/adapters",
 	Banner: `The lead list statements (plan W3 lists 3). Every statement binds its keyset bound, the first page included
@@ -136,7 +147,7 @@ member's own index range, never the company.`,
 		"temperature_rank":  "sqlc.arg('cursor_num')::bigint",
 		"id":                "sqlc.arg('cursor_id')::uuid",
 	},
-	Statements: append(listsqlgen.Statements("ListCrmLeadsBy", sorts), batchStatement, customerStatement),
+	Statements: append(listsqlgen.Statements("ListCrmLeadsBy", sorts), batchStatement, customerStatement, importedMemberStatement),
 	Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "leadListArgs"},
 }
 

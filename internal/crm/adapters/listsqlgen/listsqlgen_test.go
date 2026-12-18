@@ -56,3 +56,21 @@ func TestParams_AreInOrderOfFirstAppearanceOnce(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, []string{"a", "b_id"}, listsqlgen.Params("x sqlc.arg('a') sqlc.narg('b_id') sqlc.arg('a')"))
 }
+
+// A seek statement walks one index range a LIMIT 1 row at a time from the cursor, the filter block in every step, and reads the
+// walked keys: its plan is the walk's, whatever the planner prices the range at.
+func TestSpec_ASeekStatementRendersARecursiveWalk(t *testing.T) {
+	t.Parallel()
+	seek := spec
+	seek.Statements = []listsqlgen.Statement{{Name: "ListThingsOfOwner", Seek: "owner_id = sqlc.narg('owner')::uuid", Order: []string{"seen_at", "id"}, Desc: true}}
+	sql, err := seek.SQL()
+	require.NoError(t, err)
+	require.Contains(t, sql, "WITH RECURSIVE walk AS (")
+	require.Equal(t, 2, strings.Count(sql, "owner_id = sqlc.narg('owner')::uuid"), "the anchor and the step both seek the range")
+	require.Equal(t, 2, strings.Count(sql, "sqlc.narg('names')::text[] IS NULL"), "the filter is in the anchor and the step")
+	require.Equal(t, 2, strings.Count(sql, "LIMIT  1) x"))
+	require.Contains(t, sql, "(seen_at, id) < (w.seen_at, w.id)")
+	require.Contains(t, sql, "WHERE  w.n < sqlc.arg('page_size')::int")
+	require.Contains(t, sql, "id IN (SELECT id FROM walk)")
+	require.NotContains(t, sql[strings.LastIndex(sql, "\nSELECT "):], "ORDER  BY seen_at DESC, id DESC;", "the walked rows come back unordered, the caller sorts the page")
+}
