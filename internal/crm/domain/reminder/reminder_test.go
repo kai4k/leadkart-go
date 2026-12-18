@@ -531,3 +531,122 @@ func TestCancel_ReasonTooLong_IsTextLimit(t *testing.T) {
 		t.Fatalf("want ErrInvalid + reason_too_long, got %v", err)
 	}
 }
+
+// ----- Reschedule -----------------------------------------------------------
+
+func newPendingReminder(t *testing.T) *reminder.Reminder {
+	t.Helper()
+	r, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), "follow up", pinnedNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.PullEvents() // the creation event
+	return r
+}
+
+func TestReminder_RescheduleOnlyPendingAndForward(t *testing.T) {
+	t.Parallel()
+	to := pinnedNow().Add(72 * time.Hour)
+	r := newPendingReminder(t)
+	if err := r.Reschedule(pinnedNow(), nil, testCreator, pinnedNow()); !errors.Is(err, reminder.ErrDueInPast) {
+		t.Fatalf("a time that is not after now: %v, want ErrDueInPast", err)
+	}
+	if err := r.Reschedule(pinnedNow().Add(-time.Hour), nil, testCreator, pinnedNow()); !errors.Is(err, reminder.ErrDueInPast) {
+		t.Fatalf("a time in the past: %v, want ErrDueInPast", err)
+	}
+	if err := r.Reschedule(to, nil, "nope", pinnedNow()); !errors.Is(err, reminder.ErrInvalid) {
+		t.Fatalf("a malformed actor: %v, want ErrInvalid", err)
+	}
+	if len(r.PullEvents()) != 0 || !r.DueAt().Equal(pinnedDueAt()) {
+		t.Fatal("a refused reschedule changed the reminder")
+	}
+	if err := r.Reschedule(to, nil, testCreator, pinnedNow()); err != nil || !r.DueAt().Equal(to) {
+		t.Fatalf("Reschedule: %v, due %v", err, r.DueAt())
+	}
+	if r.Notes() != "follow up" {
+		t.Fatalf("notes %q changed without being given", r.Notes())
+	}
+	evs := r.PullEvents()
+	ev, ok := evs[0].(reminder.RescheduledEvent)
+	if len(evs) != 1 || !ok || !ev.FromDueAt.Equal(pinnedDueAt()) || !ev.ToDueAt.Equal(to) || ev.By != testCreator || ev.LeadID != testLeadID {
+		t.Fatalf("events %+v, want one RescheduledEvent %v -> %v by %s", evs, pinnedDueAt(), to, testCreator)
+	}
+	note := "ask for the new rate card"
+	if err := r.Reschedule(to.Add(time.Hour), &note, testCreator, pinnedNow()); err != nil || r.Notes() != note {
+		t.Fatalf("Reschedule with a note: %v, notes %q", err, r.Notes())
+	}
+	long := strings.Repeat("x", 2001)
+	if err := r.Reschedule(to.Add(2*time.Hour), &long, testCreator, pinnedNow()); !errors.Is(err, textlimit.ErrInvalid) {
+		t.Fatalf("an overlong note: %v, want textlimit.ErrInvalid", err)
+	}
+	_ = r.PullEvents()
+	if err := r.Cancel(testCreator, "done", pinnedNow()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reschedule(to.Add(time.Hour), nil, testCreator, pinnedNow()); !errors.Is(err, reminder.ErrNotPending) {
+		t.Fatalf("a cancelled reminder: %v, want ErrNotPending", err)
+	}
+}
+
+func TestReminder_RescheduleToTheSameTimeChangesNothing(t *testing.T) {
+	t.Parallel()
+	r := newPendingReminder(t)
+	if err := r.Reschedule(pinnedDueAt(), nil, testCreator, pinnedNow()); err != nil || len(r.PullEvents()) != 0 {
+		t.Fatalf("the same time: %v, want a silent no-op", err)
+	}
+}
+
+func TestReminder_RescheduleRearmsTheDueNotice(t *testing.T) {
+	t.Parallel()
+	r := newPendingReminder(t)
+	if !r.DueNotifiedAt().IsZero() {
+		t.Fatal("a new reminder has had no due notice")
+	}
+	first := pinnedDueAt().Add(time.Minute)
+	if raised := r.MarkDueNotified(first); !raised || !r.DueNotifiedAt().Equal(first) {
+		t.Fatalf("MarkDueNotified: %v, at %v", raised, r.DueNotifiedAt())
+	}
+	if r.MarkDueNotified(first.Add(time.Minute)) {
+		t.Fatal("a second MarkDueNotified for the same due time must raise nothing")
+	}
+	if err := r.Reschedule(first.Add(48*time.Hour), nil, testCreator, first); err != nil {
+		t.Fatal(err)
+	}
+	if !r.DueNotifiedAt().IsZero() {
+		t.Fatal("a rescheduled reminder must notify again at its new time")
+	}
+	if !r.MarkDueNotified(first.Add(49 * time.Hour)) {
+		t.Fatal("the rescheduled reminder's due notice must be armed")
+	}
+}
+
+func TestReminder_DueNoticeIsRaisedOnceWithinTheLeadWindow(t *testing.T) {
+	t.Parallel()
+	r := newPendingReminder(t)
+	if r.MarkDueNotified(pinnedDueAt().Add(-reminder.DueNoticeLead - time.Minute)) {
+		t.Fatal("a notice before its lead window")
+	}
+	if len(r.PullEvents()) != 0 || !r.DueNotifiedAt().IsZero() {
+		t.Fatal("a refused notice changed the reminder")
+	}
+	at := pinnedDueAt().Add(-reminder.DueNoticeLead)
+	if !r.MarkDueNotified(at) {
+		t.Fatal("no notice at the start of the lead window")
+	}
+	evs := r.PullEvents()
+	ev, ok := evs[0].(reminder.DueEvent)
+	if len(evs) != 1 || !ok || ev.AssignedTo != testAssignee || !ev.DueAt.Equal(pinnedDueAt()) || ev.LeadID != testLeadID || ev.Responsible != "" || ev.Type != reminder.TypeManual {
+		t.Fatalf("events %+v, want one DueEvent for the assignee at %v", evs, pinnedDueAt())
+	}
+	if r.MarkDueNotified(at.Add(time.Minute)) || len(r.PullEvents()) != 0 {
+		t.Fatal("a second notice for the same due time")
+	}
+	cancelled := newPendingReminder(t)
+	if err := cancelled.Cancel(testCreator, "done", pinnedNow()); err != nil {
+		t.Fatal(err)
+	}
+	_ = cancelled.PullEvents()
+	if cancelled.MarkDueNotified(pinnedDueAt()) || len(cancelled.PullEvents()) != 0 {
+		t.Fatal("a cancelled reminder must not be noticed")
+	}
+}

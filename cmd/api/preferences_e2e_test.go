@@ -20,10 +20,10 @@ import (
 
 const prefsPath = "/api/v1/auth/me/preferences"
 
-func prefsBody(palette, mode, dock string, autoHide bool, density, transparency string) map[string]any {
+func prefsBody(palette, mode, dock string, autoHide bool, density, transparency string, shortcuts bool) map[string]any {
 	return map[string]any{
 		"palette": palette, "mode": mode, "dock": dock, "auto_hide_dock": autoHide,
-		"density": density, "transparency": transparency,
+		"density": density, "transparency": transparency, "shortcuts": shortcuts,
 	}
 }
 
@@ -45,7 +45,7 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	owner := f.registerAndLogin(t, "prefs")
 	tok := owner.AccessToken
 
-	want := ports.PreferencesRequest{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
+	want := ports.PreferencesRequest{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass", Shortcuts: true}
 	first := getPrefs(t, f, tok) // always 200, even with nothing saved
 	if first.PreferencesRequest != want {
 		t.Fatalf("defaults = %+v, want %+v", first.PreferencesRequest, want)
@@ -53,11 +53,11 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	if first.UpdatedAt != nil {
 		t.Fatalf("never saved: updated_at = %v, want null", first.UpdatedAt)
 	}
-	if raw := jsonObject(t, f.authedJSON(t, http.MethodGet, prefsPath, tok, nil)); raw["updated_at"] != nil || len(raw) != 7 {
+	if raw := jsonObject(t, f.authedJSON(t, http.MethodGet, prefsPath, tok, nil)); raw["updated_at"] != nil || len(raw) != 8 {
 		t.Fatalf("never saved: body keys %v, want updated_at present and null", raw)
 	}
 
-	r := f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("ocean", "dark", "side", true, "compact", "reduced"))
+	r := f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("ocean", "dark", "side", true, "compact", "reduced", false))
 	if r.status != http.StatusOK {
 		t.Fatalf("PUT: %d %s", r.status, r.body)
 	}
@@ -65,7 +65,7 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	if err := json.Unmarshal(r.body, &put); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	saved := ports.PreferencesRequest{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: true, Density: "compact", Transparency: "reduced"}
+	saved := ports.PreferencesRequest{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: true, Density: "compact", Transparency: "reduced", Shortcuts: false}
 	if put.PreferencesRequest != saved || put.UpdatedAt == nil {
 		t.Fatalf("PUT returned %+v, want the stored resource %+v with updated_at set", put, saved)
 	}
@@ -75,11 +75,11 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 	}
 
 	// A second PUT replaces the whole look (upsert, one row per person).
-	r = f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("emerald", "auto", "bottom", false, "comfortable", "off"))
+	r = f.authedJSON(t, http.MethodPut, prefsPath, tok, prefsBody("emerald", "auto", "bottom", false, "comfortable", "off", true))
 	if r.status != http.StatusOK {
 		t.Fatalf("second PUT: %d %s", r.status, r.body)
 	}
-	second := ports.PreferencesRequest{Palette: "emerald", Mode: "auto", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "off"}
+	second := ports.PreferencesRequest{Palette: "emerald", Mode: "auto", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "off", Shortcuts: true}
 	if got := getPrefs(t, f, tok); got.PreferencesRequest != second {
 		t.Fatalf("GET after second PUT = %+v, want %+v", got, second)
 	}
@@ -92,17 +92,17 @@ func TestE2E_Preferences_PerPersonNotPerTenant(t *testing.T) {
 	// A member of A holds no role at all: saving their own look needs no permission.
 	_, memberTok := f.createMemberAndLogin(t, a, "prefmember")
 
-	if r := f.authedJSON(t, http.MethodPut, prefsPath, a.AccessToken, prefsBody("coral", "dark", "side", true, "compact", "off")); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, a.AccessToken, prefsBody("coral", "dark", "side", true, "compact", "off", true)); r.status != http.StatusOK {
 		t.Fatalf("owner PUT: %d %s", r.status, r.body)
 	}
-	defaults := ports.PreferencesRequest{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass"}
+	defaults := ports.PreferencesRequest{Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass", Shortcuts: true}
 	if got := getPrefs(t, f, b.AccessToken); got.PreferencesRequest != defaults || got.UpdatedAt != nil {
 		t.Fatalf("another company's owner sees %+v, want defaults", got)
 	}
 	if got := getPrefs(t, f, memberTok); got.PreferencesRequest != defaults || got.UpdatedAt != nil {
 		t.Fatalf("another member of the same company sees %+v, want defaults", got)
 	}
-	if r := f.authedJSON(t, http.MethodPut, prefsPath, memberTok, prefsBody("ocean", "light", "bottom", false, "comfortable", "glass")); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, memberTok, prefsBody("ocean", "light", "bottom", false, "comfortable", "glass", true)); r.status != http.StatusOK {
 		t.Fatalf("member PUT: %d %s", r.status, r.body)
 	}
 	if got := getPrefs(t, f, a.AccessToken); got.Palette != "coral" {
@@ -115,7 +115,7 @@ func TestE2E_Preferences_RefusalsNameTheirFields(t *testing.T) {
 	owner := f.registerAndLogin(t, "prefbad")
 	tok := owner.AccessToken
 
-	body := prefsBody("magenta", "sepia", "side", true, "compact", "glass")
+	body := prefsBody("magenta", "sepia", "side", true, "compact", "glass", true)
 	r := f.authedJSON(t, http.MethodPut, prefsPath, tok, body)
 	if r.status != http.StatusUnprocessableEntity {
 		t.Fatalf("PUT unlisted values: %d %s, want 422", r.status, r.body)
@@ -134,12 +134,17 @@ func TestE2E_Preferences_RefusalsNameTheirFields(t *testing.T) {
 	}
 
 	// A missing key is a full-replace error (400, names the field), a wrong type too.
-	partial := prefsBody("ocean", "dark", "side", true, "compact", "glass")
+	partial := prefsBody("ocean", "dark", "side", true, "compact", "glass", true)
 	delete(partial, "auto_hide_dock")
+	noShortcuts := prefsBody("ocean", "dark", "side", true, "compact", "glass", true)
+	delete(noShortcuts, "shortcuts")
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, tok, noShortcuts); r.status != http.StatusBadRequest {
+		t.Fatalf("PUT missing shortcuts: %d %s, want 400", r.status, r.body)
+	}
 	if r := f.authedJSON(t, http.MethodPut, prefsPath, tok, partial); r.status != http.StatusBadRequest {
 		t.Fatalf("PUT missing key: %d %s, want 400", r.status, r.body)
 	}
-	wrong := prefsBody("ocean", "dark", "side", true, "compact", "glass")
+	wrong := prefsBody("ocean", "dark", "side", true, "compact", "glass", true)
 	wrong["palette"] = 5
 	if r := f.authedJSON(t, http.MethodPut, prefsPath, tok, wrong); r.status != http.StatusBadRequest {
 		t.Fatalf("PUT wrong type: %d %s, want 400", r.status, r.body)
@@ -154,7 +159,7 @@ func TestE2E_Preferences_RequireSignIn(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodGet, prefsPath, "", nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("anon GET: %d, want 401", r.status)
 	}
-	if r := f.authedJSON(t, http.MethodPut, prefsPath, "", prefsBody("iris", "light", "bottom", false, "comfortable", "glass")); r.status != http.StatusUnauthorized {
+	if r := f.authedJSON(t, http.MethodPut, prefsPath, "", prefsBody("iris", "light", "bottom", false, "comfortable", "glass", true)); r.status != http.StatusUnauthorized {
 		t.Fatalf("anon PUT: %d, want 401", r.status)
 	}
 }

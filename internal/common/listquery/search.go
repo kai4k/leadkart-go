@@ -115,3 +115,7 @@ func phoneQuery(raw string) (Phone, error) {
 	}
 	return Phone{Digits: d, Exact: len(d) == nationalDigits}, nil
 }
+
+// ParsePhone reads one typed phone search the way [ListSpec.PhoneQuery] reads its query key: for a caller that
+// holds the text, not a request (a directory search for another module).
+func ParsePhone(raw string) (Phone, error) { return phoneQuery(raw) }

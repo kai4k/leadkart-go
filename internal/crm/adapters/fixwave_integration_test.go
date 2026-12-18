@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
@@ -56,11 +58,11 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 	if err := reminders.UpdateByID(tctx, tid, r.ID(), func(x *reminder.Reminder) (bool, error) { return true, x.StandInFor(manager) }); err != nil {
 		t.Fatal(err)
 	}
-	page, err := reminders.ListPagePending(tctx, tid, reminder.PendingFilter{Mine: manager}, pagination.Cursor{}, 50)
+	page, err := reminders.ListFollowUps(tctx, tid, reminder.FollowUpFilter{Mine: manager}, listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50)
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID() != r.ID() {
 		t.Fatalf("the manager's reminders = %d, %v; want the leaver's reminder through the projection", len(page.Items), err)
 	}
-	if page, err = reminders.ListPagePending(tctx, tid, reminder.PendingFilter{Mine: heir}, pagination.Cursor{}, 50); err != nil || len(page.Items) != 0 {
+	if page, err = reminders.ListFollowUps(tctx, tid, reminder.FollowUpFilter{Mine: heir}, listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, 50); err != nil || len(page.Items) != 0 {
 		t.Fatalf("another member's reminders = %d, %v; want none", len(page.Items), err)
 	}
 
@@ -99,5 +101,19 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 		if err != nil || n != wantN {
 			t.Errorf("stages %v: %d leads, %v; want %d", want, n, err, wantN)
 		}
+	}
+}
+
+// A scope that resolves to nobody answers an empty page and runs no statement: the repository here holds no pool
+// and no transactor, so any statement (or any transaction) would be a nil dereference.
+func TestListFollowUps_ScopeOfNobodyRunsNoStatement(t *testing.T) {
+	reminders := adapters.NewReminderRepository(nil, nil)
+	tid := tenant.ID(ids.NewV7().String())
+	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {
+		page, err := reminders.ListFollowUps(withTenantCtxFromString(t.Context(), tid.String()), tid,
+			reminder.FollowUpFilter{LeadScope: []string{}}, listquery.Sort{Key: "due", Dir: dir}, pagination.Cursor{}, 50)
+		require.NoError(t, err)
+		require.Empty(t, page.Items)
+		require.False(t, page.HasMore)
 	}
 }

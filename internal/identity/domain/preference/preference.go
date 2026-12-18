@@ -66,6 +66,7 @@ const (
 	FieldAutoHideDock = "auto_hide_dock"
 	FieldDensity      = "density"
 	FieldTransparency = "transparency"
+	FieldShortcuts    = "shortcuts"
 
 	CodeRequired  = "required"
 	CodeNotInList = "not_in_list"
@@ -91,6 +92,8 @@ type Values struct {
 	AutoHideDock bool
 	Density      Density
 	Transparency Transparency
+	// Shortcuts is whether single-key shortcuts are on (default on).
+	Shortcuts bool
 }
 
 // Raw is the untrusted input of [NewValues]. AutoHideDock is a pointer so that an absent value
@@ -102,6 +105,8 @@ type Raw struct {
 	AutoHideDock *bool
 	Density      string
 	Transparency string
+	// Shortcuts is a pointer so that an absent value is told apart from false.
+	Shortcuts *bool
 }
 
 // Defaults is what a person who never saved anything gets (the web defaults).
@@ -113,6 +118,7 @@ func Defaults() Values {
 		AutoHideDock: false,
 		Density:      DensityComfortable,
 		Transparency: TransparencyGlass,
+		Shortcuts:    true,
 	}
 }
 
@@ -133,6 +139,9 @@ func NewValues(raw Raw) (Values, error) {
 	check(FieldDock, raw.Dock, string(DockBottom), string(DockSide))
 	check(FieldDensity, raw.Density, string(DensityComfortable), string(DensityCompact))
 	check(FieldTransparency, raw.Transparency, string(TransparencyGlass), string(TransparencyReduced), string(TransparencyOff))
+	if raw.Shortcuts == nil {
+		fields[FieldShortcuts] = []string{CodeRequired}
+	}
 	if raw.AutoHideDock == nil {
 		fields[FieldAutoHideDock] = []string{CodeRequired}
 	}
@@ -146,6 +155,7 @@ func NewValues(raw Raw) (Values, error) {
 		AutoHideDock: *raw.AutoHideDock,
 		Density:      Density(raw.Density),
 		Transparency: Transparency(raw.Transparency),
+		Shortcuts:    *raw.Shortcuts,
 	}, nil
 }
 

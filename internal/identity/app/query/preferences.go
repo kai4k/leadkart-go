@@ -20,6 +20,7 @@ type PreferencesView struct {
 	AutoHideDock bool
 	Density      string
 	Transparency string
+	Shortcuts    bool
 	// UpdatedAt is when the look was last saved; nil means it was never saved and the
 	// values are the server defaults, which the web must tell apart from a saved look.
 	UpdatedAt *time.Time
@@ -29,7 +30,7 @@ type PreferencesView struct {
 func preferencesViewOf(v preference.Values) PreferencesView {
 	return PreferencesView{
 		Palette: string(v.Palette), Mode: string(v.Mode), Dock: string(v.Dock),
-		AutoHideDock: v.AutoHideDock, Density: string(v.Density), Transparency: string(v.Transparency),
+		AutoHideDock: v.AutoHideDock, Density: string(v.Density), Transparency: string(v.Transparency), Shortcuts: v.Shortcuts,
 	}
 }
 

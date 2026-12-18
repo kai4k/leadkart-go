@@ -57,7 +57,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -76,7 +77,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -97,7 +99,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -179,7 +182,7 @@ WHERE  tenant_id = $1
 -- COLLATE "C" (byte order), so the range is exactly "starts with q". Two plain comparisons of the
 -- column against parameter expressions, which Postgres lets an index serve behind row-level security
 -- (see migration 20261126100033) and which plan the same as parameters. The caller never sends an
--- empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key.
+-- empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key_id.
 SELECT id
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
@@ -191,12 +194,12 @@ LIMIT  sqlc.arg('row_limit')::int;
 -- name: SearchLeadIDsByNameAssignedTo :many
 -- SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
 -- one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
--- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key, one walk per member (each
+-- the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key_id, one walk per member (each
 -- asked member once, as `= ANY` took them): the company, the member, then the same name-key range, so
 -- the read touches only in-scope matches. Written as one `assignee_membership_id = ANY($2)` read, a
 -- generic plan priced the company at 1 / n_distinct(tenant_id) of the table (about one lead beside a
 -- long tail of small companies) and walked the company's whole name range through
--- idx_crm_leads_tenant_name_key, the members a filter (lane CR). Each member's walk is in name order,
+-- idx_crm_leads_tenant_name_key_id, the members a filter (lane CR). Each member's walk is in name order,
 -- the order its index gives: without it, a generic plan priced every (tenant, assignee) index at one
 -- row and took the smallest, idx_crm_leads_tenant_assignee, a walk of the member's whole book. Which
 -- of more than row_limit matches come back was never fixed (no ORDER BY outside), and is not now.
@@ -260,267 +263,6 @@ WHERE  r.tenant_id = $1
   AND  r.state = 'pending'
   AND  l.assignee_membership_id = $2;
 
--- name: ListCrmLeadsPage :many
--- Cursor (keyset) pagination on (created_at, id) DESC per ADR 0038.
--- Composite filter columns supplied as nullable params — pass NULL /
--- empty to disable a given filter.
---
--- LIMIT is $page_size + 1 (peek-one-extra) — adapter strips the extra
--- row + sets HasMore based on the returned row count.
---
--- pg_trgm name search uses ILIKE so the GIN trgm index lights up
--- naturally; the adapter wraps the user-supplied query in `%pat%`.
---
--- ?missing= and ?source=imported read ListCustomerCrmLeadsPage (the customers' own partial index).
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
-  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
-  AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
-        OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
-        OR (sqlc.arg('self_unassigned')::bool AND assignee_membership_id IS NULL))
-  AND  (sqlc.narg('assignee_in')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('assignee_in')::uuid[]))
-  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
-  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
-  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
-  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
-  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
-  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
-  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
-        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListCustomerCrmLeadsPage :many
--- The customers (kind customer: a lead at stage converted, preflight M13) of ?missing= (the customers
--- without a phone, pincode, address (address_line1) or state, crmlead.GapFields) and of
--- ?source=imported (the customers a workbook import brought; every imported lead lands converted, and
--- converted is terminal). A statement of its own so `stage = 'converted'` is a literal and the partial
--- index idx_crm_leads_tenant_customers_created serves it under a generic plan too: inside
--- ListCrmLeadsPage both were switches no index can serve, and a page of old customers under many newer
--- prospects walked the whole company (RG2-M14 class). Otherwise the same filters, keyset and order as
--- ListCrmLeadsPage. The adapter routes the pool and ?source=manual to their own statements first.
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  stage = 'converted'
-  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
-  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
-  AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
-        OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
-        OR (sqlc.arg('self_unassigned')::bool AND assignee_membership_id IS NULL))
-  AND  (sqlc.narg('assignee_in')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('assignee_in')::uuid[]))
-  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
-  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
-  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
-  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
-  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
-  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT sqlc.arg('imported_only')::bool OR import_id IS NOT NULL)
-  AND  CASE sqlc.arg('missing')::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN phone_e164 IS NULL
-           WHEN 'pincode'    THEN pincode = ''
-           WHEN 'address'    THEN address_line1 IS NULL
-           WHEN 'state_code' THEN state_code IS NULL
-           WHEN 'owner'      THEN assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
-        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListManualCrmLeadsPage :many
--- ?source=manual (LB-2, RG2-M14): the leads typed in by hand, a small slice of a company that buys its
--- leads. A statement of its own so `source_purchase_id IS NULL` is a literal and the partial index
--- idx_crm_leads_tenant_manual_created serves it under a generic plan too; inside ListCrmLeadsPage the
--- source could only be a switch no index can serve, and a page walked the whole company. Otherwise the
--- same filters, keyset and order as ListCrmLeadsPage. (?source=purchased stays in ListCrmLeadsPage:
--- purchased leads are the bulk of a company, so its keyset walk fills a page at once.)
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  source_purchase_id IS NULL
-  AND  import_id IS NULL
-  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
-  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
-  AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
-        OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
-        OR (sqlc.arg('self_unassigned')::bool AND assignee_membership_id IS NULL))
-  AND  (sqlc.narg('assignee_in')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('assignee_in')::uuid[]))
-  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
-  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
-  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
-  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
-  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
-  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  CASE sqlc.arg('missing')::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
-           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
-        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListUnassignedCrmLeadsPage :many
--- The pool (LB-1): leads with no assignee, newest first, keyset on (created_at, id) DESC. A statement
--- of its own because the predicate must be a literal for the partial index
--- idx_crm_leads_tenant_unassigned_created to serve it under a generic plan too; behind a
--- "$n OR assignee IS NULL" switch only a custom plan could. The assignee filters are absent: the pool
--- is who holds no lead, so they cannot apply (the port refuses the combination).
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  assignee_membership_id IS NULL
-  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
-  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
-  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
-  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
-  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
-  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
-  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
-  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT sqlc.arg('imported_only')::bool OR import_id IS NOT NULL)
-  AND  (NOT sqlc.arg('manual_only')::bool OR (source_purchase_id IS NULL AND import_id IS NULL))
-  AND  CASE sqlc.arg('missing')::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
-           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
-        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListBatchCrmLeadsPage :many
--- "The book X left" (ADR 0077): the leads one handover (or one bulk call) moved, newest first, keyset on
--- (created_at, id) DESC. A statement of its own: the batch is a mandatory predicate, so the plan starts
--- from the batch's rows in idx_assignment_history_tenant_batch (an index-only read of lead_id), reads
--- those leads by primary key and sorts the batch, bounded by it and never by the company. The pool
--- (unassigned) cannot combine with a batch (the port refuses it); the source is a switch here because
--- the batch is the small side whichever slice it is.
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads l
-WHERE  l.tenant_id = $1
-  AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
-              WHERE h.tenant_id = $1 AND h.batch_id = sqlc.arg('batch_id')::uuid)
-  AND  (sqlc.narg('stage')::text IS NULL OR stage = sqlc.narg('stage')::text)
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
-  AND  (sqlc.narg('temperature')::text IS NULL OR temperature = sqlc.narg('temperature')::text)
-  AND  (sqlc.narg('assignee')::uuid IS NULL OR assignee_membership_id = sqlc.narg('assignee')::uuid)
-  AND  (sqlc.narg('self_assignees')::uuid[] IS NULL
-        OR assignee_membership_id = ANY(sqlc.narg('self_assignees')::uuid[])
-        OR (sqlc.arg('self_unassigned')::bool AND assignee_membership_id IS NULL))
-  AND  (sqlc.narg('assignee_in')::uuid[] IS NULL OR assignee_membership_id = ANY(sqlc.narg('assignee_in')::uuid[]))
-  AND  (sqlc.narg('city')::text IS NULL OR city = sqlc.narg('city')::text)
-  AND  (sqlc.narg('pincode')::text IS NULL OR pincode = sqlc.narg('pincode')::text)
-  AND  (sqlc.narg('business_type')::text IS NULL OR business_type = sqlc.narg('business_type')::text)
-  AND  (sqlc.narg('medicine_system')::text IS NULL OR medicine_system = sqlc.narg('medicine_system')::text)
-  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
-  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_query')::text IS NULL OR contact_name ILIKE sqlc.narg('name_query')::text)
-  AND  (NOT sqlc.arg('purchased_only')::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT sqlc.arg('imported_only')::bool OR import_id IS NOT NULL)
-  AND  (NOT sqlc.arg('manual_only')::bool OR (source_purchase_id IS NULL AND import_id IS NULL))
-  AND  CASE sqlc.arg('missing')::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
-           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR
-        (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('page_size')::int;
 
 -- name: InsertCrmLeads :exec
 -- The workbook importer's customers (crmlead.NewImported) through CrmLeadRepository.AddMany: one
@@ -670,7 +412,8 @@ CROSS  JOIN LATERAL (
            created_at, created_by_membership_id, assignment_version,
            profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-           pending_owner_mobile, pending_owner_email
+           pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -694,3 +437,81 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(pending_owner_mobiles)::text[]) AS pending_owner_mobile,
                unnest(sqlc.arg(pending_owner_emails)::text[]) AS pending_owner_email) AS u
 WHERE  l.id = u.id;
+
+-- name: SetLeadLastContacted :exec
+-- The projection of the latest call: only ever forward (a call logged out of order, or an import's older
+-- calls, never move it back). The one writer of last_contacted_at.
+UPDATE crm.crm_leads
+SET    last_contacted_at = sqlc.arg('logged_at')::timestamptz
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  id = sqlc.arg('lead_id')::uuid
+  AND  (last_contacted_at IS NULL OR last_contacted_at < sqlc.arg('logged_at')::timestamptz);
+
+-- name: RecomputeLeadNextFollowUp :exec
+-- The projection of the earliest pending reminder, recomputed from state (never from the event that
+-- announced it), so a replay or a reordered event cannot resurrect a reminder that is done. The one writer
+-- of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due. A lost lead has none: its follow-ups ended
+-- with it (they are cancelled, and this covers the moment before that lands).
+UPDATE crm.crm_leads l
+SET    next_follow_up_at = CASE WHEN l.stage = 'lost' THEN NULL ELSE (SELECT min(r.due_at)
+                            FROM   crm.reminders r
+                            WHERE  r.tenant_id = sqlc.arg('tenant_id')::uuid
+                              AND  r.lead_id = sqlc.arg('lead_id')::uuid
+                              AND  r.state = 'pending') END
+WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  l.id = sqlc.arg('lead_id')::uuid;
+
+-- name: SearchLeadIDsByPhone :many
+-- Leads whose 10-digit national number STARTS with the digits typed (the whole number is a range of one
+-- key), returning ids only. A range over the stored key phone_key = right(phone_e164, 10), COLLATE "C",
+-- so [d, d || U+10FFFF) is exactly "starts with d" (the name search's shape). The caller sends 4 to 10
+-- digits (listquery.ParsePhone). Served by idx_crm_leads_tenant_phone_key.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_key >= sqlc.arg('digits')::text
+  AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+ORDER  BY phone_key, id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByPhoneAssignedTo :many
+-- SearchLeadIDsByPhone inside a restricted lead scope: one walk per member through
+-- idx_crm_leads_tenant_assignee_phone_key (the shape of SearchLeadIDsByNameAssignedTo, for the same
+-- reason: one `= ANY` read is priced on the company's row estimate).
+SELECT l.id
+FROM   (SELECT DISTINCT unnest(sqlc.arg('assignees')::uuid[]) AS id) m
+CROSS  JOIN LATERAL (SELECT ld.id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.tenant_id = sqlc.arg('tenant_id')::uuid
+                       AND  ld.assignee_membership_id = m.id
+                       AND  ld.phone_key >= sqlc.arg('digits')::text
+                       AND  ld.phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+                     ORDER  BY ld.phone_key
+                     LIMIT  sqlc.arg('row_limit')::int) l
+LIMIT  sqlc.arg('row_limit')::int;
+
+
+
+-- name: SearchLeadIDsByNameUnassigned :many
+-- SearchLeadIDsByName over the unassigned pool, for a lead scope that sees it: the same name-key range
+-- behind the (company, no assignee) prefix of idx_crm_leads_tenant_assignee_name_key_id (NULL is a key value
+-- of a btree), so the read touches only pool matches.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  assignee_membership_id IS NULL
+  AND  contact_name_key >= lower(sqlc.arg('name_prefix')::text)
+  AND  contact_name_key <  (lower(sqlc.arg('name_prefix')::text) || chr(1114111))
+ORDER  BY contact_name_key, id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByPhoneUnassigned :many
+-- SearchLeadIDsByPhone over the unassigned pool (see SearchLeadIDsByNameUnassigned).
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  assignee_membership_id IS NULL
+  AND  phone_key >= sqlc.arg('digits')::text
+  AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
+ORDER  BY phone_key, id
+LIMIT  sqlc.arg('row_limit')::int;

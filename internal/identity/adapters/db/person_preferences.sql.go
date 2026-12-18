@@ -12,7 +12,7 @@ import (
 )
 
 const getPersonPreferences = `-- name: GetPersonPreferences :one
-SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at
+SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at, shortcuts
 FROM   identity.person_preferences
 WHERE  person_id = $1
 `
@@ -29,12 +29,13 @@ func (q *Queries) GetPersonPreferences(ctx context.Context, personID pgtype.UUID
 		&i.Density,
 		&i.Transparency,
 		&i.UpdatedAt,
+		&i.Shortcuts,
 	)
 	return i, err
 }
 
 const getPersonPreferencesForUpdate = `-- name: GetPersonPreferencesForUpdate :one
-SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at
+SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at, shortcuts
 FROM   identity.person_preferences
 WHERE  person_id = $1
 FOR UPDATE
@@ -52,6 +53,7 @@ func (q *Queries) GetPersonPreferencesForUpdate(ctx context.Context, personID pg
 		&i.Density,
 		&i.Transparency,
 		&i.UpdatedAt,
+		&i.Shortcuts,
 	)
 	return i, err
 }
@@ -59,8 +61,8 @@ func (q *Queries) GetPersonPreferencesForUpdate(ctx context.Context, personID pg
 const insertPersonPreferences = `-- name: InsertPersonPreferences :exec
 
 INSERT INTO identity.person_preferences (
-    person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    person_id, palette, mode, dock, auto_hide_dock, density, transparency, shortcuts, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertPersonPreferencesParams struct {
@@ -71,6 +73,7 @@ type InsertPersonPreferencesParams struct {
 	AutoHideDock bool
 	Density      string
 	Transparency string
+	Shortcuts    bool
 	UpdatedAt    pgtype.Timestamptz
 }
 
@@ -84,6 +87,7 @@ func (q *Queries) InsertPersonPreferences(ctx context.Context, arg InsertPersonP
 		arg.AutoHideDock,
 		arg.Density,
 		arg.Transparency,
+		arg.Shortcuts,
 		arg.UpdatedAt,
 	)
 	return err
@@ -97,7 +101,8 @@ UPDATE identity.person_preferences SET
     auto_hide_dock = $5,
     density        = $6,
     transparency   = $7,
-    updated_at     = $8
+    shortcuts      = $8,
+    updated_at     = $9
 WHERE person_id = $1
 `
 
@@ -109,6 +114,7 @@ type UpdatePersonPreferencesParams struct {
 	AutoHideDock bool
 	Density      string
 	Transparency string
+	Shortcuts    bool
 	UpdatedAt    pgtype.Timestamptz
 }
 
@@ -121,6 +127,7 @@ func (q *Queries) UpdatePersonPreferences(ctx context.Context, arg UpdatePersonP
 		arg.AutoHideDock,
 		arg.Density,
 		arg.Transparency,
+		arg.Shortcuts,
 		arg.UpdatedAt,
 	)
 	return err

@@ -98,3 +98,35 @@ func TestLeadDto_AProspectNamesTheGapsItsActionsEnforce(t *testing.T) {
 		map[string]any{"field": "state_code", "blocks": []any{"quoting", "invoicing"}},
 	}, got["missing_fields"])
 }
+
+func TestLogCall_CallbackWindowBothOrNeither(t *testing.T) {
+	t.Parallel()
+	const start, end = `"2026-12-20T09:00:00Z"`, `"2026-12-20T11:00:00Z"`
+	for name, tc := range map[string]struct {
+		body string
+		want int
+		code string
+	}{
+		"neither":          {`{"outcome":"callback_requested"}`, http.StatusCreated, ""},
+		"both":             {`{"outcome":"callback_requested","callback_window_start_at":` + start + `,"callback_window_end_at":` + end + `}`, http.StatusCreated, ""},
+		"start alone":      {`{"outcome":"callback_requested","callback_window_start_at":` + start + `}`, http.StatusUnprocessableEntity, "invalid_callback_window"},
+		"end alone":        {`{"outcome":"callback_requested","callback_window_end_at":` + end + `}`, http.StatusUnprocessableEntity, "invalid_callback_window"},
+		"end before":       {`{"outcome":"callback_requested","callback_window_start_at":` + end + `,"callback_window_end_at":` + start + `}`, http.StatusUnprocessableEntity, "invalid_callback_window"},
+		"end equals start": {`{"outcome":"callback_requested","callback_window_start_at":` + start + `,"callback_window_end_at":` + start + `}`, http.StatusUnprocessableEntity, "invalid_callback_window"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newAccessWorld(t)
+			l := w.lead(t)
+			c := w.claims(w.owner, permission.IdentityPermissions.Crm.Leads.ReadAll)
+			r := httptest.NewRequestWithContext(h8Ctx(t.Context(), c), http.MethodPost, "/", strings.NewReader(tc.body))
+			r.SetPathValue("leadId", l.ID().String())
+			rec := httptest.NewRecorder()
+			handleLogCall(silentLog(), w.app).ServeHTTP(rec, r)
+			require.Equal(t, tc.want, rec.Code, rec.Body.String())
+			if tc.code != "" {
+				require.Contains(t, rec.Body.String(), tc.code)
+			}
+		})
+	}
+}

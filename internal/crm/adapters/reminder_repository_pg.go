@@ -154,17 +154,6 @@ func (r *ReminderRepository) ListPagePending(
 	read := func(ctx context.Context, q *db.Queries) ([]db.CrmReminder, error) {
 		return q.ListPendingRemindersPage(ctx, params)
 	}
-	if filter.Mine != "" {
-		// the Home read has a statement of its own so both its index arms survive a generic plan
-		mineParams := db.ListMyPendingRemindersPageParams{
-			TenantID: params.TenantID, Mine: uuidParamOpt(filter.Mine), Assignee: params.Assignee,
-			LeadAssignees: params.LeadAssignees, LeadUnassigned: params.LeadUnassigned, Type: params.Type,
-			LeadID: params.LeadID, CursorDueAt: params.CursorDueAt, CursorID: params.CursorID, PageSize: params.PageSize,
-		}
-		read = func(ctx context.Context, q *db.Queries) ([]db.CrmReminder, error) {
-			return q.ListMyPendingRemindersPage(ctx, mineParams)
-		}
-	}
 	var rows []db.CrmReminder
 	// JoinTx: inside a unit of work (the assignment moving a lead's reminders) the list reads on the
 	// caller's transaction, so it sees that transaction's own writes and takes no second connection.
@@ -308,6 +297,8 @@ func insertReminderRow(ctx context.Context, q *db.Queries, r *reminder.Reminder)
 		CancelReason:             r.CancelReason(),
 		CreatedAt:                pgconv.PgRequiredTimestamp(r.CreatedAt()),
 		ResponsibleMembershipID:  uuidParamOpt(r.ResponsibleMembershipID()),
+		DueNotifiedAt:            pgconv.PgTimestamp(r.DueNotifiedAt()),
+		LeadOwnerMembershipID:    uuidParamOpt(r.LeadOwnerProjection()), // the read model of the worklist; NULL = the pool
 	}); err != nil {
 		// Translate the partial-unique-index 23505 fires (the
 		// callback-pending + mature-pending guards) into the domain
@@ -347,6 +338,9 @@ func persistReminderState(ctx context.Context, q *db.Queries, r *reminder.Remind
 		CancelReason:             r.CancelReason(),
 		AssignedToMembershipID:   assignedTo,
 		ResponsibleMembershipID:  uuidParamOpt(r.ResponsibleMembershipID()),
+		DueAt:                    pgconv.PgRequiredTimestamp(r.DueAt()),
+		Notes:                    r.Notes(),
+		DueNotifiedAt:            pgconv.PgTimestamp(r.DueNotifiedAt()),
 	})
 }
 
@@ -402,6 +396,7 @@ func rowToReminder(row db.CrmReminder) (*reminder.Reminder, error) {
 		CancelledAt:              pgconv.TimeFromPg(row.CancelledAt),
 		CancelledByMembershipID:  uuidStringOrEmpty(row.CancelledByMembershipID),
 		CancelReason:             row.CancelReason,
+		DueNotifiedAt:            pgconv.TimeFromPg(row.DueNotifiedAt),
 		CreatedAt:                pgconv.TimeFromPg(row.CreatedAt),
 	}), nil
 }

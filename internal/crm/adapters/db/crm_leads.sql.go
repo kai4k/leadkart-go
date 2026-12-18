@@ -135,7 +135,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -189,6 +190,12 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.SourceKey,
 		&i.PendingOwnerMobile,
 		&i.PendingOwnerEmail,
+		&i.LastContactedAt,
+		&i.NextFollowUpAt,
+		&i.PhoneKey,
+		&i.CityKey,
+		&i.GstinKey,
+		&i.TemperatureRank,
 	)
 	return i, err
 }
@@ -206,7 +213,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -263,6 +271,12 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.SourceKey,
 		&i.PendingOwnerMobile,
 		&i.PendingOwnerEmail,
+		&i.LastContactedAt,
+		&i.NextFollowUpAt,
+		&i.PhoneKey,
+		&i.CityKey,
+		&i.GstinKey,
+		&i.TemperatureRank,
 	)
 	return i, err
 }
@@ -280,7 +294,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        created_at, created_by_membership_id, assignment_version,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -337,6 +352,12 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.SourceKey,
 		&i.PendingOwnerMobile,
 		&i.PendingOwnerEmail,
+		&i.LastContactedAt,
+		&i.NextFollowUpAt,
+		&i.PhoneKey,
+		&i.CityKey,
+		&i.GstinKey,
+		&i.TemperatureRank,
 	)
 	return i, err
 }
@@ -692,179 +713,6 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 	return err
 }
 
-const listBatchCrmLeadsPage = `-- name: ListBatchCrmLeadsPage :many
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads l
-WHERE  l.tenant_id = $1
-  AND  l.id IN (SELECT h.lead_id FROM crm.assignment_history h
-              WHERE h.tenant_id = $1 AND h.batch_id = $2::uuid)
-  AND  ($3::text IS NULL OR stage = $3::text)
-  AND  ($4::text[] IS NULL OR stage = ANY($4::text[]))
-  AND  ($5::text IS NULL OR temperature = $5::text)
-  AND  ($6::uuid IS NULL OR assignee_membership_id = $6::uuid)
-  AND  ($7::uuid[] IS NULL
-        OR assignee_membership_id = ANY($7::uuid[])
-        OR ($8::bool AND assignee_membership_id IS NULL))
-  AND  ($9::uuid[] IS NULL OR assignee_membership_id = ANY($9::uuid[]))
-  AND  ($10::text IS NULL OR city = $10::text)
-  AND  ($11::text IS NULL OR pincode = $11::text)
-  AND  ($12::text IS NULL OR business_type = $12::text)
-  AND  ($13::text IS NULL OR medicine_system = $13::text)
-  AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
-  AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL OR contact_name ILIKE $16::text)
-  AND  (NOT $17::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT $18::bool OR import_id IS NOT NULL)
-  AND  (NOT $19::bool OR (source_purchase_id IS NULL AND import_id IS NULL))
-  AND  CASE $20::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
-           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  ($21::timestamptz IS NULL OR
-        (created_at, id) < ($21::timestamptz, $22::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  $23::int
-`
-
-type ListBatchCrmLeadsPageParams struct {
-	TenantID        pgtype.UUID
-	BatchID         pgtype.UUID
-	Stage           *string
-	Stages          []string
-	Temperature     *string
-	Assignee        pgtype.UUID
-	SelfAssignees   []pgtype.UUID
-	SelfUnassigned  bool
-	AssigneeIn      []pgtype.UUID
-	City            *string
-	Pincode         *string
-	BusinessType    *string
-	MedicineSystem  *string
-	ProductRanges   []string
-	DosageForms     []string
-	NameQuery       *string
-	PurchasedOnly   bool
-	ImportedOnly    bool
-	ManualOnly      bool
-	Missing         string
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	PageSize        int32
-}
-
-// "The book X left" (ADR 0077): the leads one handover (or one bulk call) moved, newest first, keyset on
-// (created_at, id) DESC. A statement of its own: the batch is a mandatory predicate, so the plan starts
-// from the batch's rows in idx_assignment_history_tenant_batch (an index-only read of lead_id), reads
-// those leads by primary key and sorts the batch, bounded by it and never by the company. The pool
-// (unassigned) cannot combine with a batch (the port refuses it); the source is a switch here because
-// the batch is the small side whichever slice it is.
-func (q *Queries) ListBatchCrmLeadsPage(ctx context.Context, arg ListBatchCrmLeadsPageParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listBatchCrmLeadsPage,
-		arg.TenantID,
-		arg.BatchID,
-		arg.Stage,
-		arg.Stages,
-		arg.Temperature,
-		arg.Assignee,
-		arg.SelfAssignees,
-		arg.SelfUnassigned,
-		arg.AssigneeIn,
-		arg.City,
-		arg.Pincode,
-		arg.BusinessType,
-		arg.MedicineSystem,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PurchasedOnly,
-		arg.ImportedOnly,
-		arg.ManualOnly,
-		arg.Missing,
-		arg.CursorCreatedAt,
-		arg.CursorID,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCrmLeadIDsAssignedTo = `-- name: ListCrmLeadIDsAssignedTo :many
 SELECT id
 FROM   crm.crm_leads
@@ -983,7 +831,7 @@ func (q *Queries) ListCrmLeadIDsBySourceKeys(ctx context.Context, arg ListCrmLea
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (
     SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
@@ -998,7 +846,8 @@ CROSS  JOIN LATERAL (
            created_at, created_by_membership_id, assignment_version,
            profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-           pending_owner_mobile, pending_owner_email
+           pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -1072,332 +921,12 @@ func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsFor
 			&i.SourceKey,
 			&i.PendingOwnerMobile,
 			&i.PendingOwnerEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCrmLeadsPage = `-- name: ListCrmLeadsPage :many
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  ($2::text IS NULL OR stage = $2::text)
-  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
-  AND  ($4::text IS NULL OR temperature = $4::text)
-  AND  ($5::uuid IS NULL OR assignee_membership_id = $5::uuid)
-  AND  ($6::uuid[] IS NULL
-        OR assignee_membership_id = ANY($6::uuid[])
-        OR ($7::bool AND assignee_membership_id IS NULL))
-  AND  ($8::uuid[] IS NULL OR assignee_membership_id = ANY($8::uuid[]))
-  AND  ($9::text IS NULL OR city = $9::text)
-  AND  ($10::text IS NULL OR pincode = $10::text)
-  AND  ($11::text IS NULL OR business_type = $11::text)
-  AND  ($12::text IS NULL OR medicine_system = $12::text)
-  AND  ($13::text[] IS NULL OR product_ranges @> $13::text[])
-  AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
-  AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
-  AND  (NOT $16::bool OR source_purchase_id IS NOT NULL)
-  AND  ($17::timestamptz IS NULL OR
-        (created_at, id) < ($17::timestamptz, $18::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  $19::int
-`
-
-type ListCrmLeadsPageParams struct {
-	TenantID        pgtype.UUID
-	Stage           *string
-	Stages          []string
-	Temperature     *string
-	Assignee        pgtype.UUID
-	SelfAssignees   []pgtype.UUID
-	SelfUnassigned  bool
-	AssigneeIn      []pgtype.UUID
-	City            *string
-	Pincode         *string
-	BusinessType    *string
-	MedicineSystem  *string
-	ProductRanges   []string
-	DosageForms     []string
-	NameQuery       *string
-	PurchasedOnly   bool
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	PageSize        int32
-}
-
-// Cursor (keyset) pagination on (created_at, id) DESC per ADR 0038.
-// Composite filter columns supplied as nullable params — pass NULL /
-// empty to disable a given filter.
-//
-// LIMIT is $page_size + 1 (peek-one-extra) — adapter strips the extra
-// row + sets HasMore based on the returned row count.
-//
-// pg_trgm name search uses ILIKE so the GIN trgm index lights up
-// naturally; the adapter wraps the user-supplied query in `%pat%`.
-//
-// ?missing= and ?source=imported read ListCustomerCrmLeadsPage (the customers' own partial index).
-func (q *Queries) ListCrmLeadsPage(ctx context.Context, arg ListCrmLeadsPageParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCrmLeadsPage,
-		arg.TenantID,
-		arg.Stage,
-		arg.Stages,
-		arg.Temperature,
-		arg.Assignee,
-		arg.SelfAssignees,
-		arg.SelfUnassigned,
-		arg.AssigneeIn,
-		arg.City,
-		arg.Pincode,
-		arg.BusinessType,
-		arg.MedicineSystem,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PurchasedOnly,
-		arg.CursorCreatedAt,
-		arg.CursorID,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCustomerCrmLeadsPage = `-- name: ListCustomerCrmLeadsPage :many
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  stage = 'converted'
-  AND  ($2::text IS NULL OR stage = $2::text)
-  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
-  AND  ($4::text IS NULL OR temperature = $4::text)
-  AND  ($5::uuid IS NULL OR assignee_membership_id = $5::uuid)
-  AND  ($6::uuid[] IS NULL
-        OR assignee_membership_id = ANY($6::uuid[])
-        OR ($7::bool AND assignee_membership_id IS NULL))
-  AND  ($8::uuid[] IS NULL OR assignee_membership_id = ANY($8::uuid[]))
-  AND  ($9::text IS NULL OR city = $9::text)
-  AND  ($10::text IS NULL OR pincode = $10::text)
-  AND  ($11::text IS NULL OR business_type = $11::text)
-  AND  ($12::text IS NULL OR medicine_system = $12::text)
-  AND  ($13::text[] IS NULL OR product_ranges @> $13::text[])
-  AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
-  AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
-  AND  (NOT $16::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT $17::bool OR import_id IS NOT NULL)
-  AND  CASE $18::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN phone_e164 IS NULL
-           WHEN 'pincode'    THEN pincode = ''
-           WHEN 'address'    THEN address_line1 IS NULL
-           WHEN 'state_code' THEN state_code IS NULL
-           WHEN 'owner'      THEN assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  ($19::timestamptz IS NULL OR
-        (created_at, id) < ($19::timestamptz, $20::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  $21::int
-`
-
-type ListCustomerCrmLeadsPageParams struct {
-	TenantID        pgtype.UUID
-	Stage           *string
-	Stages          []string
-	Temperature     *string
-	Assignee        pgtype.UUID
-	SelfAssignees   []pgtype.UUID
-	SelfUnassigned  bool
-	AssigneeIn      []pgtype.UUID
-	City            *string
-	Pincode         *string
-	BusinessType    *string
-	MedicineSystem  *string
-	ProductRanges   []string
-	DosageForms     []string
-	NameQuery       *string
-	PurchasedOnly   bool
-	ImportedOnly    bool
-	Missing         string
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	PageSize        int32
-}
-
-// The customers (kind customer: a lead at stage converted, preflight M13) of ?missing= (the customers
-// without a phone, pincode, address (address_line1) or state, crmlead.GapFields) and of
-// ?source=imported (the customers a workbook import brought; every imported lead lands converted, and
-// converted is terminal). A statement of its own so `stage = 'converted'` is a literal and the partial
-// index idx_crm_leads_tenant_customers_created serves it under a generic plan too: inside
-// ListCrmLeadsPage both were switches no index can serve, and a page of old customers under many newer
-// prospects walked the whole company (RG2-M14 class). Otherwise the same filters, keyset and order as
-// ListCrmLeadsPage. The adapter routes the pool and ?source=manual to their own statements first.
-func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomerCrmLeadsPageParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listCustomerCrmLeadsPage,
-		arg.TenantID,
-		arg.Stage,
-		arg.Stages,
-		arg.Temperature,
-		arg.Assignee,
-		arg.SelfAssignees,
-		arg.SelfUnassigned,
-		arg.AssigneeIn,
-		arg.City,
-		arg.Pincode,
-		arg.BusinessType,
-		arg.MedicineSystem,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PurchasedOnly,
-		arg.ImportedOnly,
-		arg.Missing,
-		arg.CursorCreatedAt,
-		arg.CursorID,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
 		); err != nil {
 			return nil, err
 		}
@@ -1503,168 +1032,6 @@ func (q *Queries) ListLeadsHoldingPhones(ctx context.Context, arg ListLeadsHoldi
 	return items, nil
 }
 
-const listManualCrmLeadsPage = `-- name: ListManualCrmLeadsPage :many
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  source_purchase_id IS NULL
-  AND  import_id IS NULL
-  AND  ($2::text IS NULL OR stage = $2::text)
-  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
-  AND  ($4::text IS NULL OR temperature = $4::text)
-  AND  ($5::uuid IS NULL OR assignee_membership_id = $5::uuid)
-  AND  ($6::uuid[] IS NULL
-        OR assignee_membership_id = ANY($6::uuid[])
-        OR ($7::bool AND assignee_membership_id IS NULL))
-  AND  ($8::uuid[] IS NULL OR assignee_membership_id = ANY($8::uuid[]))
-  AND  ($9::text IS NULL OR city = $9::text)
-  AND  ($10::text IS NULL OR pincode = $10::text)
-  AND  ($11::text IS NULL OR business_type = $11::text)
-  AND  ($12::text IS NULL OR medicine_system = $12::text)
-  AND  ($13::text[] IS NULL OR product_ranges @> $13::text[])
-  AND  ($14::text[] IS NULL OR dosage_forms @> $14::text[])
-  AND  ($15::text IS NULL OR contact_name ILIKE $15::text)
-  AND  CASE $16::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
-           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  ($17::timestamptz IS NULL OR
-        (created_at, id) < ($17::timestamptz, $18::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  $19::int
-`
-
-type ListManualCrmLeadsPageParams struct {
-	TenantID        pgtype.UUID
-	Stage           *string
-	Stages          []string
-	Temperature     *string
-	Assignee        pgtype.UUID
-	SelfAssignees   []pgtype.UUID
-	SelfUnassigned  bool
-	AssigneeIn      []pgtype.UUID
-	City            *string
-	Pincode         *string
-	BusinessType    *string
-	MedicineSystem  *string
-	ProductRanges   []string
-	DosageForms     []string
-	NameQuery       *string
-	Missing         string
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	PageSize        int32
-}
-
-// ?source=manual (LB-2, RG2-M14): the leads typed in by hand, a small slice of a company that buys its
-// leads. A statement of its own so `source_purchase_id IS NULL` is a literal and the partial index
-// idx_crm_leads_tenant_manual_created serves it under a generic plan too; inside ListCrmLeadsPage the
-// source could only be a switch no index can serve, and a page walked the whole company. Otherwise the
-// same filters, keyset and order as ListCrmLeadsPage. (?source=purchased stays in ListCrmLeadsPage:
-// purchased leads are the bulk of a company, so its keyset walk fills a page at once.)
-func (q *Queries) ListManualCrmLeadsPage(ctx context.Context, arg ListManualCrmLeadsPageParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listManualCrmLeadsPage,
-		arg.TenantID,
-		arg.Stage,
-		arg.Stages,
-		arg.Temperature,
-		arg.Assignee,
-		arg.SelfAssignees,
-		arg.SelfUnassigned,
-		arg.AssigneeIn,
-		arg.City,
-		arg.Pincode,
-		arg.BusinessType,
-		arg.MedicineSystem,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.Missing,
-		arg.CursorCreatedAt,
-		arg.CursorID,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listMembersHoldingLeads = `-- name: ListMembersHoldingLeads :many
 SELECT m.id::uuid AS membership_id
 FROM   unnest($1::uuid[]) AS m(id)
@@ -1754,160 +1121,29 @@ func (q *Queries) ListPendingOwnersOfCrmLeads(ctx context.Context, arg ListPendi
 	return items, nil
 }
 
-const listUnassignedCrmLeadsPage = `-- name: ListUnassignedCrmLeadsPage :many
-SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
-       stage, temperature,
-       contact_name, phone_e164, city, district, pincode,
-       business_type, medicine_system, order_value, buy_timeline,
-       has_drug_licence, has_gst, gst_verified,
-       product_ranges, dosage_forms, extra_profile,
-       assignee_membership_id, assigned_at,
-       converted_at, converted_by_membership_id,
-       lost_at, lost_by_membership_id, lost_reason,
-       created_at, created_by_membership_id, assignment_version,
-       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
-       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
-       pending_owner_mobile, pending_owner_email
-FROM   crm.crm_leads
-WHERE  tenant_id = $1
-  AND  assignee_membership_id IS NULL
-  AND  ($2::text IS NULL OR stage = $2::text)
-  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
-  AND  ($4::text IS NULL OR temperature = $4::text)
-  AND  ($5::text IS NULL OR city = $5::text)
-  AND  ($6::text IS NULL OR pincode = $6::text)
-  AND  ($7::text IS NULL OR business_type = $7::text)
-  AND  ($8::text IS NULL OR medicine_system = $8::text)
-  AND  ($9::text[] IS NULL OR product_ranges @> $9::text[])
-  AND  ($10::text[] IS NULL OR dosage_forms @> $10::text[])
-  AND  ($11::text IS NULL OR contact_name ILIKE $11::text)
-  AND  (NOT $12::bool OR source_purchase_id IS NOT NULL)
-  AND  (NOT $13::bool OR import_id IS NOT NULL)
-  AND  (NOT $14::bool OR (source_purchase_id IS NULL AND import_id IS NULL))
-  AND  CASE $15::text
-           WHEN ''           THEN true
-           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
-           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
-           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
-           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
-           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
-           ELSE false
-       END
-  AND  ($16::timestamptz IS NULL OR
-        (created_at, id) < ($16::timestamptz, $17::uuid))
-ORDER  BY created_at DESC, id DESC
-LIMIT  $18::int
+const recomputeLeadNextFollowUp = `-- name: RecomputeLeadNextFollowUp :exec
+UPDATE crm.crm_leads l
+SET    next_follow_up_at = CASE WHEN l.stage = 'lost' THEN NULL ELSE (SELECT min(r.due_at)
+                            FROM   crm.reminders r
+                            WHERE  r.tenant_id = $1::uuid
+                              AND  r.lead_id = $2::uuid
+                              AND  r.state = 'pending') END
+WHERE  l.tenant_id = $1::uuid
+  AND  l.id = $2::uuid
 `
 
-type ListUnassignedCrmLeadsPageParams struct {
-	TenantID        pgtype.UUID
-	Stage           *string
-	Stages          []string
-	Temperature     *string
-	City            *string
-	Pincode         *string
-	BusinessType    *string
-	MedicineSystem  *string
-	ProductRanges   []string
-	DosageForms     []string
-	NameQuery       *string
-	PurchasedOnly   bool
-	ImportedOnly    bool
-	ManualOnly      bool
-	Missing         string
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	PageSize        int32
+type RecomputeLeadNextFollowUpParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
 }
 
-// The pool (LB-1): leads with no assignee, newest first, keyset on (created_at, id) DESC. A statement
-// of its own because the predicate must be a literal for the partial index
-// idx_crm_leads_tenant_unassigned_created to serve it under a generic plan too; behind a
-// "$n OR assignee IS NULL" switch only a custom plan could. The assignee filters are absent: the pool
-// is who holds no lead, so they cannot apply (the port refuses the combination).
-func (q *Queries) ListUnassignedCrmLeadsPage(ctx context.Context, arg ListUnassignedCrmLeadsPageParams) ([]CrmCrmLead, error) {
-	rows, err := q.db.Query(ctx, listUnassignedCrmLeadsPage,
-		arg.TenantID,
-		arg.Stage,
-		arg.Stages,
-		arg.Temperature,
-		arg.City,
-		arg.Pincode,
-		arg.BusinessType,
-		arg.MedicineSystem,
-		arg.ProductRanges,
-		arg.DosageForms,
-		arg.NameQuery,
-		arg.PurchasedOnly,
-		arg.ImportedOnly,
-		arg.ManualOnly,
-		arg.Missing,
-		arg.CursorCreatedAt,
-		arg.CursorID,
-		arg.PageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []CrmCrmLead
-	for rows.Next() {
-		var i CrmCrmLead
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.SourcePurchaseID,
-			&i.SourcePlatformLeadID,
-			&i.Stage,
-			&i.Temperature,
-			&i.ContactName,
-			&i.PhoneE164,
-			&i.City,
-			&i.District,
-			&i.Pincode,
-			&i.BusinessType,
-			&i.MedicineSystem,
-			&i.OrderValue,
-			&i.BuyTimeline,
-			&i.HasDrugLicence,
-			&i.HasGst,
-			&i.GstVerified,
-			&i.ProductRanges,
-			&i.DosageForms,
-			&i.ExtraProfile,
-			&i.AssigneeMembershipID,
-			&i.AssignedAt,
-			&i.ConvertedAt,
-			&i.ConvertedByMembershipID,
-			&i.LostAt,
-			&i.LostByMembershipID,
-			&i.LostReason,
-			&i.CreatedAt,
-			&i.CreatedByMembershipID,
-			&i.AssignmentVersion,
-			&i.ProfileUpdatedAt,
-			&i.ProfileUpdatedByMembershipID,
-			&i.ContactNameKey,
-			&i.StateCode,
-			&i.Gstin,
-			&i.AddressLine1,
-			&i.AddressLine2,
-			&i.DrugLicenceNumbers,
-			&i.ContactPerson,
-			&i.ImportID,
-			&i.OperatorPersonID,
-			&i.SourceKey,
-			&i.PendingOwnerMobile,
-			&i.PendingOwnerEmail,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// The projection of the earliest pending reminder, recomputed from state (never from the event that
+// announced it), so a replay or a reordered event cannot resurrect a reminder that is done. The one writer
+// of next_follow_up_at. Served by idx_crm_reminders_tenant_lead_due. A lost lead has none: its follow-ups ended
+// with it (they are cancelled, and this covers the moment before that lands).
+func (q *Queries) RecomputeLeadNextFollowUp(ctx context.Context, arg RecomputeLeadNextFollowUpParams) error {
+	_, err := q.db.Exec(ctx, recomputeLeadNextFollowUp, arg.TenantID, arg.LeadID)
+	return err
 }
 
 const searchLeadIDsByName = `-- name: SearchLeadIDsByName :many
@@ -1932,7 +1168,7 @@ type SearchLeadIDsByNameParams struct {
 // COLLATE "C" (byte order), so the range is exactly "starts with q". Two plain comparisons of the
 // column against parameter expressions, which Postgres lets an index serve behind row-level security
 // (see migration 20261126100033) and which plan the same as parameters. The caller never sends an
-// empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key.
+// empty q (that range would be every lead). Served by idx_crm_leads_tenant_name_key_id.
 func (q *Queries) SearchLeadIDsByName(ctx context.Context, arg SearchLeadIDsByNameParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, searchLeadIDsByName, arg.TenantID, arg.NamePrefix, arg.RowLimit)
 	if err != nil {
@@ -1976,12 +1212,12 @@ type SearchLeadIDsByNameAssignedToParams struct {
 
 // SearchLeadIDsByName inside a restricted lead scope (own or team, RG2-I1): only the leads assigned to
 // one of the scope's members. The scope is applied here, not after, so the caller's cap counts only
-// the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key, one walk per member (each
+// the leads they may see. Served by idx_crm_leads_tenant_assignee_name_key_id, one walk per member (each
 // asked member once, as `= ANY` took them): the company, the member, then the same name-key range, so
 // the read touches only in-scope matches. Written as one `assignee_membership_id = ANY($2)` read, a
 // generic plan priced the company at 1 / n_distinct(tenant_id) of the table (about one lead beside a
 // long tail of small companies) and walked the company's whole name range through
-// idx_crm_leads_tenant_name_key, the members a filter (lane CR). Each member's walk is in name order,
+// idx_crm_leads_tenant_name_key_id, the members a filter (lane CR). Each member's walk is in name order,
 // the order its index gives: without it, a generic plan priced every (tenant, assignee) index at one
 // row and took the smallest, idx_crm_leads_tenant_assignee, a walk of the member's whole book. Which
 // of more than row_limit matches come back was never fixed (no ORDER BY outside), and is not now.
@@ -2008,6 +1244,194 @@ func (q *Queries) SearchLeadIDsByNameAssignedTo(ctx context.Context, arg SearchL
 		return nil, err
 	}
 	return items, nil
+}
+
+const searchLeadIDsByNameUnassigned = `-- name: SearchLeadIDsByNameUnassigned :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  assignee_membership_id IS NULL
+  AND  contact_name_key >= lower($2::text)
+  AND  contact_name_key <  (lower($2::text) || chr(1114111))
+ORDER  BY contact_name_key, id
+LIMIT  $3::int
+`
+
+type SearchLeadIDsByNameUnassignedParams struct {
+	TenantID   pgtype.UUID
+	NamePrefix string
+	RowLimit   int32
+}
+
+// SearchLeadIDsByName over the unassigned pool, for a lead scope that sees it: the same name-key range
+// behind the (company, no assignee) prefix of idx_crm_leads_tenant_assignee_name_key_id (NULL is a key value
+// of a btree), so the read touches only pool matches.
+func (q *Queries) SearchLeadIDsByNameUnassigned(ctx context.Context, arg SearchLeadIDsByNameUnassignedParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByNameUnassigned, arg.TenantID, arg.NamePrefix, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchLeadIDsByPhone = `-- name: SearchLeadIDsByPhone :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  phone_key >= $2::text
+  AND  phone_key <  ($2::text || chr(1114111))
+ORDER  BY phone_key, id
+LIMIT  $3::int
+`
+
+type SearchLeadIDsByPhoneParams struct {
+	TenantID pgtype.UUID
+	Digits   string
+	RowLimit int32
+}
+
+// Leads whose 10-digit national number STARTS with the digits typed (the whole number is a range of one
+// key), returning ids only. A range over the stored key phone_key = right(phone_e164, 10), COLLATE "C",
+// so [d, d || U+10FFFF) is exactly "starts with d" (the name search's shape). The caller sends 4 to 10
+// digits (listquery.ParsePhone). Served by idx_crm_leads_tenant_phone_key.
+func (q *Queries) SearchLeadIDsByPhone(ctx context.Context, arg SearchLeadIDsByPhoneParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByPhone, arg.TenantID, arg.Digits, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchLeadIDsByPhoneAssignedTo = `-- name: SearchLeadIDsByPhoneAssignedTo :many
+SELECT l.id
+FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id) m
+CROSS  JOIN LATERAL (SELECT ld.id
+                     FROM   crm.crm_leads ld
+                     WHERE  ld.tenant_id = $2::uuid
+                       AND  ld.assignee_membership_id = m.id
+                       AND  ld.phone_key >= $3::text
+                       AND  ld.phone_key <  ($3::text || chr(1114111))
+                     ORDER  BY ld.phone_key
+                     LIMIT  $4::int) l
+LIMIT  $4::int
+`
+
+type SearchLeadIDsByPhoneAssignedToParams struct {
+	Assignees []pgtype.UUID
+	TenantID  pgtype.UUID
+	Digits    string
+	RowLimit  int32
+}
+
+// SearchLeadIDsByPhone inside a restricted lead scope: one walk per member through
+// idx_crm_leads_tenant_assignee_phone_key (the shape of SearchLeadIDsByNameAssignedTo, for the same
+// reason: one `= ANY` read is priced on the company's row estimate).
+func (q *Queries) SearchLeadIDsByPhoneAssignedTo(ctx context.Context, arg SearchLeadIDsByPhoneAssignedToParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByPhoneAssignedTo,
+		arg.Assignees,
+		arg.TenantID,
+		arg.Digits,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchLeadIDsByPhoneUnassigned = `-- name: SearchLeadIDsByPhoneUnassigned :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  assignee_membership_id IS NULL
+  AND  phone_key >= $2::text
+  AND  phone_key <  ($2::text || chr(1114111))
+ORDER  BY phone_key, id
+LIMIT  $3::int
+`
+
+type SearchLeadIDsByPhoneUnassignedParams struct {
+	TenantID pgtype.UUID
+	Digits   string
+	RowLimit int32
+}
+
+// SearchLeadIDsByPhone over the unassigned pool (see SearchLeadIDsByNameUnassigned).
+func (q *Queries) SearchLeadIDsByPhoneUnassigned(ctx context.Context, arg SearchLeadIDsByPhoneUnassignedParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByPhoneUnassigned, arg.TenantID, arg.Digits, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setLeadLastContacted = `-- name: SetLeadLastContacted :exec
+UPDATE crm.crm_leads
+SET    last_contacted_at = $1::timestamptz
+WHERE  tenant_id = $2::uuid
+  AND  id = $3::uuid
+  AND  (last_contacted_at IS NULL OR last_contacted_at < $1::timestamptz)
+`
+
+type SetLeadLastContactedParams struct {
+	LoggedAt pgtype.Timestamptz
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+// The projection of the latest call: only ever forward (a call logged out of order, or an import's older
+// calls, never move it back). The one writer of last_contacted_at.
+func (q *Queries) SetLeadLastContacted(ctx context.Context, arg SetLeadLastContactedParams) error {
+	_, err := q.db.Exec(ctx, setLeadLastContacted, arg.LoggedAt, arg.TenantID, arg.LeadID)
+	return err
 }
 
 const updateCrmLead = `-- name: UpdateCrmLead :exec

@@ -215,6 +215,8 @@ func decode(s, key string, kind ValueKind, validID func(string) bool) (Cursor, e
 		return Cursor{}, fmt.Errorf("%w: id", ErrInvalidCursor)
 	case c.Text != nil && len(*c.Text) > MaxCursorText:
 		return Cursor{}, fmt.Errorf("%w: text value over %d bytes", ErrInvalidCursor, MaxCursorText)
+	case c.Text != nil && strings.ContainsRune(*c.Text, 0):
+		return Cursor{}, fmt.Errorf("%w: text value holds the NUL character", ErrInvalidCursor) // Postgres refuses it (22021): a tampered cursor is a 400, never a 500
 	}
 	if err := checkValues(&c, kind, key == ""); err != nil {
 		return Cursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)

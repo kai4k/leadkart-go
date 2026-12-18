@@ -97,12 +97,12 @@ func TestHandleListLeads_TeamScopeNarrowsToTheHierarchy(t *testing.T) {
 		perms       []string
 		query       string
 		wantStatus  int
-		wantMembers []string // SelfFilter forwarded; nil = not narrowed
+		wantMembers []string // owner set forwarded; nil = not narrowed
 	}{
 		{"own caseload without a scope permission", []string{p.Read}, "", http.StatusOK, []string{self}},
 		{"team: own plus reports", []string{p.Read, p.ReadTeam}, "", http.StatusOK, []string{self, report}},
-		{"team: ?assignee=a report is allowed", []string{p.Read, p.ReadTeam}, "?assignee=" + report, http.StatusOK, []string{self, report}},
-		{"team: ?assignee=someone outside the team is a 403", []string{p.Read, p.ReadTeam}, "?assignee=" + outsider, http.StatusForbidden, nil},
+		{"team: ?owner=a report narrows to it", []string{p.Read, p.ReadTeam}, "?owner=" + report, http.StatusOK, []string{report}},
+		{"team: ?owner=someone outside the team is an empty page", []string{p.Read, p.ReadTeam}, "?owner=" + outsider, http.StatusOK, []string{}},
 		{"all: not narrowed", []string{p.Read, p.ReadAll}, "", http.StatusOK, nil},
 	}
 	for _, tc := range tests {
@@ -120,12 +120,12 @@ func TestHandleListLeads_TeamScopeNarrowsToTheHierarchy(t *testing.T) {
 			if tc.wantStatus != http.StatusOK {
 				return
 			}
-			got := slices.Clone(repo.last.SelfFilter)
+			got := ownerSet(repo.last.Owner)
 			slices.Sort(got)
 			want := slices.Clone(tc.wantMembers)
 			slices.Sort(want)
 			if !slices.Equal(got, want) {
-				t.Fatalf("SelfFilter forwarded = %v, want %v", got, want)
+				t.Fatalf("owner set forwarded = %v, want %v", got, want)
 			}
 		})
 	}
@@ -160,12 +160,12 @@ func TestHandleListLeads_UnassignedPoolFollowsReadUnassigned(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status %d %s", rec.Code, rec.Body.String())
 			}
-			got := slices.Clone(repo.last.SelfFilter)
+			got := ownerSet(repo.last.Owner)
 			slices.Sort(got)
 			want := slices.Clone(tc.want)
 			slices.Sort(want)
 			if !slices.Equal(got, want) {
-				t.Fatalf("SelfFilter = %q, want %q", got, want)
+				t.Fatalf("owner set = %q, want %q", got, want)
 			}
 		})
 	}

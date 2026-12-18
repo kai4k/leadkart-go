@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,14 +109,14 @@ func TestE2E_CrmLeads_TeamScopeFollowsPermissions(t *testing.T) {
 			if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads/"+lead[w], tc.tok, nil); r.status != http.StatusNotFound {
 				t.Errorf("%s: GET out-of-scope lead: %d %s, want 404", tc.name, r.status, r.body)
 			}
-			if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads?assignee="+member[w], tc.tok, nil); r.status != http.StatusForbidden {
-				t.Errorf("%s: ?assignee=out-of-scope member: %d %s, want 403", tc.name, r.status, r.body)
+			if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads?owner="+member[w], tc.tok, nil); r.status != http.StatusOK || !strings.Contains(string(r.body), `"items":[]`) {
+				t.Errorf("%s: ?owner=out-of-scope member: %d %s, want 200 and an empty page", tc.name, r.status, r.body)
 			}
 		}
 	}
 	// the team lead may filter on a report
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads?assignee="+report.membershipID, toks["team"], nil); r.status != http.StatusOK {
-		t.Errorf("team lead ?assignee=report: %d %s, want 200", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads?owner="+report.membershipID, toks["team"], nil); r.status != http.StatusOK {
+		t.Errorf("team lead ?owner=report: %d %s, want 200", r.status, r.body)
 	}
 
 	// ADR 0076 L1-L3, V-17, H4: deactivating a member (never blocked by what they hold) rewrites
