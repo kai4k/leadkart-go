@@ -298,3 +298,48 @@ func TestPurchaseHTTP_PaymentListParsesItsQuery(t *testing.T) {
 	}
 	require.Zero(t, reads, "a refused query reads nothing")
 }
+
+// tooBroadPayments names more suppliers than a list may filter by, or refuses on its own keys.
+type tooBroadPayments struct {
+	capturingPayments
+	manySuppliers bool
+}
+
+func (c tooBroadPayments) SupplierIDsByName(_ context.Context, _ tenant.ID, _ string, limit int) ([]string, error) {
+	if !c.manySuppliers {
+		return nil, nil
+	}
+	out := make([]string, limit)
+	for i := range out {
+		out[i] = uuid.NewString()
+	}
+	return out, nil
+}
+
+func (c tooBroadPayments) ListPage(context.Context, tenant.ID, query.PaymentFilter, listquery.Sort, pagination.Cursor, int) ([]query.PaymentRow, error) {
+	return nil, query.ErrSearchTooBroad
+}
+
+// A typed text that names too many suppliers, and one that starts too many payment numbers or references, are each a 400
+// search_too_broad, never a 500 and never a truncated list.
+func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]tooBroadPayments{"suppliers": {manySuppliers: true}, "keys": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(c)}}
+			mux := http.NewServeMux()
+			ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?q=su", strings.NewReader(""))
+			req.Header.Set("Authorization", "Bearer t")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			var got struct {
+				Error string `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			require.Equal(t, "search_too_broad", got.Error)
+		})
+	}
+}

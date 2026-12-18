@@ -11253,7 +11253,7 @@ paths:
         account, `unapplied` = all of it on account, `partly_applied`), `method` (repeatable), `paid_from` / `paid_to`
         (inclusive), `supplier_id`, and `q` (2 to 100 characters, starts-with, any case) over the payment's number
         (`PAY-0042`), its reference and the names of the suppliers: a name matching more than 50 suppliers is 400
-        `search_too_broad`. A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
+        `search_too_broad`. A number or reference prefix that starts more than 1000 payments is the same 400. A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
       x-list-key: purchase.supplier_payments
       x-required-permissions: [purchase.payments.read]
       parameters:

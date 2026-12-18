@@ -21,7 +21,10 @@ import (
 // MaxSearchSuppliers bounds the suppliers one search may name; a broader one is [ErrSearchTooBroad].
 const MaxSearchSuppliers = 50
 
-// ErrSearchTooBroad — the typed text starts more supplier names than a list filters by: type more of
+// MaxSearchKeys bounds the payments whose number or reference one typed text may start; a text that starts more is [ErrSearchTooBroad] as well.
+const MaxSearchKeys = 1000
+
+// ErrSearchTooBroad — the typed text starts more supplier names than a list filters by, or more payment numbers or references than a read holds: type more of
 // it (400 search_too_broad).
 var ErrSearchTooBroad = errors.New("purchase query: the search matches too many suppliers")
 

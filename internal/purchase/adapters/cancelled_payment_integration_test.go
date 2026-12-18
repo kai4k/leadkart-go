@@ -117,3 +117,31 @@ func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 		OperatorPersonID: "not-a-uuid", SupplierID: b.supplier.String(), AmountPaise: 1, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
 	require.ErrorIs(t, err, payment.ErrInvalid)
 }
+
+// AC3b item 15: every status a list can filter by is read from the stored state of the payment, so a payment in each state
+// answers to its own status and to no other (cancelled beats the rest).
+func TestPaymentList_EveryStatusMapsFromItsStoredState(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
+	record := func(seq, applied int64) *payment.Payment {
+		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+			SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			AppliedPaise: applied, Now: creditNow()})
+		require.NoError(t, err)
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
+		return p
+	}
+	applied, unapplied, partly, cancelled := record(1, 10_000), record(2, 0), record(3, 4_000), record(4, 0)
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return payments.UpdateByID(ctx, b.tid, cancelled.ID(), func(p *payment.Payment) (bool, error) {
+			return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+		})
+	}))
+	for status, want := range map[string]*payment.Payment{"applied": applied, "unapplied": unapplied, "partly_applied": partly, "cancelled": cancelled} {
+		rows, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
+		require.NoError(t, err, status)
+		require.Len(t, rows, 1, status)
+		require.Equal(t, want.ID().String(), rows[0].ID, status)
+	}
+}
