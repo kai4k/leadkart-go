@@ -7,7 +7,10 @@
 package adapters_test
 
 import (
+	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,11 +67,14 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 				Named: named, Tenant: tenantSeed.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: []string{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"},
 			}
-			if s.stmt == "BrowseSlots" && flt.name == "exclusive" {
-				// Every exclusive lead holds one slot, so the slots order of the exclusive leads is their id order and the partial index
-				// holds exactly them in it: the statement walks it (the keyset an Index Cond on the stored slots_left) with no Sort, and the
-				// purchases are left out by the same two reads as under every other sort.
-				row.WantIndexes = []string{"idx_pl_open_exclusive_slots", "idx_lp_lead", "idx_lp_tenant_purchased"}
+			if flt.name == "exclusive" {
+				// An open exclusive lead has no purchase by anyone (its one slot is its only one), so the statement leaves the anti join out:
+				// only the row-level policy reads the company's purchases. Under BrowseSlots the walk is the exclusive partial index, in the
+				// slots order, with no Sort.
+				row.WantIndexes = []string{s.index, "idx_lp_tenant_purchased"}
+				if s.stmt == "BrowseSlots" {
+					row.WantIndexes = []string{"idx_pl_open_exclusive_slots", "idx_lp_tenant_purchased"}
+				}
 			}
 			rows = append(rows, row)
 		}
@@ -148,11 +154,28 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 	return tenantSeed
 }
 
-// TestBrowseStatements_SeekAtAMidListCursor plans every browse sort, with no `exclusive` filter and with it on and off, at a
-// cursor taken from the middle of the open leads (a real row, not the first page's open bound) and requires the keyset to be
-// in the Index Cond of the sort's index. Under the row-level policy a user qual is an index condition only if it is leakproof,
-// so a keyset over an expression (the slots left as `sale_limit - purchase_count`: int4mi is not leakproof) runs as a Filter on
-// the walk and each page re-reads every row of the pages before it, which no first-page gate can see.
+// browseTiers are the sizes of the open exclusive tier the mid-cursor gate plans over: a plan that is right at one size and a Sort
+// at another is no gate. tiny and large are made from the gate's own seed (about 375 open exclusive leads) in this order.
+var browseTiers = []struct {
+	name   string
+	adjust []string // run as the owner, then ANALYZE
+}{
+	{"seed", nil},
+	// about 1,100: leads nobody bought (the seed buys the first 3,000) become exclusive
+	{"large", []string{`UPDATE platform.platform_leads SET sale_limit = 1, purchase_count = 0
+		WHERE id IN (SELECT id FROM platform.platform_leads WHERE listing_state = 'listed' AND sale_limit > 1 AND id NOT IN (SELECT lead_id FROM platform.lead_purchases)
+		             ORDER BY id LIMIT 740)`}},
+	// 5: every other open exclusive lead is unlisted
+	{"tiny", []string{`UPDATE platform.platform_leads SET listing_state = 'unlisted'
+		WHERE sale_limit = 1 AND listing_state = 'listed' AND id NOT IN (SELECT id FROM platform.platform_leads WHERE sale_limit = 1 AND listing_state = 'listed' AND purchase_count = 0 ORDER BY id LIMIT 5)`}},
+}
+
+// TestBrowseStatements_SeekAtAMidListCursor plans every browse sort, with no `exclusive` filter and with it on and off, at cursors
+// taken from inside the set (about 10, 50 and 90 % through it: real rows, not the first page's open bound), over three sizes of the
+// exclusive tier, and requires of each plan, on the scan node of the sort's index itself: the keyset in its Index Cond; and of the
+// plan: exactly the wanted indexes, no Seq Scan, no Sort. Under the row-level policy a user qual is an index condition only if it is
+// leakproof, so a keyset over an expression ran as a Filter and each page re-read the pages before it; and a plan that is an ordered
+// walk at the first page can be a Sort of every remaining row at the next, or at another table size, which no first-page gate sees.
 func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	tenantSeed := seedBrowseGate(t)
@@ -163,11 +186,9 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 	}
 	defer conn.Release()
 
-	// each sort: its statement, index, the open leads' sort key columns (one text-castable value each, in order), and the keyset text
-	// the Index Cond must carry
 	type sortCase struct {
 		stmt, index, exclusiveIndex string
-		keys                        []string // select list of the cursor columns, in the order of the statement's arguments
+		keys                        []string // the cursor columns, in the order of the statement's arguments
 		names                       []string // the named arguments they fill
 		order, keyset               string
 	}
@@ -178,55 +199,95 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 		{"BrowseSlots", "idx_pl_open_slots", "idx_pl_open_exclusive_slots", []string{"slots_left"}, []string{"cursor_num"}, "slots_left DESC, id DESC", "ROW(slots_left, id) <"},
 		{"BrowseOrderValue", "idx_pl_open_order_value", "", []string{"order_value_rank", "last_verified_at"}, []string{"cursor_rank", "cursor_time"}, "order_value_rank DESC, last_verified_at DESC, id DESC", "ROW(order_value_rank, last_verified_at, id) <"},
 	}
-	for _, s := range sorts {
-		for _, ex := range []string{"any", "exclusive", "shared"} {
-			// arch-test:serial — the subtests plan on one pooled connection
-			t.Run(s.stmt+"/"+ex, func(t *testing.T) {
-				where := "listing_state = 'listed' AND purchase_count < sale_limit"
-				named := map[string]any{"tenant": tenantSeed.String(), "page_size": int32(51)}
-				index := s.index
-				switch ex {
-				case "exclusive":
-					where += " AND sale_limit = 1"
-					named["exclusive"] = true
-					if s.exclusiveIndex != "" {
-						index = s.exclusiveIndex
+	for _, tier := range browseTiers {
+		// arch-test:serial — the tiers change one table in turn
+		t.Run(tier.name, func(t *testing.T) {
+			if len(tier.adjust) > 0 {
+				execAll(t, owner, "", tier.adjust...)
+				sharedPG.Analyze(t, "platform.platform_leads")
+			}
+			var open int
+			if err := owner.QueryRow(t.Context(), `SELECT count(*) FROM platform.platform_leads WHERE listing_state = 'listed' AND sale_limit = 1 AND purchase_count = 0`).Scan(&open); err != nil {
+				t.Fatalf("count the open exclusive leads: %v", err)
+			}
+			t.Logf("tier %s: %d open exclusive leads", tier.name, open)
+			type nodeCheck struct {
+				name          string
+				statement     pgtest.Statement
+				named         map[string]any
+				index, keyset string
+				wants         [][]string
+			}
+			var checks []nodeCheck
+			for _, s := range sorts {
+				for _, ex := range []string{"any", "exclusive", "shared"} {
+					where := "listing_state = 'listed' AND purchase_count < sale_limit"
+					base := map[string]any{"tenant": tenantSeed.String(), "page_size": int32(51)}
+					index, keyset := s.index, s.keyset
+					// the purchases are read by the lead (the anti join that leaves out what the company holds) and by company (the row-level
+					// policy lets a company see what it bought); the anti join probes by either unique key
+					wants := [][]string{{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"}, {s.index, "idx_lp_lead", "uq_lp_lead_tenant_live"}}
+					switch ex {
+					case "exclusive":
+						where += " AND sale_limit = 1"
+						base["exclusive"] = true
+						if s.exclusiveIndex != "" {
+							index, keyset = s.exclusiveIndex, "id <"
+						}
+						// an open exclusive lead has no purchase by anyone (its slot is its only one), so the statement leaves the anti join out:
+						// only the policy reads the company's purchases
+						wants = [][]string{{index, "idx_lp_tenant_purchased"}, {index, "idx_lp_lead"}}
+					case "shared":
+						where += " AND sale_limit > 1"
+						base["exclusive"] = false
 					}
-				case "shared":
-					where += " AND sale_limit > 1"
-					named["exclusive"] = false
+					cols := strings.Join(s.keys, ", ") + ", "
+					for _, pct := range []int{10, 50, 90} {
+						sel := "SELECT " + cols + "id::text AS cid FROM (SELECT id, listing_state, purchase_count, sale_limit, current_price_paisa, last_verified_at, order_value_rank, sale_limit - purchase_count AS slots_left FROM platform.platform_leads) pl WHERE " + where +
+							" ORDER BY " + s.order + " OFFSET (SELECT count(*) * " + strconv.Itoa(pct) + " / 100 FROM platform.platform_leads WHERE " + where + ") LIMIT 1"
+						dest := make([]any, len(s.keys)+1)
+						vals := make([]any, len(s.keys)+1)
+						for i := range dest {
+							dest[i] = &vals[i]
+						}
+						if err := owner.QueryRow(t.Context(), sel).Scan(dest...); err != nil {
+							t.Fatalf("pick a cursor at %d%%: %v\n%s", pct, err, sel)
+						}
+						named := map[string]any{}
+						for k, v := range base {
+							named[k] = v
+						}
+						for i, n := range s.names {
+							named[n] = vals[i]
+						}
+						named["cursor_id"] = vals[len(s.keys)]
+						checks = append(checks, nodeCheck{fmt.Sprintf("%s/%s/%s/%d%%", tier.name, s.stmt, ex, pct), pgtest.ShippedStatement(t, "sql/marketplace_browse.sql", s.stmt), named, index, keyset, wants})
+					}
 				}
-				// the middle row of the open leads, read as the statement's own key columns
-				cols := strings.Join(s.keys, ", ") + ", "
-				sel := "SELECT " + cols + "id::text AS cid FROM (SELECT id, listing_state, purchase_count, sale_limit, current_price_paisa, last_verified_at, order_value_rank, sale_limit - purchase_count AS slots_left FROM platform.platform_leads) pl WHERE " + where +
-					" ORDER BY " + s.order + " OFFSET (SELECT count(*) / 2 FROM platform.platform_leads WHERE " + where + ") LIMIT 1"
-				dest := make([]any, len(s.keys)+1)
-				vals := make([]any, len(s.keys)+1)
-				for i := range dest {
-					dest[i] = &vals[i]
-				}
-				if err := owner.QueryRow(t.Context(), sel).Scan(dest...); err != nil {
-					t.Fatalf("pick a mid-list cursor: %v\n%s", err, sel)
-				}
-				for i, n := range s.names {
-					named[n] = vals[i]
-				}
-				named["cursor_id"] = vals[len(s.keys)]
-				stmt := pgtest.ShippedStatement(t, "sql/marketplace_browse.sql", s.stmt)
-				plan := stmt.PlanBoth(t, conn.Conn(), tenantSeed.String(), stmt.Args(t, nil, named)...)["custom"]
-				if plan == "" {
-					t.Fatal("no custom plan")
-				}
-				found := false
+			}
+			for _, c := range checks {
+				plan := c.statement.PlanBoth(t, conn.Conn(), tenantSeed.String(), c.statement.Args(t, nil, c.named)...)["custom"]
+				found, seq, sorts := false, 0, 0
 				pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-					if n.IndexName == index && strings.Contains(n.IndexCond, s.keyset) {
-						found = true
+					found = found || (n.IndexName == c.index && strings.Contains(n.IndexCond, c.keyset))
+					switch n.NodeType {
+					case "Seq Scan":
+						seq++
+					case "Sort", "Incremental Sort":
+						sorts++
 					}
 				})
-				if !found {
-					t.Errorf("the keyset %q is not in the Index Cond of %s at a mid-list cursor (a Filter re-reads every earlier page):\n%s", s.keyset, index, plan)
+				switch {
+				case !found:
+					t.Errorf("%s: the keyset %q is not in the Index Cond of the %s scan node (a Filter re-reads every earlier page):\n%s", c.name, c.keyset, c.index, plan)
+				case seq > 0:
+					t.Errorf("%s: the plan has a Seq Scan:\n%s", c.name, plan)
+				case sorts > 0:
+					t.Errorf("%s: the plan has %d Sort node(s), want none (each page would sort the rows after the cursor):\n%s", c.name, sorts, plan)
+				case !slices.ContainsFunc(c.wants, func(w []string) bool { return slices.Equal(pgtest.IndexNames(plan), slices.Sorted(slices.Values(w))) }):
+					t.Errorf("%s: the plan reads %v, want one of %v:\n%s", c.name, pgtest.IndexNames(plan), c.wants, plan)
 				}
-			})
-		}
+			}
+		})
 	}
 }
