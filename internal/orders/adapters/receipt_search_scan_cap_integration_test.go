@@ -140,7 +140,7 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 }
 
 // AC3b fix wave 4 (M5): a complete number is always findable. Number 1000 is RCT-1000, and 6,000 numbers of 8 digits (10,000,000 ...) start with
-// the same key text, over the scan cap: the broad read refuses, the exact key (the first of its range) answers. A text that is not a
+// the same key text, over the scan cap: the broad read refuses, the exact key (probed once the range count is broad) answers. A text that is not a
 // complete number of a visible receipt stays refused.
 func TestReceiptSearch_ACompleteNumberIsFoundUnderABroadPrefix(t *testing.T) {
 	ctx := t.Context()

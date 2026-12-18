@@ -22,7 +22,7 @@ func countSearch(ctx context.Context, q *db.Queries, a paymentsListArgs) (matche
 }
 
 // narrowSearch refuses a text that is too broad ([query.ErrSearchTooBroad]) unless it is the complete number or reference of a payment the read
-// asks for: that key is probed first (it is the first of its range) and answers alone, so a complete number is always findable however many numbers
+// asks for: that key is probed only once the range count is broad (the exact key sorts first in its range, so the probe is one index row) and then answers alone, so a complete number is always findable however many numbers
 // start with it. The suppliers whose name matched are left out of that answer: the text was read as the key it is.
 func narrowSearch(ctx context.Context, q *db.Queries, a *paymentsListArgs) error {
 	_, broad, err := countSearch(ctx, q, *a)

@@ -23,7 +23,7 @@ func countSearch(ctx context.Context, q *db.Queries, a receiptsListArgs) (matche
 }
 
 // narrowSearch refuses a text that is too broad ([query.ErrReceiptSearchTooBroad]) unless it is the complete number or reference of a receipt the
-// caller may see: that key is probed first (it is the first of its range) and answers alone, so a complete number is always findable however many
+// caller may see: that key is probed only once the range count is broad (the exact key sorts first in its range, so the probe is one index row) and then answers alone, so a complete number is always findable however many
 // numbers start with it (RCT-1000 starts RCT-10000 and every number after it). The customers whose name matched are left out of that answer: the
 // text was read as the key it is.
 func narrowSearch(ctx context.Context, q *db.Queries, a *receiptsListArgs) error {
