@@ -3301,3 +3301,311 @@ func (q *Queries) ListCustomerCrmLeadsPage(ctx context.Context, arg ListCustomer
 	}
 	return items, nil
 }
+
+const listImportedMemberCrmLeadsPage = `-- name: ListImportedMemberCrmLeadsPage :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, 1 AS n
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT id, created_at
+             FROM   crm.crm_leads
+             WHERE  tenant_id = $1::uuid
+             AND    imported_assignee_membership_id = $4::uuid
+  AND  ($5::text[] IS NULL
+        OR (cardinality($5::text[]) = 1 AND stage = ($5::text[])[1])
+        OR (cardinality($5::text[]) > 1 AND stage = ANY($5::text[])))
+  AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
+  AND  (($7::bool AND $8::bool AND NOT $9::bool AND NOT $10::bool
+         AND $11::bool AND NOT $12::bool)
+        OR NOT $7::bool
+        OR ($9::bool AND source_purchase_id IS NOT NULL)
+        OR ($10::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+  AND  ($13::text[] IS NULL
+        OR (cardinality($13::text[]) = 1 AND city_key = ($13::text[])[1])
+        OR (cardinality($13::text[]) > 1 AND city_key = ANY($13::text[])))
+  AND  ($14::text[] IS NULL OR district = ANY($14::text[]))
+  AND  ($15::text[] IS NULL OR state_code = ANY($15::text[]))
+  AND  ($16::text[] IS NULL OR pincode = ANY($16::text[]))
+  AND  ($17::text[] IS NULL OR business_type = ANY($17::text[]))
+  AND  ($18::text[] IS NULL OR medicine_system = ANY($18::text[]))
+  AND  ($19::text[] IS NULL OR product_ranges @> $19::text[])
+  AND  ($20::text[] IS NULL OR dosage_forms @> $20::text[])
+  AND  ($21::text IS NULL OR phone_key = $21::text)
+  AND  ($22::text IS NULL
+        OR (phone_key >= $22::text AND phone_key < $22::text || chr(1114111)))
+  AND  ($23::text IS NULL OR gstin_key = $23::text)
+  AND  ($24::timestamptz IS NULL OR created_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR created_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR converted_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR converted_at < $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR last_contacted_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR last_contacted_at < $29::timestamptz)
+  AND  ($30::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $30::timestamptz)
+  AND  ($31::timestamptz IS NULL OR next_follow_up_at >= $31::timestamptz)
+  AND  ($32::timestamptz IS NULL OR next_follow_up_at < $32::timestamptz)
+  AND  (NOT $33::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $34::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $35::bool OR has_gst)
+  AND  (NOT $36::bool OR has_drug_licence)
+  AND  (NOT $11::bool
+        OR ($7::bool AND $8::bool AND NOT $9::bool AND NOT $10::bool
+            AND NOT $12::bool AND imported_assignee_membership_id = $4::uuid)
+        OR (NOT ($7::bool AND $8::bool AND NOT $9::bool AND NOT $10::bool AND NOT $12::bool)
+            AND (assignee_membership_id = $4::uuid
+                 OR ($12::bool AND assignee_membership_id IS NULL))))
+  AND  CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END
+             AND    (created_at, id) < (c.created_at, c.id)
+             ORDER  BY created_at DESC, id DESC
+             LIMIT  1) x
+    UNION ALL
+    SELECT x.id, x.created_at, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT id, created_at
+             FROM   crm.crm_leads
+             WHERE  tenant_id = $1::uuid
+             AND    imported_assignee_membership_id = $4::uuid
+  AND  ($5::text[] IS NULL
+        OR (cardinality($5::text[]) = 1 AND stage = ($5::text[])[1])
+        OR (cardinality($5::text[]) > 1 AND stage = ANY($5::text[])))
+  AND  ($6::text[] IS NULL OR temperature = ANY($6::text[]))
+  AND  (($7::bool AND $8::bool AND NOT $9::bool AND NOT $10::bool
+         AND $11::bool AND NOT $12::bool)
+        OR NOT $7::bool
+        OR ($9::bool AND source_purchase_id IS NOT NULL)
+        OR ($10::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+  AND  ($13::text[] IS NULL
+        OR (cardinality($13::text[]) = 1 AND city_key = ($13::text[])[1])
+        OR (cardinality($13::text[]) > 1 AND city_key = ANY($13::text[])))
+  AND  ($14::text[] IS NULL OR district = ANY($14::text[]))
+  AND  ($15::text[] IS NULL OR state_code = ANY($15::text[]))
+  AND  ($16::text[] IS NULL OR pincode = ANY($16::text[]))
+  AND  ($17::text[] IS NULL OR business_type = ANY($17::text[]))
+  AND  ($18::text[] IS NULL OR medicine_system = ANY($18::text[]))
+  AND  ($19::text[] IS NULL OR product_ranges @> $19::text[])
+  AND  ($20::text[] IS NULL OR dosage_forms @> $20::text[])
+  AND  ($21::text IS NULL OR phone_key = $21::text)
+  AND  ($22::text IS NULL
+        OR (phone_key >= $22::text AND phone_key < $22::text || chr(1114111)))
+  AND  ($23::text IS NULL OR gstin_key = $23::text)
+  AND  ($24::timestamptz IS NULL OR created_at >= $24::timestamptz)
+  AND  ($25::timestamptz IS NULL OR created_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR converted_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR converted_at < $27::timestamptz)
+  AND  ($28::timestamptz IS NULL OR last_contacted_at >= $28::timestamptz)
+  AND  ($29::timestamptz IS NULL OR last_contacted_at < $29::timestamptz)
+  AND  ($30::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $30::timestamptz)
+  AND  ($31::timestamptz IS NULL OR next_follow_up_at >= $31::timestamptz)
+  AND  ($32::timestamptz IS NULL OR next_follow_up_at < $32::timestamptz)
+  AND  (NOT $33::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $34::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $35::bool OR has_gst)
+  AND  (NOT $36::bool OR has_drug_licence)
+  AND  (NOT $11::bool
+        OR ($7::bool AND $8::bool AND NOT $9::bool AND NOT $10::bool
+            AND NOT $12::bool AND imported_assignee_membership_id = $4::uuid)
+        OR (NOT ($7::bool AND $8::bool AND NOT $9::bool AND NOT $10::bool AND NOT $12::bool)
+            AND (assignee_membership_id = $4::uuid
+                 OR ($12::bool AND assignee_membership_id IS NULL))))
+  AND  CASE $37::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END
+             AND    (created_at, id) < (w.created_at, w.id)
+             ORDER  BY created_at DESC, id DESC
+             LIMIT  1) x
+    WHERE  w.n < $38::int
+)
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  id IN (SELECT id FROM walk)
+`
+
+type ListImportedMemberCrmLeadsPageParams struct {
+	TenantID           pgtype.UUID
+	CursorTime         pgtype.Timestamptz
+	CursorID           pgtype.UUID
+	OwnerMember        pgtype.UUID
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantImported       bool
+	WantPurchased      bool
+	WantManual         bool
+	OwnerRestricted    bool
+	OwnerPool          bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	Missing            string
+	PageSize           int32
+}
+
+// One member's imported leads (source imported, the owner arm naming the member), newest first, as a LIMIT 1 seek walk, unordered (pageUnit sorts the page).
+func (q *Queries) ListImportedMemberCrmLeadsPage(ctx context.Context, arg ListImportedMemberCrmLeadsPageParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listImportedMemberCrmLeadsPage,
+		arg.TenantID,
+		arg.CursorTime,
+		arg.CursorID,
+		arg.OwnerMember,
+		arg.Stages,
+		arg.Temperatures,
+		arg.SourceSet,
+		arg.WantImported,
+		arg.WantPurchased,
+		arg.WantManual,
+		arg.OwnerRestricted,
+		arg.OwnerPool,
+		arg.Cities,
+		arg.Districts,
+		arg.States,
+		arg.Pincodes,
+		arg.BusinessTypes,
+		arg.MedicineSystems,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.PhoneExact,
+		arg.PhonePrefix,
+		arg.Gstin,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.ConvertedFrom,
+		arg.ConvertedTo,
+		arg.LastContactedFrom,
+		arg.LastContactedTo,
+		arg.NotContactedSince,
+		arg.FollowUpFrom,
+		arg.FollowUpTo,
+		arg.NoFollowUp,
+		arg.HasPhone,
+		arg.HasGstFlag,
+		arg.HasDrugLicenceFlag,
+		arg.Missing,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCrmLead
+	for rows.Next() {
+		var i CrmCrmLead
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SourcePurchaseID,
+			&i.SourcePlatformLeadID,
+			&i.Stage,
+			&i.Temperature,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.District,
+			&i.Pincode,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstVerified,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.ExtraProfile,
+			&i.AssigneeMembershipID,
+			&i.AssignedAt,
+			&i.ConvertedAt,
+			&i.ConvertedByMembershipID,
+			&i.LostAt,
+			&i.LostByMembershipID,
+			&i.LostReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
+			&i.StateCode,
+			&i.Gstin,
+			&i.AddressLine1,
+			&i.AddressLine2,
+			&i.DrugLicenceNumbers,
+			&i.ContactPerson,
+			&i.ImportID,
+			&i.OperatorPersonID,
+			&i.SourceKey,
+			&i.PendingOwnerMobile,
+			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
+			&i.PendingNote,
+			&i.PendingFollowUpAt,
+			&i.ImportKind,
+			&i.ImportedAssigneeMembershipID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

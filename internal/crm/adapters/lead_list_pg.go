@@ -310,6 +310,12 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		a.bind(true, c, true)
 		return view(ctx, q, a)
 	}
+	if sort.String() == "created:desc" && isImportedMemberRead(f) {
+		a.bind(true, c, true)
+		rows, err := q.ListImportedMemberCrmLeadsPage(ctx, a.forListImportedMemberCrmLeadsPage())
+		slices.SortFunc(rows, leadSorts["created:desc"].order) // the walk answers the page's rows unordered
+		return rows, err
+	}
 	ls, ok := leadSorts[sort.String()]
 	if !ok {
 		return nil, fmt.Errorf("crm lead list: sort %q is not served", sort)
@@ -661,4 +667,12 @@ func viewStatement(f crmlead.ListFilter) leadSorter {
 		}
 	}
 	return nil
+}
+
+// isImportedMemberRead is the read of one member's imported leads: the imported source alone, one assignee, no pool. It is the
+// arm of the filter block that pins imported_assignee_membership_id, so the walk statement (importedMemberStatement) answers it
+// with the rows the ordinary statement would.
+func isImportedMemberRead(f crmlead.ListFilter) bool {
+	return len(f.Sources) == 1 && f.Sources[0] == crmlead.SourceImported &&
+		f.Owner.Restricted && !f.Owner.Pool && len(f.Owner.Members) == 1
 }

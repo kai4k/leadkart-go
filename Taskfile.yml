@@ -153,8 +153,8 @@ tasks:
       SLICE (1-based) and SLICES and the shard runs only its share of
       the package's tests. scripts/testshard builds the -run pattern from
       `go test -list`, so every test is in exactly one slice and a new
-      test needs no change here. Example (slice 2 of 7 of cmd/api):
-        SHARD=cmd-api-2 PKG=./cmd/api/... SLICE=2 SLICES=7 task ci:test:int:shard
+      test needs no change here. Example (slice 2 of 9 of cmd/api):
+        SHARD=cmd-api-2 PKG=./cmd/api/... SLICE=2 SLICES=9 task ci:test:int:shard
     vars:
       SHARD: '{{.SHARD | default "all"}}'
       PKG: '{{.PKG | default "./..."}}'
