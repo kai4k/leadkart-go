@@ -170,7 +170,7 @@ func hasResidual(a receiptsListArgs, w receiptWalk, sort listquery.Sort) bool {
 
 // ListReceiptsPage satisfies [query.ReceiptListReader]: a walk of the sort's index under the list scan budget ([pagination.ScanBudget]), the
 // filters the index does not serve, the caller's lead scope and a typed text residual (ADR 0089; PROGRAM.md, LIST SCAN BUDGET). The walk
-// answers keys; the rows of the page are read by id in the same snapshot. A walk that spent its budget before the page filled answers the
+// answers keys; the rows of the page are read by id in the same REPEATABLE READ snapshot ([pg.Transactor.JoinTxPgxTenantSnapshot]), so a receipt changed between the two statements is shown as the walk saw it. A walk that spent its budget before the page filled answers the
 // short page it has and the key to resume after.
 func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f query.ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	a, err := receiptsListArgsOf(tenantID, f, sort, cursor, limit)
@@ -182,7 +182,7 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 		return query.ReceiptScan{Rows: []query.ReceiptRow{}}, nil
 	}
 	var scan query.ReceiptScan
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		rows, qerr := walkReceipts(ctx, q, sort, walk, a)
 		if qerr != nil {
@@ -237,7 +237,7 @@ func receiptsByKeys(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, ke
 	}
 	out := make([]query.ReceiptRow, 0, len(keys))
 	for _, k := range keys {
-		// one snapshot reads the walk and the page, and a receipt is never deleted: every key has its row
+		// one REPEATABLE READ snapshot reads the walk and the page, and a receipt is never deleted: every key has its row
 		if row, ok := byID[k.ID]; ok {
 			out = append(out, row)
 		}

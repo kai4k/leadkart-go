@@ -73,3 +73,31 @@ func (c *QueryCounter) Matching(prefix string) map[string]int {
 	}
 	return out
 }
+
+// BeforeStatement is a pgx tracer that runs fn once, just before the first statement named name (the
+// sqlc "-- name: X") starts, on the connection's own thread. A test sets it as a pool's
+// ConnConfig.Tracer to make a write land between two statements of one read, proving the read's
+// snapshot, not its luck.
+type BeforeStatement struct {
+	name string
+	once sync.Once
+	fn   func()
+}
+
+// NewBeforeStatement returns the tracer.
+func NewBeforeStatement(name string, fn func()) *BeforeStatement {
+	return &BeforeStatement{name: name, fn: fn}
+}
+
+// TraceQueryStart runs fn the first time the named statement starts.
+func (b *BeforeStatement) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if rest, ok := strings.CutPrefix(data.SQL, "-- name: "); ok {
+		if name, _, _ := strings.Cut(rest, " "); name == b.name {
+			b.once.Do(b.fn)
+		}
+	}
+	return ctx
+}
+
+// TraceQueryEnd satisfies pgx.QueryTracer.
+func (b *BeforeStatement) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}

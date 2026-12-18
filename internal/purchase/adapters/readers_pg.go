@@ -60,6 +60,15 @@ func (r *Reader) readList(ctx context.Context, tenantID tenant.ID, fn func(q *db
 	})
 }
 
+// readListSnapshot is [Reader.readList] for a page read in several statements (a walk of keys, then the rows of the page): without a
+// caller's transaction it is one REPEATABLE READ, read-only transaction ([pg.Transactor.JoinTxPgxTenantSnapshot], custom plans too), so a
+// row changed between the statements is shown as the walk saw it, never as a row that no longer matches its own filter.
+func (r *Reader) readListSnapshot(ctx context.Context, tenantID tenant.ID, fn func(q *db.Queries) error) error {
+	return r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(_ context.Context, tx pgx.Tx) error {
+		return fn(r.q.WithTx(tx))
+	})
+}
+
 // firstPageID is the id bound of a first page read newest first.
 var firstPageID = pgconv.PgUUID(uuid.Max)
 

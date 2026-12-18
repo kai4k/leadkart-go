@@ -128,7 +128,7 @@ func hasResidual(a paymentsListArgs, sort listquery.Sort) bool {
 
 // ListPage satisfies [query.PaymentReader]: a walk of the sort's index under the list scan budget ([pagination.ScanBudget]), the filters the
 // index does not serve and a typed text residual (ADR 0089; PROGRAM.md, LIST SCAN BUDGET). The walk answers keys; the rows of the page are read
-// by id in the same snapshot. A walk that spent its budget before the page filled answers the short page it has and the key to resume after.
+// by id in the same REPEATABLE READ snapshot ([Reader.readListSnapshot]). A walk that spent its budget before the page filled answers the short page it has and the key to resume after.
 func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.PaymentScan, error) {
 	a, err := paymentsListArgsOf(tenantID, f, sort, cursor, limit)
 	if err != nil {
@@ -136,7 +136,7 @@ func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 	}
 	walk := walkOf(f, &a)
 	var scan query.PaymentScan
-	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
+	err = r.readListSnapshot(ctx, tenantID, func(q *db.Queries) error {
 		rows, qerr := walkPayments(ctx, q, sort, walk, a)
 		if qerr != nil {
 			return qerr
