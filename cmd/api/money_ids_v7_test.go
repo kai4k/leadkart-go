@@ -17,6 +17,7 @@ import (
 // order only while every receipt and payment id is a UUIDv7 minted in time order. The generator the wires hand the
 // handlers is ids.NewV7, and no wire mints a receipt or payment id any other way.
 func TestMoneyIDs_AreMintedAsUUIDv7InTimeOrder(t *testing.T) {
+	t.Parallel()
 	prev := ids.NewV7()
 	for range 1000 {
 		next := ids.NewV7()
@@ -34,6 +35,7 @@ func TestMoneyIDs_AreMintedAsUUIDv7InTimeOrder(t *testing.T) {
 }
 
 func TestWires_EveryReceiptAndPaymentIDGeneratorIsNewV7(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob("wire_*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("wire files: %v (%d)", err, len(files))
