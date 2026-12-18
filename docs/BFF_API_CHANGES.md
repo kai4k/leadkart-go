@@ -1552,8 +1552,6 @@ The company-side marketplace and the lead wallet leave `/api/v1/platform/*` for 
 
 No `/api/v1/platform/*` route is open to an impersonation session any more (`impersonationOpenPlatformReads` is gone).
 
-The supply console's `GET /unverified-contacts` pages may be short or empty with `has_more: true` (the list scan budget): a read walks at most 1,000 index rows of the sort's order, applies a name `q` or `callback_due` to them, and answers the matches; when the budget runs out before the page fills, `next_cursor` stands on the last row SCANNED, not the last returned, and the client keeps asking until `has_more` is false. A `q` that is a mobile number is a lookup of the number's holders (one page, no walk). The cursor format is unchanged.
-
 Permission names: `platform.marketplace.browse` → `marketplace.leads.browse`; `platform.marketplace.purchase` → `marketplace.leads.purchase`; `platform.lead_credits.read` → `marketplace.wallet.read`; new `marketplace.purchases.read`, `platform.lead_entitlements.manage` and `platform.marketplace_catalogue.manage` (platform-reserved: `tenant.admin` never implies them), `crm.distribution_rules.manage`. Senior Manager and Sales Manager are seeded with browse, purchases read and wallet read (not purchase). The Admin must-hold list (20 names) swaps `platform.marketplace.purchase` and `platform.lead_credits.read` for `marketplace.leads.purchase` and `marketplace.wallet.read`. `platform.lead_credits.topup` is gone with `POST /platform/lead-credits/topup`: credits are retired (D1).
 
 Lead account (Task 3, D1): a company holds a wallet in paisa and a free allowance staff set; there are no credits and no top-ups. `GET /lead-wallet` `mode` is `paid` or `complimentary`; `block` is why buying is refused today (`allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`), null when nothing blocks. A company with no staff-set entitlement is `paid`, and paid buying is gated off until a payment gateway exists, so `POST /marketplace/purchases` answers 409 with the same codes. A purchase under the allowance costs 0 paisa (`amount_paisa: 0`).
@@ -1620,6 +1618,16 @@ All of it is platform staff only: `platform.unverified_contacts.manage` on a pla
 - Every write above replays by `X-Command-Id` (same answer, `X-Idempotent-Replay: true`, one event).
 - Not in the DTOs yet (nothing stores them): the import `upload` of a contact and `upload_id` filter, and a call's `consent_given`.
 
+
+## 5ay. The supply console's contact list: a scan budget, a name order, a number search (branch `fix/contact-list-walks`, 2026-12-18; review of the list scan budget)
+
+`GET /api/v1/platform/unverified-contacts` (OpenAPI is the contract; this is what the web must do):
+
+- **A page may be short, even empty, with `has_more: true`.** One request reads at most 1,000 index rows in all (a request naming several states splits that between them), however few the filters keep. When the read ends before the page fills, the page holds what it found and `next_cursor` stands on the last row it SCANNED. An empty page with `has_more: true` is **not the end**: keep asking for the next page with `next_cursor` while `has_more` is true (the table keeps its place; it renders what has arrived).
+- **Search needs a "still searching" state.** A name or a rare filter over a large queue can spend several budgets with no match. While `has_more` is true and fewer than a page of rows has arrived, show "Searching" and continue automatically; cap the automatic continuation (say five requests in a row, or until a page of rows is full) and then show a **Keep searching** button that continues from `next_cursor`. A list with no rows, `has_more: false`, is the only "No contacts match".
+- **`q` decides the sort.** A name searches in name order (`sort=contact_name:asc`, the default when `q` is a name; the creation and callback orders are `400 sort_not_offered`); a mobile number lists that number's holders (a number's rejected twins are not capped) in `created_at:asc` or `created_at:desc` (`callback_at:asc` and `contact_name:asc` are `400 sort_not_offered`); no `q`: `created_at:asc` (default), `created_at:desc`, `callback_at:asc`. The web offers the sorts of the view it is in and resets a sort the view does not offer when `q` changes.
+- **The cursor is opaque** and belongs to the sort that issued it; a cursor from another sort is `400 invalid_cursor` (start again from the first page). It is never built or edited by the client.
+- **`sort=callback_at:asc` and a logged call.** The cursor stands on the callback time, which a call changes: after the web logs a call, it reads the queue again from the first page (a contact whose callback moved between two pages of one walk could repeat or be skipped).
 
 ## 5. Not decided yet (do not build around these)
 

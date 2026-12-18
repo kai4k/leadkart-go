@@ -67,12 +67,12 @@ func writeDuplicate(w http.ResponseWriter, err error) bool {
 func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		sort, err := contactsSpec.ParseSortQuery(q)
+		filter, err := parseContactFilter(q)
 		if err != nil {
 			listFault(w, r, log, err)
 			return
 		}
-		filter, err := parseContactFilter(q)
+		sort, err := contactsSpec.ParseSortQueryFor(contactsView(filter), q)
 		if err != nil {
 			listFault(w, r, log, err)
 			return
@@ -302,4 +302,15 @@ func handleSetDoNotContact(log *slog.Logger, a app.Application, on bool) http.Ha
 			readContact(w, r, log, a, id)
 		}
 	})
+}
+
+// contactsView is the view a request reads by its `q`: a name search is answered in name order, a number search in created order.
+func contactsView(f query.ContactFilter) string {
+	switch {
+	case f.QName != "":
+		return contactsNameView
+	case f.QMobile != "":
+		return contactsNumberView
+	}
+	return contactsBrowseView
 }

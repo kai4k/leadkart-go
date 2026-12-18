@@ -73,9 +73,18 @@ var walletEntriesSpec = &listquery.ListSpec{
 	Filters: []string{"kind", "at_from", "at_to"},
 }
 
+// The views of the supply console's list of contacts, by what `q` is: no search (the queue, oldest first by default), a name (the
+// contacts whose name starts with it, in name order: a search answers in name order) or a mobile number (the holders of the number, in
+// created order; the callback queue does not offer a number). A sort the view does not offer is 400 `sort_not_offered`.
+const (
+	contactsBrowseView = "browse"
+	contactsNameView   = "name"
+	contactsNumberView = "number"
+)
+
 // contactsSpec is the supply console's list of contacts (platform.unverified_contacts): oldest first is the default (the queue is
-// worked from its oldest), or newest first, or the soonest callback first (which lists the busy contacts only). The dates are
-// `created_from` and `created_to` (IST days, inclusive); q is a name prefix or a mobile number.
+// worked from its oldest), or newest first, or the soonest callback first (which lists the busy contacts only); a name search is in
+// name order. The dates are `created_from` and `created_to` (IST days, inclusive); q is a name prefix or a mobile number.
 var contactsSpec = &listquery.ListSpec{
 	Key:   "platform.unverified_contacts",
 	Route: "GET /api/v1/platform/unverified-contacts",
@@ -83,6 +92,12 @@ var contactsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "created_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 		{Sort: listquery.Sort{Key: "created_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 		{Sort: listquery.Sort{Key: "callback_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "contact_name", Dir: listquery.Asc}, Kind: pagination.ValueText},
+	},
+	ViewSorts: map[string][]string{
+		contactsBrowseView: {"created_at:asc", "created_at:desc", "callback_at:asc"},
+		contactsNameView:   {"contact_name:asc"},
+		contactsNumberView: {"created_at:asc", "created_at:desc"},
 	},
 	Filters: []string{"state", "callback_due", "state_geo", "city", "created_from", "created_to", "q"},
 }
