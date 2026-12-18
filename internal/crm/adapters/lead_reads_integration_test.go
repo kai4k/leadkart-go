@@ -119,7 +119,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 		own, qerr := qs.GetCrmLeadAssignee(ctx, db.GetCrmLeadAssigneeParams{TenantID: uuidOf(b), LeadID: uuidOf(leadB)})
 		require.NoError(t, qerr)
 		require.Equal(t, memberB, uuid.UUID(own.Bytes).String(), "B's session sees B's own lead")
-		keyed, qerr := qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(b), Keys: []string{"KB"}})
+		keyed, qerr := qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(b), ImportKind: "customers", Keys: []string{"KB"}})
 		require.NoError(t, qerr)
 		require.Len(t, keyed, 1)
 
@@ -130,7 +130,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 		held, qerr := qs.ListCrmLeadIDsAssignedTo(ctx, db.ListCrmLeadIDsAssignedToParams{TenantID: uuidOf(a), MemberIds: []pgtype.UUID{uuidOf(memberA)}})
 		require.NoError(t, qerr)
 		require.Empty(t, held)
-		keyed, qerr = qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(a), Keys: []string{"KA"}})
+		keyed, qerr = qs.ListCrmLeadIDsBySourceKeys(ctx, db.ListCrmLeadIDsBySourceKeysParams{TenantID: uuidOf(a), ImportKind: "customers", Keys: []string{"KA"}})
 		require.NoError(t, qerr)
 		require.Empty(t, keyed)
 		return nil
