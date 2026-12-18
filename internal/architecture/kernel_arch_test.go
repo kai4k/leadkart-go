@@ -57,6 +57,7 @@ var kernelLeaves = map[string]string{
 	"settlement":      "the oldest-first settlement rule and the apply-credit refusal vocabulary; Orders and Purchase",
 	"authorship":      "the house author pair's one shared rule; Orders and Purchase",
 	"listquery":       "list query grammar: sort, multi-value, ranges, search (ADR 0089)",
+	"listsqlgen":      "the list statement generator: keyset statements and the budgeted seek walk (LF-SB), run by each list's own go generate",
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.

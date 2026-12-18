@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
+	"github.com/leadkart/leadkart-go/internal/common/listsqlgen"
 )
 
 // filterHead, nameArm and filterTail are the one filter block in three parts: the name prefix is the arm only the name sorts and the
