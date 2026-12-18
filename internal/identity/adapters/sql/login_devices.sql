@@ -136,11 +136,13 @@ WHERE ctid = ANY (ARRAY(
 
 -- name: ListLoginDeviceTrust :many
 -- The password epoch the browser is trusted at on each of the logins named (a login it is not trusted
--- on has no row). The primary key serves it.
+-- on has no row), for a trust last renewed at or after sqlc.arg(since) (now minus the device token's 180
+-- days: the answer never depends on the purge job). The primary key serves it.
 SELECT t.membership_id, t.password_set_at
 FROM   identity.login_device_trust t
 WHERE  t.device_key = sqlc.arg(device_key)::bytea
-  AND  t.membership_id = ANY(sqlc.arg(membership_ids)::uuid[]);
+  AND  t.membership_id = ANY(sqlc.arg(membership_ids)::uuid[])
+  AND  t.trusted_at >= sqlc.arg(since)::timestamptz;
 
 -- name: TrustLoginDevice :exec
 -- Trusts the browser on each login named at the password epoch given, renewing a trust it already has

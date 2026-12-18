@@ -37,11 +37,16 @@ type DeviceCountProvider interface {
 	On(d DeviceDigest) AttemptCounter
 
 	// Trusted answers, for each of ids the browser d is trusted on, the password epoch it was
-	// trusted at; a login it is not trusted on is absent. A plain read.
-	Trusted(ctx context.Context, d DeviceDigest, ids []membership.ID) (map[membership.ID]time.Time, error)
+	// trusted at; a login it is not trusted on is absent, and so is one whose trust was last renewed more than
+	// [DeviceTrustTTL] before now (the answer never depends on the purge job having run). A plain read.
+	Trusted(ctx context.Context, d DeviceDigest, ids []membership.ID, now time.Time) (map[membership.ID]time.Time, error)
 
 	// Trust records the browser d as trusted on each login of grants at now, in the caller's
 	// transaction (the session step's), renewing a trust it already has. A login with no row is
 	// skipped.
 	Trust(ctx context.Context, d DeviceDigest, grants []TrustGrant, now time.Time) error
 }
+
+// DeviceTrustTTL is how long a trust row counts after its last renewal: the device token's own lifetime.
+// The read ignores an older row ([DeviceCountProvider.Trusted]); the purge job only reclaims it.
+const DeviceTrustTTL = 180 * 24 * time.Hour

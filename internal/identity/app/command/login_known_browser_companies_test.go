@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login/logintest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 )
@@ -199,5 +200,43 @@ func (w twoCompanies) freshToken(t *testing.T, shape string) command.DeviceToken
 		return command.DeviceToken(w.rig.issuer.IssueDeviceToken(w.person.Email(), mustDeviceID(t)))
 	default:
 		return w.browserTrustedOn(t, shape == "trusted on both")
+	}
+}
+
+// A trust last renewed more than the token's life ago counts for nothing, purge or no purge (F7 re-review N6):
+// any login's sign-in renews the token, so the token outlives an idle login's trust. The wrong passwords of
+// such a browser count on that login, as an unknown browser's do; a trust renewed inside the life counts on
+// the browser's rows.
+func TestKnownBrowser_ATrustNotRenewedWithinTheTokensLifeCountsNothing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		renewedAgo time.Duration
+		onDevice   bool
+	}{
+		{"renewed inside the life", login.DeviceTrustTTL - time.Hour, true},
+		{"last renewed past the life", login.DeviceTrustTTL + time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w, devices := twoCompaniesKnown(t, secondPassword)
+			token := command.DeviceToken(w.rig.issuer.IssueDeviceToken(w.person.Email(), mustDeviceID(t)))
+			digest := deviceDigestOf(t, w.rig, w.person.Email(), token)
+			epoch := loginOf(t, w.rig.logins, w.mB.ID()).PasswordSetAt()
+			if err := devices.Trust(t.Context(), digest, []login.TrustGrant{{Login: w.mB.ID(), PasswordSetAt: epoch}}, testNow.Add(-tc.renewedAgo)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.rig.handler.Handle(t.Context(), command.LoginCommand{Email: w.person.Email(), Password: "WRONG-password", DeviceToken: token}); err == nil {
+				t.Fatal("a wrong password signed in")
+			}
+			onLogin := loginOf(t, w.rig.logins, w.mB.ID()).FailedLoginCount()
+			onBrowser := devices.State(w.mB.ID(), digest).FailedCount
+			if tc.onDevice && (onBrowser != 1 || onLogin != 0) {
+				t.Fatalf("browser rows %d, login %d: want the attempt on the browser's rows only", onBrowser, onLogin)
+			}
+			if !tc.onDevice && (onBrowser != 0 || onLogin != 1) {
+				t.Fatalf("browser rows %d, login %d: want the attempt on the login only", onBrowser, onLogin)
+			}
+		})
 	}
 }

@@ -298,14 +298,14 @@ func lockoutOutcomeOf(failed int32, locked pgtype.Timestamptz, prevFailed int32,
 
 // Trusted satisfies [login.DeviceCountProvider]: the password epoch the browser d is trusted at on each of
 // ids it is trusted on. A plain read, in the ambient transaction when there is one.
-func (r *DeviceCountRepository) Trusted(ctx context.Context, d login.DeviceDigest, ids []membership.ID) (map[membership.ID]time.Time, error) {
+func (r *DeviceCountRepository) Trusted(ctx context.Context, d login.DeviceDigest, ids []membership.ID, now time.Time) (map[membership.ID]time.Time, error) {
 	uids := parseMembershipIDs(ids)
 	out := make(map[membership.ID]time.Time, len(uids))
 	if len(uids) == 0 {
 		return out, nil
 	}
 	err := r.runInTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListLoginDeviceTrust(ctx, db.ListLoginDeviceTrustParams{DeviceKey: d[:], MembershipIds: uids})
+		rows, err := r.q.WithTx(tx).ListLoginDeviceTrust(ctx, db.ListLoginDeviceTrustParams{DeviceKey: d[:], MembershipIds: uids, Since: pgconv.PgRequiredTimestamp(now.Add(-login.DeviceTrustTTL))})
 		if err != nil {
 			return fmt.Errorf("device counts: read trust: %w", err)
 		}
@@ -347,7 +347,7 @@ func (r *DeviceCountRepository) Trust(ctx context.Context, d login.DeviceDigest,
 }
 
 // DeviceTrustTTL is how long a trust row is kept after its last renewal: the device token's own lifetime.
-const DeviceTrustTTL = 180 * 24 * time.Hour
+const DeviceTrustTTL = login.DeviceTrustTTL
 
 // TrustPurger is the purge of trust rows last renewed more than [DeviceTrustTTL] before now, for the login
 // purge job ([jobs.PhantomPurger]).

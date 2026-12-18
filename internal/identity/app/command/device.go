@@ -87,7 +87,7 @@ func (h LoginHandler) counterFor(ctx context.Context, d *knownDevice, epochs map
 	if d == nil || len(epochs) == 0 {
 		return h.logins, nil
 	}
-	trusted, err := h.devices.Trusted(ctx, d.digest, slices.Sorted(maps.Keys(epochs)))
+	trusted, err := h.devices.Trusted(ctx, d.digest, slices.Sorted(maps.Keys(epochs)), h.now())
 	if err != nil {
 		return nil, fmt.Errorf("login: read the browser's trust: %w", err)
 	}

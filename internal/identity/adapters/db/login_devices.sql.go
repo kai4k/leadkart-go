@@ -55,11 +55,13 @@ SELECT t.membership_id, t.password_set_at
 FROM   identity.login_device_trust t
 WHERE  t.device_key = $1::bytea
   AND  t.membership_id = ANY($2::uuid[])
+  AND  t.trusted_at >= $3::timestamptz
 `
 
 type ListLoginDeviceTrustParams struct {
 	DeviceKey     []byte
 	MembershipIds []pgtype.UUID
+	Since         pgtype.Timestamptz
 }
 
 type ListLoginDeviceTrustRow struct {
@@ -68,9 +70,10 @@ type ListLoginDeviceTrustRow struct {
 }
 
 // The password epoch the browser is trusted at on each of the logins named (a login it is not trusted
-// on has no row). The primary key serves it.
+// on has no row), for a trust last renewed at or after sqlc.arg(since) (now minus the device token's 180
+// days: the answer never depends on the purge job). The primary key serves it.
 func (q *Queries) ListLoginDeviceTrust(ctx context.Context, arg ListLoginDeviceTrustParams) ([]ListLoginDeviceTrustRow, error) {
-	rows, err := q.db.Query(ctx, listLoginDeviceTrust, arg.DeviceKey, arg.MembershipIds)
+	rows, err := q.db.Query(ctx, listLoginDeviceTrust, arg.DeviceKey, arg.MembershipIds, arg.Since)
 	if err != nil {
 		return nil, err
 	}

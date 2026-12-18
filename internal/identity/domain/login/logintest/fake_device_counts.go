@@ -44,11 +44,11 @@ func (f *FakeDeviceCounts) On(d login.DeviceDigest) login.AttemptCounter {
 }
 
 // Trusted is the password epoch d is trusted at on each of ids it is trusted on.
-func (f *FakeDeviceCounts) Trusted(_ context.Context, d login.DeviceDigest, ids []membership.ID) (map[membership.ID]time.Time, error) {
+func (f *FakeDeviceCounts) Trusted(_ context.Context, d login.DeviceDigest, ids []membership.ID, now time.Time) (map[membership.ID]time.Time, error) {
 	f.trustCalls++
 	out := make(map[membership.ID]time.Time, len(ids))
 	for _, id := range ids {
-		if t, ok := f.trust[deviceRow{id, d}]; ok {
+		if t, ok := f.trust[deviceRow{id, d}]; ok && !t.at.Before(now.Add(-login.DeviceTrustTTL)) {
 			out[id] = t.passwordSetAt
 		}
 	}
