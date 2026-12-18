@@ -214,6 +214,7 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 				named         map[string]any
 				index, keyset string
 				wants         [][]string
+				remaining     int // the rows after the cursor in this seed, counted from the table
 			}
 			var checks []nodeCheck
 			for _, s := range sorts {
@@ -259,39 +260,120 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 							named[n] = vals[i]
 						}
 						named["cursor_id"] = vals[len(s.keys)]
-						checks = append(checks, nodeCheck{fmt.Sprintf("%s/%s/%s/%d%%", tier.name, s.stmt, ex, pct), pgtest.ShippedStatement(t, "sql/marketplace_browse.sql", s.stmt), named, index, keyset, wants})
+						var total int
+						if err := owner.QueryRow(t.Context(), "SELECT count(*) FROM platform.platform_leads WHERE "+where).Scan(&total); err != nil {
+							t.Fatalf("count the set: %v", err)
+						}
+						checks = append(checks, nodeCheck{fmt.Sprintf("%s/%s/%s/%d%%", tier.name, s.stmt, ex, pct), pgtest.ShippedStatement(t, "sql/marketplace_browse.sql", s.stmt), named, index, keyset, wants, total - total*pct/100 - 1})
 					}
 				}
 			}
 			for _, c := range checks {
 				plan := c.statement.PlanBoth(t, conn.Conn(), tenantSeed.String(), c.statement.Args(t, nil, c.named)...)["custom"]
-				found, seq, sorts := false, 0, 0
-				pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-					found = found || (n.IndexName == c.index && strings.Contains(n.IndexCond, c.keyset))
-					switch n.NodeType {
-					case "Seq Scan":
-						seq++
-					case "Sort", "Incremental Sort":
-						sorts++
-					}
-				})
-				switch {
-				case !found:
-					t.Errorf("%s: the keyset %q is not in the Index Cond of the %s scan node (a Filter re-reads every earlier page):\n%s", c.name, c.keyset, c.index, plan)
-				case seq > 0:
-					t.Errorf("%s: the plan has a Seq Scan:\n%s", c.name, plan)
-				case sorts > 0:
-					t.Errorf("%s: the plan has %d Sort node(s), want none (each page would sort the rows after the cursor):\n%s", c.name, sorts, plan)
-				case !slices.ContainsFunc(c.wants, func(w []string) bool { return slices.Equal(pgtest.IndexNames(plan), slices.Sorted(slices.Values(w))) }):
-					t.Errorf("%s: the plan reads %v, want one of %v:\n%s", c.name, pgtest.IndexNames(plan), c.wants, plan)
+				if problem := midCursorProblem(t, plan, c.index, c.keyset, c.wants, c.remaining, open, 51); problem != "" {
+					t.Errorf("%s: %s:\n%s", c.name, problem, plan)
 				}
 			}
 		})
 	}
 }
 
+// midCursorProblem is what is wrong with a plan of a page at a cursor, or "". The scan node of index must have the keyset in its Index
+// Cond (a keyset that is not there, or is there only on a non-leading column, is a walk of the whole index that filters); the plan has
+// no Seq Scan and reads one of the wanted index sets; and it has no Sort, except that a Sort is accepted when the rows after the cursor
+// (counted from the seed) are at most one page: it then sorts no more than the page it answers, under a scan that seeks.
+func midCursorProblem(t testing.TB, plan, index, keyset string, wants [][]string, remaining, tier, page int) string {
+	t.Helper()
+	if problem := midCursorStrict(t, plan, index, keyset, wants, remaining, page); problem == "" || tier > page {
+		return problem
+	}
+	// the whole exclusive tier is at most a page: any scan of its small indexes reads at most a page, seeking or not, and a Sort of it is
+	// a Sort of a page
+	sorts, seq, other := 0, 0, false
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		switch n.NodeType {
+		case "Seq Scan":
+			seq++
+		case "Sort", "Incremental Sort":
+			sorts++
+		}
+	})
+	for _, name := range pgtest.IndexNames(plan) {
+		other = other || !(strings.HasPrefix(name, "idx_pl_xopen_") || strings.HasPrefix(name, "idx_lp_") || name == "uq_lp_lead_tenant_live")
+	}
+	if seq == 0 && !other && remaining <= page && sorts <= 1 {
+		return ""
+	}
+	return midCursorStrict(t, plan, index, keyset, wants, remaining, page)
+}
+
+// midCursorStrict is the rule for a tier larger than a page.
+func midCursorStrict(t testing.TB, plan, index, keyset string, wants [][]string, remaining, page int) string {
+	t.Helper()
+	found, seq, sorts := false, 0, 0
+	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+		found = found || (n.IndexName == index && strings.Contains(n.IndexCond, keyset))
+		switch n.NodeType {
+		case "Seq Scan":
+			seq++
+		case "Sort", "Incremental Sort":
+			sorts++
+		}
+	})
+	switch {
+	case !found:
+		return fmt.Sprintf("the keyset %q is not in the Index Cond of the %s scan node (a Filter re-reads every earlier page)", keyset, index)
+	case seq > 0:
+		return "the plan has a Seq Scan"
+	case sorts > 0 && remaining > page:
+		return fmt.Sprintf("the plan has %d Sort node(s) over %d rows after the cursor, more than a page of %d", sorts, remaining, page)
+	case !slices.ContainsFunc(wants, func(w []string) bool { return slices.Equal(pgtest.IndexNames(plan), slices.Sorted(slices.Values(w))) }):
+		return fmt.Sprintf("the plan reads %v, want one of %v", pgtest.IndexNames(plan), wants)
+	}
+	return ""
+}
+
 // exclusiveOpenIndex is, per browse sort, the partial index over exclusive_open that the exclusive arm walks.
 var exclusiveOpenIndex = map[string]string{
 	"BrowseNewest": "idx_pl_xopen_verified", "BrowsePriceAsc": "idx_pl_xopen_price", "BrowsePriceDesc": "idx_pl_xopen_price",
 	"BrowseSlots": "idx_pl_xopen_slots", "BrowseOrderValue": "idx_pl_xopen_order_value",
+}
+
+// The mid-cursor rule refuses what it exists to refuse, and accepts the one Sort it allows.
+func TestMidCursorProblem_RefusesAMultiPageSortAndAScanThatDoesNotSeek(t *testing.T) {
+	t.Parallel()
+	scan := func(index, cond string) string {
+		return `{"Node Type": "Index Scan", "Index Name": "` + index + `", "Index Cond": "` + cond + `"}`
+	}
+	sorted := func(child string) string {
+		return `[{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Sort", "Plans": [` + child + `]}]}}]`
+	}
+	walk := func(child string) string { return `[{"Plan": {"Node Type": "Limit", "Plans": [` + child + `]}}]` }
+	const keyset = "ROW(last_verified_at, id) <"
+	seeks := scan("idx_pl_xopen_verified", "(ROW(last_verified_at, id) < ROW(1, 2))")
+	wants := [][]string{{"idx_pl_xopen_verified"}}
+	for name, c := range map[string]struct {
+		plan      string
+		remaining int
+		wantFail  bool
+		tier      int // the open exclusive leads; 0 is the seed's 375
+	}{
+		"an ordered walk":                                                    {walk(seeks), 5000, false, 0},
+		"a Sort of at most a page, seeking":                                  {sorted(seeks), 37, false, 0},
+		"a Sort of a multi-page remainder":                                   {sorted(seeks), 52, true, 0},
+		"a Sort of a page under a scan that filters on a non-leading column": {sorted(scan("idx_pl_xopen_verified", "(id < 'x')")), 10, true, 0},
+		"a Sort of a page under another index":                               {sorted(scan("idx_pl_xopen_price", "(ROW(last_verified_at, id) < ROW(1, 2))")), 10, true, 0},
+		"a Seq Scan":                                                         {sorted(`{"Node Type": "Seq Scan"}, ` + seeks), 10, true, 0},
+		"a Sort of a page under a scan that filters, in a tier of a page":    {sorted(scan("idx_pl_xopen_verified", "(id < 'x')")), 4, false, 5},
+		"a multi-page Sort in a tier of a page":                              {sorted(scan("idx_pl_xopen_verified", "(id < 'x')")), 60, true, 5},
+	} {
+		tier := c.tier
+		if tier == 0 {
+			tier = 375
+		}
+		got := midCursorProblem(t, c.plan, "idx_pl_xopen_verified", keyset, wants, c.remaining, tier, 51)
+		if (got != "") != c.wantFail {
+			t.Errorf("%s: problem %q, want failure %v", name, got, c.wantFail)
+		}
+	}
 }
