@@ -45,7 +45,7 @@ func TestRenderSteps_IsTheSameWalkWithAnotherTail(t *testing.T) {
 	if strings.Count(prod, "WITH RECURSIVE walk AS (") != 4 || strings.Count(steps, "WITH RECURSIVE walk AS (") != 4 {
 		t.Error("each rendering holds four walks")
 	}
-	body := func(s string) string { return s[:strings.Index(s, "\n)\nSELECT")] }
+	body := func(s string) string { head, _, _ := strings.Cut(s, "\n)\nSELECT"); return head }
 	if body(prod) != strings.Replace(body(steps), "ListContactsOldestSteps", "ListContactsOldest", 1) {
 		t.Error("the first walk of the steps rendering differs from the production one before its last SELECT")
 	}

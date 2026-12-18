@@ -22,7 +22,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile(file, []byte(out), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte(out), 0o600); err != nil { //nolint:gosec // G703: file is a constant path of this repository
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

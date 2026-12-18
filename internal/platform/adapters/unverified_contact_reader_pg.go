@@ -73,42 +73,57 @@ type contactWalk struct {
 // request reads at most contactScanBudget rows in all) and the whole table (idx_uvc_created); the callback queue walks idx_uvc_callback and a
 // name search idx_uvc_name_key.
 func planContactWalks(sort listquery.Sort, f query.ContactFilter) ([]contactWalk, error) {
-	hasQ := f.QName != ""
-	hasRange := f.From != nil || f.To != nil
 	switch sort.Key {
 	case query.SortContactCallbackAt:
-		if f.QMobile != "" {
-			return nil, errors.New("a number search is read in the created_at order")
-		}
-		// the queue lists the busy contacts: a state filter without busy lists nothing (the HTTP view refuses it, so no walk is planned), and
-		// one with it is no residual (every row of the walk is busy)
-		if len(f.States) > 0 && !slices.Contains(f.States, string(unverifiedcontact.StateBusy)) {
-			return nil, nil
-		}
-		return []contactWalk{{selector: "all", budget: contactScanBudget, residual: f.StateGeo != "" || f.City != "" || hasRange || hasQ}}, nil
+		return planCallbackWalk(f)
 	case query.SortContactName:
-		if !hasQ {
-			return nil, errors.New("the name order is the order of a name search")
-		}
-		return []contactWalk{{selector: "all", budget: contactScanBudget,
-			residual: len(f.States) > 0 || f.StateGeo != "" || f.City != "" || hasRange || f.CallbackDue}}, nil
+		return planNameWalk(f)
 	}
-	rest := hasQ || f.CallbackDue // the residuals every created_at walk has
+	return planCreatedWalks(f), nil
+}
+
+// planCallbackWalk plans the callback queue: the busy contacts with a callback, walked in idx_uvc_callback.
+func planCallbackWalk(f query.ContactFilter) ([]contactWalk, error) {
+	if f.QMobile != "" {
+		return nil, errors.New("a number search is read in the created_at order")
+	}
+	// the queue lists the busy contacts: a state filter without busy lists nothing (the HTTP view refuses it, so no walk is planned), and
+	// one with it is no residual (every row of the walk is busy)
+	if len(f.States) > 0 && !slices.Contains(f.States, string(unverifiedcontact.StateBusy)) {
+		return nil, nil
+	}
+	hasRange := f.From != nil || f.To != nil
+	return []contactWalk{{selector: "all", budget: contactScanBudget, residual: f.StateGeo != "" || f.City != "" || hasRange || f.QName != ""}}, nil
+}
+
+// planNameWalk plans a name search, in name order: the prefix range of idx_uvc_name_key.
+func planNameWalk(f query.ContactFilter) ([]contactWalk, error) {
+	if f.QName == "" {
+		return nil, errors.New("the name order is the order of a name search")
+	}
+	hasRange := f.From != nil || f.To != nil
+	return []contactWalk{{selector: "all", budget: contactScanBudget,
+		residual: len(f.States) > 0 || f.StateGeo != "" || f.City != "" || hasRange || f.CallbackDue}}, nil
+}
+
+// planCreatedWalks plans the created_at sorts: the first index of a number, a city, a geo state, a state (one walk each), or the whole table.
+func planCreatedWalks(f query.ContactFilter) []contactWalk {
+	rest := f.QName != "" || f.CallbackDue // the residuals every created_at walk has
 	switch {
 	case f.QMobile != "":
-		return []contactWalk{{selector: "mobile", budget: contactScanBudget, residual: len(f.States) > 0 || f.StateGeo != "" || f.City != "" || rest}}, nil
+		return []contactWalk{{selector: "mobile", budget: contactScanBudget, residual: len(f.States) > 0 || f.StateGeo != "" || f.City != "" || rest}}
 	case f.City != "":
-		return []contactWalk{{selector: "city", budget: contactScanBudget, residual: len(f.States) > 0 || f.StateGeo != "" || rest}}, nil
+		return []contactWalk{{selector: "city", budget: contactScanBudget, residual: len(f.States) > 0 || f.StateGeo != "" || rest}}
 	case f.StateGeo != "":
-		return []contactWalk{{selector: "state_geo", budget: contactScanBudget, residual: len(f.States) > 0 || rest}}, nil
+		return []contactWalk{{selector: "state_geo", budget: contactScanBudget, residual: len(f.States) > 0 || rest}}
 	case len(f.States) > 0:
 		walks := make([]contactWalk, 0, len(f.States))
 		for _, s := range f.States {
 			walks = append(walks, contactWalk{selector: "state", state: s, budget: contactScanBudget / len(f.States), residual: rest})
 		}
-		return walks, nil
+		return walks
 	}
-	return []contactWalk{{selector: "all", budget: contactScanBudget, residual: rest}}, nil
+	return []contactWalk{{selector: "all", budget: contactScanBudget, residual: rest}}
 }
 
 // walkRow is a row of a walk: the key it stands at in every sort, and the walk's flags. The walks answer keys; the page's rows are read by id.
@@ -210,7 +225,7 @@ func readWalk(
 	}
 	stateGeo, city, mobile, qName := pgconv.ZeroToNil(f.StateGeo), pgconv.ZeroToNil(f.City), pgconv.ZeroToNil(f.QMobile), pgconv.ZeroToNil(f.QName)
 	from, to, now := pgconv.PgTimestampPtr(f.From), pgconv.PgTimestampPtr(f.To), pgconv.PgRequiredTimestamp(f.NowAt)
-	budget, size := int32(w.budget), pageLimit(limit)
+	budget, size := int32(w.budget), pageLimit(limit) //nolint:gosec // G115: a walk's budget is at most contactScanBudget
 	var rows []walkRow
 	switch sort.Key {
 	case query.SortContactName:

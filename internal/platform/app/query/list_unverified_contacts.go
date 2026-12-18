@@ -73,10 +73,10 @@ type ContactResume struct {
 
 // contactKey is the key of a contact in the sort: the value the sort orders by and its id.
 func contactKey(v UnverifiedContactView, sortKey string) ContactResume {
-	switch {
-	case sortKey == SortContactName:
+	switch sortKey {
+	case SortContactName:
 		return ContactResume{Text: v.NameKey, ID: v.ID}
-	case sortKey == SortContactCallbackAt:
+	case SortContactCallbackAt:
 		if v.CallbackAt == nil { // the callback was cleared since the walk: the key is the reader's (ContactScan.Keys), never created_at
 			return ContactResume{ID: v.ID}
 		}
