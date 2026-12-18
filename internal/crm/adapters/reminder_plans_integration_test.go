@@ -266,8 +266,21 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 		}
 		rows = append(rows, followUpWalkRow(t, "the pool", tenantID, desc, "idx_crm_reminders_pool_pending_due", map[string]any{"walk": "pool", "scoped": true, "scope_pool": true}, false))
 	}
+	// a member whose leads hold a pending reminder must read (asked of the seeded table, not assumed); one that holds none reads nothing
+	holderRows, err := owner.Query(ctx, `SELECT DISTINCT lead_owner_membership_id FROM crm.reminders WHERE tenant_id = $1 AND state = 'pending' AND lead_owner_membership_id IS NOT NULL`, tenantID)
+	require.NoError(t, err)
+	holderIDs, err := pgx.CollectRows(holderRows, pgx.RowTo[uuid.UUID])
+	require.NoError(t, err)
+	require.NotEmpty(t, holderIDs, "the seed gives some members reminders")
+	holders := map[uuid.UUID]bool{}
+	for _, h := range holderIDs {
+		holders[h] = true
+	}
 	for i := range rows {
-		rows[i].MinMatched = 0 // a member whose leads hold no reminder reads nothing, which the old read allowed as well; the page bound still holds
+		rows[i].MinMatched = 0
+		if m, ok := rows[i].Named["walk_member"].(uuid.UUID); (ok && holders[m]) || rows[i].Named["walk"] == "pool" { // the pool's 3 leads hold 600
+			rows[i].MinMatched = 1
+		}
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 

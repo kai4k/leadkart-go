@@ -43,7 +43,28 @@ const seek = `tenant_id = sqlc.arg(tenant_id)::uuid
              AND    (sqlc.narg(due_from)::timestamptz IS NULL OR due_at >= sqlc.narg(due_from)::timestamptz)
              AND    (sqlc.narg(due_to)::timestamptz IS NULL OR due_at < sqlc.narg(due_to)::timestamptz)`
 
-var residuals = []string{stateRes, typesRes, ownersRes, mineRes, leadsRes, scopeRes}
+// filterResiduals are the read's filters a walk's index may not serve, by the name the reader and its tests know them by: the one list the statements' residuals
+// are built from, so a filter added here is a filter the reader's hasResidual and its table test must answer for.
+var filterResiduals = []struct{ Name, SQL string }{
+	{"types", typesRes}, {"owners", ownersRes}, {"mine", mineRes}, {"leads", leadsRes}, {"scope", scopeRes},
+}
+
+// FilterNames are the filters that are residuals of a walk (see filterResiduals), in the order the statements judge them.
+func FilterNames() []string {
+	out := make([]string, len(filterResiduals))
+	for i, f := range filterResiduals {
+		out[i] = f.Name
+	}
+	return out
+}
+
+var residuals = func() []string {
+	out := []string{stateRes}
+	for _, f := range filterResiduals {
+		out = append(out, f.SQL)
+	}
+	return out
+}()
 
 var statements = []listsqlgen.WalkStatement{
 	{

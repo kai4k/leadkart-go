@@ -1,6 +1,10 @@
 package adapters
 
 import (
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -8,6 +12,29 @@ import (
 // FollowUpSeeks is how many statements a follow-ups read runs for the filter (one per unit), for the test that holds the seeks of a lead
 // search to the matched leads up to MaxLeadSeeks and to one beyond.
 func FollowUpSeeks(f reminder.FollowUpFilter) int { return len(followUpUnits(f)) }
+
+// FollowUpWalk is one walk of a follow-ups read as the reader plans it, and whether the walk judges a residual.
+type FollowUpWalk struct {
+	Walk, Member, Lead string
+	Residual           bool
+}
+
+// FollowUpWalks is the walks the reader makes for the filter and whether each judges a residual, for the table test of walkPlans and hasResidual.
+func FollowUpWalks(f reminder.FollowUpFilter) []FollowUpWalk {
+	a := newFollowUpWalkArgs(pgtype.UUID{}, f, 51, false, pagination.Cursor{})
+	var out []FollowUpWalk
+	for _, p := range walkPlans(followUpUnits(f), uuidParamOpt(f.Mine)) {
+		w := FollowUpWalk{Walk: p.walk, Residual: a.hasResidual(p)}
+		if p.member.Valid {
+			w.Member = uuid.UUID(p.member.Bytes).String()
+		}
+		if p.lead.Valid {
+			w.Lead = uuid.UUID(p.lead.Bytes).String()
+		}
+		out = append(out, w)
+	}
+	return out
+}
 
 // FilterUnits is how many reads a lead list filter splits into (one per owner and per city or stage), for the test that a city asked twice
 // in other spellings is read once.

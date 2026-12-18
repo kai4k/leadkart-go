@@ -172,7 +172,7 @@ func TestListFollowUps_ALeadReassignedAwayBeforeTheProjectionRanIsNotShown(t *te
 	require.Len(t, got, 1)
 }
 
-// A page whose rows the scope check drops is refilled from the cursor, at most three rounds; a page left short still
+// A page whose rows the scope check drops is not refilled: it answers short; a page left short still
 // carries the next cursor, so walking the cursors ends at every visible reminder and none that was dropped.
 func TestListFollowUps_AShortPageStillCarriesTheCursor(t *testing.T) {
 	w := newOwnerWorld(t)
@@ -190,7 +190,7 @@ func TestListFollowUps_AShortPageStillCarriesTheCursor(t *testing.T) {
 	sort := listquery.Sort{Key: "due", Dir: listquery.Asc}
 	page, err := w.reminders.ListFollowUps(w.ctx, w.tid, reminder.FollowUpFilter{LeadScope: []string{rep}}, sort, pagination.Cursor{}, 2)
 	require.NoError(t, err)
-	require.Empty(t, page.Items, "three rounds of two read only stale rows")
+	require.Empty(t, page.Items, "the page of two and its look-ahead row are all stale rows")
 	require.True(t, page.HasMore)
 	require.NotEmpty(t, page.NextCursor, "a short page still carries the next cursor")
 

@@ -149,9 +149,8 @@ type walkPlan struct {
 // walkPlans turns the units of a read into its walks, each on the one index that serves its axis, every other filter a residual of it: a lead
 // (a search that found leads) is its own range of the lead index; a named owner, one assignee's index; "mine" the two (assigned to the member,
 // held for them), once whatever the scope names (the scope is a residual of those); a scope without "mine", one lead owner's index per member and
-// the pool's; else the company's. More than [MaxLeadSeeks] walks is not worth the round trips: the company's walk, the owners, the scope, the
-// searched leads and "mine" its residuals (short pages are the answer to a filter too wide for an index of its own). How many walks one read may make is
-// [followUpPathOf]'s to say, not this function's.
+// the pool's; else the company's. More than [MaxLeadSeeks] searched leads are one company walk with the leads a residual (short pages are the answer to a
+// filter too wide for an index of its own; see [followUpUnits]). How many walks one read may make is [followUpPathOf]'s to say, not this function's.
 func walkPlans(units []followUpUnit, mine pgtype.UUID) []walkPlan {
 	var plans []walkPlan
 	add := func(p walkPlan) {
@@ -276,8 +275,8 @@ func (a followUpWalkArgs) hasResidual(p walkPlan) bool {
 }
 
 // ListFollowUps satisfies [query.FollowUpLister]: the pending reminders in due order, either way, as walks under the list scan budget
-// ([pagination.ScanBudget]; ADR 0089, PROGRAM.md LIST SCAN BUDGET). Each plan (see [walkPlans]) is a budgeted walk of the index that serves its
-// axis, an equal share of the budget each (at least the page and its look-ahead row); the walks are merged by [pagination.MergeWalks], so the page is
+// ([pagination.ScanBudget]; ADR 0089, PROGRAM.md LIST SCAN BUDGET). Each plan (see [walkPlans]) is a walk of the index that serves its
+// axis, run as [followUpPathOf] says (one, a batch with an equal share of the budget each, or the company's walk); the walks are merged by [pagination.MergeWalks], so the page is
 // complete up to the earliest key a walk stopped at. The caller's lead scope is a residual of every walk on the lead owner projected onto the reminder
 // (which lags), and the page's leads are judged again on the leads themselves, by primary key: who may see a row never rests on the projection. A read
 // that spent its budget before the page filled, or whose page that check left short, answers the short page it has, with has_more and a cursor on the
@@ -305,7 +304,7 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 			return err
 		}
 		items, err = followUpsByKeys(ctx, q, args.tenant, f.LeadScope, keys)
-		if err == nil && len(items) < limit && resume == nil {
+		if err == nil && len(items) < limit {
 			resume = stop
 		}
 		return err
