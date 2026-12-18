@@ -155,7 +155,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	require.NoError(t, err)
 	rows2, err := owner.Query(ctx, `SELECT md5($1::text || 'sc' || k)::uuid::text FROM generate_series(0, 1999) k`, seed)
 	require.NoError(t, err)
-	bigScope, err := pgx.CollectRows(rows2, pgx.RowTo[string]) // a rep's 2,000 customers: past the threshold, read by the company's walk
+	bigScope, err := pgx.CollectRows(rows2, pgx.RowTo[string]) // a rep's 2,000 customers: read in chunks of the most one statement walks
 	require.NoError(t, err)
 	atThreshold := bigScope[:adapters.ScopeWalkMaxCustomers] // the most a rep's scope walked customer by customer
 	byNumber, byReference := "rct-3901", "UTR-3920"          // one receipt of the seeded company each: its number, its reference
@@ -222,13 +222,8 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		} {
 			add(ofCustomers, c.name, base(s.desc, mergeArgs(c.set, map[string]any{"lead_ids": c.ids})), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)")
 		}
-		// the scope at the threshold is still walked customer by customer; past it, the company's walk of the sort's index with the
-		// scope as a residual, no Sort (the switch is held by TestWalksPerCustomer_SwitchesAtTheScopeThreshold)
+		// a rep's scope is always walked customer by customer, at most ScopeWalkMaxCustomers a statement (TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds)
 		add(ofCustomers, "a rep's scope at the threshold", base(s.desc, map[string]any{"lead_ids": atThreshold}), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)")
-		wide := map[string]any{"restrict_leads": true, "lead_ids": bigScope}
-		add(company, "a rep's scope of 2,000 customers", base(s.desc, wide), []string{s.index}, 0, "")
-		add(company, "a rep's scope of 2,000 customers, one method, half the year", base(s.desc, mergeArgs(wide, map[string]any{"methods": []string{"upi"}, "received_from": day.AddDate(0, 0, -150), "received_to": day})), []string{s.index}, 0, "")
-		add(company, "a rep's scope of 2,000 customers, a later page", base(s.desc, mergeArgs(wide, s.later)), []string{s.index}, 0, "")
 		// a typed text: the number and reference key reads (at most key_limit each, probed back by key) and its customers' walks
 		textIndexes := []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "receipts_pkey", s.customerIndex}
 		const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched customer's walk"

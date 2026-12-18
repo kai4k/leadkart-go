@@ -31,8 +31,8 @@ import (
 // assigned to them, most of them prospects:
 //   - 2,000 leads of which 20 are customers: reduced to those 20 and read customer by customer, in milliseconds (the company's walk would
 //     read about 100,000/20 x a page of the company's receipts, one heap fetch each, for every page);
-//   - 300 customers (6%, past the floor of 200, under 10%): two chunks of the customers' walk, merged;
-//   - 2,000 customers (40%): the company's walk, the scope a residual.
+//   - 300 customers (past the chunk of 200): two chunks of the customers' walk, merged;
+//   - 2,000 customers (40%): ten chunks, merged (a scoped read is always per customer: TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds).
 //
 // Each is paged to its end in every sort and equals the scope's receipts sorted here.
 func TestReceiptList_AScopeIsReducedToItsCustomersAndReadByTheStrategyItsShareChooses(t *testing.T) {

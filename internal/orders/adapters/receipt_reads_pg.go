@@ -125,7 +125,7 @@ func civilDate(t *time.Time) pgtype.Date {
 }
 
 // receiptsRead is which of the four statements of a sort answers a list read (ADR 0089 sections 6 and 7): a typed text reads the
-// matching statement; an order's receipts its own walk; a customer's, and a rep's scope's up to [ScopeWalkMaxCustomers] customers', the customers' walk (one per customer); the rest, a larger scope too, the company's statement.
+// matching statement; an order's receipts its own walk; a customer's, and a rep's scope's (reduced to its paying customers, in chunks of [ScopeWalkMaxCustomers]), the customers' walk (one per customer); only a whole-company read, the company's statement.
 type receiptsRead int
 
 const (
@@ -133,26 +133,15 @@ const (
 	readCustomers
 	readOrder
 	readMatching
-	// readScope is a rep's scope, whose strategy [scopeRead] chooses once the scope is reduced to its customers (it answers readCustomers or readCompany).
+	// readScope is a rep's or a team's scope: [scopeRead] reduces it to its paying customers and it is read as readCustomers.
 	readScope
 )
 
-// ScopeWalkMaxCustomers is the most customers a list walks one by one in a read: the walk is a seek per customer and step, so its cost grows
-// with them (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100 customers, 4.8 ms at 200, 9.3 ms at 400, 46 to
-// 69 ms at 800 to 2,000). A larger scope that is not dense ([companyWalks]) is read in chunks of this many customers, the chunks merged: the
-// work is the scope's customers with receipts, never the company's receipts. TestCompanyWalks_OnlyADenseScope holds the switch.
+// ScopeWalkMaxCustomers is the most customers one statement walks: the walk is a seek per customer and step, so its cost grows with them
+// (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100 customers, 4.8 ms at 200, 9.3 ms at 400, 46 to 69 ms at
+// 800 to 2,000). A scope past it is read in chunks of this many customers, the chunks merged. A scoped read is always per
+// customer (ADR 0089 section 6): the work is the scope's paying customers, never the company's receipts.
 const ScopeWalkMaxCustomers = 200
-
-// ScopeCompanyWalkPercent is the share of the company's customers a scope must hold, with at least [ScopeWalkMaxCustomers] customers, to be read by
-// the company's walk (the scope a residual of the sort's index): the walk reads company receipts until it has found a page of the scope's, so it
-// costs the company's receipts per scope receipt, which only a dense scope keeps small. Every other scope is read per customer.
-const ScopeCompanyWalkPercent = 10
-
-// companyWalks is whether a rep's scope of customers (those of its leads that have receipts), in a company of accounts customer accounts,
-// is read by the company's walk; else customer by customer, [ScopeWalkMaxCustomers] at a time, the chunks merged.
-func companyWalks(customers, accounts int) bool {
-	return customers >= ScopeWalkMaxCustomers && customers*100 >= accounts*ScopeCompanyWalkPercent
-}
 
 // receiptsReadOf picks the statement of a list read and, for the customers' one, the customers it walks: the one named when it
 // is in the caller's scope (none when it is not), else the scope's.
@@ -192,11 +181,11 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if read == readScope {
-			var serr error
-			if read, serr = scopeRead(ctx, q, &a); serr != nil {
+			if serr := scopeRead(ctx, q, &a); serr != nil {
 				return serr
 			}
-			if read == readCustomers && len(a.leads) == 0 {
+			read = readCustomers
+			if len(a.leads) == 0 {
 				return nil
 			}
 		}
@@ -388,26 +377,16 @@ func listReceiptsOfOrder(ctx context.Context, q *db.Queries, sort listquery.Sort
 	return nil, fmt.Errorf("orders receipts: no statement for the sort %q", sort)
 }
 
-// scopeRead reduces a rep's scope to its customers that have receipts and chooses how they are read: the company's walk, the scope a
-// residual, for a dense scope ([companyWalks]), else customer by customer. It answers readCustomers with no leads when none of the scope
-// has paid (an empty page).
-func scopeRead(ctx context.Context, q *db.Queries, a *receiptsListArgs) (receiptsRead, error) {
+// scopeRead reduces a scope (a rep's or a team's leads, most of them prospects who never paid) to its customers that have receipts, which the
+// per-customer walk then reads: Σ min(receipts, row_limit) seeks over them a page, plus one probe a lead of the scope. It answers
+// readCustomers with no leads when none of the scope has paid (an empty page).
+func scopeRead(ctx context.Context, q *db.Queries, a *receiptsListArgs) error {
 	customers, err := q.ListReceiptCustomersOfScope(ctx, db.ListReceiptCustomersOfScopeParams{TenantID: a.tenant, LeadIds: a.leads})
 	if err != nil {
-		return readCustomers, fmt.Errorf("orders receipts: the scope's customers: %w", err)
+		return fmt.Errorf("orders receipts: the scope's customers: %w", err)
 	}
 	a.leads = customers
-	if len(customers) < ScopeWalkMaxCustomers {
-		return readCustomers, nil // the base of the share is not needed: the floor decides
-	}
-	accounts, err := q.CountCustomerAccountsOfCompany(ctx, a.tenant)
-	if err != nil {
-		return readCustomers, fmt.Errorf("orders receipts: the company's customers: %w", err)
-	}
-	if companyWalks(len(customers), int(accounts)) {
-		return readCompany, nil
-	}
-	return readCustomers, nil
+	return nil
 }
 
 // listReceiptsOfCustomerChunks reads the customers' walk [ScopeWalkMaxCustomers] customers at a time, merging the chunks' pages in the

@@ -11,19 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countCustomerAccountsOfCompany = `-- name: CountCustomerAccountsOfCompany :one
-SELECT count(*)::int AS accounts FROM orders.customer_accounts WHERE tenant_id = $1
-`
-
-// The company's customer accounts: the base of the share a rep's scope is of the company's customers (ADR 0089 section 6), read by the
-// accounts' primary key (tenant_id, customer_lead_id), index only.
-func (q *Queries) CountCustomerAccountsOfCompany(ctx context.Context, tenantID pgtype.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, countCustomerAccountsOfCompany, tenantID)
-	var accounts int32
-	err := row.Scan(&accounts)
-	return accounts, err
-}
-
 const countReceiptSearchKeys = `-- name: CountReceiptSearchKeys :one
 SELECT count(*)::int AS matches,
        -- the key ranges are read only up to scan_cap rows (residuals apply outside): a range that fills it may hold more matches than were read,
@@ -444,8 +431,8 @@ type ListReceiptCustomersOfScopeParams struct {
 }
 
 // The customers of a rep's scope that have a receipt: the scope is every lead assigned to the rep, most of them prospects who never paid,
-// and the list's strategy (the company's walk or a walk per customer) is chosen by how many of them are customers with receipts. One
-// indexed probe of the receipts' customer index (idx_orders_receipts_customer_created) per lead of the scope, in the receipts' own schema.
+// and the list reads only those, customer by customer. One
+// indexed probe of the receipts' customer index (idx_orders_receipts_customer_amount) per lead of the scope, in the receipts' own schema.
 func (q *Queries) ListReceiptCustomersOfScope(ctx context.Context, arg ListReceiptCustomersOfScopeParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope, arg.LeadIds, arg.TenantID)
 	if err != nil {
@@ -537,7 +524,7 @@ type ListReceiptsByAmountAscRow struct {
 // (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged; a dense scope, at least that many customers and ScopeCompanyWalkPercent of the company's, is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -664,7 +651,7 @@ type ListReceiptsByAmountDescRow struct {
 // (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged; a dense scope, at least that many customers and ScopeCompanyWalkPercent of the company's, is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -791,7 +778,7 @@ type ListReceiptsByDateAscRow struct {
 // (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged; a dense scope, at least that many customers and ScopeCompanyWalkPercent of the company's, is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -918,7 +905,7 @@ type ListReceiptsByDateDescRow struct {
 // (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged; a dense scope, at least that many customers and ScopeCompanyWalkPercent of the company's, is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step

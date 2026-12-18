@@ -26,9 +26,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// AC3b fix wave 2 (F6): a rep's scope past adapters.ScopeWalkMaxCustomers is read by the company's walk with the scope as a residual,
+// AC3b fix wave 2 (F6), wave 4 (I1): a rep's scope past adapters.ScopeWalkMaxCustomers is read per customer in chunks, merged,
 // and answers exactly what the customer-by-customer walk answers. 1,200 receipts of 300 customers (ties in the sort keys on purpose):
-// a scope of ScopeWalkMaxCustomers customers (one walk each) and one of ScopeWalkMaxCustomers + 1 and of all 300 (the company's walk), each
+// a scope of ScopeWalkMaxCustomers customers (one walk each) and one of ScopeWalkMaxCustomers + 1 and of all 300 (two chunks), each
 // paged to its end in every sort, equal to the scope's receipts sorted here.
 func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 	ctx := t.Context()
