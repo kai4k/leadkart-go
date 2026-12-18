@@ -3,6 +3,7 @@
 package main
 
 import (
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
@@ -25,10 +26,12 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
+	mobiles := platformadapters.NewMobileRegistry(pool)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
-	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
-	credits := platformadapters.NewLeadCreditRepository(pool, tx)
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(platformadapters.NewPhoneKeyer(deps.PhoneKeySecret)))
+	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
+	accountReader := platformadapters.NewLeadAccountReader(pool, tx)
 	contactReader := platformadapters.NewUnverifiedContactReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 
@@ -37,21 +40,37 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	newContactID := func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }
 	newCallID := func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }
 	newLeadID := func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }
-	newPurchaseID := func() string { return ids.NewV7().String() }
+	newPurchaseID := func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }
+	purchases := platformadapters.NewPurchaseReader(pool, tx)
+	browse := platformadapters.NewBrowseReader(pool, tx)
 
 	return platformapp.Application{
 		Commands: platformapp.Commands{
-			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(contacts, now, newContactID),
+			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, mobiles, now, newContactID),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, newLeadID),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, credits, tiers, outboxEnq, now, newPurchaseID),
-			TopupLeadCredits:        platformcommand.NewTopupLeadCreditsHandler(tx, credits, now),
+			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, mobiles, now),
+			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
+			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID),
+			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
+			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
+			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
+			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
+			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 		},
 		Queries: platformapp.Queries{
-			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader),
-			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
-			GetLeadCreditBalance:   platformquery.NewGetLeadCreditBalanceHandler(credits),
+			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader, now),
+			GetContactDetail:       platformquery.NewGetContactDetailHandler(contactReader),
+			ListContactCalls:       platformquery.NewListContactCallsHandler(contactReader),
+			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
+			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
+			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
+			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
+			GetPurchase:            platformquery.NewGetPurchaseHandler(purchases, now),
+			ListPurchases:          platformquery.NewListPurchasesHandler(purchases, now),
+			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
 		},
 	}
 }

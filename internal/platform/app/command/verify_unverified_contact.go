@@ -37,6 +37,7 @@ type VerifyUnverifiedContactHandler struct {
 	uow       pg.UnitOfWork
 	contacts  unverifiedcontact.Repository
 	leads     platformlead.Repository
+	tiers     TierReader
 	outboxEnq OutboxEnqueuer
 	now       func() time.Time
 	newLeadID func() platformlead.ID
@@ -50,10 +51,14 @@ func NewVerifyUnverifiedContactHandler(
 	uow pg.UnitOfWork,
 	contacts unverifiedcontact.Repository,
 	leads platformlead.Repository,
+	tiers TierReader,
 	outboxEnq OutboxEnqueuer,
 	now func() time.Time,
 	newLeadID func() platformlead.ID,
 ) VerifyUnverifiedContactHandler {
+	if tiers == nil {
+		panic("command: NewVerifyUnverifiedContactHandler tiers reader required")
+	}
 	if newLeadID == nil {
 		panic("command: NewVerifyUnverifiedContactHandler newLeadID required")
 	}
@@ -61,7 +66,7 @@ func NewVerifyUnverifiedContactHandler(
 		panic("command: NewVerifyUnverifiedContactHandler now required")
 	}
 	return VerifyUnverifiedContactHandler{
-		uow: uow, contacts: contacts, leads: leads, outboxEnq: outboxEnq,
+		uow: uow, contacts: contacts, leads: leads, tiers: tiers, outboxEnq: outboxEnq,
 		now: now, newLeadID: newLeadID,
 	}
 }
@@ -125,8 +130,18 @@ func (h VerifyUnverifiedContactHandler) Handle(
 			return fmt.Errorf("reload contact: %w", err)
 		}
 
+		// The lead is published in the standard tier, with that tier's sale limit and price snapshotted on it.
+		tier, err := h.tiers.GetTier(ctx, platformlead.TierStandard)
+		if err != nil {
+			return fmt.Errorf("resolve tier: %w", err)
+		}
 		lead, err := platformlead.NewFromUnverifiedContact(
-			leadID, cmd.ContactID, c.Form(), cmd.VerifiedBy, now,
+			leadID, cmd.ContactID, c.Form(), cmd.VerifiedBy, platformlead.Publish{
+				Tier: tier.Code, SaleLimit: tier.DefaultSaleLimit, BasePricePaisa: tier.BasePricePaisa, VerifiedVia: platformlead.ViaCall,
+				// the lead starts at the register's version the contact was verified at (read under the number's lock, off): it follows
+				// only the changes after it
+				DoNotContactVersion: c.DoNotContact().Version,
+			}, now,
 		)
 		if err != nil {
 			return fmt.Errorf("construct lead: %w", err)

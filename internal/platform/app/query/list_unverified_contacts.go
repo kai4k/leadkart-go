@@ -8,20 +8,33 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
-// ListUnverifiedContactsQuery carries the filter + paging input.
-// State filter is optional — empty string means "all states".
-type ListUnverifiedContactsQuery struct {
-	State    string // empty = no filter
-	Cursor   pagination.Cursor
-	PageSize int
+// The sort keys of the supply console's list of contacts (its OpenAPI enum values are "created_at:asc", "created_at:desc" and
+// "callback_at:asc").
+const (
+	SortContactCreatedAt  = "created_at"
+	SortContactCallbackAt = "callback_at"
+)
+
+// ContactFilter narrows the list of contacts; the zero value is no filter. From and To are instants, [From, To): the caller turns
+// the dates of the request into the IST business days they name. QMobile is a mobile number in E.164 form and QName a
+// lower-cased name prefix; at most one is set. NowAt is the instant "callback due" is judged at (the handler sets it).
+type ContactFilter struct {
+	States      []string
+	CallbackDue bool
+	StateGeo    string
+	City        string // lower-cased
+	From, To    *time.Time
+	QMobile     string
+	QName       string
+	NowAt       time.Time
 }
 
-// UnverifiedContactView is the wire-shaped projection. StateGeo disambiguates
-// the geo state from the lifecycle State (mirrors the DB column rename).
+// UnverifiedContactView is the wire-shaped projection of a contact in the list. StateGeo disambiguates the geo state from the
+// lifecycle State (mirrors the DB column rename).
 type UnverifiedContactView struct {
 	ID                    string
 	State                 string // lifecycle: new | in_call | verified | rejected | busy
@@ -29,67 +42,53 @@ type UnverifiedContactView struct {
 	MobileE164            string
 	City                  string
 	StateGeo              string // geo: Indian state name (e.g. "Maharashtra")
-	CreatedAt             string // RFC3339Nano string at this boundary
+	CreatedAt             time.Time
 	CreatedByMembershipID string
+	DoNotContact          bool
+	CallbackAt            *time.Time // the busy window, nil outside it
+	CallbackEndAt         *time.Time
 }
 
-// ListUnverifiedContactsReader is the read-side interface, declared with its
-// consumer per Cheney "accept interfaces". Impl lives in platform/adapters.
-type ListUnverifiedContactsReader interface {
-	ListUnverifiedContactsPage(
-		ctx context.Context,
-		state string,
-		cursor pagination.Cursor,
-		pageSize int,
-	) ([]UnverifiedContactView, error)
+// ContactLister is the read side of the list, declared with its consumer: up to limit contacts in the sort after the cursor.
+type ContactLister interface {
+	ListContacts(ctx context.Context, sort listquery.Sort, f ContactFilter, cursor pagination.Cursor, limit int) ([]UnverifiedContactView, error)
 }
 
-// ListUnverifiedContactsHandler returns a keyset-paginated page of unverified
-// contacts. Platform-only at the HTTP layer.
+// ListUnverifiedContactsQuery is one page request.
+type ListUnverifiedContactsQuery struct {
+	Sort     listquery.Sort
+	Filter   ContactFilter
+	Cursor   pagination.Cursor
+	PageSize int
+}
+
+// ListUnverifiedContactsHandler returns a keyset-paginated page of unverified contacts. Platform-only at the HTTP layer.
 type ListUnverifiedContactsHandler struct {
-	reader ListUnverifiedContactsReader
+	reader ContactLister
+	now    func() time.Time
 }
 
 // NewListUnverifiedContactsHandler wires the handler.
-func NewListUnverifiedContactsHandler(reader ListUnverifiedContactsReader) ListUnverifiedContactsHandler {
-	return ListUnverifiedContactsHandler{reader: reader}
+func NewListUnverifiedContactsHandler(reader ContactLister, now func() time.Time) ListUnverifiedContactsHandler {
+	if now == nil {
+		panic("query: NewListUnverifiedContactsHandler now required")
+	}
+	return ListUnverifiedContactsHandler{reader: reader, now: now}
 }
 
-// Handle fetches LIMIT+1 from the reader and builds the wire page.
-func (h ListUnverifiedContactsHandler) Handle(
-	ctx context.Context,
-	q ListUnverifiedContactsQuery,
-) (pagination.Page[UnverifiedContactView], error) {
+// Handle fetches LIMIT+1 from the reader and builds the wire page; the cursor of the last row stands on the value of the sort.
+func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverifiedContactsQuery) (pagination.Page[UnverifiedContactView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.reader.ListUnverifiedContactsPage(ctx, q.State, q.Cursor, size+1)
+	q.Filter.NowAt = h.now()
+	rows, err := h.reader.ListContacts(ctx, q.Sort, q.Filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[UnverifiedContactView]{}, fmt.Errorf("list unverified contacts: %w", err)
 	}
 	return pagination.BuildPage(rows, size, func(v UnverifiedContactView) pagination.Cursor {
-		// CreatedAt is an RFC3339Nano string at the read-model boundary; we
-		// reparse it for the cursor's time.Time sort value. One Parse per
-		// last-row per page — negligible, so we keep the string+parse seam
-		// rather than have the reader emit time.Time on the cursor.
-		return pagination.Cursor{
-			SortValue: parseSortValue(v.CreatedAt),
-			ID:        v.ID,
+		at := v.CreatedAt
+		if q.Sort.Key == SortContactCallbackAt && v.CallbackAt != nil {
+			at = *v.CallbackAt
 		}
+		return pagination.Cursor{Key: q.Sort.String(), SortValue: at, ID: v.ID}
 	})
 }
-
-// parseSortValue inverts the reader-side RFC3339Nano serialisation. Returns
-// zero time on parse failure: this branch means a broken adapter, not bad user
-// input, so the failure mode is "no next page" plus a CI failure under test,
-// not a runtime error surfaced to the user.
-func parseSortValue(rfc string) time.Time {
-	if rfc == "" {
-		return time.Time{}
-	}
-	t, err := time.Parse(time.RFC3339Nano, rfc)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
-}
-
-var _ = unverifiedcontact.StateNew // anchor import; prevents drift

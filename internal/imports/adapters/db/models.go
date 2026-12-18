@@ -1489,13 +1489,49 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
-// Per-tenant credit balance. Optimistic concurrency: every UPDATE checks WHERE version = $old_version + sets version = $old_version + 1; 0 rows affected → conflict → command handler retries with backoff. Per ADR 0059.
-type PlatformLeadCredit struct {
-	TenantID  pgtype.UUID
-	Balance   int64
-	Version   int64
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+// The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.
+type PlatformDoNotContactNumber struct {
+	MobileE164 string
+	Marked     bool
+	Reason     string
+	Version    int64
+	SetBy      pgtype.UUID
+	SetAt      pgtype.Timestamptz
+}
+
+// A company's marketplace account: wallet in paisa + the entitlement staff set (design w2-marketplace, call 2). One aggregate under one row lock. Tenant reads own row, writes are platform-scoped. Never deleted.
+type PlatformLeadAccount struct {
+	TenantID                 pgtype.UUID
+	CompanyName              string
+	CompanySlug              string
+	BalancePaisa             int64
+	PricingMode              string
+	AllowanceTotal           *int32
+	AllowanceUsed            int32
+	EndsOn                   pgtype.Date
+	DailyCap                 *int32
+	UsedOn                   pgtype.Date
+	UsedToday                int32
+	Version                  int64
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	EntitlementSetAt         pgtype.Timestamptz
+	EntitlementSetByPersonID pgtype.UUID
+	CompanyNameKey           *string
+}
+
+// The lead account's append-only ledger, one row per purchase_id: the account's final answer, so a redelivered request finds its row and is a no-op. SELECT and INSERT only.
+type PlatformLeadAccountEntry struct {
+	ID                 pgtype.UUID
+	TenantID           pgtype.UUID
+	Kind               string
+	PurchaseID         pgtype.UUID
+	AmountPaisa        int64
+	ListPricePaisa     int64
+	BalanceAfterPaisa  int64
+	AllowanceUsedAfter int32
+	At                 pgtype.Timestamptz
+	Code               string
 }
 
 // One row per (lead, buyer tenant). amount_paisa = price this buyer paid (snapshot). UNIQUE(lead_id, tenant_id) blocks a double-buy. Per ADR 0065.
@@ -1504,8 +1540,19 @@ type PlatformLeadPurchase struct {
 	LeadID                pgtype.UUID
 	TenantID              pgtype.UUID
 	CreatedByMembershipID pgtype.UUID
-	AmountPaisa           int64
+	AmountPaisa           *int64
 	PurchasedAt           pgtype.Timestamptz
+	State                 string
+	PricingMode           *string
+	ListPricePaisa        int64
+	FailureCode           string
+	AssignToMembershipID  pgtype.UUID
+	ConfirmInCrm          bool
+	CrmLeadID             pgtype.UUID
+	CrmLinkedExisting     bool
+	ConfirmedAt           pgtype.Timestamptz
+	FailedAt              pgtype.Timestamptz
+	RequestedAt           pgtype.Timestamptz
 }
 
 // Per-tier marketplace config: default sale limit + base price. Readable by all (tier pricing display); writes platform-only. Per ADR 0065.
@@ -1544,7 +1591,28 @@ type PlatformPlatformLead struct {
 	VerifiedByMembershipID pgtype.UUID
 	CreatedAt              pgtype.Timestamptz
 	Tier                   string
-	SaleLimit              *int32
+	SaleLimit              int32
+	ListingState           string
+	BasePricePaisa         int64
+	PriceOverridePaisa     *int64
+	PurchaseCount          int32
+	SlotsLeft              *int32
+	CurrentPricePaisa      int64
+	OrderValueRank         int16
+	LastVerifiedAt         pgtype.Timestamptz
+	VerifiedVia            string
+	ConsentAt              pgtype.Timestamptz
+	ConsentAskedBy         pgtype.UUID
+	PublicNote             string
+	UnlistedReason         string
+	PhoneKey               []byte
+	SearchTokens           []string
+	Version                int64
+	MaskedName             string
+	MaskedPincode          string
+	ExclusiveOpen          *bool
+	DncVersion             int64
+	DncOn                  bool
 }
 
 // Lead Agent work queue. Platform-only (no tenant). State machine: new → in_call → verified | rejected | busy. On verified, a platform_leads row is created in the same tx.
@@ -1580,6 +1648,8 @@ type PlatformUnverifiedContact struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
+	ContactNameKey         *string
+	CityKey                *string
 }
 
 // Append-only call log. Each row immutable post-insert. Callback window populated when outcome=busy (auto-creates a Reminder downstream in Phase 2.2).

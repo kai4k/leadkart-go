@@ -9,10 +9,11 @@ package leadform
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 )
 
 // ErrInvalid is the sentinel for lead-form invariant violations.
@@ -156,59 +157,17 @@ type Input struct {
 // must agree with the respective number (set+valid, or unset+empty); list entries
 // are trimmed and empties dropped (nil tolerated).
 func New(in Input) (Form, error) {
-	if strings.TrimSpace(in.ContactName) == "" {
-		return Form{}, fmt.Errorf("%w: contact_name required", ErrInvalid)
-	}
-	if len(in.ContactName) > 200 {
-		return Form{}, fmt.Errorf("%w: contact_name too long (max 200)", ErrInvalid)
-	}
-	if !mobileRE.MatchString(in.MobileE164) {
-		return Form{}, fmt.Errorf("%w: mobile_e164 must match +91XXXXXXXXXX (got %q)", ErrInvalid, in.MobileE164)
-	}
-	if !pincodeRE.MatchString(in.Pincode) {
-		return Form{}, fmt.Errorf("%w: pincode must be 6 digits (got %q)", ErrInvalid, in.Pincode)
-	}
-	if strings.TrimSpace(in.City) == "" {
-		return Form{}, fmt.Errorf("%w: city required", ErrInvalid)
-	}
-	if strings.TrimSpace(in.District) == "" {
-		return Form{}, fmt.Errorf("%w: district required", ErrInvalid)
-	}
-	if strings.TrimSpace(in.State) == "" {
-		return Form{}, fmt.Errorf("%w: state required", ErrInvalid)
-	}
-	if !in.BusinessType.IsValid() {
-		return Form{}, fmt.Errorf("%w: business_type %q not in {PCD,ThirdParty}", ErrInvalid, in.BusinessType)
-	}
-	if !in.MedicineSystem.IsValid() {
-		return Form{}, fmt.Errorf("%w: medicine_system %q not in {Allopathic,Ayurvedic}", ErrInvalid, in.MedicineSystem)
-	}
-	if !in.OrderValue.IsValid() {
-		return Form{}, fmt.Errorf("%w: order_value %q invalid", ErrInvalid, in.OrderValue)
-	}
-	if !in.BuyTimeline.IsValid() {
-		return Form{}, fmt.Errorf("%w: buy_timeline %q invalid", ErrInvalid, in.BuyTimeline)
+	if err := checkForm(in); err != nil {
+		return Form{}, err
 	}
 
 	gstNorm := strings.TrimSpace(strings.ToUpper(in.GstNumber))
-	if in.HasGst {
-		if !gstRE.MatchString(gstNorm) {
-			return Form{}, fmt.Errorf("%w: has_gst=true but gst_number %q invalid", ErrInvalid, in.GstNumber)
-		}
-	} else {
-		if gstNorm != "" {
-			return Form{}, fmt.Errorf("%w: has_gst=false but gst_number supplied", ErrInvalid)
-		}
-	}
 	panNorm := strings.TrimSpace(strings.ToUpper(in.PanNumber))
-	if in.HasPan {
-		if !panRE.MatchString(panNorm) {
-			return Form{}, fmt.Errorf("%w: has_pan=true but pan_number %q invalid", ErrInvalid, in.PanNumber)
-		}
-	} else {
-		if panNorm != "" {
-			return Form{}, fmt.Errorf("%w: has_pan=false but pan_number supplied", ErrInvalid)
-		}
+	if err := checkNumber("gst_number", in.HasGst, gstNorm, gstRE); err != nil {
+		return Form{}, err
+	}
+	if err := checkNumber("pan_number", in.HasPan, panNorm, panRE); err != nil {
+		return Form{}, err
 	}
 
 	ranges := cleanStringList(in.ProductRanges)
@@ -363,4 +322,70 @@ func (f Form) Equal(other Form) bool {
 	}
 	return slices.Equal(f.productRanges, other.productRanges) &&
 		slices.Equal(f.dosageForms, other.dosageForms)
+}
+
+// The stable codes of a refused field (the wire carries them as errors[field] = [code]).
+const (
+	CodeRequired      = "required"
+	CodeInvalidFormat = "invalid_format"
+	CodeTooLong       = "too_long"
+	CodeMismatch      = "mismatch"
+	CodeNotAllowed    = "not_allowed"
+)
+
+// maxContactName is the longest contact name, in bytes.
+const maxContactName = 200
+
+// refuse is a refusal of field with a stable code. Its message names the field and the rule, never the value the caller typed.
+func refuse(field, code, rule string) error {
+	return fieldcheck.Invalid(ErrInvalid, field, code, "%s", rule)
+}
+
+// checkForm refuses the first field of in that is missing or malformed, a typed [fieldcheck.Error] matching [ErrInvalid].
+func checkForm(in Input) error {
+	if strings.TrimSpace(in.ContactName) == "" {
+		return refuse("contact_name", CodeRequired, "contact_name required")
+	}
+	if len(in.ContactName) > maxContactName {
+		return refuse("contact_name", CodeTooLong, "contact_name too long (max 200)")
+	}
+	if !mobileRE.MatchString(in.MobileE164) {
+		return refuse("mobile_e164", CodeInvalidFormat, "mobile_e164 must match +91XXXXXXXXXX")
+	}
+	if !pincodeRE.MatchString(in.Pincode) {
+		return refuse("pincode", CodeInvalidFormat, "pincode must be 6 digits")
+	}
+	for _, f := range []struct{ field, value string }{{"city", in.City}, {"district", in.District}, {"state", in.State}} {
+		if strings.TrimSpace(f.value) == "" {
+			return refuse(f.field, CodeRequired, f.field+" required")
+		}
+	}
+	for _, f := range []struct {
+		field string
+		ok    bool
+	}{
+		{"business_type", in.BusinessType.IsValid()},
+		{"medicine_system", in.MedicineSystem.IsValid()},
+		{"order_value", in.OrderValue.IsValid()},
+		{"buy_timeline", in.BuyTimeline.IsValid()},
+	} {
+		if !f.ok {
+			return refuse(f.field, CodeNotAllowed, f.field+" is not one of the allowed values")
+		}
+	}
+	return nil
+}
+
+// checkNumber refuses a registration number that disagrees with its declaration: declared and missing (required) or malformed
+// (invalid_format), or given without being declared (mismatch). norm is the trimmed, upper-cased number.
+func checkNumber(field string, declared bool, norm string, re *regexp.Regexp) error {
+	switch {
+	case declared && norm == "":
+		return refuse(field, CodeRequired, field+" required when declared")
+	case declared && !re.MatchString(norm):
+		return refuse(field, CodeInvalidFormat, field+" is not a valid number")
+	case !declared && norm != "":
+		return refuse(field, CodeMismatch, field+" supplied but not declared")
+	}
+	return nil
 }

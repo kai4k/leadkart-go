@@ -12,8 +12,6 @@
 package adapters_test
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -64,18 +62,6 @@ func TestMain(m *testing.M) {
 func platformPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	return sharedPG.Pool()
-}
-
-// openRawDB returns a database/sql handle on the pool's DSN, for verification
-// queries that bypass the repository (e.g. outbox-row inspection).
-func openRawDB(t *testing.T, pool *pgxpool.Pool) (*sql.DB, error) {
-	t.Helper()
-	cfg := pool.Config().ConnConfig
-	dsn := cfg.ConnString()
-	if dsn == "" {
-		return nil, errors.New("pool has no ConnString")
-	}
-	return sql.Open("pgx", dsn)
 }
 
 // fixtureForm returns a valid leadform.Form for seeding.

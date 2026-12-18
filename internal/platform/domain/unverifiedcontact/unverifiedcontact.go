@@ -83,6 +83,7 @@ type UnverifiedContact struct {
 	busyCallbackAt    time.Time // window start
 	busyCallbackEndAt time.Time // window end
 	platformLeadID    string    // backfilled on Verified transition
+	dnc               DoNotContact
 
 	createdAt              time.Time
 	createdByMembershipID  MembershipID
@@ -151,6 +152,7 @@ type Snapshot struct {
 	VerifiedByMembershipID MembershipID
 	RejectedAt             time.Time
 	RejectedByMembershipID MembershipID
+	DoNotContact           DoNotContact
 }
 
 // UnmarshalFromDB rehydrates a contact without re-validating (trusted-storage path).
@@ -169,6 +171,7 @@ func UnmarshalFromDB(s Snapshot) *UnverifiedContact {
 		verifiedByMembershipID: s.VerifiedByMembershipID,
 		rejectedAt:             s.RejectedAt,
 		rejectedByMembershipID: s.RejectedByMembershipID,
+		dnc:                    s.DoNotContact,
 	}
 }
 
@@ -218,6 +221,9 @@ func (c *UnverifiedContact) RejectedByMembershipID() MembershipID { return c.rej
 // StartCall moves a New or Busy contact into InCall. Idempotent from
 // InCall (no event); terminal states (Verified, Rejected) are rejected.
 func (c *UnverifiedContact) StartCall(now time.Time) error {
+	if err := c.refuseIfDoNotContact("call"); err != nil {
+		return err
+	}
 	switch c.state {
 	case StateInCall:
 		return nil // already in call — idempotent
@@ -253,6 +259,9 @@ func (c *UnverifiedContact) MarkVerified(platformLeadID string, verifiedBy Membe
 	if c.state == StateVerified {
 		return nil // idempotent terminal
 	}
+	if err := c.refuseIfDoNotContact("verify"); err != nil {
+		return err
+	}
 	if c.state != StateInCall {
 		return fmt.Errorf("%w: verify requires in_call state (got %q)", ErrInvalid, c.state)
 	}
@@ -269,8 +278,8 @@ func (c *UnverifiedContact) MarkVerified(platformLeadID string, verifiedBy Membe
 	return nil
 }
 
-// MarkRejected moves an InCall contact to the Rejected terminal state.
-// reason is required for audit.
+// MarkRejected moves a New or InCall contact to the Rejected terminal state. A rejection does not contact the person, so it needs
+// no call and the do-not-contact mark does not block it (the mark stays on the contact). reason is required for audit.
 func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID, now time.Time) error {
 	if strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("%w: rejection reason required", ErrInvalid)
@@ -281,8 +290,8 @@ func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID,
 	if c.state == StateRejected {
 		return nil // idempotent terminal
 	}
-	if c.state != StateInCall {
-		return fmt.Errorf("%w: reject requires in_call state (got %q)", ErrInvalid, c.state)
+	if c.state != StateInCall && c.state != StateNew {
+		return fmt.Errorf("%w: reject requires a new or in_call contact (got %q)", ErrInvalid, c.state)
 	}
 	c.state = StateRejected
 	c.rejectionReason = strings.TrimSpace(reason)
@@ -300,6 +309,9 @@ func (c *UnverifiedContact) MarkRejected(reason string, rejectedBy MembershipID,
 // MarkBusy moves an InCall contact to Busy with a callback window.
 // Start must be future and end after start; caller provides now for determinism.
 func (c *UnverifiedContact) MarkBusy(callbackAt, callbackEndAt time.Time, now time.Time) error {
+	if err := c.refuseIfDoNotContact("put on callback"); err != nil {
+		return err
+	}
 	if callbackAt.IsZero() || callbackEndAt.IsZero() {
 		return fmt.Errorf("%w: callback window required", ErrInvalid)
 	}

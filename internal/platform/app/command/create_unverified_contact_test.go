@@ -36,7 +36,7 @@ func TestCreateUnverifiedContact_PersistsAndDrainsCreatedEvent(t *testing.T) {
 	t.Parallel()
 
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
-	h := command.NewCreateUnverifiedContactHandler(contacts, nowFunc, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) })
+	h := command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), contacts, platformtest.NewFakeMobileRegistry(contacts), nowFunc, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) })
 
 	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
 	out, err := h.Handle(t.Context(), command.CreateUnverifiedContactCommand{
@@ -81,7 +81,7 @@ func TestCreateUnverifiedContact_RepositoryErrorBubbles(t *testing.T) {
 	t.Parallel()
 
 	wantErr := errors.New("db down")
-	h := command.NewCreateUnverifiedContactHandler(failingContactRepo{err: wantErr}, nowFunc, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) })
+	h := command.NewCreateUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(), failingContactRepo{err: wantErr}, platformtest.NewFakeMobileRegistry(platformtest.NewFakeUnverifiedContactRepository()), nowFunc, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) })
 
 	_, err := h.Handle(t.Context(), command.CreateUnverifiedContactCommand{
 		Form:      sampleForm(t),

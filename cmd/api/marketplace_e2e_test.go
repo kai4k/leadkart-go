@@ -1,0 +1,263 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newPlatformE2E → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
+
+// Marketplace end-to-end tests (design 2026-12-17 w2-marketplace): the company routes under
+// /api/v1/marketplace/* and /api/v1/lead-wallet, over the real mux and Postgres.
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
+)
+
+// TestE2E_Marketplace_BrowseAsTenant: a holder of marketplace.leads.browse reads the browse on the
+// tenant plane, and the retired platform path is gone.
+func TestE2E_Marketplace_BrowseAsTenant(t *testing.T) {
+	f := newPlatformE2E(t)
+	buyer := f.id.registerAndLogin(t, "mkbrowse")
+	buyer.AccessToken = f.mintBuyerToken(t, buyer)
+
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer.AccessToken, nil); r.status != http.StatusOK {
+		t.Fatalf("browse: %d %s", r.status, r.body)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", buyer.AccessToken, nil); r.status != http.StatusOK {
+		t.Fatalf("wallet: %d %s", r.status, r.body)
+	}
+	for _, old := range []string{"/api/v1/platform/marketplace/leads", "/api/v1/platform/lead-credits/balance"} {
+		if r := f.id.authedJSON(t, http.MethodGet, old, buyer.AccessToken, nil); r.status != http.StatusNotFound && r.status != http.StatusForbidden {
+			t.Errorf("retired %s answers %d %s; want it gone", old, r.status, r.body)
+		}
+	}
+}
+
+// TestE2E_Marketplace_PurchaseRefusesOperatorScope: a purchase spends the buyer's own allowance, so an
+// operator's X-Tenant-Id is refused.
+func TestE2E_Marketplace_PurchaseRefusesOperatorScope(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.id.registerAndLogin(t, "mkscope")
+	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", op,
+		platformports.RequestPurchaseBody{LeadID: unknownTenantID}, scopeHdr(b.TenantID))
+	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_not_supported" {
+		t.Fatalf("purchase under scope: %d %s", r.status, r.body)
+	}
+}
+
+// TestE2E_Marketplace_PurchaseRefusedWhileImpersonating: an impersonation session never buys.
+func TestE2E_Marketplace_PurchaseRefusedWhileImpersonating(t *testing.T) {
+	f := newE2EFixture(t)
+	target := f.registerAndLogin(t, "mkimp")
+	_, sess := f.openImpersonation(t, target.TenantID)
+	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/marketplace/purchases", sess.AccessToken,
+		platformports.RequestPurchaseBody{LeadID: unknownTenantID})
+}
+
+// TestE2E_Marketplace_BrowseUnderOperatorScopeIsARead: an operator's X-Tenant-Id reads the scoped
+// company's browse (a read on the tenant plane).
+func TestE2E_Marketplace_BrowseUnderOperatorScopeIsARead(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.id.registerAndLogin(t, "mkread")
+	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
+	r := f.id.doWithHeaders(t, http.MethodGet, "/api/v1/marketplace/leads", op, nil, scopeHdr(b.TenantID))
+	if r.status != http.StatusOK {
+		t.Fatalf("browse under scope: %d %s", r.status, r.body)
+	}
+}
+
+// ----- Entitlement admin (design call 2) -------------------------------------
+
+func entitlementManager(t *testing.T, f platformE2E) string {
+	t.Helper()
+	return f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.PlatformLeadEntitlements.Manage}, true)
+}
+
+func entitlementBody(allowance int) platformports.SetEntitlementRequest {
+	cap := 3
+	return platformports.SetEntitlementRequest{Mode: "complimentary", AllowanceTotal: &allowance, DailyCap: &cap, Reason: "pilot"}
+}
+
+// TestE2E_Entitlement_SetInsideScopeOnly: the PUT names the company in its path and runs inside its scope: with no
+// reason it is refused, with one it answers the entitlement as the GET does.
+func TestE2E_Entitlement_SetInsideScopeOnly(t *testing.T) {
+	f := newPlatformE2E(t)
+	company := f.id.registerAndLogin(t, "entl")
+	f.openAccount(t, company)
+	op := entitlementManager(t, f)
+	path := "/api/v1/platform/lead-entitlements/" + company.TenantID
+
+	r := f.id.doWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), nil)
+	if r.status != http.StatusBadRequest || decodeErrorCode(t, r.body) != "tenant_scope_reason_required" {
+		t.Fatalf("PUT with no scope reason: %d %s", r.status, r.body)
+	}
+	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7301"}
+	r = f.id.doWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), reason)
+	if r.status != http.StatusOK {
+		t.Fatalf("PUT inside the scope: %d %s", r.status, r.body)
+	}
+	got := f.id.doWithHeaders(t, http.MethodGet, path, op, nil, reason)
+	if got.status != http.StatusOK || string(got.body) != string(r.body) {
+		t.Fatalf("GET %d %s\n  differs from the PUT answer %s", got.status, got.body, r.body)
+	}
+	var dto platformports.EntitlementDto
+	if err := json.Unmarshal(r.body, &dto); err != nil || dto.Mode != "complimentary" || dto.AllowanceTotal == nil || *dto.AllowanceTotal != 10 || dto.SetByPersonID == nil {
+		t.Fatalf("entitlement = %+v (%v)", dto, err)
+	}
+	// a refusal names its field
+	bad := entitlementBody(10)
+	zero := 0
+	bad.AllowanceTotal = &zero
+	r = f.id.doWithHeaders(t, http.MethodPut, path, op, bad, reason)
+	if r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.body), `"allowance_total"`) {
+		t.Fatalf("allowance 0: %d %s", r.status, r.body)
+	}
+	// the wallet of the company reads what staff set
+	buyer := company
+	buyer.AccessToken = f.mintBuyerToken(t, company)
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", buyer.AccessToken, nil)
+	if w.status != http.StatusOK || !strings.Contains(string(w.body), `"allowance_total":10`) {
+		t.Fatalf("wallet: %d %s", w.status, w.body)
+	}
+}
+
+// TestE2E_Entitlement_TenantClaimRefused: a company's own token never reaches the platform routes.
+func TestE2E_Entitlement_TenantClaimRefused(t *testing.T) {
+	f := newPlatformE2E(t)
+	company := f.id.registerAndLogin(t, "entlno")
+	company.AccessToken = f.mintBuyerToken(t, company)
+	for _, p := range []string{"/api/v1/platform/lead-entitlements", "/api/v1/platform/lead-entitlements/" + company.TenantID} {
+		if r := f.id.authedJSON(t, http.MethodGet, p, company.AccessToken, nil); r.status != http.StatusForbidden {
+			t.Errorf("GET %s with a company token: %d %s, want 403", p, r.status, r.body)
+		}
+	}
+}
+
+// TestE2E_Entitlement_ReplayWritesOnce: the same X-Command-Id answers the first answer and sets nothing again.
+func TestE2E_Entitlement_ReplayWritesOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	company := f.id.registerAndLogin(t, "entlrp")
+	f.openAccount(t, company)
+	op := entitlementManager(t, f)
+	path := "/api/v1/platform/lead-entitlements/" + company.TenantID
+	hdr := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7302", "X-Command-Id": "0190f1e2-0000-7000-8000-0000000e0001"}
+	first := f.id.doWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), hdr)
+	second := f.id.doWithHeaders(t, http.MethodPut, path, op, entitlementBody(10), hdr)
+	if first.status != http.StatusOK || second.status != http.StatusOK || second.header.Get("X-Idempotent-Replay") != "true" || string(first.body) != string(second.body) {
+		t.Fatalf("first %d %s, replay %d %s", first.status, first.body, second.status, second.body)
+	}
+	set := 0
+	for _, et := range messagingtest.EventTypes(messagingtest.DrainOutbox(t.Context(), t, f.Pool)) {
+		if et == "platform.lead_entitlement_set.v1" {
+			set++
+		}
+	}
+	if set != 1 {
+		t.Fatalf("entitlement-set events = %d, want 1", set)
+	}
+}
+
+// TestE2E_Entitlement_ListPagesEverySort pages the staff list under each offered sort, across the end-date null segment.
+func TestE2E_Entitlement_ListPagesEverySort(t *testing.T) {
+	f := newPlatformE2E(t)
+	op := entitlementManager(t, f)
+	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7303"}
+	var companies []registeredTenant
+	for i := range 3 {
+		c := f.id.registerAndLogin(t, "entlls"+strconv.Itoa(i))
+		f.openAccount(t, c)
+		companies = append(companies, c)
+	}
+	// one company has an end date, one an allowance, one neither
+	body := entitlementBody(5)
+	ends := "2099-01-01"
+	body.EndsOn = &ends
+	if r := f.id.doWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+companies[0].TenantID, op, body, reason); r.status != http.StatusOK {
+		t.Fatalf("set: %d %s", r.status, r.body)
+	}
+	for _, sort := range []string{"allowance_used:desc", "ends_on:asc", "company_name:asc"} {
+		seen := map[string]bool{}
+		cursor := ""
+		for page := 0; page < 10; page++ {
+			u := "/api/v1/platform/lead-entitlements?page_size=1&sort=" + sort
+			if cursor != "" {
+				u += "&cursor=" + cursor
+			}
+			r := f.id.doWithHeaders(t, http.MethodGet, u, op, nil, nil)
+			if r.status != http.StatusOK {
+				t.Fatalf("%s page %d: %d %s", sort, page, r.status, r.body)
+			}
+			var resp platformports.ListEntitlementsResponse
+			if err := json.Unmarshal(r.body, &resp); err != nil || resp.Sort != sort || len(resp.Items) != 1 {
+				t.Fatalf("%s page %d: %v %s", sort, page, err, r.body)
+			}
+			if seen[resp.Items[0].TenantID] {
+				t.Fatalf("%s: company %s seen twice", sort, resp.Items[0].TenantID)
+			}
+			seen[resp.Items[0].TenantID] = true
+			if !resp.HasMore {
+				break
+			}
+			cursor = resp.NextCursor
+		}
+		for _, c := range companies {
+			if !seen[c.TenantID] {
+				t.Errorf("%s: company %s never listed (saw %d)", sort, c.TenantID, len(seen))
+			}
+		}
+	}
+	// a cursor of another sort is refused
+	r := f.id.doWithHeaders(t, http.MethodGet, "/api/v1/platform/lead-entitlements?page_size=1&sort=ends_on:asc", op, nil, nil)
+	var resp platformports.ListEntitlementsResponse
+	if err := json.Unmarshal(r.body, &resp); err != nil {
+		t.Fatalf("decode first page: %v %s", err, r.body)
+	}
+	r = f.id.doWithHeaders(t, http.MethodGet, "/api/v1/platform/lead-entitlements?sort=company_name:asc&cursor="+resp.NextCursor, op, nil, nil)
+	if r.status != http.StatusBadRequest || decodeErrorCode(t, r.body) != "invalid_cursor" {
+		t.Fatalf("cross-sort cursor: %d %s", r.status, r.body)
+	}
+	if r := f.id.doWithHeaders(t, http.MethodGet, "/api/v1/platform/lead-entitlements?sort=bogus", op, nil, nil); r.status != http.StatusBadRequest || decodeErrorCode(t, r.body) != "invalid_sort" {
+		t.Fatalf("bogus sort: %d %s", r.status, r.body)
+	}
+}
+
+// openAccount gives a registered company its (paid, empty) lead account, as the registration subscriber does in the worker.
+func (f platformE2E) openAccount(t *testing.T, c registeredTenant) {
+	t.Helper()
+	now := func() time.Time { return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC) }
+	if _, err := platformcommand.NewInitialiseLeadAccountHandler(f.accounts, now).Handle(t.Context(), platformcommand.InitialiseLeadAccountCommand{
+		TenantID: leadaccount.TenantID(c.TenantID), CompanyName: "Company " + c.Slug, CompanySlug: c.Slug,
+	}); err != nil {
+		t.Fatalf("open account: %v", err)
+	}
+}
+
+// A registered company with no lead account (its registration event was lost) is not stuck: staff setting its entitlement
+// creates the account, named from the company, and the company can then buy.
+func TestE2E_Entitlement_SetCreatesTheMissingAccount(t *testing.T) {
+	f := newPlatformE2E(t)
+	company := f.id.registerAndLogin(t, "noacct")
+	op := entitlementManager(t, f)
+	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7302"}
+
+	r := f.id.doWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+company.TenantID, op, entitlementBody(4), reason)
+	var dto platformports.EntitlementDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.Slug != company.Slug || dto.CompanyName == "" || dto.AllowanceTotal == nil || *dto.AllowanceTotal != 4 {
+		t.Fatalf("PUT for a company with no account: %d %s", r.status, r.body)
+	}
+	missing := f.id.doWithHeaders(t, http.MethodPut, "/api/v1/platform/lead-entitlements/"+unknownTenantID, op, entitlementBody(4), reason)
+	if missing.status != http.StatusNotFound {
+		t.Errorf("PUT for a company that does not exist: %d %s, want 404", missing.status, missing.body)
+	}
+}

@@ -236,6 +236,11 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// Every module is wired in its own wire_<module>.go over the same host dependencies: one pool and
 	// its transactor, the clock, the logger and the hybrid cache.
 	deps := newHostDeps(pool, hybridCache, logger, time.Now)
+	phoneSecret, _, err := pseudonymSecret(cfg)
+	if err != nil {
+		return fmt.Errorf("lead phone key secret: %w", err)
+	}
+	deps.PhoneKeySecret = phoneSecret
 	wiring, err := wireIdentity(deps, cfg)
 	if err != nil {
 		return fmt.Errorf("build identity app: %w", err)

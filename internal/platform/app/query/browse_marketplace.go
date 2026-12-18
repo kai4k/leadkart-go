@@ -5,87 +5,145 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 )
 
-// BrowseMarketplaceQuery carries the BRD §4.3 filter set + paging.
-// All filter fields optional; nil/empty = "any value".
-type BrowseMarketplaceQuery struct {
-	Filter   platformlead.MarketplaceFilter
-	Cursor   pagination.Cursor
-	PageSize int
+// The sort keys of the marketplace browse (its OpenAPI enum values are "<key>:<dir>").
+const (
+	SortLastVerifiedAt = "last_verified_at"
+	SortPrice          = "price"
+	SortSlots          = "slots"
+	SortOrderValue     = "order_value"
+)
+
+// MarketplaceFilter narrows the browse; the zero value is no filter. Every multi-value field is "any of"; the prefixes
+// are the first digits of a pincode, no longer than the masked pincode shows. Q holds the lower-cased search tokens
+// (each prefix-matched against the lead's tokens, all of them must match).
+type MarketplaceFilter struct {
+	States, Districts, Cities, PincodePrefixes                       []string
+	BusinessTypes, MedicineSystems, OrderValues, BuyTimelines, Tiers []string
+	ProductRanges, DosageForms                                       []string
+	HasDrugLicence, HasGst, GstVerified, Exclusive                   *bool
+	PriceMinPaisa, PriceMaxPaisa                                     *int64
+	VerifiedWithinDays                                               *int
+	VerifiedSince                                                    *time.Time // set from VerifiedWithinDays by the handler
+	SlotsMin                                                         *int
+	Q                                                                []string
 }
 
-// MarketplaceLeadView is the wire-shaped projection — UNSOLD leads browsable by
-// any authenticated tenant. Email/GST/PAN are excluded: they reach the
-// purchaser's CRM only after purchase (privacy-by-default for unsold prospects).
-type MarketplaceLeadView struct {
+// MarketplaceLead is one lead as a company that has not bought it sees it: the public facts only. The real name, the
+// mobile, the email, the GSTIN, the PAN, the street and the full pincode are not in it, because the reader never selects
+// them (the name and the pincode arrive already masked).
+type MarketplaceLead struct {
 	ID             string
-	ContactName    string
+	MaskedName     string
+	MaskedPincode  string
 	City           string
 	District       string
 	State          string
-	PinCode        string
-	HasDrugLicence bool
-	HasGst         bool
-	GstVerified    bool
-	HasPan         bool
 	BusinessType   string
 	MedicineSystem string
 	ProductRanges  []string
 	DosageForms    []string
 	OrderValue     string
 	BuyTimeline    string
-	VerifiedAt     time.Time
+	HasDrugLicence bool
+	HasGst         bool
+	GstVerified    bool
+	Tier           string
+	SaleLimit      int
+	PurchaseCount  int
+	PriceNowPaisa  int64 // the price the next buyer is listed at
+	OrderValueRank int
+	LastVerifiedAt time.Time
+	VerifiedVia    string
 }
 
-// BrowseMarketplaceHandler returns a page of unsold marketplace leads matching
-// the filter. Reads via the platformlead repository's ListForMarketplace to keep the
-// read path consistent with the write-side RLS posture.
+// SlotsLeft is how many more companies may buy it.
+func (l MarketplaceLead) SlotsLeft() int { return max(l.SaleLimit-l.PurchaseCount, 0) }
+
+// Exclusive is a lead sold to one company only.
+func (l MarketplaceLead) Exclusive() bool { return l.SaleLimit == 1 }
+
+// MarketplaceBrowser is the read side of the browse, declared with its consumer: up to limit rows of the sort after the
+// cursor, that the company has not bought, under the company's own scope.
+type MarketplaceBrowser interface {
+	BrowseMarketplace(ctx context.Context, tenant platformlead.TenantID, sort listquery.Sort, f MarketplaceFilter, cursor pagination.Cursor, limit int) ([]MarketplaceLead, error)
+}
+
+// BrowseMarketplaceQuery is one page request of one company.
+type BrowseMarketplaceQuery struct {
+	TenantID platformlead.TenantID
+	Sort     listquery.Sort
+	Filter   MarketplaceFilter
+	Cursor   pagination.Cursor
+	PageSize int
+}
+
+// BrowseMarketplaceHandler pages the leads a company may still buy.
 type BrowseMarketplaceHandler struct {
-	leads MarketplaceLister
+	browser MarketplaceBrowser
+	now     func() time.Time
 }
 
 // NewBrowseMarketplaceHandler wires the handler.
-func NewBrowseMarketplaceHandler(leads MarketplaceLister) BrowseMarketplaceHandler {
-	return BrowseMarketplaceHandler{leads: leads}
+func NewBrowseMarketplaceHandler(browser MarketplaceBrowser, now func() time.Time) BrowseMarketplaceHandler {
+	if now == nil {
+		panic("query: NewBrowseMarketplaceHandler now required")
+	}
+	return BrowseMarketplaceHandler{browser: browser, now: now}
 }
 
-// Handle fetches LIMIT+1 from the repo and builds the wire page.
-func (h BrowseMarketplaceHandler) Handle(
-	ctx context.Context,
-	q BrowseMarketplaceQuery,
-) (pagination.Page[MarketplaceLeadView], error) {
+// Handle answers one page; the cursor of its last row is issued for the sort asked.
+func (h BrowseMarketplaceHandler) Handle(ctx context.Context, q BrowseMarketplaceQuery) (pagination.Page[MarketplaceLead], error) {
 	size := pagination.ClampPageSize(q.PageSize)
-	leads, err := h.leads.ListForMarketplace(ctx, q.Filter, q.Cursor, size+1)
+	f := q.Filter
+	if d := f.VerifiedWithinDays; d != nil {
+		since := h.now().AddDate(0, 0, -*d)
+		f.VerifiedSince = &since
+	}
+	rows, err := h.browser.BrowseMarketplace(ctx, q.TenantID, q.Sort, f, q.Cursor, size+1)
 	if err != nil {
-		return pagination.Page[MarketplaceLeadView]{}, fmt.Errorf("browse marketplace: %w", err)
+		return pagination.Page[MarketplaceLead]{}, fmt.Errorf("browse marketplace: %w", err)
 	}
-	views := make([]MarketplaceLeadView, 0, len(leads))
-	for _, l := range leads {
-		form := l.Form()
-		views = append(views, MarketplaceLeadView{
-			ID:             l.ID().String(),
-			ContactName:    form.ContactName(),
-			City:           form.City(),
-			District:       form.District(),
-			State:          form.State(),
-			PinCode:        form.Pincode(),
-			HasDrugLicence: form.HasDrugLicence(),
-			HasGst:         form.HasGst(),
-			GstVerified:    l.GstVerified(),
-			HasPan:         form.HasPan(),
-			BusinessType:   string(form.BusinessType()),
-			MedicineSystem: string(form.MedicineSystem()),
-			ProductRanges:  form.ProductRanges(),
-			DosageForms:    form.DosageForms(),
-			OrderValue:     string(form.OrderValue()),
-			BuyTimeline:    string(form.BuyTimeline()),
-			VerifiedAt:     l.VerifiedAt(),
-		})
+	return pagination.BuildPage(rows, size, func(l MarketplaceLead) pagination.Cursor { return browseCursor(q.Sort, l) })
+}
+
+// browseCursor is the cursor standing on l under sort: the value the sort orders by (a rank and a time for the order value).
+func browseCursor(sort listquery.Sort, l MarketplaceLead) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: l.ID}
+	switch sort.Key {
+	case SortLastVerifiedAt:
+		c.SortValue = l.LastVerifiedAt
+	case SortPrice:
+		n := l.PriceNowPaisa
+		c.Num = &n
+	case SortSlots:
+		n := int64(l.SlotsLeft())
+		c.Num, c.SortValue = &n, l.LastVerifiedAt
+	case SortOrderValue:
+		n := int64(l.OrderValueRank)
+		c.Num, c.SortValue = &n, l.LastVerifiedAt
 	}
-	return pagination.BuildPage(views, size, func(v MarketplaceLeadView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.VerifiedAt, ID: v.ID}
-	})
+	return c
+}
+
+// Quote is what buying a lead costs the company asking: the company's own account decides the mode (design call 28). A
+// complimentary company is quoted nothing to pay and the list price beside it, whether or not its account is blocked
+// now; a paid one is quoted the list price.
+type Quote struct {
+	PricingMode    string
+	AmountPaisa    int64
+	ListPricePaisa int64
+}
+
+// QuoteFor prices a lead listed at listPaisa for an account in mode.
+func QuoteFor(mode string, listPaisa int64) Quote {
+	q := Quote{PricingMode: mode, AmountPaisa: listPaisa, ListPricePaisa: listPaisa}
+	if mode == "complimentary" {
+		q.AmountPaisa = 0
+	}
+	return q
 }

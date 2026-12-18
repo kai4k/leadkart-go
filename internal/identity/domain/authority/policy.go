@@ -962,11 +962,11 @@ var adminMustHold = func() map[string]struct{} {
 		p.Roles.Create, p.Roles.Update, p.Roles.Manage, p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 		p.Users.UpdatePermissions,
 		p.Tenants.Update, p.Tenants.UpdateSettings,
-		p.PlatformMarketplace.Purchase, p.Orders.Payments.Record, p.Orders.WriteOffs.Approve,
+		p.Marketplace.Leads.Purchase, p.Marketplace.Wallet.Read, p.Orders.Payments.Record, p.Orders.WriteOffs.Approve,
 		p.Purchase.Payments.Record, p.Purchase.Bills.AcceptVariance,
 		p.Meta.RequestPermissionElevation, p.Users.View, p.Roles.View, p.Tenants.View,
 		p.Crm.Leads.ReadAll, p.Tasks.WorkItems.ReadAll,
-		p.Orders.Payments.Read, p.Orders.Invoices.Read, p.PlatformLeadCredits.Read,
+		p.Orders.Payments.Read, p.Orders.Invoices.Read,
 	}
 	m := make(map[string]struct{}, len(names))
 	for _, n := range names {

@@ -121,27 +121,26 @@ func TestTenantScopePolicy_IgnoredRoutes(t *testing.T) {
 	}
 }
 
-// A route inside an ignored group that declares HonourTenantScope still reads
-// the header; without the marker the table ignores it.
+// The wallet read honours the header: it is a tenant-plane read, in no ignored group.
 func TestTenantScopePolicy_BalanceHonoursHeader(t *testing.T) {
 	t.Parallel()
 	tn := activeTenants()
-	rec, s, _ := scopeServe(t, tn, operatorClaims(), alwaysFresh{}, authn.HonourTenantScope, "GET", "/api/v1/platform/lead-credits/balance", tenantB)
+	rec, s, _ := scopeServe(t, tn, operatorClaims(), alwaysFresh{}, authn.HonourTenantScope, "GET", "/api/v1/lead-wallet", tenantB)
 	if rec.Code != http.StatusOK || string(s.tenantID) != tenantB {
 		t.Fatalf("balance must honour the header: %d tenant %q", rec.Code, s.tenantID)
 	}
-	rec, _, _ = scopeServe(t, tn, operatorClaims(), alwaysFresh{}, authn.HonourTenantScope, "GET", "/api/v1/platform/lead-credits/balance", unknownTenantHdr)
+	rec, _, _ = scopeServe(t, tn, operatorClaims(), alwaysFresh{}, authn.HonourTenantScope, "GET", "/api/v1/lead-wallet", unknownTenantHdr)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("balance with unknown tenant: %d", rec.Code)
 	}
 }
 
-// The purchase route sits under /platform/ but is scope-aware: it must see the
+// The purchase route is scope-aware: it must see the
 // header so RejectTenantScope can refuse it.
 func TestTenantScopePolicy_PurchaseSeesHeader(t *testing.T) {
 	t.Parallel()
 	rec, _, _ := scopeServe(t, activeTenants(), operatorClaims(), alwaysFresh{}, authn.RejectTenantScope,
-		"POST", "/api/v1/platform/marketplace/leads/"+tenantB+"/purchase", tenantB)
+		"POST", "/api/v1/marketplace/purchases", tenantB)
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "tenant_scope_not_supported") {
 		t.Fatalf("purchase under scope: %d %s", rec.Code, rec.Body.String())
 	}

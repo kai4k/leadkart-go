@@ -42,7 +42,7 @@ type TenantScoped interface {
 // Platform tags events with no tenant scope:
 //
 //   - UnverifiedContact, VerificationCall, PlatformLead-Verified (Platform tier).
-//   - LeadCredit-init events (rare; not in Slice 1).
+//   - LeadAccount-init events (rare; not in Slice 1).
 //   - System maintenance / impersonation audit (future).
 //
 // isPlatformEvent() is sealed: only events defined in this package can satisfy it.

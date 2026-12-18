@@ -5,8 +5,7 @@
 // TDL canon (Wild Workouts + "Go with the Domain"):
 //   - Co-located in a sibling <aggregate>test/ package.
 //   - Faithful contract implementation, not a canned-response mock: ErrNotFound
-//     on missing IDs, availability-filtered ListForMarketplace (purchase count
-//     below the effective sale limit, per ADR 0065), event drain on each
+//     on missing IDs, event drain on each
 //     commit, and pending-purchase drain into Purchases (mirrors the adapter
 //     inserting lead_purchases rows).
 //   - Implements the TransactionalFake contract via [FakeRepository.Snapshot]:
@@ -22,21 +21,15 @@
 package platformleadtest
 
 import (
+	"cmp"
 	"context"
+	"slices"
+	"strings"
+	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
-
-// defaultTierLimits mirrors the platform.lead_tiers seed so ListForMarketplace
-// availability matches the adapter without a tier-config dependency.
-func defaultTierLimits() map[platformlead.Tier]int {
-	return map[platformlead.Tier]int{
-		platformlead.TierStandard: 6,
-		platformlead.TierPriority: 4,
-		platformlead.TierPremium:  2,
-	}
-}
 
 // FakeRepository is the in-memory [platformlead.Repository]. Construct via
 // [NewFakeRepository] (zero value unusable). Single-test-owner: do not share
@@ -53,9 +46,6 @@ type FakeRepository struct {
 	// DrainedEvents collects events pulled at Add and committed UpdateByID.
 	DrainedEvents []platformlead.Event
 
-	// TierLimits is the per-tier default sale limit used by ListForMarketplace.
-	TierLimits map[platformlead.Tier]int
-
 	// FailAddOnce, when non-nil, makes the next Add return it (and clears
 	// itself) instead of persisting. Drives rollback regression tests that
 	// need the co-written lead Add to fail inside a UoW closure — mirrors a
@@ -67,8 +57,7 @@ type FakeRepository struct {
 // each test builds its own; no internal sync.
 func NewFakeRepository() *FakeRepository {
 	return &FakeRepository{
-		Store:      make(map[platformlead.ID]*platformlead.PlatformLead),
-		TierLimits: defaultTierLimits(),
+		Store: make(map[platformlead.ID]*platformlead.PlatformLead),
 	}
 }
 
@@ -91,20 +80,19 @@ func (r *FakeRepository) Add(_ context.Context, l *platformlead.PlatformLead) er
 // UpdateByID loads, applies updateFn, and on persist drains events + pending
 // purchases. Returns [platformlead.ErrNotFound] when the row is absent.
 //
-// No deep-copy before updateFn: the caller observes mutations even on
-// (false, nil), matching the pg adapter — both re-check invariants at persist
-// time rather than snapshot-rollback (the FakeUnitOfWork handles tx rollback
-// via Snapshot).
+// The callback works on a copy, stored only when it answers (true, nil): a failed callback keeps no changes, as a
+// rolled-back Postgres statement does; the FakeUnitOfWork rolls the rest of the unit back via Snapshot.
 func (r *FakeRepository) UpdateByID(
 	_ context.Context,
 	id platformlead.ID,
 	updateFn func(*platformlead.PlatformLead) (bool, error),
 ) error {
 
-	l, ok := r.Store[id]
+	stored, ok := r.Store[id]
 	if !ok {
 		return platformlead.ErrNotFound
 	}
+	l := clone(stored)
 	shouldPersist, err := updateFn(l)
 	if err != nil {
 		return err
@@ -112,7 +100,9 @@ func (r *FakeRepository) UpdateByID(
 	if !shouldPersist {
 		return nil
 	}
-	r.Purchases = append(r.Purchases, l.PullPendingPurchases()...)
+	r.Store[id] = l
+	r.Purchases = append(r.Purchases, l.PullNewPurchases()...)
+	l.PullChangedPurchases()
 	r.DrainedEvents = append(r.DrainedEvents, l.PullEvents()...)
 	return nil
 }
@@ -126,29 +116,7 @@ func (r *FakeRepository) GetByID(
 	if !ok {
 		return nil, platformlead.ErrNotFound
 	}
-	return l, nil
-}
-
-// ListForMarketplace returns still-available leads (purchase count below the
-// effective sale limit) up to pageSize. Filters are exercised by the
-// integration suite, not here.
-func (r *FakeRepository) ListForMarketplace(
-	_ context.Context,
-	_ platformlead.MarketplaceFilter,
-	_ pagination.Cursor,
-	pageSize int,
-) ([]*platformlead.PlatformLead, error) {
-
-	var out []*platformlead.PlatformLead
-	for _, l := range r.Store {
-		if l.IsAvailable(r.TierLimits[l.Tier()]) {
-			out = append(out, l)
-		}
-		if len(out) >= pageSize {
-			break
-		}
-	}
-	return out, nil
+	return clone(l), nil
 }
 
 // Snapshot satisfies the platformtest.TransactionalFake contract. It captures
@@ -159,18 +127,7 @@ func (r *FakeRepository) Snapshot() func() {
 
 	store := make(map[platformlead.ID]*platformlead.PlatformLead, len(r.Store))
 	for k, v := range r.Store {
-		store[k] = platformlead.UnmarshalFromDB(platformlead.Snapshot{
-			ID:                     v.ID(),
-			SourceContactID:        v.SourceContactID(),
-			Form:                   v.Form(),
-			GstVerified:            v.GstVerified(),
-			Tier:                   v.Tier(),
-			SaleLimit:              v.SaleLimit(),
-			BuyerTenantIDs:         v.BuyerTenantIDs(),
-			VerifiedAt:             v.VerifiedAt(),
-			VerifiedByMembershipID: v.VerifiedByMembershipID(),
-			CreatedAt:              v.CreatedAt(),
-		})
+		store[k] = clone(v)
 	}
 	purchases := make([]*platformlead.LeadPurchase, len(r.Purchases))
 	copy(purchases, r.Purchases)
@@ -182,3 +139,84 @@ func (r *FakeRepository) Snapshot() func() {
 		r.DrainedEvents = drained
 	}
 }
+
+// copyPurchases deep-copies a lead's purchase rows so a rolled-back tx does not keep a purchase's later state.
+func copyPurchases(in []*platformlead.LeadPurchase) []*platformlead.LeadPurchase {
+	out := make([]*platformlead.LeadPurchase, len(in))
+	for i, p := range in {
+		out[i] = platformlead.PurchaseFromDB(p.Snapshot())
+	}
+	return out
+}
+
+// Publish is a valid publication of a lead in the standard tier (limit 6, base price 500.00 rupees) for tests.
+func Publish() platformlead.Publish {
+	return platformlead.Publish{
+		Tier: platformlead.TierStandard, SaleLimit: 6, BasePricePaisa: 50000, VerifiedVia: platformlead.ViaCall,
+	}
+}
+
+// Listing is the listing facts of a listed lead with the sale limit and no purchases, for a Snapshot literal.
+func Listing(saleLimit int) platformlead.ListingSnapshot {
+	return platformlead.ListingSnapshot{
+		State: platformlead.Listed, SaleLimit: saleLimit, BasePricePaisa: 50000, CurrentPricePaisa: 50000,
+		VerifiedVia: platformlead.ViaCall, Version: 1,
+	}
+}
+
+// Buy takes a slot for the company and confirms the purchase at the amount: the interim of the purchase saga for
+// tests that only need a lead with buyers.
+func Buy(l *platformlead.PlatformLead, id string, tenant platformlead.TenantID, by unverifiedcontact.MembershipID, amountPaisa int64, now time.Time) error {
+	if err := l.RequestPurchase(platformlead.PurchaseID(id), tenant, by, now); err != nil {
+		return err
+	}
+	_, err := l.ConfirmPurchase(platformlead.PurchaseID(id), "paid", amountPaisa, now)
+	return err
+}
+
+// HasBuyer reports whether the company holds a purchase of the lead that did not fail.
+func HasBuyer(l *platformlead.PlatformLead, tenant platformlead.TenantID) bool {
+	for _, p := range l.Purchases() {
+		if p.TenantID() == tenant && p.State() != platformlead.PurchaseFailed {
+			return true
+		}
+	}
+	return false
+}
+
+// clone is a deep copy of a lead, buyer set included: a reader never holds the stored aggregate, and a callback that
+// fails leaves the stored lead as it was (Postgres rolls the statement back).
+func clone(v *platformlead.PlatformLead) *platformlead.PlatformLead {
+	return platformlead.UnmarshalFromDB(platformlead.Snapshot{
+		ID:                     v.ID(),
+		SourceContactID:        v.SourceContactID(),
+		Form:                   v.Form(),
+		GstVerified:            v.GstVerified(),
+		Tier:                   v.Tier(),
+		Listing:                v.Listing(),
+		Purchases:              copyPurchases(v.Purchases()),
+		VerifiedAt:             v.VerifiedAt(),
+		VerifiedByMembershipID: v.VerifiedByMembershipID(),
+		CreatedAt:              v.CreatedAt(),
+	})
+}
+
+// LeadIDsByMobile implements [platformlead.MobileFinder]: the ids of the stored leads holding the number, oldest first.
+func (r *FakeRepository) LeadIDsByMobile(_ context.Context, mobile string) ([]platformlead.ID, error) {
+	var found []*platformlead.PlatformLead
+	for _, l := range r.Store {
+		if l.Form().MobileE164() == mobile {
+			found = append(found, l)
+		}
+	}
+	slices.SortFunc(found, func(a, b *platformlead.PlatformLead) int {
+		return cmp.Or(a.CreatedAt().Compare(b.CreatedAt()), strings.Compare(a.ID().String(), b.ID().String()))
+	})
+	out := make([]platformlead.ID, 0, len(found))
+	for _, l := range found {
+		out = append(out, l.ID())
+	}
+	return out, nil
+}
+
+var _ platformlead.MobileFinder = (*FakeRepository)(nil)

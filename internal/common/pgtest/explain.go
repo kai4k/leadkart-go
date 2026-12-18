@@ -123,6 +123,16 @@ func (s Statement) Plan(ctx context.Context, tx pgx.Tx, args ...any) (string, er
 	return string(raw), nil
 }
 
+// Analyze is [Statement.Plan] run for real: EXPLAIN (ANALYZE, FORMAT JSON) of the custom plan, so the plan carries the rows each
+// node read. Runs inside tx, which the caller rolls back (the statement executes).
+func (s Statement) Analyze(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	var raw []byte
+	if err := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+s.SQL, args...).Scan(&raw); err != nil {
+		return "", fmt.Errorf("pgtest: explain analyze: %w", err)
+	}
+	return string(raw), nil
+}
+
 // GenericPlan returns the plan Postgres keeps once a prepared statement has switched to its generic
 // plan (what pgx's statement cache reaches after five executions): the parameters are unknown to the
 // planner, so a catch-all "$n IS NULL OR ..." predicate cannot be simplified away. Runs inside tx.
