@@ -254,8 +254,8 @@ func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit,
 			return c
 		})
 	}
-	more := len(all) >= int(base.PageSize)
 	all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder both assigned to and held for the member is read by both arms
+	more := len(all) >= int(base.PageSize) // counted once the arms' shared reminders are one: the page and its look-ahead row
 	return all[:min(len(all), int(base.PageSize))], more, nil
 }
 
