@@ -34,11 +34,11 @@ The company's versioned commerce policy (`commercepolicy` registry: expiry, fulf
 
 ## Platform (`internal/platform`)
 
-The lead marketplace side run by platform staff: unverified contacts, verification calls, verified platform leads, lead tiers, lead accounts (entitlement and ledger) and purchases, lead forms. `lead_purchased.v1` hands a bought lead to the company's CRM. Tables: `unverified_contacts`, `verification_calls`, `platform_leads`, `lead_tiers`, `lead_accounts`, `lead_account_entries`, `lead_purchases`.
+The lead marketplace side run by platform staff: unverified contacts, verification calls, verified platform leads, lead tiers, lead accounts (entitlement and ledger) and purchases, lead forms. `lead_purchased.v1` hands a bought lead to the company's CRM. Tables: `unverified_contacts`, `verification_calls`, `platform_leads`, `lead_tiers`, `lead_accounts`, `lead_account_entries`, `lead_purchases`. Wave 2 (ADR 0090): purchase saga (Pending→Confirmed|Failed), free allowance and wallet, catalogue and tiers, contact uploads, cart checkout; tables also `contact_uploads`, `catalogue` columns on `platform_leads`.
 
 ## CRM (`internal/crm`)
 
-The company's leads and customers (stage and temperature state machines, custody), call logs, reminders (callback, mature lead, manual) and assignment history, lead handover between members, the customer workbook import. Tables: `crm_leads`, `call_logs`, `reminders`, `reminder_assignment_history`, `assignment_history`.
+The company's leads and customers (stage and temperature state machines, custody), call logs, reminders (callback, mature lead, manual) and assignment history, lead handover between members, the customer workbook import. Tables: `crm_leads`, `call_logs`, `reminders`, `reminder_assignment_history`, `assignment_history`. Wave 2 (ADR 0090): distribution rules (`distribution_rules`, `distribution_picks`) route new leads and create a first-call reminder.
 
 ## Orders (`internal/orders`, ADR 0063)
 

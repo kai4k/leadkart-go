@@ -35,3 +35,7 @@ That is wrong for the actual business. The Platform team **sources and verifies 
 `TestArch_EveryTenantTableHasRLSAndForce` + `TestArch_EveryTenantTableHasRLSPolicies` (in `internal/architecture/`).
 
 `platform.lead_purchases` + `platform.lead_tiers` are tenant-data-plane tables and must carry RLS+FORCE + policies. Sale-limit + no-double-buy invariants are enforced in the `PlatformLead` aggregate and covered by `platformleadtest.FakeRepository` unit tests + an adapter integration test for the UNIQUE `(lead_id, tenant_id)` 23505 translation (lands with the implementation).
+
+## Amendment (ADR 0090, 2026-12-19)
+
+The sale limit and base price are snapshotted when a lead is published, and a purchase has states (Pending, Confirmed, Failed). See [ADR 0090](0090-lead-marketplace-saga-account-entitlement.md).
