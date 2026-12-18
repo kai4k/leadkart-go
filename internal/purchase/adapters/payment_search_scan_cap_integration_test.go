@@ -35,14 +35,23 @@ func TestPaymentSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "purchase.supplier_payments", Where: "tenant_id = $1", Args: []any{tid}})
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "purchase.supplier_payments", Where: "tenant_id = $1", Args: []any{tid}},
+		pgtest.Rows{Table: "purchase.suppliers", Where: "tenant_id = $1", Args: []any{tid}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	// the 5,000 suppliers the payments name (the rare one among them), analysed: the payments' supplier lookup is a probe of the key of a table of
+	// this size, never the tiny table another test happened to leave
+	_, err = owner.Exec(ctx, `INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
+	   SELECT CASE WHEN g = 7 THEN md5('rare')::uuid ELSE md5('cap' || g)::uuid END, $1, 'Supplier ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid()
+	   FROM generate_series(0, 4999) g`, tid)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, on_account_paise,
 	        created_at, created_by_membership_id)
 	   SELECT gen_random_uuid(), $1, g, CASE WHEN g % 5000 = 7 THEN md5('rare')::uuid ELSE md5('cap' || (g % 5000))::uuid END, 100 + (g * 37) % 700, 'neft', 'UTR-' || g,
 	          current_date - (g % 400), 100 + (g * 37) % 700, now() - (g || ' seconds')::interval, gen_random_uuid()
 	   FROM generate_series(1, 100000) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE purchase.suppliers`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE purchase.supplier_payments`)
 	require.NoError(t, err)
