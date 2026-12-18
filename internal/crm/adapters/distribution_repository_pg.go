@@ -131,12 +131,16 @@ func (r *DistributionRepository) addOnTx(ctx context.Context, tx pgx.Tx, rules *
 	if err != nil {
 		return err
 	}
-	if err := r.q.WithTx(tx).InsertDistributionRules(ctx, db.InsertDistributionRulesParams{
+	n, err := r.q.WithTx(tx).InsertDistributionRules(ctx, db.InsertDistributionRulesParams{
 		TenantID: tid, Rules: body, CapOpenLeads: optInt32(rules.CapOpenLeads()), FallbackMembershipID: fb,
 		FirstCallHours: optInt32(rules.FirstCallHours()), Version: rules.Version(),
 		UpdatedAt: pgconv.PgRequiredTimestamp(rules.UpdatedAt()), UpdatedByMembershipID: by,
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("crm distribution repo: insert: %w", err)
+	}
+	if n == 0 {
+		return distribution.ErrExists
 	}
 	return nil
 }
@@ -293,10 +297,11 @@ func (r *DistributionRepository) RoutingFacts(ctx context.Context, tenantID tena
 			return err
 		}
 		out = command.RoutingFacts{
-			Facts:    distribution.LeadFacts{Pincode: row.Pincode, District: row.District, StateCode: row.StateCode},
-			Assigned: row.AssigneeMembershipID.Valid,
-			Lost:     row.Stage == "lost",
-			Called:   row.LastContactedAt.Valid,
+			Facts:         distribution.LeadFacts{Pincode: row.Pincode, District: row.District, StateCode: row.StateCode},
+			Assigned:      row.AssigneeMembershipID.Valid,
+			Lost:          row.Stage == "lost",
+			Called:        row.LastContactedAt.Valid,
+			AwaitingOwner: row.AwaitingOwner,
 		}
 		return nil
 	})

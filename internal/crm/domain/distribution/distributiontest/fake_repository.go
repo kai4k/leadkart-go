@@ -32,6 +32,9 @@ func copyOf(r *distribution.Rules) *distribution.Rules {
 
 // Add stores a company's first rules.
 func (f *FakeRepository) Add(_ context.Context, r *distribution.Rules) error {
+	if _, ok := f.rules[r.TenantID()]; ok {
+		return distribution.ErrExists
+	}
 	f.rules[r.TenantID()] = copyOf(r)
 	return nil
 }

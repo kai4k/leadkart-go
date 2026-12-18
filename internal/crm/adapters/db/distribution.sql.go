@@ -12,12 +12,25 @@ import (
 )
 
 const countOpenLeadsByMember = `-- name: CountOpenLeadsByMember :many
-SELECT assignee_membership_id AS member, count(*)::bigint AS open_leads
-FROM   crm.crm_leads
-WHERE  tenant_id = $1::uuid
-AND    assignee_membership_id = ANY($2::uuid[])
-AND    stage NOT IN ('converted', 'lost')
-GROUP  BY assignee_membership_id
+SELECT member, sum(n)::bigint AS open_leads
+FROM (
+    SELECT assignee_membership_id AS member, count(*) AS n
+    FROM   crm.crm_leads
+    WHERE  tenant_id = $1::uuid
+    AND    assignee_membership_id = ANY($2::uuid[])
+    AND    stage NOT IN ('converted', 'lost')
+    GROUP  BY assignee_membership_id
+    UNION ALL
+    SELECT p.member, count(*)
+    FROM   crm.distribution_picks p
+    JOIN   crm.crm_leads l ON l.tenant_id = p.tenant_id AND l.id = p.lead_id
+    WHERE  p.tenant_id = $1::uuid
+    AND    p.member = ANY($2::uuid[])
+    AND    l.assignee_membership_id IS NULL
+    AND    l.stage NOT IN ('converted', 'lost')
+    GROUP  BY p.member
+) t
+GROUP  BY member
 `
 
 type CountOpenLeadsByMemberParams struct {
@@ -30,7 +43,8 @@ type CountOpenLeadsByMemberRow struct {
 	OpenLeads int64
 }
 
-// The open leads (not converted, not lost) each of the members holds.
+// The open leads (not converted, not lost) each of the members holds, and the leads the rules picked them for that no assignment has
+// reached yet (routing and assigning are two steps: a burst must count what it already promised).
 func (q *Queries) CountOpenLeadsByMember(ctx context.Context, arg CountOpenLeadsByMemberParams) ([]CountOpenLeadsByMemberRow, error) {
 	rows, err := q.db.Query(ctx, countOpenLeadsByMember, arg.TenantID, arg.Members)
 	if err != nil {
@@ -77,7 +91,8 @@ func (q *Queries) GetDistributionRules(ctx context.Context, tenantID pgtype.UUID
 }
 
 const getLeadRoutingFacts = `-- name: GetLeadRoutingFacts :one
-SELECT pincode, district, COALESCE(state_code, '')::text AS state_code, assignee_membership_id, stage, last_contacted_at
+SELECT pincode, district, COALESCE(state_code, '')::text AS state_code, assignee_membership_id, stage, last_contacted_at,
+       (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL)::boolean AS awaiting_owner
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid AND id = $2::uuid
 `
@@ -94,6 +109,7 @@ type GetLeadRoutingFactsRow struct {
 	AssigneeMembershipID pgtype.UUID
 	Stage                string
 	LastContactedAt      pgtype.Timestamptz
+	AwaitingOwner        bool
 }
 
 func (q *Queries) GetLeadRoutingFacts(ctx context.Context, arg GetLeadRoutingFactsParams) (GetLeadRoutingFactsRow, error) {
@@ -106,6 +122,7 @@ func (q *Queries) GetLeadRoutingFacts(ctx context.Context, arg GetLeadRoutingFac
 		&i.AssigneeMembershipID,
 		&i.Stage,
 		&i.LastContactedAt,
+		&i.AwaitingOwner,
 	)
 	return i, err
 }
@@ -139,10 +156,11 @@ func (q *Queries) InsertDistributionPick(ctx context.Context, arg InsertDistribu
 	return result.RowsAffected(), nil
 }
 
-const insertDistributionRules = `-- name: InsertDistributionRules :exec
+const insertDistributionRules = `-- name: InsertDistributionRules :execrows
 INSERT INTO crm.distribution_rules (tenant_id, rules, cap_open_leads, fallback_membership_id, first_call_hours, version, updated_at, updated_by_membership_id)
 VALUES ($1::uuid, $2::jsonb, $3::int, $4::uuid,
         $5::int, $6::bigint, $7::timestamptz, $8::uuid)
+ON CONFLICT (tenant_id) DO NOTHING
 `
 
 type InsertDistributionRulesParams struct {
@@ -156,8 +174,9 @@ type InsertDistributionRulesParams struct {
 	UpdatedByMembershipID pgtype.UUID
 }
 
-func (q *Queries) InsertDistributionRules(ctx context.Context, arg InsertDistributionRulesParams) error {
-	_, err := q.db.Exec(ctx, insertDistributionRules,
+// A first write that lost the race to a rival writes no row: the caller replaces the rival's rules instead.
+func (q *Queries) InsertDistributionRules(ctx context.Context, arg InsertDistributionRulesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertDistributionRules,
 		arg.TenantID,
 		arg.Rules,
 		arg.CapOpenLeads,
@@ -167,7 +186,10 @@ func (q *Queries) InsertDistributionRules(ctx context.Context, arg InsertDistrib
 		arg.UpdatedAt,
 		arg.UpdatedByMembershipID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const leadHasPendingReminder = `-- name: LeadHasPendingReminder :one

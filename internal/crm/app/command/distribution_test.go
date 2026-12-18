@@ -168,7 +168,7 @@ func (a *assigner) Handle(_ context.Context, cmd command.AssignLeadCommand) (com
 	return command.AssignLeadResult{}, a.err
 }
 
-// The routed lead is assigned to the member chosen, by the rules' author, only if it is still nobody's; a member who has left or a lead
+// The routed lead is assigned to the member chosen, only if it is still nobody's; a member who has left or a lead
 // that is gone is no failure to retry.
 func TestAssignRoutedLead_OnlyIfStillUnassigned(t *testing.T) {
 	t.Parallel()
@@ -182,7 +182,7 @@ func TestAssignRoutedLead_OnlyIfStillUnassigned(t *testing.T) {
 	got := as.got[0]
 	require.True(t, got.OnlyIfUnassigned)
 	require.Equal(t, a, got.AssigneeMembershipID)
-	require.Equal(t, s.author, got.AssignedByMembershipID)
+	require.Equal(t, a, got.AssignedByMembershipID, "the rules are no person: the member they chose is the one of record, the reason names the rule")
 	require.Equal(t, "distribution rule 1", got.Reason)
 	require.True(t, got.Scope.Unrestricted())
 
@@ -288,4 +288,75 @@ func TestFirstCallReminder_NotWhenAReminderIsPending(t *testing.T) {
 	h := command.NewCreateFirstCallReminderHandler(s.rules, s, s, s, command.FirstCallReminderID)
 	require.NoError(t, h.Handle(t.Context(), command.CreateFirstCallReminderCommand{TenantID: testTenantID, LeadID: s.lead(), Assignee: a, AssignedAt: fixedTime()}))
 	require.Empty(t, s.asked)
+}
+
+// racingRules loses the race to a rival's first write: the company has none when the handler looks, and has the rival's when it adds.
+type racingRules struct {
+	*distributiontest.FakeRepository
+	rival *distribution.Rules
+	raced bool
+}
+
+func (r *racingRules) UpdateByID(ctx context.Context, tid tenant.ID, fn func(*distribution.Rules) (bool, error)) error {
+	if !r.raced {
+		r.raced = true
+		if err := r.Add(ctx, r.rival); err != nil {
+			return err
+		}
+		return distribution.ErrNotFound
+	}
+	return r.FakeRepository.UpdateByID(ctx, tid, fn)
+}
+
+// Two first writes at once are no 500: the one that finds the rival's rules replaces them, and the company ends with the later set.
+func TestSetDistributionRules_ARivalsFirstWriteIsReplacedNotAnError(t *testing.T) {
+	t.Parallel()
+	a, b := twoMembers()
+	by := ids.NewV7().String()
+	rival, err := distribution.NewRules(testTenantID, distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a}}}}, by, fixedTime())
+	require.NoError(t, err)
+	repo := &racingRules{FakeRepository: distributiontest.NewFakeRepository(), rival: rival}
+	h := command.NewSetDistributionRulesHandler(repo, everyoneCurrent{}, fixedTime)
+
+	mine := distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{b}}}}
+	require.NoError(t, h.Handle(t.Context(), command.SetDistributionRulesCommand{TenantID: testTenantID, By: by, Input: mine, Reason: "second of two"}))
+	got, err := repo.GetByTenant(t.Context(), testTenantID)
+	require.NoError(t, err)
+	require.Equal(t, []string{b}, got.Items()[0].Members)
+	require.EqualValues(t, 2, got.Version())
+}
+
+type everyoneCurrent struct{}
+
+func (everyoneCurrent) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
+	return true, nil
+}
+
+// An imported customer that waits for the member its workbook named is not the rules' to route: no pick, no event.
+func TestRouteLead_LeavesACustomerAwaitingItsOwner(t *testing.T) {
+	t.Parallel()
+	a, _ := twoMembers()
+	s := newScene(t, distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a}}}})
+	waiting := s.lead()
+	s.facts[waiting] = command.RoutingFacts{AwaitingOwner: true}
+	require.NoError(t, s.route().Handle(t.Context(), command.RouteLeadCommand{TenantID: testTenantID, LeadID: waiting}))
+	require.Empty(t, s.events)
+	require.Empty(t, s.picks, "the wait for the named owner is not ended by a rule")
+}
+
+// A routed import rides its import id as the batch end to end, so the receiver is told once per batch (ADR 0077), not once per lead.
+func TestRouteLead_AnImportRidesAsTheBatch(t *testing.T) {
+	t.Parallel()
+	a, _ := twoMembers()
+	s := newScene(t, distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a}}}})
+	imp := ids.NewV7().String()
+	require.NoError(t, s.route().Handle(t.Context(), command.RouteLeadCommand{TenantID: testTenantID, LeadID: s.lead(), ImportID: imp}))
+	require.NoError(t, s.route().Handle(t.Context(), command.RouteLeadCommand{TenantID: testTenantID, LeadID: s.lead()}))
+	require.Equal(t, imp, s.events[0].(integrationevents.CrmLeadRoutedV1).BatchID.String())
+	require.Zero(t, s.events[1].(integrationevents.CrmLeadRoutedV1).BatchID, "a lead of no import is told on its own")
+
+	as := &assigner{}
+	h := command.NewAssignRoutedLeadHandler(as, s.rules)
+	require.NoError(t, h.Handle(t.Context(), command.AssignRoutedLeadCommand{TenantID: testTenantID, LeadID: crmlead.ID(ids.NewV7().String()), Member: a, RuleIndex: 0, BatchID: imp}))
+	require.Equal(t, imp, as.got[0].BatchID)
 }

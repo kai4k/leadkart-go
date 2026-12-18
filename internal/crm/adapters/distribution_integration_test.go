@@ -7,17 +7,24 @@
 package adapters_test
 
 import (
+	"context"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/distribution"
+	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -118,4 +125,96 @@ func TestDistributionRepository_PicksOpenLeadsAndFacts(t *testing.T) {
 	has, err := repo.HasPendingForLead(t.Context(), tid, pool1.ID())
 	require.NoError(t, err)
 	require.False(t, has)
+}
+
+// capture records the events a handler raises.
+type capture struct{ events []integrationevents.Event }
+
+func (c *capture) EnqueueInTx(_ context.Context, evs ...integrationevents.Event) error {
+	c.events = append(c.events, evs...)
+	return nil
+}
+
+// A burst of leads decided before any assignment lands is held to the cap: the picks already made count as the member's open leads, so
+// with a cap of one over two members the third lead of a batch finds both full and stays in the pool.
+func TestRouteLead_TheCapHoldsAcrossABurst(t *testing.T) {
+	pool := crmRepoFixture(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewDistributionRepository(pool, tx)
+	leads := adapters.NewCrmLeadRepository(pool, tx)
+	tid, a, b, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	one := 1
+	rules, err := distribution.NewRules(tid, distribution.Input{CapOpenLeads: &one, Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a, b}}}}, by, importedAt)
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), rules))
+
+	out := &capture{}
+	route := command.NewRouteLeadHandler(tx, repo, repo, repo, repo, out, func() time.Time { return importedAt })
+	var routed []crmlead.ID
+	for i := range 3 {
+		l := manualLeadFor(t, tid, crmlead.Profile{ContactName: "Burst", PhoneE164: "+9198765002" + strconv.Itoa(10+i)})
+		require.NoError(t, leads.Add(t.Context(), l))
+		routed = append(routed, l.ID())
+	}
+	for _, id := range routed { // none of them is assigned yet: the assignment is the next step
+		require.NoError(t, route.Handle(t.Context(), command.RouteLeadCommand{TenantID: tid, LeadID: id}))
+	}
+	require.Len(t, out.events, 2, "the third lead finds both members at the cap and stays in the pool")
+	got := map[string]int{}
+	for _, e := range out.events {
+		got[e.(integrationevents.CrmLeadRoutedV1).Member.String()]++
+	}
+	require.Equal(t, map[string]int{a: 1, b: 1}, got)
+}
+
+// A customer that waits for the member its workbook named says so in its routing facts; and an assignment that only fills an empty
+// owner leaves it waiting, so the member who arrives later still gets it.
+func TestDistributionRepository_ACustomerAwaitingItsOwnerIsNotRoutedOrAssigned(t *testing.T) {
+	pool := crmRepoFixture(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewDistributionRepository(pool, tx)
+	leads := adapters.NewCrmLeadRepository(pool, tx)
+	tid, importer, rep, joined := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	keys := crmlead.OwnerKeys{Mobile: "+919829000777"}
+	waiting := waitingCustomer(t, tid, "Waiting", "+919876500777", importer, keys)
+	require.NoError(t, leads.AddMany(t.Context(), tid, []*crmlead.CrmLead{waiting}))
+
+	facts, err := repo.RoutingFacts(t.Context(), tid, waiting.ID())
+	require.NoError(t, err)
+	require.True(t, facts.AwaitingOwner)
+
+	assign := command.NewAssignLeadHandler(leads, adapters.NewAssignmentHistoryRepository(pool, tx), adapters.NewReminderRepository(pool, tx), tx, anyMember{},
+		func() time.Time { return importedAt }, func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
+	_, err = assign.Handle(withTenantCtx(t.Context(), uuid.MustParse(tid.String())), command.AssignLeadCommand{TenantID: tid, LeadID: waiting.ID(), AssigneeMembershipID: rep, AssignedByMembershipID: rep, Reason: "distribution rule 1",
+		Scope: leadscope.All(), OnlyIfUnassigned: true})
+	require.NoError(t, err)
+	got, err := leads.GetByID(t.Context(), tid, waiting.ID())
+	require.NoError(t, err)
+	require.Empty(t, got.AssigneeMembershipID(), "a rule does not end the wait for the named owner")
+	require.Equal(t, keys, got.PendingOwner())
+
+	require.NoError(t, leads.UpdateByID(t.Context(), tid, waiting.ID(), func(l *crmlead.CrmLead) (bool, error) {
+		return l.ClaimOwner(keys, joined, uuid.NewString(), importedAt)
+	}))
+	got, err = leads.GetByID(t.Context(), tid, waiting.ID())
+	require.NoError(t, err)
+	require.Equal(t, joined, got.AssigneeMembershipID(), "the owner who joins later gets the customer")
+}
+
+type anyMember struct{}
+
+func (anyMember) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) { return true, nil }
+
+// Two first writes of a company's rules: the second finds the first and is told so, writing nothing.
+func TestDistributionRepository_ASecondFirstWriteIsErrExists(t *testing.T) {
+	pool := crmRepoFixture(t)
+	repo := adapters.NewDistributionRepository(pool, pg.NewTransactor(pool))
+	tid, a, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString()
+	in := distribution.Input{Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{a}}}}
+	first, err := distribution.NewRules(tid, in, by, importedAt)
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), first))
+	second, err := distribution.NewRules(tid, in, by, importedAt)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.Add(t.Context(), second), distribution.ErrExists)
 }

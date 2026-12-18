@@ -1,6 +1,7 @@
 package distribution_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -140,4 +141,25 @@ func TestRules_RefuseWhatCannotRoute(t *testing.T) {
 		require.Equal(t, c.field, fe.Field, name)
 		require.Equal(t, c.code, fe.Code, name)
 	}
+}
+
+// Member ids are kept in the one form Postgres answers, so the open-lead counts (keyed by it) find them: an upper-case id is stored lower
+// case, and the same member in two spellings is a duplicate.
+func TestRules_MemberIdsAreCanonical(t *testing.T) {
+	t.Parallel()
+	m, f := member(), member()
+	r, err := distribution.NewRules(tenant.ID(ids.NewV7().String()), distribution.Input{
+		Rules:                []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{strings.ToUpper(m)}}},
+		FallbackMembershipID: strings.ToUpper(f),
+	}, member(), now)
+	require.NoError(t, err)
+	require.Equal(t, []string{m}, r.Items()[0].Members)
+	require.Equal(t, f, r.FallbackMembershipID())
+
+	_, err = distribution.NewRules(tenant.ID(ids.NewV7().String()), distribution.Input{
+		Rules: []distribution.RuleInput{{Kind: distribution.KindRoundRobin, Members: []string{m, strings.ToUpper(m)}}},
+	}, member(), now)
+	fe, ok := fieldcheck.Of(err)
+	require.True(t, ok)
+	require.Equal(t, "duplicate", fe.Code)
 }

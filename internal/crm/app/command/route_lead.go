@@ -22,6 +22,8 @@ type RoutingFacts struct {
 	Assigned bool
 	Lost     bool
 	Called   bool
+	// AwaitingOwner: an imported customer waits for the member its workbook named (lane OW); only that member arriving gives it an owner.
+	AwaitingOwner bool
 }
 
 // RoutingFactsReader reads a lead's routing facts; [ErrLeadNotFound] for a lead the company does not have.
@@ -44,6 +46,8 @@ type PickRecorder interface {
 type RouteLeadCommand struct {
 	TenantID tenant.ID
 	LeadID   crmlead.ID
+	// ImportID is the import that landed the lead, empty for any other; the assignment rides it as its batch.
+	ImportID string
 }
 
 // RouteLeadHandler decides who a new, unassigned lead goes to by the company's rules, under the rules' lock (a rotation moves one lead
@@ -76,7 +80,7 @@ func (h RouteLeadHandler) Handle(ctx context.Context, cmd RouteLeadCommand) erro
 		if err != nil {
 			return fmt.Errorf("route lead: facts: %w", err)
 		}
-		if rf.Assigned || rf.Lost {
+		if rf.Assigned || rf.Lost || rf.AwaitingOwner {
 			return nil
 		}
 		err = h.rules.UpdateByID(ctx, cmd.TenantID, func(r *distribution.Rules) (bool, error) {
@@ -119,7 +123,11 @@ func (h RouteLeadHandler) decide(ctx context.Context, cmd RouteLeadCommand, rf R
 	if err := errors.Join(errT, errL, errM); err != nil {
 		return false, fmt.Errorf("routed ids: %w", err)
 	}
-	if err := h.events.EnqueueInTx(ctx, integrationevents.CrmLeadRoutedV1{TenantIDClaim: tid, LeadID: lid, Member: mid, RuleIndex: pick.RuleIndex, OccurredAtUTC: now}); err != nil {
+	batch, errB := optionalUUID(cmd.ImportID)
+	if errB != nil {
+		return false, fmt.Errorf("routed import id: %w", errB)
+	}
+	if err := h.events.EnqueueInTx(ctx, integrationevents.CrmLeadRoutedV1{TenantIDClaim: tid, LeadID: lid, Member: mid, RuleIndex: pick.RuleIndex, BatchID: batch, OccurredAtUTC: now}); err != nil {
 		return false, fmt.Errorf("enqueue routed: %w", err)
 	}
 	return true, nil
@@ -136,4 +144,12 @@ func rulesMembers(r *distribution.Rules) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// optionalUUID is the zero uuid for "" and the parsed one otherwise.
+func optionalUUID(s string) (uuid.UUID, error) {
+	if s == "" {
+		return uuid.Nil, nil
+	}
+	return uuid.Parse(s)
 }

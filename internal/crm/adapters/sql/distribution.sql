@@ -13,10 +13,12 @@ FROM   crm.distribution_rules
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 FOR UPDATE;
 
--- name: InsertDistributionRules :exec
+-- name: InsertDistributionRules :execrows
+-- A first write that lost the race to a rival writes no row: the caller replaces the rival's rules instead.
 INSERT INTO crm.distribution_rules (tenant_id, rules, cap_open_leads, fallback_membership_id, first_call_hours, version, updated_at, updated_by_membership_id)
 VALUES (sqlc.arg(tenant_id)::uuid, sqlc.arg(rules)::jsonb, sqlc.narg(cap_open_leads)::int, sqlc.narg(fallback_membership_id)::uuid,
-        sqlc.narg(first_call_hours)::int, sqlc.arg(version)::bigint, sqlc.arg(updated_at)::timestamptz, sqlc.arg(updated_by_membership_id)::uuid);
+        sqlc.narg(first_call_hours)::int, sqlc.arg(version)::bigint, sqlc.arg(updated_at)::timestamptz, sqlc.arg(updated_by_membership_id)::uuid)
+ON CONFLICT (tenant_id) DO NOTHING;
 
 -- name: UpdateDistributionRules :exec
 UPDATE crm.distribution_rules
@@ -32,16 +34,31 @@ VALUES (sqlc.arg(tenant_id)::uuid, sqlc.arg(lead_id)::uuid, sqlc.narg(member)::u
 ON CONFLICT (tenant_id, lead_id) DO NOTHING;
 
 -- name: CountOpenLeadsByMember :many
--- The open leads (not converted, not lost) each of the members holds.
-SELECT assignee_membership_id AS member, count(*)::bigint AS open_leads
-FROM   crm.crm_leads
-WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
-AND    assignee_membership_id = ANY(sqlc.arg(members)::uuid[])
-AND    stage NOT IN ('converted', 'lost')
-GROUP  BY assignee_membership_id;
+-- The open leads (not converted, not lost) each of the members holds, and the leads the rules picked them for that no assignment has
+-- reached yet (routing and assigning are two steps: a burst must count what it already promised).
+SELECT member, sum(n)::bigint AS open_leads
+FROM (
+    SELECT assignee_membership_id AS member, count(*) AS n
+    FROM   crm.crm_leads
+    WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
+    AND    assignee_membership_id = ANY(sqlc.arg(members)::uuid[])
+    AND    stage NOT IN ('converted', 'lost')
+    GROUP  BY assignee_membership_id
+    UNION ALL
+    SELECT p.member, count(*)
+    FROM   crm.distribution_picks p
+    JOIN   crm.crm_leads l ON l.tenant_id = p.tenant_id AND l.id = p.lead_id
+    WHERE  p.tenant_id = sqlc.arg(tenant_id)::uuid
+    AND    p.member = ANY(sqlc.arg(members)::uuid[])
+    AND    l.assignee_membership_id IS NULL
+    AND    l.stage NOT IN ('converted', 'lost')
+    GROUP  BY p.member
+) t
+GROUP  BY member;
 
 -- name: GetLeadRoutingFacts :one
-SELECT pincode, district, COALESCE(state_code, '')::text AS state_code, assignee_membership_id, stage, last_contacted_at
+SELECT pincode, district, COALESCE(state_code, '')::text AS state_code, assignee_membership_id, stage, last_contacted_at,
+       (pending_owner_mobile IS NOT NULL OR pending_owner_email IS NOT NULL)::boolean AS awaiting_owner
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid AND id = sqlc.arg(lead_id)::uuid;
 

@@ -22,6 +22,9 @@ var ErrInvalid = errors.New("distribution: invalid")
 // ErrNotFound is returned when a company has no rules.
 var ErrNotFound = errors.New("distribution: rules not found")
 
+// ErrExists is returned when a company's first rule set is added and it has one already (two first writes at once).
+var ErrExists = errors.New("distribution: rules exist")
+
 // Input is a rule set as staff write it.
 type Input struct {
 	Rules []RuleInput
@@ -64,6 +67,7 @@ func UnmarshalFromDB(tenantID tenant.ID, items []Rule, capOpenLeads *int, fallba
 
 // Replace is staff's new rule set: every rule's rotation starts again.
 func (r *Rules) Replace(in Input, by string, now time.Time) error {
+	in = canonicalMembers(in)
 	if err := validateInput(in); err != nil {
 		return err
 	}
@@ -78,6 +82,29 @@ func (r *Rules) Replace(in Input, by string, now time.Time) error {
 	r.version++
 	r.updatedAt, r.updatedByMember = now, by
 	return nil
+}
+
+// canonicalMembers writes every member id in the one lower-case form Postgres answers (the open-lead counts are keyed by it); an id that
+// is no uuid is left for validation to refuse.
+func canonicalMembers(in Input) Input {
+	canon := func(m string) string {
+		if id, err := uuid.Parse(m); err == nil {
+			return id.String()
+		}
+		return m
+	}
+	rules := make([]RuleInput, len(in.Rules))
+	for i, ri := range in.Rules {
+		ms := make([]string, len(ri.Members))
+		for j, m := range ri.Members {
+			ms[j] = canon(m)
+		}
+		ri.Members = ms
+		rules[i] = ri
+	}
+	in.Rules = rules
+	in.FallbackMembershipID = canon(in.FallbackMembershipID)
+	return in
 }
 
 func validateInput(in Input) error {

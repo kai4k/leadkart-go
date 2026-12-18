@@ -15,6 +15,8 @@ type CrmLeadRoutedV1 struct {
 	LeadID        uuid.UUID `json:"lead_id"`
 	Member        uuid.UUID `json:"member"`
 	RuleIndex     int       `json:"rule_index"`
+	// BatchID is the import that landed the lead; zero for any other. The assignment rides it, so a routed import is told once per batch.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
 	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
@@ -32,11 +34,15 @@ func NewRouteRegisteredLeadsSubscriber(route command.RouteLeadHandler) *RouteReg
 // retried; the leads before it are decided already and meet their recorded pick.
 func (s *RouteRegisteredLeadsSubscriber) Handle(ctx context.Context, evt *integrationevents.LeadsRegisteredV1) error {
 	var errs []error
+	importID := ""
+	if evt.ImportID != uuid.Nil {
+		importID = evt.ImportID.String()
+	}
 	for _, it := range evt.Items {
 		if it.Assignee != [16]byte{} {
 			continue
 		}
-		if err := s.route.Handle(ctx, command.RouteLeadCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadID: crmlead.ID(it.LeadID.String())}); err != nil {
+		if err := s.route.Handle(ctx, command.RouteLeadCommand{TenantID: tenant.ID(evt.TenantIDClaim.String()), LeadID: crmlead.ID(it.LeadID.String()), ImportID: importID}); err != nil {
 			errs = append(errs, fmt.Errorf("lead %s: %w", it.LeadID, err))
 		}
 	}

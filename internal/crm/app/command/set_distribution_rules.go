@@ -65,6 +65,11 @@ func (h SetDistributionRulesHandler) Handle(ctx context.Context, cmd SetDistribu
 			return fmt.Errorf("set distribution rules: %w", ferr)
 		}
 		err = h.rules.Add(ctx, first)
+		if errors.Is(err, distribution.ErrExists) { // a rival wrote the first set meanwhile: this one replaces it
+			err = h.rules.UpdateByID(ctx, cmd.TenantID, func(r *distribution.Rules) (bool, error) {
+				return true, r.Replace(cmd.Input, cmd.By, now)
+			})
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("set distribution rules: %w", err)

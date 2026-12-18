@@ -187,3 +187,21 @@ func TestE2E_Distribution_PutReplayWritesOnce(t *testing.T) {
 		t.Fatalf("a stranger as a member: %d %s, want 422", bad.status, bad.body)
 	}
 }
+
+// The first-call reminder follows any first assignment of a new lead, a lead bought with a colleague named included: it is created
+// assigned, so no routing and no crm.lead_assigned.v1 stand between the purchase and the SLA.
+func TestE2E_Distribution_AssignedOnPurchaseGetsTheFirstCallReminder(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	b, rep, other := f.distributionBuyer(t, "namedcall")
+	hours := 12
+	if r := f.putRules(t, b, crmports.SetDistributionRulesRequest{Rules: oneRule(rep.membershipID), FirstCallHours: &hours, Reason: "call within the half day"}, nil); r.status != http.StatusOK {
+		t.Fatalf("put the rules: %d %s", r.status, r.body)
+	}
+	named := createdID(t, f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: f.verifiedLead(t, op, "Named Call Pharma"), AssignToMembershipID: other.membershipID}))
+	f.waitPurchase(t, b, named, "confirmed")
+	waitFor(t, "the named colleague's first-call reminder", func() bool {
+		return f.count(t, b, `SELECT count(*) FROM crm.reminders WHERE type = 'first_call' AND assigned_to_membership_id = $1 AND state = 'pending'`, other.membershipID) == 1
+	})
+}
