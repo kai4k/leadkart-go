@@ -224,3 +224,17 @@ func TestImportFollowUps_AuthorFallsBackToOwnerCreatorImporter(t *testing.T) {
 	require.Equal(t, "Ghost", by["F1"].ByName(), "the name the file gave stays")
 	require.Equal(t, creator, by["F2"].LoggedByMembershipID())
 }
+
+// A dry run of a workbook whose leads sheet lands in the same import: the follow-up's lead is only assumed (no id
+// yet), so nobody is asked who it is filed under; the call would be filed under the importer, and the row lands.
+func TestImportFollowUps_DryRunOverAnAssumedLeadFilesUnderTheImporter(t *testing.T) {
+	t.Parallel()
+	r := newFollowUpsRig(owners{})
+	res, err := r.h.Handle(t.Context(), command.ImportFollowUpsCommand{TenantID: importTenant, Actor: r.actor, CommandID: uuid.New(),
+		Request: bulkimport.LandingRequest[command.ImportFollowUpRow]{ImportID: uuid.New(), FileName: "f.xlsx", LastChunk: true, DryRun: true,
+			AssumeKeys: map[bulkimport.Kind][]string{bulkimport.KindLeads: {"NEW"}},
+			Rows:       []command.ImportFollowUpRow{{Key: "F1", LeadKey: "NEW", Date: "2026-12-01", Outcome: "connected"}}}})
+	require.NoError(t, err)
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated}, states(res))
+	require.Empty(t, r.calls.ByID, "a dry run writes nothing")
+}

@@ -279,11 +279,13 @@ func filedUnder(f crmlead.Filer, importer string) string {
 	return cmp.Or(f.Assignee, f.Creator, importer)
 }
 
-// filersOf reads, in one statement, who the leads of the rows no member was matched for are filed under.
+// filersOf reads, in one statement, who the leads of the rows no member was matched for are filed under. A lead a dry
+// run only assumes (its sheet lands in this import, so it has no id yet) has nobody to read: the dry run files its row
+// under the importer; the commit, which runs after the lead landed, reads the lead's owner or creator.
 func (h ImportFollowUpsHandler) filersOf(ctx context.Context, tenantID tenant.ID, parsed map[int]parsedCall, leadOf map[int]string, matches OwnerMatches) (map[crmlead.ID]crmlead.Filer, error) {
 	var ids []crmlead.ID
 	for i, p := range parsed {
-		if matches.memberOf(p.by.keys) == "" {
+		if leadOf[i] != "" && matches.memberOf(p.by.keys) == "" {
 			ids = append(ids, crmlead.ID(leadOf[i]))
 		}
 	}
