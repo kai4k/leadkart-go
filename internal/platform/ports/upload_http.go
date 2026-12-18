@@ -168,7 +168,7 @@ func handleListUploads(log *slog.Logger, a app.Application) http.Handler {
 			listFault(w, r, log, err)
 			return
 		}
-		cursor, err := pagination.DecodeFor(q.Get("cursor"), sort.Sort.String(), sort.Kind)
+		cursor, err := pagination.DecodeBound(q.Get("cursor"), query.UploadsCursorBind, sort.Sort.String(), sort.Kind)
 		if err != nil {
 			listFault(w, r, log, err)
 			return
