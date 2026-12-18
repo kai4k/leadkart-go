@@ -57,7 +57,9 @@ func (r *UnverifiedContactRepository) UpdateByID(
 ) error {
 	run := func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		c, err := loadUnverifiedContact(ctx, q, id)
+		// The row is locked FOR UPDATE: the callback compares and claims on the contact as the lock sees it, and a writer that
+		// read before another committed cannot overwrite what that one wrote.
+		c, err := loadUnverifiedContactForUpdate(ctx, q, id)
 		if err != nil {
 			return err
 		}
@@ -298,4 +300,20 @@ func orEmptyStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// loadUnverifiedContactForUpdate row-locks the contact and hydrates it.
+func loadUnverifiedContactForUpdate(ctx context.Context, q *db.Queries, id unverifiedcontact.ID) (*unverifiedcontact.UnverifiedContact, error) {
+	uid, err := uuid.Parse(id.String())
+	if err != nil {
+		return nil, fmt.Errorf("unverified contact repo: parse id %q: %w", id, err)
+	}
+	row, err := q.GetUnverifiedContactByIDForUpdate(ctx, pgconv.PgUUID(uid))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, unverifiedcontact.ErrNotFound
+		}
+		return nil, fmt.Errorf("unverified contact repo: get for update: %w", err)
+	}
+	return rowToUnverifiedContact(row)
 }

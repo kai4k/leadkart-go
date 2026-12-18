@@ -236,6 +236,68 @@ func (q *Queries) GetUnverifiedContactByID(ctx context.Context, id pgtype.UUID) 
 	return i, err
 }
 
+const getUnverifiedContactByIDForUpdate = `-- name: GetUnverifiedContactByIDForUpdate :one
+SELECT id, state, rejection_reason,
+       busy_callback_at, busy_callback_end_at, platform_lead_id,
+       contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
+       has_drug_licence, has_gst, gst_number, has_pan, pan_number,
+       business_type, medicine_system, product_ranges, dosage_forms,
+       order_value, buy_timeline,
+       created_at, created_by_membership_id,
+       verified_at, verified_by_membership_id,
+       rejected_at, rejected_by_membership_id,
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+FROM   platform.unverified_contacts
+WHERE  id = $1
+FOR UPDATE
+`
+
+// Row-locks the contact for a write: two writers of one contact queue here, so each decides (compares and claims a mobile
+// number, applies a transition) on what the other left, never on a copy the other has made stale.
+func (q *Queries) GetUnverifiedContactByIDForUpdate(ctx context.Context, id pgtype.UUID) (PlatformUnverifiedContact, error) {
+	row := q.db.QueryRow(ctx, getUnverifiedContactByIDForUpdate, id)
+	var i PlatformUnverifiedContact
+	err := row.Scan(
+		&i.ID,
+		&i.State,
+		&i.RejectionReason,
+		&i.BusyCallbackAt,
+		&i.BusyCallbackEndAt,
+		&i.PlatformLeadID,
+		&i.ContactName,
+		&i.MobileE164,
+		&i.Email,
+		&i.Pincode,
+		&i.City,
+		&i.District,
+		&i.StateGeo,
+		&i.Street,
+		&i.HasDrugLicence,
+		&i.HasGst,
+		&i.GstNumber,
+		&i.HasPan,
+		&i.PanNumber,
+		&i.BusinessType,
+		&i.MedicineSystem,
+		&i.ProductRanges,
+		&i.DosageForms,
+		&i.OrderValue,
+		&i.BuyTimeline,
+		&i.CreatedAt,
+		&i.CreatedByMembershipID,
+		&i.VerifiedAt,
+		&i.VerifiedByMembershipID,
+		&i.RejectedAt,
+		&i.RejectedByMembershipID,
+		&i.DoNotContact,
+		&i.DncReason,
+		&i.DncSetAt,
+		&i.DncSetBy,
+		&i.ContactNameKey,
+	)
+	return i, err
+}
+
 const insertUnverifiedContact = `-- name: InsertUnverifiedContact :exec
 
 INSERT INTO platform.unverified_contacts (
