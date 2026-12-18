@@ -1,10 +1,11 @@
 // payment_list_pg.go — the supplier payments list (GET /purchase/payments), one statement per sort (ADR 0089).
 
+//go:generate go run ./paymentsqlgen/gen
+
 package adapters
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -28,8 +29,7 @@ type paymentsListArgs struct {
 	from, to                      pgtype.Date
 	numberPrefix, referencePrefix string
 	searchSuppliers               []pgtype.UUID
-	exactOnly                     bool          // the text read as the one complete number or reference it is ([narrowSearch])
-	suppliers                     []pgtype.UUID // the supplier filter's one, for the walk
+	searching                     bool // a text was typed: the walk keeps the payments it matches
 	cursorDate                    pgtype.Date
 	cursorNum                     int64
 	cursorID                      pgtype.UUID
@@ -49,13 +49,10 @@ func paymentsListArgsOf(tenantID tenant.ID, f query.PaymentFilter, sort listquer
 	}
 	// never nil: a nil array binds as NULL and `= ANY(NULL)` would match nothing by accident
 	a.methods, a.statuses = append([]string{}, f.Methods...), append([]string{}, f.Statuses...)
-	if a.supplier.Valid {
-		a.suppliers = []pgtype.UUID{a.supplier}
-	}
 	a.from, a.to = civilDate(f.PaidFrom), civilDate(f.PaidTo)
 	// no matched supplier binds NULL (never an empty array): the supplier arm of the search then folds away under a custom plan
 	if s := f.Search; s != nil {
-		a.numberPrefix, a.referencePrefix = s.NumberPrefix, s.ReferencePrefix
+		a.searching, a.numberPrefix, a.referencePrefix = true, s.NumberPrefix, s.ReferencePrefix
 		for _, id := range s.SupplierIDs {
 			u, perr := uuid.Parse(id)
 			if perr != nil {
@@ -99,149 +96,150 @@ func civilDate(t *time.Time) pgtype.Date {
 	return pgconv.PgDate(*t)
 }
 
-// paymentsRead is which statement family a payments list read runs.
-type paymentsRead int
+// paymentWalk is the index a payments read walks (the statements' `walk` selector): the company's list, one supplier's (the supplier filter,
+// idx_purchase_payments_supplier_*) or the cancelled ones (their partial index). Every other filter is a residual of the walk.
+type paymentWalk string
 
 const (
-	readCompany   paymentsRead = iota // the company's whole list: one walk of the sort's index
-	readSuppliers                     // the payments of the suppliers named: a seek walk per supplier
-	readMatching                      // a typed text: the number and reference key reads and the named suppliers' walks
+	walkCompany   paymentWalk = "all"
+	walkSupplier  paymentWalk = "supplier"
+	walkCancelled paymentWalk = "cancelled"
 )
 
-// paymentsReadOf is the read a filter needs: a typed text first (its supplier filter is residual), then a supplier's, else the company's.
-func paymentsReadOf(f query.PaymentFilter) paymentsRead {
+// walkOf is the walk a filter needs and the filters left to it as residuals: a supplier's walk when one is named, the cancelled index when
+// the status filter is that status alone (the index is that filter), else the company's.
+func walkOf(f query.PaymentFilter, a *paymentsListArgs) paymentWalk {
 	switch {
-	case f.Search != nil:
-		return readMatching
 	case f.SupplierID != "":
-		return readSuppliers
+		return walkSupplier
+	case len(f.Statuses) == 1 && f.Statuses[0] == "cancelled":
+		a.statuses = []string{}
+		return walkCancelled
 	}
-	return readCompany
+	return walkCompany
 }
 
-// ListPage satisfies [query.PaymentReader]: the read the filter needs ([paymentsReadOf]) in the sort's order, each statement served
-// by its own index and none sorting a multi-page set (ADR 0089 sections 6 and 7). The statements carry their filters as arms that fold
-// under a custom plan (readList plans custom). A typed text that starts more payment numbers or references than a read may hold is
-// [query.ErrSearchTooBroad], counted before anything is read.
-func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]query.PaymentRow, error) {
+// hasResidual says whether any filter is left over the walk's index as a residual: a walk with none keeps every entry it reads, so it stops
+// at the page; one with some reads up to the scan budget to find it.
+func hasResidual(a paymentsListArgs, sort listquery.Sort) bool {
+	datesResidual := sort.Key == "amount" && (a.from.Valid || a.to.Valid)
+	return len(a.statuses) > 0 || len(a.methods) > 0 || a.searching || datesResidual
+}
+
+// ListPage satisfies [query.PaymentReader]: a walk of the sort's index under the list scan budget ([pagination.ScanBudget]), the filters the
+// index does not serve and a typed text residual (ADR 0089; PROGRAM.md, LIST SCAN BUDGET). The walk answers keys; the rows of the page are read
+// by id in the same REPEATABLE READ snapshot ([Reader.readListSnapshot]). A walk that spent its budget before the page filled answers the short page it has and the key to resume after.
+func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.PaymentScan, error) {
 	a, err := paymentsListArgsOf(tenantID, f, sort, cursor, limit)
 	if err != nil {
-		return nil, err
+		return query.PaymentScan{}, err
 	}
-	read := paymentsReadOf(f)
-	out := []query.PaymentRow{}
-	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
-		if read == readMatching {
-			if nerr := narrowSearch(ctx, q, &a); nerr != nil {
-				return nerr
-			}
-		}
-		rows, qerr := listPaymentsBySort(ctx, q, read, sort, a)
+	walk := walkOf(f, &a)
+	var scan query.PaymentScan
+	err = r.readListSnapshot(ctx, tenantID, func(q *db.Queries) error {
+		rows, qerr := walkPayments(ctx, q, sort, walk, a)
 		if qerr != nil {
 			return qerr
 		}
-		for _, x := range rows {
-			out = append(out, query.PaymentRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				AmountPaise: x.AmountPaise, Method: x.Method, Reference: x.Reference, PaidOn: pgconv.TimeFromPgDate(x.PaidOn),
-				OnAccountPaise: x.OnAccountPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt), CancelledAt: pgconv.TimePtrFromPg(x.CancelledAt)})
+		keys, stop := pagination.ResolveWalk(rows, limit, pagination.ScanBudget)
+		page, qerr := paymentsByKeys(ctx, q, a.tenant, keys)
+		if qerr != nil {
+			return qerr
+		}
+		scan.Rows = page
+		if stop != nil && len(keys) < limit {
+			scan.Resume = stop
 		}
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, query.ErrSearchTooBroad) {
-			return nil, err
+		return query.PaymentScan{}, fmt.Errorf("purchase reader: list payments: %w", err)
+	}
+	return scan, nil
+}
+
+// paymentsByKeys reads the rows of the keys a walk answered, in the keys' order.
+func paymentsByKeys(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, keys []query.PaymentRow) ([]query.PaymentRow, error) {
+	if len(keys) == 0 {
+		return []query.PaymentRow{}, nil
+	}
+	ids := make([]pgtype.UUID, 0, len(keys))
+	for _, k := range keys {
+		id, err := uuid.Parse(k.ID)
+		if err != nil {
+			return nil, fmt.Errorf("a walk answered the id %q: %w", k.ID, err)
 		}
-		return nil, fmt.Errorf("purchase reader: list payments: %w", err)
+		ids = append(ids, pgconv.PgUUID(id))
+	}
+	rows, err := q.ListSupplierPaymentsByIDs(ctx, db.ListSupplierPaymentsByIDsParams{TenantID: tenantID, Ids: ids})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]query.PaymentRow, len(rows))
+	for _, x := range rows {
+		byID[idStr(x.ID)] = query.PaymentRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
+			AmountPaise: x.AmountPaise, Method: x.Method, Reference: x.Reference, PaidOn: pgconv.TimeFromPgDate(x.PaidOn),
+			OnAccountPaise: x.OnAccountPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt), CancelledAt: pgconv.TimePtrFromPg(x.CancelledAt)}
+	}
+	out := make([]query.PaymentRow, 0, len(keys))
+	for _, k := range keys {
+		// one snapshot reads the walk and the page, and a payment is never deleted: every key has its row
+		if row, ok := byID[k.ID]; ok {
+			out = append(out, row)
+		}
 	}
 	return out, nil
 }
 
-// listPaymentsBySort runs the statement of the read and the sort; its rows are converted to the date-descending row type (every
-// statement carries the same columns).
-func listPaymentsBySort(ctx context.Context, q *db.Queries, read paymentsRead, sort listquery.Sort, a paymentsListArgs) ([]db.ListSupplierPaymentsByDateDescRow, error) {
-	switch read {
-	case readSuppliers:
-		return listPaymentsOfSuppliers(ctx, q, sort, a)
-	case readMatching:
-		return listPaymentsMatching(ctx, q, sort, a)
+// walkPayments runs the sort's walk and answers its rows as keys in the sort.
+func walkPayments(ctx context.Context, q *db.Queries, sort listquery.Sort, walk paymentWalk, a paymentsListArgs) ([]pagination.WalkRow[query.PaymentRow], error) {
+	budget, page := int32(pagination.ScanBudget), a.limit //nolint:gosec // G115: the budget is a constant of 1,000
+	var supplier pgtype.UUID
+	if walk == walkSupplier {
+		supplier = a.supplier
 	}
-	return listPaymentsOfCompany(ctx, q, sort, a)
-}
-
-// listPaymentsOfCompany is the sort's statement of the family.
-func listPaymentsOfCompany(ctx context.Context, q *db.Queries, sort listquery.Sort, a paymentsListArgs) ([]db.ListSupplierPaymentsByDateDescRow, error) {
+	res := hasResidual(a, sort)
+	var rows []db.WalkSupplierPaymentsByDateDescRow
+	var err error
 	switch sort.String() {
 	case "date:desc":
-		return q.ListSupplierPaymentsByDateDesc(ctx, db.ListSupplierPaymentsByDateDescParams{TenantID: a.tenant, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err = q.WalkSupplierPaymentsByDateDesc(ctx, db.WalkSupplierPaymentsByDateDescParams{ScanBudget: budget, CursorDate: a.cursorDate, CursorID: a.cursorID, Statuses: a.statuses, Methods: a.methods,
+			Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchSupplierIds: a.searchSuppliers, WalkTenant: a.tenant, Walk: string(walk),
+			WalkSupplier: supplier, PaidFrom: a.from, PaidTo: a.to, HasResidual: res, PageSize: page})
 	case "date:asc":
-		rows, err := q.ListSupplierPaymentsByDateAsc(ctx, db.ListSupplierPaymentsByDateAscParams{TenantID: a.tenant, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsByDateAscRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
+		var got []db.WalkSupplierPaymentsByDateAscRow
+		got, err = q.WalkSupplierPaymentsByDateAsc(ctx, db.WalkSupplierPaymentsByDateAscParams{ScanBudget: budget, CursorDate: a.cursorDate, CursorID: a.cursorID, Statuses: a.statuses, Methods: a.methods,
+			Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchSupplierIds: a.searchSuppliers, WalkTenant: a.tenant, Walk: string(walk),
+			WalkSupplier: supplier, PaidFrom: a.from, PaidTo: a.to, HasResidual: res, PageSize: page})
+		rows = convertRows(got, func(x db.WalkSupplierPaymentsByDateAscRow) db.WalkSupplierPaymentsByDateDescRow {
+			return db.WalkSupplierPaymentsByDateDescRow(x)
+		})
 	case "amount:desc":
-		rows, err := q.ListSupplierPaymentsByAmountDesc(ctx, db.ListSupplierPaymentsByAmountDescParams{TenantID: a.tenant, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsByAmountDescRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
+		var got []db.WalkSupplierPaymentsByAmountDescRow
+		got, err = q.WalkSupplierPaymentsByAmountDesc(ctx, db.WalkSupplierPaymentsByAmountDescParams{ScanBudget: budget, CursorNum: a.cursorNum, CursorID: a.cursorID, Statuses: a.statuses, Methods: a.methods,
+			PaidFrom: a.from, PaidTo: a.to, Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchSupplierIds: a.searchSuppliers, WalkTenant: a.tenant,
+			Walk: string(walk), WalkSupplier: supplier, HasResidual: res, PageSize: page})
+		rows = convertRows(got, func(x db.WalkSupplierPaymentsByAmountDescRow) db.WalkSupplierPaymentsByDateDescRow {
+			return db.WalkSupplierPaymentsByDateDescRow(x)
+		})
 	case "amount:asc":
-		rows, err := q.ListSupplierPaymentsByAmountAsc(ctx, db.ListSupplierPaymentsByAmountAscParams{TenantID: a.tenant, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsByAmountAscRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
+		var got []db.WalkSupplierPaymentsByAmountAscRow
+		got, err = q.WalkSupplierPaymentsByAmountAsc(ctx, db.WalkSupplierPaymentsByAmountAscParams{ScanBudget: budget, CursorNum: a.cursorNum, CursorID: a.cursorID, Statuses: a.statuses, Methods: a.methods,
+			PaidFrom: a.from, PaidTo: a.to, Searching: a.searching, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, SearchSupplierIds: a.searchSuppliers, WalkTenant: a.tenant,
+			Walk: string(walk), WalkSupplier: supplier, HasResidual: res, PageSize: page})
+		rows = convertRows(got, func(x db.WalkSupplierPaymentsByAmountAscRow) db.WalkSupplierPaymentsByDateDescRow {
+			return db.WalkSupplierPaymentsByDateDescRow(x)
+		})
+	default:
+		return nil, fmt.Errorf("purchase payments: no statement for the sort %q", sort)
 	}
-	return nil, fmt.Errorf("purchase payments: no statement for the sort %q", sort)
-}
-
-// listPaymentsOfSuppliers is the sort's statement of the family.
-func listPaymentsOfSuppliers(ctx context.Context, q *db.Queries, sort listquery.Sort, a paymentsListArgs) ([]db.ListSupplierPaymentsByDateDescRow, error) {
-	switch sort.String() {
-	case "date:desc":
-		rows, err := q.ListSupplierPaymentsOfSuppliersByDateDesc(ctx, db.ListSupplierPaymentsOfSuppliersByDateDescParams{TenantID: a.tenant, SupplierIds: a.suppliers, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsOfSuppliersByDateDescRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
-	case "date:asc":
-		rows, err := q.ListSupplierPaymentsOfSuppliersByDateAsc(ctx, db.ListSupplierPaymentsOfSuppliersByDateAscParams{TenantID: a.tenant, SupplierIds: a.suppliers, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsOfSuppliersByDateAscRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
-	case "amount:desc":
-		rows, err := q.ListSupplierPaymentsOfSuppliersByAmountDesc(ctx, db.ListSupplierPaymentsOfSuppliersByAmountDescParams{TenantID: a.tenant, SupplierIds: a.suppliers, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsOfSuppliersByAmountDescRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
-	case "amount:asc":
-		rows, err := q.ListSupplierPaymentsOfSuppliersByAmountAsc(ctx, db.ListSupplierPaymentsOfSuppliersByAmountAscParams{TenantID: a.tenant, SupplierIds: a.suppliers, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsOfSuppliersByAmountAscRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("purchase payments: no statement for the sort %q", sort)
-}
-
-// listPaymentsMatching is the sort's statement of the family.
-func listPaymentsMatching(ctx context.Context, q *db.Queries, sort listquery.Sort, a paymentsListArgs) ([]db.ListSupplierPaymentsByDateDescRow, error) {
-	switch sort.String() {
-	case "date:desc":
-		rows, err := q.ListSupplierPaymentsMatchingByDateDesc(ctx, db.ListSupplierPaymentsMatchingByDateDescParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ExactOnly: a.exactOnly, ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByDateDescRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
-	case "date:asc":
-		rows, err := q.ListSupplierPaymentsMatchingByDateAsc(ctx, db.ListSupplierPaymentsMatchingByDateAscParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ExactOnly: a.exactOnly, ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByDateAscRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
-	case "amount:desc":
-		rows, err := q.ListSupplierPaymentsMatchingByAmountDesc(ctx, db.ListSupplierPaymentsMatchingByAmountDescParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ExactOnly: a.exactOnly, ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByAmountDescRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
-	case "amount:asc":
-		rows, err := q.ListSupplierPaymentsMatchingByAmountAsc(ctx, db.ListSupplierPaymentsMatchingByAmountAscParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ExactOnly: a.exactOnly, ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
-		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByAmountAscRow) db.ListSupplierPaymentsByDateDescRow {
-			return db.ListSupplierPaymentsByDateDescRow(x)
-		}), err
+	out := make([]pagination.WalkRow[query.PaymentRow], len(rows))
+	for i, x := range rows {
+		out[i] = pagination.WalkRow[query.PaymentRow]{Key: query.PaymentRow{ID: idStr(x.ID), PaidOn: pgconv.TimeFromPgDate(x.PaidOn), AmountPaise: x.AmountPaise},
+			Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N}
 	}
-	return nil, fmt.Errorf("purchase payments: no statement for the sort %q", sort)
+	return out, nil
 }

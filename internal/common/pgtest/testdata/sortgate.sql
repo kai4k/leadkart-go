@@ -104,3 +104,11 @@ SELECT id FROM pgtest_sortgate.items WHERE note > sqlc.arg(after)::text ORDER BY
 
 -- name: ItemsOfACompany :many
 SELECT id FROM pgtest_sortgate.items WHERE tenant_id = sqlc.arg(tenant_id)::uuid;
+
+-- name: ListFreshByTenant :many
+-- a table no ANALYZE has seen: the gate refuses its statistics
+SELECT id FROM pgtest_sortgate.fresh WHERE tenant_id = sqlc.arg(tenant_id) ORDER BY id LIMIT 10;
+
+-- name: ListItemsWithAMatchedFlag :many
+-- a walk's answer shape: every row it read, flagged matched or not (the label below the argument)
+SELECT id, (label < sqlc.arg(label)::text) AS matched FROM pgtest_sortgate.items WHERE tenant_id = sqlc.arg(tenant_id)::uuid ORDER BY name LIMIT 20;

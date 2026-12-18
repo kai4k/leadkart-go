@@ -74,6 +74,9 @@ func Validate(cfg AppConfig) error {
 	if err := validateLockoutKey(cfg); err != nil {
 		return err
 	}
+	if err := validateCursorKeys(cfg); err != nil {
+		return err
+	}
 	if err := validateMfa(cfg); err != nil {
 		return err
 	}
@@ -440,4 +443,17 @@ func validateEnv(env string) error {
 		return nil
 	}
 	return fmt.Errorf("config: Env must be exactly one of %q, %q, %q or %q (got %q)", EnvDevelopment, EnvTest, EnvStaging, EnvProduction, env)
+}
+
+// validateCursorKeys: the cursor keyring parses wherever it is given and is required in staging and
+// production (list cursors are sealed under it, ADR 0089 §3); development and test run on a process key.
+func validateCursorKeys(cfg AppConfig) error {
+	keys, err := cfg.Pagination.CursorKeyring()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 && cfg.ProductionLike() {
+		return ErrMissingCursorKeys
+	}
+	return nil
 }

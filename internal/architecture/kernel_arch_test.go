@@ -82,6 +82,7 @@ var kernelSubstrate = map[string]string{
 	"httpmw":                  "HTTP middleware",
 	"httpanswer":              "problem writer",
 	"openapi":                 "spec embedding",
+	"listsqlgen":              "the list statement generator: keyset statements and the budgeted seek walk (LF-SB), run by each list's own go generate",
 	"realtime":                "SSE hub",
 	"realtime/realtimetest":   "test helper",
 	"idempotency":             "idempotency store",

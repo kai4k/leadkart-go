@@ -38,6 +38,15 @@ type execer interface {
 // package's parallel tests run after them. Every failure fails the test.
 func (c *Container) GiveBack(t testing.TB, rows ...Rows) {
 	t.Helper()
+	// the test begins here: the statistics [Seeded] accepts are the ones written after this point
+	start, cancel := context.WithTimeout(t.Context(), ownerWorkLimit)
+	defer cancel()
+	if owner, err := pgx.Connect(start, c.ownerDSN); err != nil {
+		t.Errorf("pgtest.GiveBack: connect as owner: %v", err)
+	} else {
+		RecordStart(t, owner)
+		_ = owner.Close(start)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), ownerWorkLimit)
 		defer cancel()
@@ -85,6 +94,7 @@ func giveBack(ctx context.Context, owner execer, rows []Rows) []error {
 // Analyze gathers the planner statistics of tables as the schema owner. The application role does not
 // own the tables, and PostgreSQL skips its ANALYZE with only a warning: a gate that analyses through
 // the application pool plans on whatever statistics an earlier test left.
+// It records each table as this test's own seed ([Analyze]), the only statistics a gate trusts.
 func (c *Container) Analyze(t testing.TB, tables ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), ownerWorkLimit)
@@ -95,9 +105,5 @@ func (c *Container) Analyze(t testing.TB, tables ...string) {
 		return
 	}
 	defer func() { _ = owner.Close(ctx) }()
-	for _, table := range tables {
-		if _, err := owner.Exec(ctx, "ANALYZE "+table); err != nil {
-			t.Fatalf("pgtest.Analyze %s: %v", table, err)
-		}
-	}
+	Analyze(t, owner, tables...) // recorded as the test's own seed: the gates trust only those tables
 }

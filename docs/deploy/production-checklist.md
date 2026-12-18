@@ -165,6 +165,11 @@ their inbox, and the deciders of a request in theirs.
 4. **`LEADKART_IDENTITY__LOCKOUT_KEY`** = `openssl rand -base64 32`, different from
    the JWT key. Required in production. Rotating it restarts the phantom failed-login
    counters and opens a short 423-versus-401 window, so rotate deliberately.
+   **`LEADKART_PAGINATION__CURSOR_KEYS`** = `<id>:$(openssl rand -base64 32)`, comma separated, the
+   front key first. Required in staging and production (the api refuses to start without it): every list
+   cursor is sealed under it, so a cursor that stands on a row the caller may not see discloses nothing
+   (ADR 0089 §3). Rotate by putting a new key in front and keeping the old one until its cursors are
+   stale; a cursor that no longer opens answers `400 invalid_cursor` and the web restarts the list.
 5. **The worker is deployed and healthy.** It is part of `compose.prod.yml`
    (`worker`, image `WORKER_IMAGE` = `ghcr.io/<org>/leadkart-go-worker:<tag>`, health
    check `/worker -healthcheck`). Without it: no outbox row is delivered (stamp-cache

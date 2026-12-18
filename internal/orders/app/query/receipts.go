@@ -118,7 +118,16 @@ type ReceiptSearch struct {
 // ReceiptListReader is the receipts list's read, declared with its consumer.
 type ReceiptListReader interface {
 	// ListReceiptsPage returns receipts in the sort's order, after the cursor (a cursor issued for that sort), at most limit.
-	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]ReceiptRow, error)
+	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (ReceiptScan, error)
+}
+
+// ReceiptScan is what a receipts read answers: the rows (up to limit, by a walk under the list scan budget), and where the read stopped when it spent
+// its budget before the page filled.
+type ReceiptScan struct {
+	Rows []ReceiptRow
+	// Resume is the key (ID, ReceivedOn and AmountPaise, nothing else set) of the last entry the walk scanned, when it stopped at its budget; nil when it
+	// reached the end of its index or filled the page.
+	Resume *ReceiptRow
 }
 
 // ListReceiptsPageQuery is the cursor-paginated receipts list.
@@ -182,12 +191,18 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		filter.Search = &ReceiptSearch{NumberPrefix: strings.ToUpper(q.Search), ReferencePrefix: strings.ToLower(q.Search), LeadIDs: matches}
 	}
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.rows.ListReceiptsPage(ctx, q.TenantID, filter, q.Sort, q.Cursor, size+1)
+	scan, err := h.rows.ListReceiptsPage(ctx, q.TenantID, filter, q.Sort, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, len(leadIDs), started)
-	page, err := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r) })
+	bind := ReceiptsCursorBind(q.TenantID)
+	var resume *pagination.Cursor
+	if scan.Resume != nil {
+		c := receiptCursor(q.Sort, *scan.Resume, bind)
+		resume = &c
+	}
+	page, err := pagination.BuildWalkPage(scan.Rows, size, resume, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r, bind) })
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
@@ -203,10 +218,17 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 	return pagination.Page[ReceiptRowView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }
 
+// ReceiptsListKey is the receipts list's key (the registered spec's, x-list-key).
+const ReceiptsListKey = "orders.receipts"
+
+// ReceiptsCursorBind is what the receipts list's cursors are bound to besides the sort: the list and the tenant, so a cursor of another list or tenant is
+// refused (invalid_cursor) instead of standing on a position of the wrong one.
+func ReceiptsCursorBind(tid tenant.ID) string { return ReceiptsListKey + "|" + tid.String() }
+
 // receiptCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
 // amount) beside its id.
-func receiptCursor(sort listquery.Sort, r ReceiptRow) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
+func receiptCursor(sort listquery.Sort, r ReceiptRow, bind string) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID, Bind: bind}
 	if sort.Key == "amount" {
 		c.Num = &r.AmountPaise
 	} else {
@@ -501,19 +523,6 @@ func requestSentAt(r *receipt.Receipt) time.Time {
 	return r.PendingSince()
 }
 
-// MaxReceiptSearchCustomers is the most customers a receipts name search may match: the list reads them as a merge walk, a seek per customer
-// and step (adapters.ScopeWalkMaxCustomers is this value), so more is search_too_broad.
+// MaxReceiptSearchCustomers is the most customers a receipts name search may match: the names are resolved by a bounded read of the customers' name
+// index and the walk keeps the receipts of those customers, so a text that names more is customer_query_too_broad.
 const MaxReceiptSearchCustomers = 200
-
-// MaxReceiptSearchKeys is the most receipts a typed text may match by their number or their reference (each counted apart): the
-// receipts list reads them by key and sorts them, so a text that starts more of them than this is
-// [ErrReceiptSearchTooBroad] (400 search_too_broad), never a sort of a company's receipts.
-const MaxReceiptSearchKeys = 1000
-
-// MaxReceiptSearchScan is the most index rows of a key range (the number's, the reference's) a search reads: the scope, customer, order, status, method and
-// date filters apply to those rows, outside that read, so a rare filter over a long prefix never walks the prefix. A range that fills it may hold more
-// matches than were read: the search is [ErrReceiptSearchTooBroad] (400 search_too_broad), never a partial answer.
-const MaxReceiptSearchScan = 5000
-
-// ErrReceiptSearchTooBroad — the typed text starts the number or the reference of more receipts than a list reads: type more of it.
-var ErrReceiptSearchTooBroad = errors.New("orders query: the search matches too many receipts")

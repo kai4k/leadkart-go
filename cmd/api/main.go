@@ -141,6 +141,10 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		return fmt.Errorf("config: %w", err)
 	}
 
+	if err := useCursorKeys(cfg); err != nil {
+		return err
+	}
+
 	// OTel SDK install BEFORE the slog logger — obs.NewSlogHandler
 	// bridges via otelslog.NewHandler which consults the global
 	// LoggerProvider that obs.Setup installs. Wrong order = otelslog

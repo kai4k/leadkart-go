@@ -25,11 +25,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// AC3b fix wave 2, F1: the search_too_broad count is of the receipts the caller may see and asked for. A company of 2,000 receipts
+// LF-SB: a typed text is a residual of the receipts walk, never a refusal of its own. A company of 2,000 receipts
 // whose numbers all start RCT-, of which a rep's scope holds 3, a typed customer 3, a typed order 2, a status 2, a method 3 and a date
 // range 4: each of those reads gets its page (the count and the key reads apply the scope, the customer, the order, the status, the
-// method and the dates before their LIMIT), and the company-wide read of the same text is refused.
-func TestReceiptList_SearchTooBroadCountsWhatTheCallerMaySee(t *testing.T) {
+// method and the dates before their LIMIT), and the company-wide read of the same text fills its page of the walk.
+func TestReceiptList_ATextThatStartsManyNumbersIsNoRefusal(t *testing.T) {
 	ctx := t.Context()
 	tid := uuid.New()
 	scoped, other, order := uuid.New(), uuid.New(), uuid.New()
@@ -57,9 +57,10 @@ func TestReceiptList_SearchTooBroadCountsWhatTheCallerMaySee(t *testing.T) {
 
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
-	list := func(f query.ReceiptFilter) ([]query.ReceiptRow, error) {
+	sort := listquery.Sort{Key: "date", Dir: listquery.Desc}
+	list := func(f query.ReceiptFilter) (query.ReceiptScan, error) {
 		f.Search = &query.ReceiptSearch{NumberPrefix: "RCT-"}
-		return reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), f, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
+		return reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), f, sort, pagination.Cursor{}, 51)
 	}
 	day := func(s string) *time.Time {
 		d, perr := time.Parse(time.DateOnly, s)
@@ -67,8 +68,9 @@ func TestReceiptList_SearchTooBroadCountsWhatTheCallerMaySee(t *testing.T) {
 		return &d
 	}
 
-	_, err = list(query.ReceiptFilter{})
-	require.ErrorIs(t, err, query.ErrReceiptSearchTooBroad, "the company-wide read of a text that starts 2,000 receipts is refused")
+	all, err := list(query.ReceiptFilter{})
+	require.NoError(t, err)
+	require.Len(t, all.Rows, 51, "a text that starts 2,000 receipts is no refusal: the walk fills the page")
 	for name, tc := range map[string]struct {
 		f    query.ReceiptFilter
 		want int
@@ -82,8 +84,40 @@ func TestReceiptList_SearchTooBroadCountsWhatTheCallerMaySee(t *testing.T) {
 		"a scope of nobody":  {query.ReceiptFilter{RestrictToLeads: true, LeadIDs: []string{}}, 0},
 		"a scope, other one": {query.ReceiptFilter{RestrictToLeads: true, LeadIDs: []string{uuid.NewString()}}, 0},
 	} {
-		rows, err := list(tc.f)
-		require.NoError(t, err, name)
-		require.Len(t, rows, tc.want, name)
+		tc.f.Search = &query.ReceiptSearch{NumberPrefix: "RCT-"}
+		require.Len(t, receiptIDsToEnd(t, reader, tid.String(), tc.f, sort, 51), tc.want, name) // a rare filter reads short pages: paged to the end
+	}
+}
+
+// LF-SB review M5: a typed COMPLETE number is also a prefix of others. 6,000 receipts RCT-10000000 to RCT-10005999 and one RCT-1000, the oldest, so a
+// read of the text "RCT-1000" that fills its first pages with the broad prefix's matches must still reach the complete number's receipt when paged
+// to the end, in both date orders (the oldest and the newest first), and answer each receipt once.
+func TestReceiptList_ACompleteNumberAmongABroadPrefixIsFoundPagedToTheEnd(t *testing.T) {
+	ctx := t.Context()
+	tid, customer := uuid.New(), uuid.New()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: "tenant_id = $1", Args: []any{tid}})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+	        earmark, earmark_reason, created_at, created_by_membership_id)
+	   SELECT gen_random_uuid(), $1, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g - 1 END, $2, 500, 'upi', current_date - (6000 - g) / 20, 500,
+	          'none', '', now() - ((6000 - g) || ' minutes')::interval, gen_random_uuid()
+	   FROM generate_series(0, 6000) g`, tid, customer)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
+	require.NoError(t, err)
+	var complete string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT id::text FROM orders.receipts WHERE tenant_id = $1 AND number_seq = 1000`, tid).Scan(&complete))
+
+	pool := ordersPool(t)
+	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
+	f := query.ReceiptFilter{Search: &query.ReceiptSearch{NumberPrefix: "RCT-1000"}}
+	for _, sort := range []listquery.Sort{{Key: "date", Dir: listquery.Desc}, {Key: "date", Dir: listquery.Asc}} {
+		got := receiptIDsToEnd(t, reader, tid.String(), f, sort, 51)
+		require.Len(t, got, 6001, "%s: the broad prefix's receipts and the complete number's, each once", sort)
+		require.Contains(t, got, complete, "%s: the complete number is reached", sort)
 	}
 }

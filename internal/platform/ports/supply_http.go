@@ -84,7 +84,7 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 			listFault(w, r, log, &listquery.Error{Code: listquery.CodeSortNotOffered, Detail: "the callback queue lists the busy contacts: state must include busy"})
 			return
 		}
-		cursor, err := pagination.DecodeFor(q.Get("cursor"), sort.Sort.String(), sort.Kind)
+		cursor, err := pagination.DecodeBound(q.Get("cursor"), query.ContactsCursorBind, sort.Sort.String(), sort.Kind)
 		if err != nil {
 			listFault(w, r, log, err)
 			return

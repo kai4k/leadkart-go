@@ -121,9 +121,7 @@ func TestReminderDueScan_StatementReadsItsOwnIndex(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g) AND abs(hashtext(id::text)) % 10 = 0`)
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
-	require.NoError(t, err)
+	pgtest.Analyze(t, owner, "crm.crm_leads") // after the update: the gate's statistics are the ones its own seed left
 	var tenantID string
 	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('dt0')::text::uuid::text`).Scan(&tenantID))
 	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool()}, []pgtest.SortGateRow{{

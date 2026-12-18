@@ -104,7 +104,7 @@ func TestListUnverifiedContacts_TheNameOrderCursorCarriesTheNameKey(t *testing.T
 		t.Fatalf("status %d body %v, want 200 with has_more (a short page that resumes)", code, body)
 	}
 	token, _ := body["next_cursor"].(string)
-	got, err := pagination.DecodeFor(token, "contact_name:asc", pagination.ValueText)
+	got, err := pagination.DecodeBound(token, query.ContactsCursorBind, "contact_name:asc", pagination.ValueText)
 	if err != nil || got.Text == nil || *got.Text != "anil pharma" || got.ID != id {
 		t.Fatalf("next_cursor decodes to %+v, %v; want the name key and the id", got, err)
 	}

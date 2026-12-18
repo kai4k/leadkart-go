@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -18,12 +19,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// tooBroadReader answers every receipts read with the refusal the Postgres reader gives for a text that starts too
-// many numbers or references.
-type tooBroadReader struct{}
+// emptyReader answers every receipts read with no receipts: the refusal under test is the name search's, before any read.
+type emptyReader struct{}
 
-func (tooBroadReader) ListReceiptsPage(context.Context, tenant.ID, query.ReceiptFilter, listquery.Sort, pagination.Cursor, int) ([]query.ReceiptRow, error) {
-	return nil, query.ErrReceiptSearchTooBroad
+func (emptyReader) ListReceiptsPage(context.Context, tenant.ID, query.ReceiptFilter, listquery.Sort, pagination.Cursor, int) (query.ReceiptScan, error) {
+	return query.ReceiptScan{}, nil
 }
 
 // manyCustomers is a directory whose name search matches more leads than a list may filter by.
@@ -37,16 +37,9 @@ func (manyCustomers) SearchByName(_ context.Context, _ tenancy.ID, _ string, lim
 	return ids, nil
 }
 
-// noCustomers is a directory where nobody matches the typed text.
-type noCustomers struct{ query.LeadDirectory }
-
-func (noCustomers) SearchByName(context.Context, tenancy.ID, string, int) ([]string, error) {
-	return nil, nil
-}
-
-// A text that names too many customers, and one that starts too many receipt numbers, are each a 400 with their own
-// code, never a 500 and never a truncated list.
-func TestOrdersHTTP_ReceiptsListRefusesASearchThatIsTooBroad(t *testing.T) {
+// A text that names too many customers is a 400, never a 500 and never a truncated list (a text that starts many receipt numbers is no
+// refusal: the walk answers a short page with more to come).
+func TestOrdersHTTP_ReceiptsListRefusesANameThatMatchesTooManyCustomers(t *testing.T) {
 	t.Parallel()
 	tid := tenant.ID(uuid.NewString())
 	p := wholeCompany()
@@ -55,8 +48,7 @@ func TestOrdersHTTP_ReceiptsListRefusesASearchThatIsTooBroad(t *testing.T) {
 		dir    query.LeadDirectory
 		code   string
 	}{
-		"customers": {tooBroadReader{}, manyCustomers{}, "customer_query_too_broad"},
-		"receipts":  {tooBroadReader{}, noCustomers{}, "search_too_broad"},
+		"customers": {emptyReader{}, manyCustomers{}, "customer_query_too_broad"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -74,3 +66,32 @@ func TestOrdersHTTP_ReceiptsListRefusesASearchThatIsTooBroad(t *testing.T) {
 }
 
 type ReceiptsReaderForTest = query.ReceiptListReader
+
+// Re-review m1: a receipts cursor is bound to the receipts list and the tenant it was issued for: the same cursor answers its own tenant's list and is
+// 400 invalid_cursor for another tenant's (and a cursor of the payments list, bound to another list key, is too).
+func TestOrdersHTTP_ReceiptsListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
+	t.Parallel()
+	mine, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	cursorFor := func(bind string) string {
+		token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString(), Bind: bind})
+		require.NoError(t, err)
+		return token
+	}
+	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
+		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(emptyReader{}, unusedLeadSource{})}}
+	for name, c := range map[string]struct {
+		bind string
+		code int
+	}{
+		"its own tenant's cursor":   {query.ReceiptsCursorBind(mine), http.StatusOK},
+		"another tenant's cursor":   {query.ReceiptsCursorBind(other), http.StatusBadRequest},
+		"another list's cursor":     {"purchase.supplier_payments|" + mine.String(), http.StatusBadRequest},
+		"a cursor bound to nothing": {"", http.StatusBadRequest},
+	} {
+		rec := routedAs(t, a, mine, wholeCompany(), http.MethodGet, "/api/v1/orders/receipts?cursor="+cursorFor(c.bind), "")
+		require.Equal(t, c.code, rec.Code, "%s: %s", name, rec.Body.String())
+		if c.code != http.StatusOK {
+			require.Contains(t, rec.Body.String(), "invalid_cursor", name)
+		}
+	}
+}

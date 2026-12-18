@@ -48,12 +48,12 @@ func sortgateTable(t *testing.T) string {
 		fmt.Sprintf(`INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
 			SELECT md5('item-' || g)::uuid, md5('company-' || (g %% %d))::uuid, md5('name-' || g), md5('note-' || g), md5('label-' || g)
 			FROM generate_series(1, %d) g`, sortgateCompanies, sortgateCompanies*sortgateRowsEach),
-		`ANALYZE pgtest_sortgate.items`,
 	} {
 		if _, err := owner.Exec(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	pgtest.Analyze(t, owner, "pgtest_sortgate.items")
 	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate CASCADE`) })
 	var company string
 	if err := owner.QueryRow(ctx, `SELECT md5('company-1')::uuid::text`).Scan(&company); err != nil {
@@ -170,26 +170,6 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 2, MaxParties: 200},
 		}, []string{"sorts rows no LIMIT bounds", "read 500 rows, over its bound of 102"}},
-		{"a capped search with a bound no argument of the row supports", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 1_000_000, KeyLimit: 5},
-		}, []string{"scan_cap 1000000 is not the row's scan_cap argument"}},
-		{"a capped search whose row names no scan_cap", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
-		}, []string{"is not the row's"}},
-		{"a capped search over its arms' caps", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
-		}, []string{"over its bound of 15 ("}},
-		{"a capped search within its caps", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 10}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 10},
-		}, nil},
 		{"a bound on a row that counts no Sort", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, Modes: both,
 			WantIndexes: []string{"idx_sortgate_tenant_name"}, Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 1},
@@ -474,5 +454,212 @@ func TestScanReadFindings_DeadEntriesAreExactAndLiveStepsStayInTheBudget(t *test
 	pgtest.CheckSortGateRow(rec, db, unjudged)
 	if len(rec.findings) != 1 || !strings.Contains(rec.findings[0], "StepsColumn") {
 		t.Errorf("findings %q, want one that refuses a step column with no ScanBudget or ScanAtLeast", rec.findings)
+	}
+}
+
+// A plan over a table whose statistics do not describe it proves nothing: the gate refuses a table never analysed and one that grew after its
+// last ANALYZE, and passes the table analysed after its seed.
+func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing.T) {
+	company := sortgateTable(t)
+	db, owner := ownerConn(t), ownerConn(t)
+	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
+	row := pgtest.SortGateRow{
+		Name: "name:asc", Statement: byName, Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"},
+		Named: map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51},
+	}
+	run := func() []string {
+		rec := &gateRecorder{TB: t}
+		pgtest.CheckSortGateRow(rec, db, row)
+		return rec.findings
+	}
+	if got := run(); len(got) != 0 {
+		t.Fatalf("the analysed table is refused: %v", got)
+	}
+	if _, err := owner.Exec(t.Context(), `INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
+		SELECT md5('later-' || g)::uuid, md5('company-1')::uuid, md5('later-name-' || g), md5('later-note-' || g), md5('later-label-' || g) FROM generate_series(1, 5000) g`); err != nil {
+		t.Fatalf("grow: %v", err)
+	}
+	if got := run(); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "the last ANALYZE saw") {
+		t.Fatalf("a table that grew after its ANALYZE is not refused: %v", got)
+	}
+	opted := row
+	opted.StaleStatsOK = "the walk reads the same entries under any statistics"
+	optedRec := &gateRecorder{TB: t}
+	pgtest.CheckSortGateRow(optedRec, db, opted)
+	if len(optedRec.findings) != 0 {
+		t.Fatalf("a row that states why its plan is statistics-independent is refused over stale statistics: %v", optedRec.findings)
+	}
+	pgtest.Analyze(t, owner, "pgtest_sortgate.items")
+	if got := run(); len(got) != 0 {
+		t.Fatalf("the table analysed again is refused: %v", got)
+	}
+	if _, err := owner.Exec(t.Context(), `CREATE TABLE pgtest_sortgate.fresh (id uuid PRIMARY KEY, tenant_id uuid NOT NULL); CREATE INDEX idx_sortgate_fresh ON pgtest_sortgate.fresh (tenant_id, id)`); err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+	fresh := pgtest.SortGateRow{
+		Name: "fresh", Statement: pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListFreshByTenant"), Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom},
+		WantIndexes: []string{"idx_sortgate_fresh"}, Named: map[string]any{"tenant_id": company},
+	}
+	gate := func() string {
+		rec := &gateRecorder{TB: t}
+		pgtest.CheckSortGateRow(rec, db, fresh)
+		return strings.Join(rec.findings, "\n")
+	}
+	if got := gate(); !strings.Contains(got, "pgtest_sortgate.fresh is read by the plan but this test never seeded and analysed it") {
+		t.Fatalf("a table the test never recorded is not refused: %s", got)
+	}
+	pgtest.Seeded(t, owner, "pgtest_sortgate.fresh")
+	if got := gate(); !strings.Contains(got, "pgtest_sortgate.fresh was never analysed") {
+		t.Fatalf("a table never analysed is not refused: %s", got)
+	}
+}
+
+// What the gate may trust is what its own test seeded and analysed, and nothing it merely finds analysed: another test's table, a table
+// vacuumed and never analysed, a table of the same name in another schema, and a table reached only through a Bitmap Index Scan or a SubPlan.
+func TestStaleStatistics_TrustsOnlyWhatTheTestSeededAndAnalysed(t *testing.T) {
+	sortgateTable(t)
+	owner, db := ownerConn(t), ownerConn(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		`CREATE TABLE pgtest_sortgate.others (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`INSERT INTO pgtest_sortgate.others SELECT md5('o' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
+		`CREATE TABLE pgtest_sortgate.vacuumed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`INSERT INTO pgtest_sortgate.vacuumed SELECT md5('v' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
+		`CREATE SCHEMA pgtest_sortgate_twin`,
+		`CREATE TABLE pgtest_sortgate_twin.items (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, name text NOT NULL)`,
+		`INSERT INTO pgtest_sortgate_twin.items SELECT md5('t' || g)::uuid, md5('c')::uuid, 'n' FROM generate_series(1, 300) g`,
+		`ANALYZE pgtest_sortgate_twin.items`,
+		`ANALYZE pgtest_sortgate.others`, // analysed, by someone who is not this test's seed
+		`VACUUM pgtest_sortgate.vacuumed`,
+	} {
+		if _, err := owner.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate_twin CASCADE`) })
+	pgtest.Seeded(t, owner, "pgtest_sortgate.vacuumed")
+	plan := func(node string) string { return `[{"Plan": ` + node + `}]` }
+	scan := func(schema, rel string) string {
+		return `{"Node Type": "Seq Scan", "Relation Name": "` + rel + `", "Schema": "` + schema + `"}`
+	}
+	for name, tc := range map[string]struct{ plan, want string }{
+		"an analysed table of no seed of this test": {plan(scan("pgtest_sortgate", "others")), "pgtest_sortgate.others is read by the plan but this test never seeded"},
+		"a table vacuumed and never analysed":       {plan(scan("pgtest_sortgate", "vacuumed")), "pgtest_sortgate.vacuumed was vacuumed but never analysed"},
+		"the same name in another schema":           {plan(scan("pgtest_sortgate_twin", "items")), "pgtest_sortgate_twin.items is read by the plan but this test never seeded"},
+		"a table named only by a Bitmap Index Scan": {plan(`{"Node Type": "Bitmap Index Scan", "Index Name": "idx_sortgate_tenant_name"}`), ""},
+		"a table read by a SubPlan": {
+			plan(`{"Node Type": "Result", "Plans": [` + scan("pgtest_sortgate", "others") + `]}`), "pgtest_sortgate.others is read by the plan but this test never seeded"},
+	} {
+		got := strings.Join(pgtest.StaleStatistics(t, db, tc.plan), "\n")
+		if tc.want == "" {
+			if got != "" {
+				t.Errorf("%s: refused though items is this test's own seed: %s", name, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: findings %q, want %q", name, got, tc.want)
+		}
+	}
+	other := `[{"Plan": {"Node Type": "Bitmap Index Scan", "Index Name": "others_pkey"}}]`
+	if got := pgtest.StaleStatistics(t, db, other); len(got) == 0 || !strings.Contains(got[0], "pgtest_sortgate.others is read by the plan") {
+		t.Errorf("a table reached only through the Bitmap Index Scan of its index is not refused: %v", got)
+	}
+}
+
+// A walk with no residual keeps every entry it reads, so it stops at its page, whatever the budget it is allowed: the row states PageReads (the
+// row's own page_size argument, a page and its look-ahead row) and a walk that read on to the budget fails it, which the budget alone (1,000) would pass.
+func TestScanReadFindings_HoldsAWalkWithNoResidualToItsPage(t *testing.T) {
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(1000), "page_size": int32(51)}, ScanBudget: 1000, PageReads: 51}
+	for reads, wantFindings := range map[int64]int{1: 0, 51: 0, 52: 1, 1001: 1} {
+		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, row); len(got) != wantFindings {
+			t.Errorf("%d reads of a walk held to a page of 51: findings %q, want %d", reads, got, wantFindings)
+		}
+	}
+	other := row
+	other.PageReads = 50
+	if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: 10}, other); len(got) != 1 || !strings.Contains(got[0], "page_size") {
+		t.Errorf("a PageReads that is not the row's page_size argument: findings %q, want one naming page_size", got)
+	}
+}
+
+// A walk answers the rows it read, flagged matched or not, and returns the row it stopped at even when nothing matched: MinRows is met by that row alone,
+// so a row whose seed puts no match within the walk would pass it. MinMatched counts the rows flagged matched, which is what "the seed matches" means.
+func TestSortGate_MinMatchedCountsTheRowsTheWalkMatched(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	st := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsWithAMatchedFlag")
+	run := func(label string, row pgtest.SortGateRow) []string {
+		row.Statement, row.Tenant = st, company
+		args := st.Args(t, nil, map[string]any{"tenant_id": company, "label": label})
+		rec := &gateRecorder{TB: t}
+		pgtest.CheckMinRows(rec, db, row, args)
+		return rec.findings
+	}
+	if got := run("", pgtest.SortGateRow{Name: "none match", MinRows: 1}); len(got) != 0 {
+		t.Fatalf("20 rows are returned though none matches, MinRows 1 is met: %v", got)
+	}
+	if got := run("", pgtest.SortGateRow{Name: "none match", MinMatched: 1}); len(got) != 1 || !strings.Contains(got[0], "matched") {
+		t.Fatalf("no row matches, MinMatched 1 must refuse: %v", got)
+	}
+	if got := run("g", pgtest.SortGateRow{Name: "some match", MinMatched: 1}); len(got) != 0 {
+		t.Fatalf("rows match, MinMatched 1 is met: %v", got)
+	}
+}
+
+// Review m3: Seeded no longer trusts its caller. Statistics written before the test began (another test's ANALYZE, a give-back's VACUUM FULL
+// ANALYZE) are refused with the transaction that wrote them; the test's own ANALYZE after its start is accepted; a table with no statistics at all is
+// left to the gate that plans over it.
+func TestSeeded_RefusesStatisticsAnotherTestWrote(t *testing.T) {
+	sortgateTable(t) // the schema
+	owner := ownerConn(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		`CREATE TABLE pgtest_sortgate.claimed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`INSERT INTO pgtest_sortgate.claimed SELECT md5('k' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
+		`CREATE TABLE pgtest_sortgate.unanalysed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`ANALYZE pgtest_sortgate.claimed`, // before this test "began": somebody else's
+	} {
+		if _, err := owner.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = owner.Exec(context.WithoutCancel(ctx), `DROP TABLE pgtest_sortgate.claimed, pgtest_sortgate.unanalysed`)
+	})
+	pgtest.RecordStart(t, owner)
+	got, err := pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.claimed")
+	if err != nil || !strings.Contains(got, "before this test began") {
+		t.Fatalf("statistics written before the test are not refused: %q, %v", got, err)
+	}
+	if got, err = pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.unanalysed"); err != nil || got != "" {
+		t.Fatalf("a table with no statistics is judged by the gate, not here: %q, %v", got, err)
+	}
+	if _, err := owner.Exec(ctx, `ANALYZE pgtest_sortgate.claimed`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.claimed"); err != nil || got != "" {
+		t.Fatalf("the test's own ANALYZE is refused: %q, %v", got, err)
+	}
+}
+
+// Review n1: LoopFindings judges the loops of the probe node (a probe that finds nothing reads nothing, so only its loops count it), by an upper bound or
+// exactly, and refuses a plan that never reads the index it names.
+func TestLoopFindings_CountsTheProbesOfAnIndex(t *testing.T) {
+	plan := `[{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Index Only Scan", "Index Name": "idx_probe", "Actual Loops": 2500}]}}]`
+	for name, tc := range map[string]struct {
+		bound pgtest.LoopBound
+		want  string
+	}{
+		"within its bound": {pgtest.LoopBound{Index: "idx_probe", AtMost: 2500}, ""},
+		"over its bound":   {pgtest.LoopBound{Index: "idx_probe", AtMost: 2000}, "probed 2500 times, more than the 2000"},
+		"not exactly":      {pgtest.LoopBound{Index: "idx_probe", Exactly: 2000}, "probed 2500 times, not the 2000"},
+		"exactly":          {pgtest.LoopBound{Index: "idx_probe", Exactly: 2500}, ""},
+		"another index":    {pgtest.LoopBound{Index: "idx_other", AtMost: 10}, "no node of the plan reads idx_other"},
+	} {
+		got := strings.Join(pgtest.LoopFindings(t, plan, tc.bound), "\n")
+		if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: findings %q, want %q", name, got, tc.want)
+		}
 	}
 }

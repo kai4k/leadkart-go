@@ -16,18 +16,31 @@ const cursorID = "019234ab-cd56-7890-abcd-ef0123456789"
 
 func ptr[T any](v T) *T { return &v } // arch-test:bare-any-generic — a test literal helper.
 
-func rawToken(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+// rawToken forges a well-sealed cursor around raw JSON, under the sort the JSON names (as Encode does), so a
+// test reaches the shape checks past the seal.
+func rawToken(raw string) string {
+	var k struct {
+		Key string `json:"k"`
+	}
+	if err := json.Unmarshal([]byte(raw), &k); err != nil {
+		panic(err) // a test forging a cursor passes JSON
+	}
+	return pagination.SealForTest(raw, k.Key)
+}
+
+// plainToken is an unsealed cursor, the form every cursor had before they were sealed.
+func plainToken(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
 
 // Every cursor Go issues names its version, so a cursor from before the deploy is told apart.
 func TestEncode_WritesVersionTwo(t *testing.T) {
 	t.Parallel()
 	token := encode(t, pagination.Cursor{Key: "name:asc", Text: ptr("asha"), ID: cursorID})
-	raw, err := base64.RawURLEncoding.DecodeString(token)
+	raw, err := pagination.OpenForTest(token, "name:asc")
 	if err != nil {
-		t.Fatalf("base64: %v", err)
+		t.Fatalf("open: %v", err)
 	}
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
 		t.Fatalf("json: %v", err)
 	}
 	if m["v"] != float64(2) || pagination.CursorVersion != 2 {
@@ -95,7 +108,7 @@ func TestDecodeFor_RoundTripsANullRow(t *testing.T) {
 
 func TestDecodeFor_EmptyIsTheFirstPage(t *testing.T) {
 	t.Parallel()
-	for _, raw := range []string{"", rawToken(`{}`), rawToken(`{"v":2}`)} {
+	for _, raw := range []string{"", plainToken(`{}`), plainToken(`{"v":2}`)} {
 		got, err := pagination.DecodeFor(raw, "name:asc", pagination.ValueText)
 		if err != nil || !cursorsEqual(got, pagination.Cursor{}) {
 			t.Fatalf("DecodeFor(%q) = %+v, %v; want the zero cursor", raw, got, err)

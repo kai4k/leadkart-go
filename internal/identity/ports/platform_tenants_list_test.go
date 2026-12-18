@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 )
 
@@ -19,13 +21,24 @@ import (
 func TestListAllTenants_RefusesABadPageSizeAndATamperedCursor(t *testing.T) {
 	t.Parallel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	tampered := base64.RawURLEncoding.EncodeToString([]byte(`{"v":2,"s":"2026-11-27T00:00:00Z","i":"not-a-uuid"}`))
-	sortOnly := base64.RawURLEncoding.EncodeToString([]byte(`{"v":2,"s":"2026-11-27T00:00:00Z"}`))
+	// sealed by the real sealer (Encode), so each reaches the shape check it names; a hand-made base64 cursor never gets that far
+	at := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	mint := func(c pagination.Cursor) string {
+		token, err := pagination.Encode(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	tampered := mint(pagination.Cursor{SortValue: at, ID: "not-a-uuid"})
+	sortOnly := mint(pagination.Cursor{SortValue: at})
+	unsealed := base64.RawURLEncoding.EncodeToString([]byte(`{"v":2,"s":"2026-11-27T00:00:00Z","i":"0197f000-0000-7000-8000-000000000001"}`)) // well-formed, never sealed by this API
 	for name, tc := range map[string]struct{ query, code string }{
 		"page_size not a number": {"page_size=abc", ErrCodeInvalidPageSize},
 		"page_size zero":         {"page_size=0", ErrCodeInvalidPageSize},
 		"cursor id not a uuid":   {"cursor=" + tampered, ErrCodeInvalidCursor},
 		"cursor without an id":   {"cursor=" + sortOnly, ErrCodeInvalidCursor},
+		"cursor never sealed":    {"cursor=" + unsealed, ErrCodeInvalidCursor},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
