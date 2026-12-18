@@ -105,6 +105,11 @@ func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT purchase_count FROM platform.platform_leads WHERE id = $1`, lead).Scan(&count); err != nil || count != 2 {
 		t.Errorf("purchase count after Up again = %d (%v), want 2: the confirmed and the pending, not the failed", count, err)
 	}
+	// the stored slots left follows the count without being written
+	var slots int
+	if err := db.QueryRowContext(ctx, `SELECT slots_left FROM platform.platform_leads WHERE id = $1`, lead).Scan(&slots); err != nil || slots != limit-count {
+		t.Errorf("slots_left = %d (%v), want sale_limit - purchase_count = %d", slots, err, limit-count)
+	}
 
 	// the Down never deletes a purchase: it refuses while a pending or a failed one exists
 	err = goose.DownToContext(ctx, db, dir, leadListingMigrationPrev)

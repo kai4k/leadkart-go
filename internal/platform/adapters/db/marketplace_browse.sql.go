@@ -39,7 +39,7 @@ AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
+AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -114,11 +114,13 @@ type BrowseNewestRow struct {
 // A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
 // the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
 // slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
-// them. On BrowseSlots `exclusive` is `sale_limit = 1` and the slots expression equal to 1 (an open exclusive lead holds exactly one
-// slot): plain conditions the planner seeks on idx_pl_open_exclusive_slots, in the slots order, whatever it estimates the exclusive
-// set to be (without the equality it estimated a few dozen leads against hundreds, and took a Sort over a hash join, which keeps no
-// order). The plan gate (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index:
-// no Seq Scan, no Sort.
+// them. On BrowseSlots `exclusive` is `sale_limit = 1`, which the partial idx_pl_open_exclusive_slots (slots_left, id) holds in the slots order (an open
+// exclusive lead holds exactly one slot): the walk is ordered and needs no Sort. Adding `slots_left = 1` made the planner multiply two
+// correlated selectivities, estimate a fraction of the exclusive leads and Sort a merge join of the company's purchases. `slots_left` is a stored generated column
+// (`sale_limit - purchase_count`) and never the expression: under the row-level policy a user qual is an index condition only if it
+// is leakproof, and `int4mi` is not, so the expression's equality and keyset ran as a Filter and every page re-read the pages before it.
+// The plan gates (browse_reader_explain_integration_test.go) hold every filter, alone, under every sort to its sort index (no Seq Scan,
+// no Sort), and every sort, with and without `exclusive`, at a mid-list cursor with its keyset in the Index Cond.
 // last_verified_at, newest first (the default).
 func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]BrowseNewestRow, error) {
 	rows, err := q.db.Query(ctx, browseNewest,
@@ -215,7 +217,7 @@ AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
+AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -374,7 +376,7 @@ AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
+AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -531,7 +533,7 @@ AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
+AND    ($20::int IS NULL OR pl.slots_left + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -684,16 +686,16 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit = 1 AND (pl.sale_limit - pl.purchase_count) = 1) OR (NOT $16 AND pl.sale_limit > 1))
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit = 1) OR (NOT $16 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count >= $20)
+AND    ($20::int IS NULL OR pl.slots_left >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    ((pl.sale_limit - pl.purchase_count), pl.id) < ($22::int, $23::uuid)
-ORDER  BY (pl.sale_limit - pl.purchase_count) DESC, pl.id DESC
+AND    (pl.slots_left, pl.id) < ($22::int, $23::uuid)
+ORDER  BY pl.slots_left DESC, pl.id DESC
 LIMIT  $24
 `
 

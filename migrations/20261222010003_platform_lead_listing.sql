@@ -23,6 +23,7 @@ ALTER TABLE platform.platform_leads
     ADD COLUMN IF NOT EXISTS base_price_paisa     bigint      NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS price_override_paisa bigint      NULL,
     ADD COLUMN IF NOT EXISTS purchase_count       int         NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS slots_left           int         GENERATED ALWAYS AS (sale_limit - purchase_count) STORED,
     ADD COLUMN IF NOT EXISTS current_price_paisa  bigint      NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS order_value_rank     smallint    NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS last_verified_at     timestamptz NULL,
@@ -65,7 +66,7 @@ CREATE INDEX IF NOT EXISTS idx_pl_open_price
     ON platform.platform_leads (current_price_paisa, id)
     WHERE listing_state = 'listed' AND purchase_count < sale_limit;
 CREATE INDEX IF NOT EXISTS idx_pl_open_slots
-    ON platform.platform_leads ((sale_limit - purchase_count), id)
+    ON platform.platform_leads (slots_left, id)
     WHERE listing_state = 'listed' AND purchase_count < sale_limit;
 CREATE INDEX IF NOT EXISTS idx_pl_open_order_value
     ON platform.platform_leads (order_value_rank, last_verified_at, id)
@@ -209,7 +210,7 @@ ALTER TABLE platform.platform_leads
     DROP CONSTRAINT IF EXISTS platform_leads_listing_check,
     ALTER COLUMN sale_limit DROP NOT NULL,
     DROP COLUMN IF EXISTS listing_state, DROP COLUMN IF EXISTS base_price_paisa, DROP COLUMN IF EXISTS price_override_paisa,
-    DROP COLUMN IF EXISTS purchase_count, DROP COLUMN IF EXISTS current_price_paisa, DROP COLUMN IF EXISTS order_value_rank,
+    DROP COLUMN IF EXISTS slots_left, DROP COLUMN IF EXISTS purchase_count, DROP COLUMN IF EXISTS current_price_paisa, DROP COLUMN IF EXISTS order_value_rank,
     DROP COLUMN IF EXISTS last_verified_at, DROP COLUMN IF EXISTS verified_via, DROP COLUMN IF EXISTS consent_at,
     DROP COLUMN IF EXISTS consent_asked_by, DROP COLUMN IF EXISTS public_note, DROP COLUMN IF EXISTS unlisted_reason,
     DROP COLUMN IF EXISTS phone_key, DROP COLUMN IF EXISTS search_tokens, DROP COLUMN IF EXISTS version;

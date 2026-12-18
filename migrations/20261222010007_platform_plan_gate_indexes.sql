@@ -15,7 +15,7 @@
 -- +goose StatementBegin
 
 CREATE INDEX IF NOT EXISTS idx_pl_open_exclusive_slots
-    ON platform.platform_leads ((sale_limit - purchase_count), id)
+    ON platform.platform_leads (slots_left, id)
     WHERE listing_state = 'listed' AND purchase_count < sale_limit AND sale_limit = 1;
 
 ALTER TABLE platform.unverified_contacts

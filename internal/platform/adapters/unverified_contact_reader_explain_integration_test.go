@@ -11,6 +11,7 @@ package adapters_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -353,5 +354,51 @@ func seedBusyContacts(t *testing.T, n int) {
 		       timestamptz '2026-06-01' + ((g - 1) || ' hours')::interval, timestamptz '2026-06-01' + (g || ' hours')::interval
 		FROM generate_series(1, $1::int) g`, n); err != nil {
 		t.Fatalf("seed the busy contacts: %v", err)
+	}
+}
+
+// TestContactListStatements_SeekAtAMidListCursor plans each sort of the supply console's list at a cursor taken from the middle of
+// what the sort lists (a real row, not the first page's open bound) and requires the keyset in the Index Cond of the sort's index:
+// a keyset kept as a Filter would re-read every earlier page on each page.
+func TestContactListStatements_SeekAtAMidListCursor(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	sharedPG.TruncateAll(t)
+	pool := platformPool(t)
+	seedNewContacts(t, pool, 200)
+	seedHandledContacts(t, 20000)
+	seedBusyContacts(t, 300)
+	sharedPG.Analyze(t, "platform.unverified_contacts")
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	rlstest.SetSessionPlatform(t, t.Context(), conn.Conn())
+	owner := ownerConn(t)
+	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ stmt, index, col, order, where, keyset string }{
+		{"ListContactsOldest", "idx_uvc_created", "created_at", "created_at ASC, id ASC", "true", "ROW(created_at, id) >"},
+		{"ListContactsNewest", "idx_uvc_created", "created_at", "created_at DESC, id DESC", "true", "ROW(created_at, id) <"},
+		{"ListContactsByCallback", "idx_uvc_callback", "busy_callback_at", "busy_callback_at ASC, id ASC", "state = 'busy'", "ROW(busy_callback_at, id) >"},
+	} {
+		t.Run(c.stmt, func(t *testing.T) {
+			var at time.Time
+			var id string
+			sel := "SELECT " + c.col + ", id::text FROM platform.unverified_contacts WHERE " + c.where + " ORDER BY " + c.order +
+				" OFFSET (SELECT count(*) / 2 FROM platform.unverified_contacts WHERE " + c.where + ") LIMIT 1"
+			if err := owner.QueryRow(t.Context(), sel).Scan(&at, &id); err != nil {
+				t.Fatalf("pick a mid-list cursor: %v\n%s", err, sel)
+			}
+			stmt := pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt)
+			named := map[string]any{"callback_due": false, "now_at": now, "page_size": int32(51), "cursor_time": at, "cursor_id": id}
+			plan := stmt.PlanBoth(t, conn.Conn(), uuid.NewString(), stmt.Args(t, nil, named)...)["custom"]
+			found := false
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				found = found || (n.IndexName == c.index && strings.Contains(n.IndexCond, c.keyset))
+			})
+			if !found {
+				t.Errorf("the keyset %q is not in the Index Cond of %s at a mid-list cursor:\n%s", c.keyset, c.index, plan)
+			}
+		})
 	}
 }

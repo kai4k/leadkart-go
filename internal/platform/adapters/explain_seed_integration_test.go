@@ -42,8 +42,8 @@ func bulkLeadStatements(n int) []string {
 		     jsonb_build_object('id', md5('c-' || g)::uuid, 'mobile_e164', '+9199' || lpad(g::text, 8, '0')))).*
 		   FROM platform.unverified_contacts t, generate_series(1, %d) g
 		   WHERE t.id = (SELECT id FROM platform.unverified_contacts ORDER BY created_at LIMIT 1)) c`, contactCopyColumns, contactCopyColumns, n),
-		fmt.Sprintf(`INSERT INTO platform.platform_leads
-		   SELECT (jsonb_populate_record(NULL::platform.platform_leads, to_jsonb(t) || jsonb_build_object(
+		fmt.Sprintf(`INSERT INTO platform.platform_leads (%s)
+		   SELECT %s FROM (SELECT (jsonb_populate_record(NULL::platform.platform_leads, to_jsonb(t) || jsonb_build_object(
 		     'id', md5('l-' || g)::uuid, 'source_contact_id', md5('c-' || g)::uuid,
 		     'mobile_e164', '+9199' || lpad(g::text, 8, '0'), 'phone_key', NULL,
 		     'listing_state', CASE WHEN g %% 10 = 0 THEN 'unlisted' ELSE 'listed' END,
@@ -67,7 +67,7 @@ func bulkLeadStatements(n int) []string {
 		     'search_tokens', jsonb_build_array((ARRAY['pune','panaji','surat','kochi','amritsar','delhi'])[1 + g %% 6],
 		                                        (ARRAY['antibiotics','cardiac','diabetic','derma'])[1 + g %% 4])))).*
 		   FROM platform.platform_leads t, generate_series(1, %d) g
-		   WHERE t.id = (SELECT id FROM platform.platform_leads ORDER BY created_at LIMIT 1)`, n),
+		   WHERE t.id = (SELECT id FROM platform.platform_leads ORDER BY created_at LIMIT 1)) c`, leadCopyColumns, leadCopyColumns, n),
 	}
 }
 
@@ -93,3 +93,10 @@ func containsDollarOne(s string) bool {
 	}
 	return false
 }
+
+// leadCopyColumns are the columns of a lead a bulk copy writes: every one but the generated slots left, which Postgres computes.
+const leadCopyColumns = `id, source_contact_id, contact_name, mobile_e164, email, pincode, city, district, state_geo, street, has_drug_licence, has_gst,
+	gst_number, gst_verified, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline,
+	verified_at, verified_by_membership_id, created_at, tier, sale_limit, listing_state, base_price_paisa, price_override_paisa, purchase_count,
+	current_price_paisa, order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason, phone_key,
+	search_tokens, version, masked_name, masked_pincode, dnc_version, dnc_on`

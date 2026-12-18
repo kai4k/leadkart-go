@@ -1558,6 +1558,7 @@ type PlatformPlatformLead struct {
 	BasePricePaisa         int64
 	PriceOverridePaisa     *int64
 	PurchaseCount          int32
+	SlotsLeft              *int32
 	CurrentPricePaisa      int64
 	OrderValueRank         int16
 	LastVerifiedAt         pgtype.Timestamptz
