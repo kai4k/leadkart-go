@@ -305,7 +305,7 @@ func midCursorFindings(t testing.TB, planned, analysed, index, keyset string, wa
 	analysedFound, analysedSorts := shape(analysed)
 	var out []string
 	if plannedSorts != analysedSorts || !slices.Equal(pgtest.IndexNames(planned), pgtest.IndexNames(analysed)) {
-		return []string{fmt.Sprintf("the analysed plan differs from the planned plan: %d Sort node(s) reading %v, planned %d reading %v",
+		return []string{fmt.Sprintf("the analysed plan is not the planned plan: %d Sort node(s) reading %v, planned %d reading %v",
 			analysedSorts, pgtest.IndexNames(analysed), plannedSorts, pgtest.IndexNames(planned))}
 	}
 	if !slices.ContainsFunc(wants, func(w []string) bool {
@@ -341,7 +341,7 @@ func TestMidCursorFindings_RefuseWhatReadsMoreThanAPageUnderASort(t *testing.T) 
 		return `{"Node Type": "Index Scan", "Index Name": "` + index + `", "Index Cond": "` + cond + `"}`
 	}
 	measured := func(index string, rows, removed int) string {
-		return fmt.Sprintf(`{"Node Type": "Index Scan", "Index Name": %q, "Index Cond": "(ROW(last_verified_at, id) < ROW(1, 2))", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}`, index, rows, removed)
+		return `{"Node Type": "Index Scan", "Index Name": "` + index + `", "Index Cond": "(ROW(last_verified_at, id) < ROW(1, 2))", "Actual Rows": ` + strconv.Itoa(rows) + `, "Rows Removed by Filter": ` + strconv.Itoa(removed) + `, "Actual Loops": 1}`
 	}
 	sorted := func(child string) string {
 		return `[{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Sort", "Plans": [` + child + `]}]}}]`
