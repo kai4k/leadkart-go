@@ -155,6 +155,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 		bound string
 	}{
 		{"city that matches nothing", map[string]any{"cities": []string{"nowhere"}}, "idx_crm_leads_tenant_city_key", 0, ""},
+		{"stage that matches nothing", map[string]any{"stages": []string{"nowhere"}}, "idx_crm_leads_stage_created", 0, ""},
 	} {
 		over := map[string]any{}
 		for k, v := range timeCursor(true) {
@@ -219,12 +220,13 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 	// statements of the other sorts carry no name arm at all (TestLeadSorts_OnlyTheNameSortsCarryTheNameArm).
 	for _, c := range []struct {
 		name, prefix, index string
+		minRows             int
 		owner               map[string]any
 	}{
-		{"name prefix", "lead 00", "idx_crm_leads_tenant_name_key_id", nil},
-		{"name prefix that matches nothing", "zzz", "idx_crm_leads_tenant_name_key_id", nil},
-		{"name prefix of a member", "lead 0", "idx_crm_leads_tenant_assignee_name_key_id", map[string]any{"owner_restricted": true, "owner_member": uuid.MustParse(members[0])}},
-		{"name prefix of the pool", "lead 0", "idx_crm_leads_pool_name_key_id", map[string]any{"owner_restricted": true, "owner_pool": true}},
+		{"name prefix", "lead 00", "idx_crm_leads_tenant_name_key_id", 1, nil},
+		{"name prefix that matches nothing", "zzz", "idx_crm_leads_tenant_name_key_id", 0, nil},
+		{"name prefix of a member", "lead 0", "idx_crm_leads_tenant_assignee_name_key_id", 1, map[string]any{"owner_restricted": true, "owner_member": uuid.MustParse(members[0])}},
+		{"name prefix of the pool", "lead 0", "idx_crm_leads_pool_name_key_id", 1, map[string]any{"owner_restricted": true, "owner_pool": true}},
 	} {
 		over := map[string]any{"name_prefix": c.prefix, "page_size": crmlead.MaxNameSearch + 1}
 		maps.Copy(over, c.owner)
@@ -235,6 +237,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 			Tenant:      tenantID.String(),
 			Modes:       []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{c.index},
+			MinRows:     c.minRows,
 		})
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
