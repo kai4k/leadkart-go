@@ -73,6 +73,7 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	byLower := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerName")
 	byLowerPage := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNameOfAPage")
 	byPrefix := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNamePrefix")
+	byNameAsFilter := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByNameKeysetAsFilter")
 	byPrefixCte := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNamePrefixOfACte")
 	nameArgs := map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
@@ -120,21 +121,6 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "the company", SortRows: 500,
 		}, []string{"SortRows 500 must be between 1 and 51"}},
-		{"two bounds", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a page", SortRows: 20, CappedReads: 40,
-		}, []string{"two bounds"}},
-		{"a capped read over its cap", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped read", CappedReads: 10,
-		}, []string{"over its bound of 10 ("}},
-		{"a capped read within its cap", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped read", CappedReads: 20,
-		}, nil},
 		{"a small range no LIMIT bounds", pgtest.SortGateRow{
 			Name: "prefix", Statement: byPrefix, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
 			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
@@ -145,6 +131,69 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "the rows of one name prefix of one company", SortRows: 51,
 		}, []string{"sorts rows no LIMIT bounds"}},
+		{"the keyset in the Index Cond", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexCond = map[string]string{"idx_sortgate_tenant_name": "ROW(name, id) >"}
+			return r
+		}(), nil},
+		{"a keyset read as a Filter, not an Index Cond", pgtest.SortGateRow{
+			Name: "name:asc as filter", Statement: byNameAsFilter, Named: nameArgs, Tenant: company,
+			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantIndexCond: map[string]string{"idx_sortgate_tenant_name": "ROW(name, id) >"},
+		}, []string{"Index Cond", "Index Cond"}},
+		{"an index cond asked of an index the plan does not read", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexCond = map[string]string{"idx_sortgate_note": "x"}
+			return r
+		}(), []string{"idx_sortgate_note", "idx_sortgate_note"}},
+		{"a plan check that finds fault", func() pgtest.SortGateRow {
+			r := right
+			r.PlanChecks = []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, mode pgtest.PlanMode, _ string) { t.Errorf("name:asc: a fault in the %s plan", mode) }}
+			return r
+		}(), []string{"a fault in the custom plan", "a fault in the generic plan"}},
+		{"two bounds", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a page", SortRows: 20, Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 1},
+		}, []string{"states 2 bounds"}},
+		{"merged walks of more parties than the code caps", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 201, MaxParties: 200},
+		}, []string{"Merged.Parties 201 must be between 1 and its code cap 200"}},
+		{"merged walks within their parties", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 200},
+		}, nil},
+		{"merged walks over what their parties allow", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 2, MaxParties: 200},
+		}, []string{"sorts rows no LIMIT bounds", "read 500 rows, over its bound of 102"}},
+		{"a capped search with a bound no argument of the row supports", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 1_000_000, KeyLimit: 5},
+		}, []string{"scan_cap 1000000 is not the row's scan_cap argument"}},
+		{"a capped search whose row names no scan_cap", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
+		}, []string{"is not the row's"}},
+		{"a capped search over its arms' caps", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
+		}, []string{"over its bound of 15 ("}},
+		{"a capped search within its caps", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 10}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 10},
+		}, nil},
+		{"a bound on a row that counts no Sort", pgtest.SortGateRow{
+			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, Modes: both,
+			WantIndexes: []string{"idx_sortgate_tenant_name"}, Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 1},
+		}, []string{"WantSorts 0"}},
 		{"a counted sort with no bound", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
@@ -200,7 +249,7 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	// A counted sort over what a LIMIT bounded passes, and so does the whole table through the public gate.
 	bounded := pgtest.SortGateRow{
 		Name: "lower(name)", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
-		Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+		Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 		SortBound: "one page (20 rows) of the index walk", SortRows: 20,
 	}
 	pgtest.SortGate(t, db, []pgtest.SortGateRow{right, bounded})

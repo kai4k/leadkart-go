@@ -56,3 +56,12 @@ WITH c AS MATERIALIZED (
 SELECT id FROM c
 ORDER BY lower(name), id
 LIMIT 10;
+
+-- name: ListItemsByNameKeysetAsFilter :many
+-- The page walk of ListItemsByName whose keyset the planner cannot use as an Index Cond (IS TRUE hides it): it reads the company's
+-- index from the start and drops rows, so only a gate that asks for the keyset in the Index Cond refuses it.
+SELECT id FROM pgtest_sortgate.items
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND ((name, id) > (sqlc.arg(after_name)::text, sqlc.arg(after_id)::uuid)) IS TRUE
+ORDER BY name, id
+LIMIT sqlc.arg(page_limit);

@@ -318,7 +318,7 @@ type listCase struct {
 
 // requirePage holds a plan to its case: the indexes read (exactly), each read's bound, no sequential scan,
 // and the sorts its shape allows.
-func requirePage(t *testing.T, tc listCase, plan string) {
+func requirePage(t testing.TB, tc listCase, plan string) {
 	t.Helper()
 	want := make([]string, 0, len(tc.reads))
 	for index := range tc.reads {

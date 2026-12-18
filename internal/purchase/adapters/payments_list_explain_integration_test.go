@@ -129,18 +129,51 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
 	} {
 		var rows []pgtest.SortGateRow
-		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) {
+		op := ">"
+		if s.desc {
+			op = "<"
+		}
+		keyset := "ROW(paid_on, id) " + op + " " // the walk's keyset in the Index Cond: the read stops at the page
+		if strings.Contains(s.name, "amount") {
+			keyset = "ROW(amount_paise, id) " + op + " "
+		}
+		// a walk or a seek walk is held to main's page harness (requirePage): its index (exactly), the keyset in the Index Cond, an Index
+		// Scan in page order, a LIMIT 1 seek per supplier, a recursive walk of at most a page of steps, no residual Filter, the supplier's
+		// name and the page's rows by key probes; the shapes that carry a residual filter (a status, a method, a date range) are LF-SB debt
+		pageShape := func(statement, name string, index string, shape shape, terms ...string) func(testing.TB, pgtest.PlanMode, string) {
+			r := reads{index: append([]string{byTenant, keyset}, terms...), "suppliers_pkey": {"id = "}}
+			if shape == seek {
+				r["supplier_payments_pkey"] = []string{"id = "}
+			}
+			tc := listCase{name: s.name + "/" + name, stmt: statement, reads: r, shape: shape}
+			return func(t testing.TB, mode pgtest.PlanMode, plan string) {
+				tc := tc
+				tc.name += " (" + string(mode) + ")"
+				requirePage(t, tc, plan)
+			}
+		}
+		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) *pgtest.SortGateRow {
 			if sorts > 0 {
 				indexes = append(slices.Clone(indexes), "supplier_payments_pkey") // the page's rows read back by key
 			}
-			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", statement), Named: args,
-				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, SortRows: pgtest.SortRowsCeiling, MinRows: 1})
+			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", statement), Named: args,
+				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1}
+			if sorts > 0 {
+				row.SortRows = pgtest.SortRowsCeiling
+			}
+			rows = append(rows, row)
+			return &rows[len(rows)-1]
+		}
+		// a typed text: two key arms (number, reference) under the scan cap and the named suppliers' walks
+		search := func(r *pgtest.SortGateRow, parties int) {
+			r.SortRows = 0
+			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxSearchScan, KeyLimit: query.MaxSearchKeys, Parties: parties, MaxParties: query.MaxSearchSuppliers}
 		}
 		company, ofSuppliers, matching := "ListSupplierPayments"+s.suffix, "ListSupplierPaymentsOfSuppliers"+s.suffix, "ListSupplierPaymentsMatching"+s.suffix
 		// the company's list: one walk of the sort's index, no Sort; its cancelled ones their own index in the same order
-		add(company, "the company's list as it opens", base(s.desc, nil), []string{s.index}, 0, "")
-		add(company, "a later page", base(s.desc, s.later), []string{s.index}, 0, "")
-		add(company, "cancelled ones", base(s.desc, map[string]any{"statuses": []string{"cancelled"}}), []string{s.cancelled}, 0, "")
+		add(company, "the company's list as it opens", base(s.desc, nil), []string{s.index}, 0, "").PlanChecks = append([]func(testing.TB, pgtest.PlanMode, string){}, pageShape(company, "opens", s.index, walk))
+		add(company, "a later page", base(s.desc, s.later), []string{s.index}, 0, "").PlanChecks = append([]func(testing.TB, pgtest.PlanMode, string){}, pageShape(company, "later", s.index, walk))
+		add(company, "cancelled ones", base(s.desc, map[string]any{"statuses": []string{"cancelled"}}), []string{s.cancelled}, 0, "").PlanChecks = append([]func(testing.TB, pgtest.PlanMode, string){}, pageShape(company, "cancelled", s.cancelled, walk))
 		add(company, "unapplied and partly applied", base(s.desc, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, "")
 		add(company, "one method", base(s.desc, map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, "")
 		add(company, "half the year's payments", base(s.desc, map[string]any{"paid_from": day.AddDate(0, 0, -150), "paid_to": day}), []string{s.index}, 0, "")
@@ -162,15 +195,15 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		// a typed text: the number and reference key reads (at most key_limit each) and the named suppliers' walks
 		textIndexes := []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex}
 		text := func(q string, set map[string]any) map[string]any {
-			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": 1000, "scan_cap": 5000, "exact_only": false, "search_supplier_ids": []string{}}))
+			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "exact_only": false, "search_supplier_ids": []string{}}))
 		}
-		add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound)
-		add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound)
-		add(matching, "a small supplier by name", text("supplier", map[string]any{"search_supplier_ids": []string{small}}), textIndexes, 1, textBound)
-		add(matching, "suppliers by name", text("supplier", map[string]any{"search_supplier_ids": named}), textIndexes, 2, textBound)
-		add(matching, "suppliers by name, the big one among them", text("supplier", map[string]any{"search_supplier_ids": append(slices.Clone(named), big)}), textIndexes, 2, textBound)
-		add(matching, "suppliers by name, at the cap of suppliers a text may name", text("supplier", map[string]any{"search_supplier_ids": atTheCap}), textIndexes, 1, textBound)
-		add(matching, "a number of one supplier", text(byNumber, map[string]any{"supplier_id": big}), textIndexes, 1, textBound)
+		search(add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound), 0)
+		search(add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound), 0)
+		search(add(matching, "a small supplier by name", text("supplier", map[string]any{"search_supplier_ids": []string{small}}), textIndexes, 1, textBound), 1)
+		search(add(matching, "suppliers by name", text("supplier", map[string]any{"search_supplier_ids": named}), textIndexes, 2, textBound), len(named))
+		search(add(matching, "suppliers by name, the big one among them", text("supplier", map[string]any{"search_supplier_ids": append(slices.Clone(named), big)}), textIndexes, 2, textBound), len(named)+1)
+		search(add(matching, "suppliers by name, at the cap of suppliers a text may name", text("supplier", map[string]any{"search_supplier_ids": atTheCap}), textIndexes, 1, textBound), len(atTheCap))
+		search(add(matching, "a number of one supplier", text(byNumber, map[string]any{"supplier_id": big}), textIndexes, 1, textBound), 0)
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, purchasePool(t), rows)
 		})

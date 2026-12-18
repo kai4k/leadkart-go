@@ -40,7 +40,7 @@ func TestPaymentSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, on_account_paise,
 	        created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, g, CASE WHEN g % 5000 = 7 THEN md5('rare')::uuid ELSE md5('cap' || (g % 5000))::uuid END, 100 + (g * 37) % 700, 'neft', '',
+	   SELECT gen_random_uuid(), $1, g, CASE WHEN g % 5000 = 7 THEN md5('rare')::uuid ELSE md5('cap' || (g % 5000))::uuid END, 100 + (g * 37) % 700, 'neft', 'UTR-' || g,
 	          current_date - (g % 400), 100 + (g * 37) % 700, now() - (g || ' seconds')::interval, gen_random_uuid()
 	   FROM generate_series(1, 100000) g`, tid)
 	require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestPaymentSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	require.NoError(t, list("PAY-123"), "PAY-123 starts 111 numbers: under the cap, however rare the supplier")
 
 	st := pgtest.ShippedStatement(t, "sql/payments.sql", "CountPaymentSearchKeys")
-	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "no-such-reference", "supplier_id": rare.String(),
+	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "utr-", "supplier_id": rare.String(),
 		"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan, "exact_only": false})
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
@@ -77,7 +77,21 @@ func TestPaymentSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &plan))
 	require.NotContains(t, string(raw), `"Seq Scan"`, "the count reads the key index, never the table: %s", raw)
 	buffers := plan[0].Plan.Hit + plan[0].Plan.Read
-	require.Less(t, buffers, int64(2_500), "the count read %d buffers: %s", buffers, raw)
+	// two key arms (the number's and the reference's) each read at most the scan cap of index rows, however far the prefix reaches: the rows
+	// each arm's index scan answered or dropped, measured; and the buffers of both, under what two capped arms read, not what the table holds
+	for _, arm := range []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference"} {
+		scanned := false
+		pgtest.ParsePlan(t, string(raw)).Walk(func(n pgtest.PlanNode) { // each read of the arm
+			if n.IndexName == arm {
+				scanned = true
+				read := (n.ActualRows + n.RemovedByFilter + n.RemovedByRecheck) * max(n.ActualLoops, 1)
+				require.LessOrEqual(t, read, float64(query.MaxSearchScan), "a read of %s took %.0f rows, over the scan cap: %s", arm, read, raw)
+			}
+		})
+		require.True(t, scanned, "the count reads %s: %s", arm, raw)
+	}
+	// the scan cap is 5,000 rows a arm: its index pages and heap pages are some hundreds each; the whole prefix is the table's thousands
+	require.Less(t, buffers, int64(2*2_500), "the count read %d buffers: %s", buffers, raw)
 	pgtest.SortGate(t, pool, paymentScanCapGate(t, tid, rare))
 }
 
@@ -88,7 +102,7 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	base := func(desc bool) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "supplier_id": rare.String(), "methods": []string{}, "statuses": []string{}, "search_supplier_ids": []string{},
-			"number_prefix": "PAY-", "reference_prefix": "no-such-reference", "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "exact_only": false, "row_limit": 51,
+			"number_prefix": "PAY-", "reference_prefix": "utr-", "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "exact_only": false, "row_limit": 51,
 			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()
@@ -97,7 +111,7 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	}
 	rows := []pgtest.SortGateRow{{
 		Name: "the count of a broad prefix", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", "CountPaymentSearchKeys"), Tenant: tid.String(), Modes: both,
-		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "no-such-reference", "supplier_id": rare.String(),
+		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "utr-", "supplier_id": rare.String(),
 			"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan, "exact_only": false},
 		WantIndexes: []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference"}, MinRows: 1,
 	}}
@@ -113,7 +127,8 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 		rows = append(rows, pgtest.SortGateRow{
 			Name: s.name + "/a broad prefix, a rare supplier", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", s.statement), Tenant: tid.String(), Modes: both, Named: base(s.desc),
 			WantIndexes: []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex, "supplier_payments_pkey", "suppliers_pkey"}, WantSorts: 1,
-			SortBound: "the keys of a key read under key_limit, then the page's", CappedReads: query.MaxSearchScan + pgtest.SortRowsCeiling, MinRows: 1,
+			SortBound: "the keys of both key arms, each stopped at scan_cap, and the page's", MinRows: 1,
+			Search: &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxSearchScan, KeyLimit: query.MaxSearchKeys, MaxParties: query.MaxSearchSuppliers},
 		})
 	}
 	return rows

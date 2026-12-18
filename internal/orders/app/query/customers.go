@@ -13,13 +13,13 @@ import (
 )
 
 // ErrCustomerSearchTooBroad is returned when a customer-name search matches more leads than a list
-// can bind ([maxCustomerMatches]): the caller must type more of the name, never get a silently
+// can bind ([MaxCustomerMatches]): the caller must type more of the name, never get a silently
 // truncated list.
 var ErrCustomerSearchTooBroad = errors.New("orders query: customer search matches too many leads")
 
-// maxCustomerMatches caps the leads a name search may bind into one list. A two-thousand-id array is
+// MaxCustomerMatches caps the leads a name search may bind into one list. A two-thousand-id array is
 // still a single index-served read; past it the search is refused rather than cut.
-const maxCustomerMatches = 2000
+const MaxCustomerMatches = 2000
 
 // settings is what an Option configures on a query handler.
 type settings struct {
@@ -129,7 +129,7 @@ func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows [
 
 // leadFilter is a list's lead filter: the scope's leads (restricted false = the whole company), narrowed
 // to the leads whose name starts with query when a search is typed. The search runs INSIDE the scope
-// (the scope's members are bound into the statement), so the [maxCustomerMatches] cap counts only the
+// (the scope's members are bound into the statement), so the [MaxCustomerMatches] cap counts only the
 // leads the caller may see: a restricted caller is never refused because of leads outside their scope,
 // and the refusal tells them nothing about those leads. The result is always restricted when a search
 // ran (an empty list then means "nothing matches").
@@ -143,16 +143,16 @@ func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query stri
 	var matches []string
 	switch {
 	case scope.Unrestricted():
-		matches, err = c.dir.SearchByName(ctx, tenancy.ID(tid), query, maxCustomerMatches+1)
+		matches, err = c.dir.SearchByName(ctx, tenancy.ID(tid), query, MaxCustomerMatches+1)
 	case scope.MemberCount() == 0:
 		return nil, true, nil // the scope sees no lead: nothing to search
 	default:
-		matches, err = c.dir.SearchByNameAssignedTo(ctx, tenancy.ID(tid), query, scope.Members(), maxCustomerMatches+1)
+		matches, err = c.dir.SearchByNameAssignedTo(ctx, tenancy.ID(tid), query, scope.Members(), MaxCustomerMatches+1)
 	}
 	if err != nil {
 		return nil, true, fmt.Errorf("customer search: %w", err)
 	}
-	if len(matches) > maxCustomerMatches {
+	if len(matches) > MaxCustomerMatches {
 		return nil, true, ErrCustomerSearchTooBroad
 	}
 	return matches, true, nil

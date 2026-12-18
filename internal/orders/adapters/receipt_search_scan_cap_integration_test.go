@@ -41,11 +41,11 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 		pgtest.Rows{Table: "orders.receipt_order_effects", Where: "tenant_id = $1", Args: []any{tid}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
-	// the customer 'rare' holds 20 receipts spread over the numbers; the others 5,000 customers
+	// the customer 'rare' holds 20 receipts spread over the numbers; the others 5,000 customers; every receipt has a reference, so both key arms (number "RCT-" and reference "utr-") start 100,000 rows and each stops at the scan cap
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
-	        earmark, earmark_reason, created_at, created_by_membership_id)
+	        earmark, earmark_reason, created_at, created_by_membership_id, reference)
 	   SELECT gen_random_uuid(), $1, g, CASE WHEN g % 5000 = 7 THEN md5('rare')::uuid ELSE md5('cap' || (g % 5000))::uuid END, 100 + (g * 37) % 700, 'upi',
-	          current_date - (g % 400), 100 + (g * 37) % 700, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
+	          current_date - (g % 400), 100 + (g * 37) % 700, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid(), 'UTR-' || g
 	   FROM generate_series(1, 100000) g`, tid)
 	require.NoError(t, err)
 	// the page's facts probe the orders and the receipt effects by key: tables the planner knows to be large, so the probe is an index one whatever ran before
@@ -79,7 +79,7 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 
 	// the count's own reads: under the cap's bound of buffers, not the table's
 	st := pgtest.ShippedStatement(t, "sql/receipts.sql", "CountReceiptSearchKeys")
-	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "customer_lead_id": rare.String(),
+	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "utr-", "customer_lead_id": rare.String(),
 		"restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxReceiptSearchKeys + 1,
 		"scan_cap": query.MaxReceiptSearchScan, "exact_only": false})
 	tx, err := pool.Begin(ctx)
@@ -97,8 +97,21 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &plan))
 	require.NotContains(t, string(raw), `"Seq Scan"`, "the count reads the key index, never the table: %s", raw)
 	buffers := plan[0].Plan.Hit + plan[0].Plan.Read
-	// the scan cap is 5,000 rows: its index pages and heap pages are some hundreds; the whole prefix is the table's thousands
-	require.Less(t, buffers, int64(2_500), "the count read %d buffers: %s", buffers, raw)
+	// two key arms (the number's and the reference's) each read at most the scan cap of index rows, however far the prefix reaches: the rows
+	// each arm's index scan answered or dropped, measured; and the buffers of both, under what two capped arms read, not what the table holds
+	for _, arm := range []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference"} {
+		scanned := false
+		pgtest.ParsePlan(t, string(raw)).Walk(func(n pgtest.PlanNode) { // each read of the arm (the count and the probe of its keys are apart)
+			if n.IndexName == arm {
+				scanned = true
+				read := (n.ActualRows + n.RemovedByFilter + n.RemovedByRecheck) * max(n.ActualLoops, 1)
+				require.LessOrEqual(t, read, float64(query.MaxReceiptSearchScan), "a read of %s took %.0f rows, over the scan cap: %s", arm, read, raw)
+			}
+		})
+		require.True(t, scanned, "the count reads %s: %s", arm, raw)
+	}
+	// the scan cap is 5,000 rows a arm: its index pages and heap pages are some hundreds each; the whole prefix is the table's thousands
+	require.Less(t, buffers, int64(2*2_500), "the count read %d buffers: %s", buffers, raw)
 	pgtest.SortGate(t, pool, receiptScanCapGate(t, tid, rare))
 }
 
@@ -110,7 +123,7 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	base := func(desc bool) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "customer_lead_id": rare.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
-			"search_lead_ids": nil, "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false,
+			"search_lead_ids": nil, "number_prefix": "RCT-", "reference_prefix": "utr-", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false,
 			"row_limit": 51, "cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()
@@ -119,7 +132,7 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	}
 	rows := []pgtest.SortGateRow{{
 		Name: "the count of a broad prefix", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "CountReceiptSearchKeys"), Tenant: tid.String(), Modes: both,
-		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "customer_lead_id": rare.String(),
+		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "utr-", "customer_lead_id": rare.String(),
 			"restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxReceiptSearchKeys + 1, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false},
 		WantIndexes: []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference"}, MinRows: 1,
 	}}
@@ -133,7 +146,8 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 		rows = append(rows, pgtest.SortGateRow{
 			Name: s.name + "/a broad prefix, a rare customer", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement), Tenant: tid.String(), Modes: both, Named: base(s.desc),
 			WantIndexes: []string{s.customerIndex, "idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "orders_pkey", "receipt_order_effects_pkey", "receipts_pkey"}, WantSorts: 1,
-			SortBound: "the keys of a key read under key_limit, then the page's", CappedReads: query.MaxReceiptSearchScan + pgtest.SortRowsCeiling, MinRows: 1,
+			SortBound: "the keys of both key arms, each stopped at scan_cap, and the page's", MinRows: 1,
+			Search: &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, MaxParties: query.MaxCustomerMatches},
 		})
 	}
 	return rows

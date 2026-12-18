@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -41,13 +42,22 @@ type SortGateRow struct {
 	WantSorts   int
 	// SortBound says in words what the sort sees; SortRows is the number: the most rows the scans under any Sort read (rows
 	// answered plus rows removed by filter or index recheck), measured by EXPLAIN (ANALYZE) on the row's seed. It is at most
-	// [SortRowsCeiling] (one page and its look-ahead row).
+	// [SortRowsCeiling] (one page and its look-ahead row). A row states one bound: SortRows, Merged or Search; the LIMIT rule (no
+	// table read under a counted Sort without a Limit) holds for all three.
 	SortBound string
 	SortRows  int
-	// CappedReads is the other bound, for a Sort over the keys of a read the caller caps (the handler counts them first and refuses a
-	// search that matches more): the most rows the scans under the Sort may read, the cap the statement is given and a page. A row states
-	// SortRows or CappedReads, never both; the LIMIT rule (no table read under a counted Sort without one) holds for both.
-	CappedReads int
+	// Merged is the bound of a Sort that merges the page-bounded walks of several parties (a rep's customers, the suppliers a text names).
+	Merged *MergedWalks
+	// Search is the bound of a Sort over the keys of a capped search read (the interim of LF-SB, which replaces it with a budgeted walk of
+	// the sort's own index and no Sort).
+	Search *CappedSearch
+	// WantIndexCond names, for an index of WantIndexes, text its Index Cond must carry on some node of the plan: the keyset of a walk
+	// ("ROW(received_on, id) <") is the bound that makes the read stop at the page, and a keyset the planner turned into a Filter reads the
+	// index from its start and drops rows.
+	WantIndexCond map[string]string
+	// PlanChecks run on every plan the row is gated under, for the facts only the row's own list knows (a probe of a unique key, the
+	// shape of a recursive walk); each reports through t.
+	PlanChecks []func(t testing.TB, mode PlanMode, plan string)
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
@@ -55,6 +65,62 @@ type SortGateRow struct {
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
 const SortRowsCeiling = 51
+
+// MergedWalks bounds a Sort that merges Parties walks of the list's own index, each under a Limit of one page: it reads at most
+// Parties × [SortRowsCeiling] rows. Parties is the number of parties the row's arguments name; MaxParties is the code constant that caps
+// that number for the read (the gate fails a row over it), referenced from the code, never copied.
+type MergedWalks struct {
+	Parties, MaxParties int
+}
+
+// CappedSearch bounds a Sort over the keys of a text search the caller caps: each of Arms key arms (a number prefix, a reference
+// prefix) reads at most ScanCap index rows and keeps KeyLimit keys, and each of Parties matched parties walks one page (the row's
+// row_limit). ScanCap and KeyLimit are the code's constants and must be the row's own scan_cap and key_limit arguments, so a bound
+// cannot outgrow the statement's arguments; Parties is capped by MaxParties as in [MergedWalks].
+type CappedSearch struct {
+	Arms, ScanCap, KeyLimit, Parties, MaxParties int
+}
+
+// sortBound is the rows the scans under a counted Sort may read, or why the row states no usable bound.
+func (r SortGateRow) sortBound() (int, error) {
+	stated := 0
+	for _, b := range []bool{r.SortRows != 0, r.Merged != nil, r.Search != nil} {
+		if b {
+			stated++
+		}
+	}
+	switch {
+	case stated != 1:
+		return 0, fmt.Errorf("states %d bounds (SortRows, Merged, Search); a row states one", stated)
+	case r.Merged != nil:
+		m := r.Merged
+		if m.Parties < 1 || m.Parties > m.MaxParties {
+			return 0, fmt.Errorf("Merged.Parties %d must be between 1 and its code cap %d", m.Parties, m.MaxParties)
+		}
+		return m.Parties * SortRowsCeiling, nil
+	case r.Search != nil:
+		s := r.Search
+		if s.Arms < 1 || s.Parties < 0 || s.Parties > s.MaxParties {
+			return 0, fmt.Errorf("Search wants at least 1 arm and 0..%d parties (Arms %d, Parties %d)", s.MaxParties, s.Arms, s.Parties)
+		}
+		for key, want := range map[string]int{"scan_cap": s.ScanCap, "key_limit": s.KeyLimit} {
+			got, ok := r.Named[key]
+			if !ok || fmt.Sprint(got) != fmt.Sprint(want) || want < 1 {
+				return 0, fmt.Errorf("Search %s %d is not the row's %s argument (%v): the bound is read from the statement's own arguments", key, want, key, got)
+			}
+		}
+		page := SortRowsCeiling
+		if rl, ok := r.Named["row_limit"]; ok {
+			if _, err := fmt.Sscan(fmt.Sprint(rl), &page); err != nil || page < 1 {
+				return 0, fmt.Errorf("Search row_limit %v is not a number of rows", rl)
+			}
+		}
+		return s.Arms*(s.ScanCap+s.KeyLimit) + s.Parties*page, nil
+	case r.SortRows < 1 || r.SortRows > SortRowsCeiling:
+		return 0, fmt.Errorf("SortRows %d must be between 1 and %d (a page and its look-ahead row)", r.SortRows, SortRowsCeiling)
+	}
+	return r.SortRows, nil
+}
 
 // SortGate runs a list's plan gates from one table: per row and mode it plans the statement under
 // the row's company (each in its own rolled-back transaction, as [Statement.PlanBoth] does) and
@@ -85,12 +151,13 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		t.Errorf("SortGate %s: WantSorts %d names no SortBound (the rows the sort can see)", row.Name, row.WantSorts)
 		return
 	}
-	if row.WantSorts > 0 && row.CappedReads > 0 && row.SortRows != 0 {
-		t.Errorf("SortGate %s: CappedReads and SortRows are two bounds; a row states one", row.Name)
-		return
-	}
-	if row.WantSorts > 0 && row.CappedReads == 0 && (row.SortRows <= 0 || row.SortRows > SortRowsCeiling) {
-		t.Errorf("SortGate %s: SortRows %d must be between 1 and %d (a page and its look-ahead row)", row.Name, row.SortRows, SortRowsCeiling)
+	if row.WantSorts > 0 {
+		if _, err := row.sortBound(); err != nil {
+			t.Errorf("SortGate %s: %v", row.Name, err)
+			return
+		}
+	} else if row.Merged != nil || row.Search != nil {
+		t.Errorf("SortGate %s: states a Merged or Search bound but WantSorts 0 (the bound is for a counted Sort)", row.Name)
 		return
 	}
 	want := slices.Sorted(slices.Values(row.WantIndexes))
@@ -113,6 +180,22 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		plan := planUnder(t, db, row.Tenant, mode, row.Statement, args)
 		if got := IndexNames(plan); !slices.Equal(got, want) {
 			t.Errorf("SortGate %s: %s plan reads %v, want %v:\n%s", row.Name, mode, got, want, plan)
+		}
+		for _, index := range slices.Sorted(maps.Keys(row.WantIndexCond)) {
+			if !slices.Contains(row.WantIndexes, index) {
+				t.Errorf("SortGate %s: WantIndexCond names %s, which WantIndexes does not", row.Name, index)
+				continue
+			}
+			found := false
+			ParsePlan(t, plan).Walk(func(n PlanNode) {
+				found = found || (n.IndexName == index && strings.Contains(n.IndexCond, row.WantIndexCond[index]))
+			})
+			if !found {
+				t.Errorf("SortGate %s: %s plan has %q in no Index Cond of %s (read as a Filter, the read starts at the index's beginning):\n%s", row.Name, mode, row.WantIndexCond[index], index, plan)
+			}
+		}
+		for _, check := range row.PlanChecks {
+			check(t, mode, plan)
 		}
 		seq, sorts := 0, 0
 		ParsePlan(t, plan).Walk(func(n PlanNode) {
@@ -312,9 +395,9 @@ func readFindings(t testing.TB, plan string, row SortGateRow) []string {
 				}
 			})
 		}
-		bound := row.SortRows
-		if row.CappedReads > 0 {
-			bound = row.CappedReads
+		bound, _ := row.sortBound()
+		if bound == 0 {
+			bound = row.SortRows
 		}
 		if read > float64(bound) {
 			out = append(out, fmt.Sprintf("the scans under a Sort read %.0f rows, over its bound of %d (%s)", read, bound, row.SortBound))

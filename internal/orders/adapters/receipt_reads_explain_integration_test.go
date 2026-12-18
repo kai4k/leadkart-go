@@ -24,6 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // Task 13, fix wave I3 (ADR 0089 sections 6 and 7): the receipts list reads each filter shape through its own index, and a Sort
@@ -166,7 +167,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
 	base := func(desc bool, set map[string]any) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
-			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": 1000, "scan_cap": 5000, "exact_only": false, "row_limit": 51,
+			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false, "row_limit": 51,
 			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()
@@ -190,9 +191,39 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	} {
 		const onePage, walks = "one page of each customer's walk", "one page of each of the scope's walks"
 		var rows []pgtest.SortGateRow
-		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) {
-			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", statement), Named: args, Tenant: tid.String(),
-				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, SortRows: pgtest.SortRowsCeiling, MinRows: 1})
+		op := ">"
+		if s.desc {
+			op = "<"
+		}
+		keyset := "ROW(received_on, id) " + op // the walk's keyset in the Index Cond: the read stops at the page
+		if strings.Contains(s.name, "amount") {
+			keyset = "ROW(amount_paise, id) " + op
+		}
+		// every row is gated under the custom plans its reader runs (and, below, a generic plan that never scans the table), its walk's keyset in the Index Cond, and the order and the receipt's effect
+		// read only by probes of their unique keys
+		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) *pgtest.SortGateRow {
+			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", statement), Named: args, Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1,
+				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){factProbes(t)}}
+			if indexes[0] != "idx_orders_receipts_tenant_number" { // a typed text starts at its prefix, not at a keyset
+				row.WantIndexCond = map[string]string{indexes[0]: keyset}
+			}
+			if sorts > 0 {
+				row.SortRows = pgtest.SortRowsCeiling
+			}
+			rows = append(rows, row)
+			return &rows[len(rows)-1]
+		}
+		// merged: the Sort merges the page-bounded walks of `parties` customers, at most the code's cap of them
+		merged := func(r *pgtest.SortGateRow, parties, most int) {
+			if parties > 1 {
+				r.SortRows, r.Merged = 0, &pgtest.MergedWalks{Parties: parties, MaxParties: most}
+			}
+		}
+		// a typed text: two key arms (number, reference) under the scan cap and the matched customers' walks
+		search := func(r *pgtest.SortGateRow, parties int) {
+			r.SortRows = 0
+			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, Parties: parties, MaxParties: query.MaxCustomerMatches}
 		}
 		company, ofCustomers, ofOrder, matching := "ListReceipts"+s.suffix, "ListReceiptsOfCustomers"+s.suffix, "ListReceiptsOfOrder"+s.suffix, "ListReceiptsMatching"+s.suffix
 		// the company's list and an order's: one walk of the sort's index, no Sort
@@ -220,23 +251,25 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 			{"a rep's scope and the big customer", append(slices.Clone(scope), bigCustomer), nil},
 			{"a rep's scope, one method, half the year", scope, map[string]any{"methods": []string{"cash"}, "received_from": day.AddDate(0, 0, -150), "received_to": day}},
 		} {
-			add(ofCustomers, c.name, base(s.desc, mergeArgs(c.set, map[string]any{"lead_ids": c.ids})), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)")
+			merged(add(ofCustomers, c.name, base(s.desc, mergeArgs(c.set, map[string]any{"lead_ids": c.ids})), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)"), len(c.ids), adapters.ScopeWalkMaxCustomers)
 		}
 		// a rep's scope is always walked customer by customer, at most ScopeWalkMaxCustomers a statement (TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds)
-		add(ofCustomers, "a rep's scope at the threshold", base(s.desc, map[string]any{"lead_ids": atThreshold}), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)")
+		merged(add(ofCustomers, "a rep's scope at the threshold", base(s.desc, map[string]any{"lead_ids": atThreshold}), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)"), len(atThreshold), adapters.ScopeWalkMaxCustomers)
 		// a typed text: the number and reference key reads (at most key_limit each, probed back by key) and its customers' walks
 		textIndexes := []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "receipts_pkey", s.customerIndex}
 		const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched customer's walk"
 		text := func(q string, set map[string]any) map[string]any {
 			return base(s.desc, mergeArgs(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q)}))
 		}
-		add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound)
-		add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound)
-		add(matching, "customers by name", text("sharma", map[string]any{"search_lead_ids": names}), textIndexes, 2, textBound)
-		add(matching, "customers by name, the big one among them", text("sharma", map[string]any{"search_lead_ids": append(slices.Clone(names), bigCustomer)}), textIndexes, 2, textBound)
-		add(matching, "a number within a rep's scope", text(inScope, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound)
+		search(add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound), 0)
+		search(add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound), 0)
+		search(add(matching, "customers by name", text("sharma", map[string]any{"search_lead_ids": names}), textIndexes, 2, textBound), len(names))
+		search(add(matching, "customers by name, the big one among them", text("sharma", map[string]any{"search_lead_ids": append(slices.Clone(names), bigCustomer)}), textIndexes, 2, textBound), len(names)+1)
+		search(add(matching, "customers by name, at the cap of customers a name may match", text("sharma", map[string]any{"search_lead_ids": bigScope}), textIndexes, 1, textBound), len(bigScope))
+		search(add(matching, "a number within a rep's scope", text(inScope, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound), 0)
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)
+			requireGenericPlansReadByKey(t, tid.String(), rows)
 		})
 	}
 
@@ -271,4 +304,33 @@ func mergeArgs(set, more map[string]any) map[string]any {
 	}
 	maps.Copy(out, more)
 	return out
+}
+
+// factProbes requires every read of a row's two facts to be a probe of a unique key: the order (its primary key) and the receipt's
+// order effect (its primary key), under each plan the row is gated by.
+func factProbes(t *testing.T) func(testing.TB, pgtest.PlanMode, string) {
+	t.Helper()
+	orders := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id")
+	effects := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipt_order_effects", "receipt_id")
+	return func(t testing.TB, mode pgtest.PlanMode, plan string) {
+		t.Helper()
+		orders.RequireProbes(t, plan, string(mode)+": the order")
+		effects.RequireProbes(t, plan, string(mode)+": the order effect")
+	}
+}
+
+// requireGenericPlansReadByKey plans each row's statement generically too (a cached plan a reader that did not force custom plans would
+// settle on): it never scans a table, and reads the order and the receipt's effect by probes of their unique keys.
+func requireGenericPlansReadByKey(t *testing.T, tenantID string, rows []pgtest.SortGateRow) {
+	t.Helper()
+	probes := factProbes(t)
+	for _, row := range rows {
+		t.Run(row.Name+" (generic)", func(t *testing.T) {
+			plan := row.Statement.PlanBoth(t, ordersPool(t), tenantID, row.Statement.Args(t, row.Positional, row.Named)...)["generic"]
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				require.NotEqual(t, "Seq Scan", n.NodeType, "the generic plan scans %s:\n%s", n.Relation, plan)
+			})
+			probes(t, pgtest.Generic, plan)
+		})
+	}
 }
