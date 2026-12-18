@@ -78,7 +78,7 @@ func startPostgres(t *testing.T) string {
 // applyMigrations runs `goose up` against dsn using the repo's migrations dir.
 func applyMigrations(t *testing.T, dsn string) {
 	t.Helper()
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -149,6 +149,8 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"mfa_recovery_codes",      // 20261220020005 (its single-use recovery codes, HMAC only / production lane Task 13)
 		"mfa_challenges",          // 20261220020005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
 		"mfa_attempt_budgets",     // 20261220020005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
+		"login_device_failures",   // 20261224010001 (a login's wrong passwords counted per browser / gap audit F7)
+		"login_device_trust",      // 20261224010001 (the browsers a login trusts, per settled password / gap audit F7)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -785,7 +787,7 @@ func TestAppRoleGrantsMigration_DownThenUpIsIdempotent(t *testing.T) {
 	if !usage() {
 		t.Fatal("grants missing after up")
 	}
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1241,7 +1243,7 @@ func TestLoginPhantomFailuresMigration_UpDownUpAndGrants(t *testing.T) {
 		t.Fatalf("start-up privilege check with the new table: %v", err)
 	}
 
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1296,7 +1298,7 @@ func TestPersonsDropEmailLinkColumnsMigration_UpDownUp(t *testing.T) {
 		t.Fatalf("start-up privilege check without the columns: %v", err)
 	}
 
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1352,7 +1354,7 @@ func TestRefreshTokensClientBindingMigration_UpDownUpAndGrants(t *testing.T) {
 		t.Fatalf("start-up privilege check with the new columns: %v", err)
 	}
 
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1398,7 +1400,7 @@ func TestDeadLetterReplayMigration_DownGivesBackWhatUpTookAway(t *testing.T) {
 	if writes() {
 		t.Fatal("after up the application role still holds UPDATE or DELETE on common.dead_letter")
 	}
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}

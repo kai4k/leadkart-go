@@ -6,6 +6,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ const gstSlabChecksMigration = 20261130080007
 // the Up runs again.
 func TestMigration_GSTRateColumnsTakeOnlyTheSlabs(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

@@ -6,6 +6,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ const identityMfaKeptMigration = 20261220020006
 // tables but holds no DELETE; Down gives DELETE back and Up takes it again.
 func TestMigration_MfaTablesKept(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

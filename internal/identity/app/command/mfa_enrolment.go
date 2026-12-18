@@ -167,6 +167,8 @@ func (h LoginHandler) secretOf(ctx context.Context, who person.ID, f *mfa.Factor
 type MfaEnrolmentConfirmCommand struct {
 	Token string
 	Code  string
+	// DeviceToken is the one the browser holds (empty: none); the session this opens answers it renewed.
+	DeviceToken DeviceToken
 }
 
 // MfaEnrolmentConfirmHandler is POST /auth/login/mfa/enrolment/confirmation: the first code of the
@@ -182,7 +184,7 @@ func (h LoginHandler) NewMfaEnrolmentConfirm() MfaEnrolmentConfirmHandler {
 
 // Handle confirms and goes on. See [MfaEnrolmentConfirmHandler].
 func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolmentConfirmCommand) (MfaEnrolmentResult, error) {
-	c, err := e.h.challengeClaims(ctx, cmd.Token, true)
+	c, counter, err := e.h.secondStep(ctx, cmd.Token, true, cmd.DeviceToken)
 	if err != nil {
 		return MfaEnrolmentResult{}, err
 	}
@@ -199,7 +201,7 @@ func (e MfaEnrolmentConfirmHandler) Handle(ctx context.Context, cmd MfaEnrolment
 		codes, err = e.h.confirmFactor(ctx, f.ID(), cmd.Code, now, "")
 		return err
 	}
-	res, choice, err := e.h.afterFactor(ctx, c, nil, prove)
+	res, choice, err := e.h.afterFactor(ctx, c, counter, nil, cmd.DeviceToken, prove)
 	if err != nil {
 		return MfaEnrolmentResult{}, err
 	}

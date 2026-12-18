@@ -158,6 +158,13 @@ func (r *LoginRepository) UpdateByID(ctx context.Context, owner login.Owner, upd
 		}); err != nil {
 			return fmt.Errorf("login repo: update: %w", err)
 		}
+		// The company's admin reset clears the login's own count (the aggregate) and every known browser's
+		// of this login, in this transaction, never another login's.
+		if l.PullDeviceReset() {
+			if err := q.ClearLoginDeviceFailures(ctx, pgconv.PgUUID(uid)); err != nil {
+				return fmt.Errorf("login repo: clear browser counts: %w", err)
+			}
+		}
 		if l.SecurityStamp() != stampBefore {
 			r.evictOnCommit(ctx, owner.PersonID)
 		}
@@ -214,12 +221,7 @@ func (r *LoginRepository) GetSessionGuard(ctx context.Context, id person.ID) (Se
 // replays sequences through both, over several policies). It records no event: a lock is announced
 // once the attempt's outcome is known ([LoginRepository.AddLockEvents]).
 func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []membership.ID, p login.LockoutPolicy, now time.Time) (map[membership.ID]person.LockoutOutcome, error) {
-	uids := make([]pgtype.UUID, 0, len(ids))
-	for _, id := range ids {
-		if uid, err := uuid.Parse(id.String()); err == nil {
-			uids = append(uids, pgconv.PgUUID(uid))
-		}
-	}
+	uids := parseMembershipIDs(ids)
 	out := make(map[membership.ID]person.LockoutOutcome, len(uids))
 	if len(uids) == 0 {
 		return out, nil
@@ -236,11 +238,8 @@ func (r *LoginRepository) UpdateByIDsOnFailedLogins(ctx context.Context, ids []m
 			return fmt.Errorf("login repo: register failed logins: %w", err)
 		}
 		for _, row := range rows {
-			o := person.LockoutOutcome{FailedCount: int(row.FailedLoginCount), LockedUntil: pgconv.TimeFromPg(row.LockedUntil),
-				Before: person.LockoutState{FailedCount: int(row.PrevFailedCount), LastFailedAt: pgconv.TimeFromPg(row.PrevLastFailedAt), LockedUntil: pgconv.TimeFromPg(row.PrevLockedUntil)}}
-			prevActive := row.PrevLockedUntil.Valid && row.PrevLockedUntil.Time.After(now)
-			o.JustLocked = o.LockedAt(now) && !prevActive
-			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = o
+			out[membership.ID(pgconv.UUIDFromPg(row.MembershipID).String())] = lockoutOutcomeOf(
+				row.FailedLoginCount, row.LockedUntil, row.PrevFailedCount, row.PrevLastFailedAt, row.PrevLockedUntil, now)
 		}
 		return nil
 	})

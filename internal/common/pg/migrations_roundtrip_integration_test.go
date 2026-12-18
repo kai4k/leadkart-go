@@ -18,7 +18,7 @@ import (
 // constraint its own table's foreign key depends on before dropping the table.
 func TestMigrations_UpDownToZeroUp(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

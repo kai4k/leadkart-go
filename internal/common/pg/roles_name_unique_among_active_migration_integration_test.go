@@ -5,6 +5,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ const rolesNameUniqueAmongActive = 20261125000008
 // addendum 2026-11-25.
 func TestMigration_RolesNameUniqueAmongActive_DownRenamesInactiveDuplicates(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

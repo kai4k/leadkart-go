@@ -5,6 +5,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ const crmLeadStateCodeMigration = 20261203010001
 // Down then Up is clean.
 func TestMigration_CrmLeadStateCode(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

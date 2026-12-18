@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -114,4 +115,72 @@ func TestMfaChallenge_TheBindingIsNotKeyedByTheSigningSecretItself(t *testing.T)
 	if c.Bound != digest(derive.Sum(nil)) || c.Bound == digest([]byte(hex32a)) {
 		t.Fatalf("bound %q, want the digest under the derived key", c.Bound)
 	}
+}
+
+// A challenge never carries the browser's digest, readable or not (review M1): its mark is a MAC under the
+// challenge's own id that only the server can check against a digest, so two challenges of one browser
+// share nothing; a challenge of an unknown browser carries none.
+func TestMfaChallenge_CarriesNoReadableDigestOfTheKnownBrowser(t *testing.T) {
+	t.Parallel()
+	iss := issuerWithSecret(t, "k1", hex32a, challengeNow)
+	id := newDevice(t)
+	digest := iss.DeviceDigest(id)
+	args := jwt.MfaChallengeArgs{PersonID: challengedPerson, SecurityStamp: "s", Offered: []string{"m-1"}, DeviceLabel: "unit", Device: &digest}
+	tok, _, err := iss.IssueMfaChallenge(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := iss.VerifyMfaChallenge(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !claims.HasDevice() || !iss.MfaChallengeDevice(claims, digest) {
+		t.Fatal("the challenge is not bound to its browser")
+	}
+	if iss.MfaChallengeDevice(claims, iss.DeviceDigest(newDevice(t))) {
+		t.Fatal("the challenge is bound to another browser's digest too")
+	}
+	payload := string(payloadBytes(t, tok))
+	for name, secret := range map[string]string{
+		"the device id": base64.RawURLEncoding.EncodeToString(id[:]), "the digest": base64.RawURLEncoding.EncodeToString(digest[:]),
+		"the digest in hex": hex.EncodeToString(digest[:]),
+	} {
+		if strings.Contains(payload, secret) {
+			t.Fatalf("the challenge's payload carries %s", name)
+		}
+	}
+	// Another challenge of the same browser shares no mark with the first.
+	again, _, err := iss.IssueMfaChallenge(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := iss.VerifyMfaChallenge(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c2.Device == claims.Device {
+		t.Fatal("two challenges of one browser carry the same mark: a stable identifier")
+	}
+
+	args.Device = nil
+	bare, _, err := iss.IssueMfaChallenge(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c3, err := iss.VerifyMfaChallenge(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c3.HasDevice() || iss.MfaChallengeDevice(c3, digest) {
+		t.Fatal("an unknown browser's challenge is bound to a browser")
+	}
+}
+
+func payloadBytes(t *testing.T, token string) []byte {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

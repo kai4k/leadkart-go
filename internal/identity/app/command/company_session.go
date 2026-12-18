@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
@@ -52,6 +53,8 @@ type ChooseCompanyCommand struct {
 	Token        string
 	MembershipID membership.ID
 	DeviceLabel  string // the refresh family's label; the port derives one when the body has none
+	// DeviceToken is the one the browser holds, empty for none: a full sign-in answers it renewed.
+	DeviceToken DeviceToken
 }
 
 // ChooseCompanyHandler opens the session a company choice asked for (ADR 0079). The token must
@@ -105,6 +108,11 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 				if err := h.opener.lockPerson(ctx, who, signin.ErrCompanyChoiceExpired); err != nil {
 					return err
 				}
+				// The offered logins are re-read in company-name order below, the trust's in membership
+				// order: take them all in membership order first (N1).
+				if err := h.opener.lockLogins(ctx, membershipIDsOf(claims.Offered)); err != nil {
+					return err
+				}
 				var err error
 				opened, err = h.opener.families.CountForPerson(ctx, who)
 				if err != nil {
@@ -131,6 +139,7 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 		membership:  cmd.MembershipID,
 		deviceLabel: cmd.DeviceLabel,
 		mfaAt:       unixTime(claims.MfaAt),
+		device:      &deviceGrant{presented: cmd.DeviceToken, proven: membershipIDsOf(claims.Offered)},
 	})
 }
 
@@ -310,6 +319,10 @@ type sessionStart struct {
 	mfaAt time.Time
 	// stepUpAt is the step-up the new session keeps (a switch keeps the one it moves from).
 	stepUpAt time.Time
+	// device is set by a full sign-in: the session answers the browser's device token (the presented one
+	// renewed when it is valid for the person's address, else a new one). nil for a company switch, which is no
+	// sign-in.
+	device *deviceGrant
 }
 
 // sessionRead is what the session transaction read under its locks: the new family and the
@@ -318,6 +331,10 @@ type sessionRead struct {
 	family     *refreshtoken.Family
 	stamp      string
 	mustChange bool
+	// email is the person's address as the session step read it, the one a device token is bound to.
+	email email.Address
+	// deviceID is the browser a full sign-in answers a token for (set when the start carries a device grant).
+	deviceID jwt.DeviceID
 }
 
 // sessionOpener opens a session in a membership: the login's, a company choice's and (ADR 0079)
@@ -340,6 +357,8 @@ type sessionOpener struct {
 	refreshTTL  time.Duration
 	idleTTL     time.Duration
 	newFamilyID func() refreshtoken.FamilyID
+	// devices are the known browsers' trust and counters (nil: none, tests only).
+	devices login.DeviceCountProvider
 }
 
 // open opens the session s asks for. See [sessionOpener] and [LoginHandler.Handle] steps 5-8.
@@ -400,6 +419,13 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 		return LoginResult{}, fmt.Errorf("%s: issue jwt: %w", o.op, err)
 	}
 
+	// A full sign-in answers the browser's device token (ruling 2: never a refresh, an impersonation, a
+	// step-up, a company switch or a failed attempt).
+	var deviceToken DeviceToken
+	if s.device != nil {
+		deviceToken = o.issueDeviceToken(read.email, read.deviceID)
+	}
+
 	return LoginResult{
 		AccessToken:          access,
 		RefreshTokenPlain:    mintPair.Plaintext,
@@ -408,6 +434,7 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 		TenantID:             tn.ID(),
 		MembershipID:         m.ID(),
 		MustChangePassword:   mustChange,
+		DeviceToken:          deviceToken,
 	}, nil
 }
 
@@ -436,7 +463,7 @@ func (o sessionOpener) open(ctx context.Context, s sessionStart) (LoginResult, e
 func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, membershipID membership.ID, tenantID tenant.ID, firstHash refreshtoken.TokenHash) (sessionRead, error) {
 	var read sessionRead
 	err := o.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		_, l, proven, err := o.recheck(ctx, s.check, membershipID)
+		cur, l, proven, err := o.recheck(ctx, s.check, membershipID)
 		if err != nil {
 			return err
 		}
@@ -463,7 +490,14 @@ func (o sessionOpener) insertSession(ctx context.Context, s sessionStart, member
 		if err := o.replaceSession(ctx, s.check.person, family.ID(), in, s.from); err != nil {
 			return err
 		}
-		read = sessionRead{family: family, stamp: l.SecurityStamp().String(), mustChange: l.MustChangePassword()}
+		read = sessionRead{family: family, stamp: l.SecurityStamp().String(), mustChange: l.MustChangePassword(), email: cur.Email()}
+		if s.device != nil {
+			id, err := o.trustBrowser(ctx, cur.Email(), s.check.person, *s.device, s.check.refused)
+			if err != nil {
+				return err
+			}
+			read.deviceID = id
+		}
 		return nil
 	})
 	if err != nil {
@@ -532,6 +566,28 @@ func (o sessionOpener) recheckLoginBy(ctx context.Context, read loginRead, id me
 		return nil, refused
 	}
 	return l, nil
+}
+
+// lockLogins takes the login rows of every id FOR SHARE, once each, in membership order: the order a
+// registration of failed passwords locks them in ([login.AttemptCounter.UpdateByIDsOnFailedLogins]). A session
+// transaction takes it right after the person row, before its first write to a login, so every later login
+// lock (a clear or a revert on the login's own row, the target's re-read, the trust's re-reads, the second
+// step's re-proof in company-name order) is one it already holds, and a stranger's registration, which
+// locks the same rows in the same order, can queue behind this transaction but never cross it (review F7 fix
+// wave 1, N1: a mixed attempt reverted the higher login's row before it re-read the lower). A login gone
+// since is skipped: the step that needs it refuses with its own answer.
+func (o sessionOpener) lockLogins(ctx context.Context, ids ...[]membership.ID) error {
+	var all []membership.ID
+	for _, s := range ids {
+		all = append(all, s...)
+	}
+	slices.Sort(all)
+	for _, id := range slices.Compact(all) {
+		if _, err := o.logins.GetByIDForShare(ctx, id); err != nil && !errors.Is(err, login.ErrNotFound) {
+			return fmt.Errorf("%s: lock the login: %w", o.op, err)
+		}
+	}
+	return nil
 }
 
 // lockPerson takes the person row (FOR NO KEY UPDATE, no write) as the first step of a session

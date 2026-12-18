@@ -9,6 +9,8 @@ import (
 	"time"
 
 	jwtv5 "github.com/golang-jwt/jwt/v5"
+
+	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 )
 
 // MfaChallengeAudienceClaim is the audience of an MFA challenge token: the answer to a right
@@ -42,6 +44,11 @@ type MfaChallengeClaims struct {
 	Offered     []string `json:"offered"`
 	Enrol       bool     `json:"enrol,omitzero"`
 	DeviceLabel string   `json:"device_label,omitzero"`
+	// Device marks that the password step counted on a known browser's rows (empty: on the logins' own):
+	// a MAC of the browser's digest under this challenge's own id, never the digest (a readable claim of a
+	// stable browser identifier). The second step presents the browser's token again and the server maps
+	// the mark back ([Issuer.MfaChallengeDevice]).
+	Device string `json:"device,omitzero"`
 
 	// kid names the signing key of the verified token, whose secret keys Bound too.
 	kid string
@@ -72,6 +79,8 @@ type MfaChallengeArgs struct {
 	Offered       []string
 	Enrol         bool
 	DeviceLabel   string
+	// Device is the known browser the password was counted on, when it was one.
+	Device *login.DeviceDigest
 }
 
 // IssueMfaChallenge mints a challenge token ([MfaChallengeTTL]) and answers it and its expiry.
@@ -95,7 +104,7 @@ func (i *Issuer) IssueMfaChallenge(a MfaChallengeArgs) (token string, expiresAt 
 			ExpiresAt: jwtv5.NewNumericDate(expiresAt),
 		},
 		Purpose: MfaChallengePurpose, Bound: mfaChallengeBinding(i.current.Secret, jti, a.SecurityStamp, a.Opened),
-		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel,
+		Offered: a.Offered, Enrol: a.Enrol, DeviceLabel: a.DeviceLabel, Device: mfaChallengeDeviceMark(i.current.Secret, jti, a.Device),
 	}
 	tok := jwtv5.NewWithClaims(jwtv5.SigningMethodHS256, claims)
 	tok.Header["kid"] = i.current.KeyID
@@ -171,4 +180,27 @@ func unixOrZero(t time.Time) int64 {
 		return 0
 	}
 	return t.Unix()
+}
+
+// mfaChallengeDeviceMark is the challenge's mark of the known browser d in challenge jti, "" for none: a
+// MAC under a key derived from the signing secret for this use alone, over the challenge's id and the
+// digest, so no two challenges carry the same mark for one browser and the digest is not recoverable.
+func mfaChallengeDeviceMark(secret []byte, jti string, d *login.DeviceDigest) string {
+	if d == nil {
+		return ""
+	}
+	mac := hmac.New(sha256.New, derivedKey(secret, "leadkart mfa challenge device v1"))
+	_, _ = fmt.Fprintf(mac, "%s\x00", jti)
+	mac.Write(d[:])
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// HasDevice reports whether the password step was counted on a known browser's rows.
+func (c MfaChallengeClaims) HasDevice() bool { return c.Device != "" }
+
+// MfaChallengeDevice reports whether challenge c, as [Issuer.VerifyMfaChallenge] answered it, was issued for
+// the known browser d. Constant time.
+func (i *Issuer) MfaChallengeDevice(c MfaChallengeClaims, d login.DeviceDigest) bool {
+	secret, ok := i.secretOf(c.kid)
+	return ok && c.HasDevice() && hmac.Equal([]byte(c.Device), []byte(mfaChallengeDeviceMark(secret, c.ID, &d)))
 }
