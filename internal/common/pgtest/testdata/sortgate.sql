@@ -83,3 +83,24 @@ SELECT note, n FROM walk;
 
 -- name: CountItems :one
 SELECT count(*) FROM pgtest_sortgate.items;
+
+-- name: WalkItemsByNoteWithAFilterInTheSeek :many
+-- The same walk with a filter inside the LIMIT 1: a step reads every entry up to the first that passes, so n steps read more than n entries.
+WITH RECURSIVE walk AS (
+    SELECT x.note, 1 AS n
+    FROM   (SELECT ''::text AS note OFFSET 0) c
+    CROSS  JOIN LATERAL (SELECT note FROM pgtest_sortgate.items WHERE note > c.note AND label < sqlc.arg(label)::text ORDER BY note LIMIT 1) x
+    UNION ALL
+    SELECT x.note, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (SELECT note FROM pgtest_sortgate.items WHERE note > w.note AND label < sqlc.arg(label)::text ORDER BY note LIMIT 1) x
+    WHERE  w.n < sqlc.arg(steps)::int
+)
+SELECT note, n FROM walk;
+
+-- name: FirstItemsAfter :many
+-- A plan-time constant below the histogram: the planner probes the index's end while planning, which the helper must take off.
+SELECT id FROM pgtest_sortgate.items WHERE note > sqlc.arg(after)::text ORDER BY note LIMIT 5;
+
+-- name: ItemsOfACompany :many
+SELECT id FROM pgtest_sortgate.items WHERE tenant_id = sqlc.arg(tenant_id)::uuid;

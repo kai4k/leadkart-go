@@ -362,3 +362,40 @@ func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
 		t.Errorf("findings %q, want one that refuses the parallel plan", rec.findings)
 	}
 }
+
+// The measurement is calibrated against shapes whose reads are known: a filter inside the seek reads more than its steps (what the gate
+// exists to catch), a constant the planner probes the index for costs the execution only its own reads, and a bitmap scan counts the entries
+// it collected, not the heap tuples it then fetched.
+func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	ctx := t.Context()
+
+	filtered := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNoteWithAFilterInTheSeek")
+	_, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, filtered, filtered.Args(t, nil, map[string]any{"steps": int32(100), "label": "8"}))
+	if reads <= 100 {
+		t.Errorf("100 steps with a filter in the seek read %d, want more than 100", reads)
+	}
+
+	probed := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "FirstItemsAfter")
+	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, probed, probed.Args(t, nil, map[string]any{"after": ""})); reads != 5 {
+		t.Errorf("a LIMIT 5 index read after a probed constant read %d, want exactly 5", reads)
+	}
+
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, count, nil); reads != sortgateCompanies*sortgateRowsEach {
+		t.Errorf("a count of the table read %d, want exactly %d", reads, sortgateCompanies*sortgateRowsEach)
+	}
+
+	if _, err := db.Exec(ctx, `SET enable_indexscan = off; SET enable_seqscan = off; SET enable_indexonlyscan = off`); err != nil {
+		t.Fatalf("force a bitmap scan: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET enable_indexscan; RESET enable_seqscan; RESET enable_indexonlyscan`)
+	})
+	bitmap := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ItemsOfACompany")
+	plan, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, bitmap, bitmap.Args(t, nil, map[string]any{"tenant_id": company}))
+	if !strings.Contains(plan, "Bitmap Heap Scan") || reads != sortgateRowsEach {
+		t.Errorf("a bitmap scan of one company read %d, want its %d index entries (plan has a Bitmap Heap Scan: %v)", reads, sortgateRowsEach, strings.Contains(plan, "Bitmap Heap Scan"))
+	}
+}
