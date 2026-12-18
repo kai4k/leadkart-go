@@ -835,3 +835,25 @@ func TestReceiptRepo_ACancelKeepsItsWordToTheOrderAndARetryRestartsTheClock(t *t
 	require.Equal(t, word, again.ForOrder)
 	require.WithinDuration(t, cancelled, *b.receiptOf(r.ID()).CancelledAt(), time.Millisecond, "the cancel's own moment stays")
 }
+
+// AC3b fix wave m6: the dismissals table itself accepts a dismissal of any step, so the domain is the guard: an applied step
+// read back from the database is refused (ErrNothingToDismiss), and no dismissal is written for it.
+func TestReceiptEffectDismissal_AnAppliedStepIsRefusedByTheDomain(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	token := b.tokenReceipt(o, 1_000)
+	effects := adapters.NewReceiptOrderEffectRepository(b.pool, b.tx)
+	applied, err := receipteffect.New(receipteffect.NewInput{TenantID: b.tid, ReceiptID: receipteffect.ID(token), OrderID: o.ID().String(),
+		Status: receipteffect.Applied, OrderState: order.StateConfirmed, By: b.actor, At: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return effects.Add(ctx, applied) }))
+
+	stored, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
+	require.NoError(t, err)
+	require.Equal(t, receipteffect.Applied, stored.Status())
+	_, err = receipteffect.Dismiss(stored, receipteffect.DismissInput{By: creditapplication.Author{MembershipID: b.actor}, Reason: "Fixed the order by hand.", At: nowUTC()})
+	require.ErrorIs(t, err, receipteffect.ErrNothingToDismiss)
+	again, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
+	require.NoError(t, err)
+	require.Nil(t, again.Dismissal(), "nothing was written")
+}
