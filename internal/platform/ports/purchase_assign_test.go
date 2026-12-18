@@ -3,6 +3,7 @@ package ports_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -96,4 +97,18 @@ func TestPurchase_AssigneeMustBeAUUID(t *testing.T) {
 	crm := permission.IdentityPermissions.Crm.Leads
 	code, body := buyAssigning(t, append([]string{crm.Assign}, buyerPerms...), team{}, "not-a-uuid")
 	require.Equal(t, http.StatusBadRequest, code, body)
+}
+
+// Naming yourself is not an assignment to someone else: it needs no assign permission, however the id is cased, and goes on to the
+// account's own refusal (this company has no account).
+func TestPurchase_NamingYourselfNeedsNoAssignPermission(t *testing.T) {
+	t.Parallel()
+	claims := tenantClaims(buyerPerms)
+	a, _, _ := buildApp(t)
+	for _, id := range []string{claims.MembershipID, strings.ToUpper(claims.MembershipID)} {
+		rec := doRequest(t, wireMux(t, claims, a), "POST", "/api/v1/marketplace/purchases",
+			ports.RequestPurchaseBody{LeadID: ids.NewV7().String(), AssignToMembershipID: id})
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "paid_mode_unavailable")
+	}
 }

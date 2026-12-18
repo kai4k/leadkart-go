@@ -47,19 +47,32 @@ LIMIT  sqlc.arg(page_size);
 -- The contacts of a page's uploads by state, and how many of the open ones (new, in call, busy) are not marked do-not-contact: the
 -- progress an upload shows. Read for the page's uploads only (at most a page), each by idx_uvc_upload.
 SELECT c.upload_id, c.state, count(*)::bigint AS n,
+       count(*) FILTER (WHERE c.state = 'verified' AND c.verified_at >= u.approved_at)::bigint AS n_by_approval,
        count(*) FILTER (WHERE c.state IN ('new', 'in_call', 'busy')
                         AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked))::bigint AS n_open
 FROM   platform.unverified_contacts c
+JOIN   platform.contact_uploads u ON u.id = c.upload_id
 WHERE  c.upload_id = ANY(sqlc.arg(ids)::uuid[])
 GROUP  BY c.upload_id, c.state;
 
+-- name: ListUploadsStillOpen :many
+-- Which of the given uploads still have a contact an approval would verify (open and not marked do-not-contact): one probe per upload that
+-- stops at its first such contact, never a count of the upload's contacts. What the list reads to tell approving from approved.
+SELECT u.id
+FROM   platform.contact_uploads u
+WHERE  u.id = ANY(sqlc.arg(ids)::uuid[])
+AND    EXISTS (SELECT 1 FROM platform.unverified_contacts c
+               WHERE c.upload_id = u.id AND c.state IN ('new', 'in_call', 'busy')
+               AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked));
+
 -- name: ListOpenUploadContactIDs :many
 -- The ids, in id order after after_id, of an upload's contacts still in the queue (new, in call, busy) whose number is not marked
--- do-not-contact: what the approval verifies, a page at a time.
+-- do-not-contact, created at or before the approval (a contact that landed later is not the approver's to verify): what the approval verifies, a page at a time.
 SELECT c.id
 FROM   platform.unverified_contacts c
 WHERE  c.upload_id = sqlc.arg(upload_id)::uuid
 AND    c.state IN ('new', 'in_call', 'busy')
+AND    c.created_at <= sqlc.arg(created_through)::timestamptz
 AND    c.id > sqlc.arg(after_id)::uuid
 AND    NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked)
 ORDER  BY c.id

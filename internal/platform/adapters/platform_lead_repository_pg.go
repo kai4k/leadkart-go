@@ -166,6 +166,7 @@ func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 		FailureCode:       p.FailureCode,
 		CrmLinkedExisting: p.CrmLinkedExisting,
 		AssignTo:          assignTo,
+		ConfirmedInCrm:    p.ConfirmInCrm,
 		PurchasedAt:       pgconv.TimeFromPg(p.PurchasedAt),
 		RequestedAt:       pgconv.TimeFromPg(p.RequestedAt),
 		ConfirmedAt:       pgconv.TimePtrFromPg(p.ConfirmedAt),
@@ -324,6 +325,7 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 			CreatedByMembershipID: pgconv.PgUUID(membershipID), PurchasedAt: pgconv.PgRequiredTimestamp(s.PurchasedAt),
 			State: string(platformlead.PurchasePending), ListPricePaisa: s.ListPricePaisa,
 			AssignToMembershipID: assignee,
+			ConfirmInCrm:         s.ConfirmedInCrm,
 		})
 		if err != nil {
 			if isUniqueViolation(err) {

@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
 )
 
@@ -50,6 +51,7 @@ type VerifyUnverifiedContactHandler struct {
 	outboxEnq OutboxEnqueuer
 	now       func() time.Time
 	newLeadID func() platformlead.ID
+	calls     verificationcall.Repository
 }
 
 // NewVerifyUnverifiedContactHandler wires the handler.
@@ -75,13 +77,37 @@ func NewVerifyUnverifiedContactHandler(
 	return VerifyUnverifiedContactHandler{uow: uow, contacts: contacts, tiers: tiers, outboxEnq: outboxEnq, now: now, newLeadID: newLeadID}
 }
 
+// WithCalls gives the handler the contact's calls, so a verify honours the consent answer a call recorded: a call that answered No
+// refuses the verify (consent_given / consent_declined) until a later call answers Yes.
+func (h VerifyUnverifiedContactHandler) WithCalls(calls verificationcall.Repository) VerifyUnverifiedContactHandler {
+	h.calls = calls
+	return h
+}
+
+// declinedOnCall reports whether the latest call that asked the consent question was answered No.
+func (h VerifyUnverifiedContactHandler) declinedOnCall(ctx context.Context, id unverifiedcontact.ID) (bool, error) {
+	if h.calls == nil {
+		return false, nil
+	}
+	calls, err := h.calls.ListByContact(ctx, id) // newest first
+	if err != nil {
+		return false, fmt.Errorf("list calls: %w", err)
+	}
+	for _, c := range calls {
+		if a := c.ConsentGiven(); a != nil {
+			return !*a, nil
+		}
+	}
+	return false, nil
+}
+
 // checkVerifyInput refuses what staff typed, naming the field: the consent a verify needs, the tier, the bounds and the note.
 func checkVerifyInput(cmd VerifyUnverifiedContactCommand) error {
 	if cmd.VerifiedBy.IsZero() {
 		return errors.New("verify: verifiedBy required")
 	}
 	if !cmd.ConsentGiven {
-		return fieldcheck.Invalid(platformlead.ErrInvalid, "consent_given", "required", "a verified lead needs the contact's consent to share its details")
+		return fieldcheck.Invalid(platformlead.ErrInvalid, "consent_given", "consent_required", "a verified lead needs the contact's consent to share its details")
 	}
 	if err := platformlead.CheckPublishInput(cmd.Tier, cmd.SaleLimit, cmd.PriceOverridePaisa); err != nil {
 		return err
@@ -96,6 +122,11 @@ func checkVerifyInput(cmd VerifyUnverifiedContactCommand) error {
 func (h VerifyUnverifiedContactHandler) Handle(ctx context.Context, cmd VerifyUnverifiedContactCommand) (VerifyUnverifiedContactResult, error) {
 	if err := checkVerifyInput(cmd); err != nil {
 		return VerifyUnverifiedContactResult{}, err
+	}
+	if declined, err := h.declinedOnCall(ctx, cmd.ContactID); err != nil {
+		return VerifyUnverifiedContactResult{}, err
+	} else if declined {
+		return VerifyUnverifiedContactResult{}, fieldcheck.Invalid(platformlead.ErrInvalid, "consent_given", "consent_declined", "the contact's last call recorded that they did not consent")
 	}
 	cfg, err := h.tiers.GetTier(ctx, cmd.Tier)
 	if err != nil {

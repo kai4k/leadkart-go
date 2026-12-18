@@ -40,7 +40,7 @@ func (h *LinkPurchaseOnCrmLeadRegistered) Handle(ctx context.Context, evt *crmev
 		if it.PurchaseID == uuid.Nil {
 			continue
 		}
-		err := h.cmd.Handle(ctx, command.LinkPurchaseToCrmCommand{PurchaseID: platformlead.PurchaseID(it.PurchaseID.String()), CrmLeadID: it.LeadID.String()})
+		err := h.cmd.Handle(ctx, command.LinkPurchaseToCrmCommand{TenantID: platformlead.TenantID(evt.TenantIDClaim.String()), PurchaseID: platformlead.PurchaseID(it.PurchaseID.String()), CrmLeadID: it.LeadID.String()})
 		if err != nil && !errors.Is(err, command.ErrPurchaseUnknown) {
 			return fmt.Errorf("platform subscribers: link purchase to the registered crm lead: %w", err)
 		}
@@ -62,7 +62,7 @@ func NewLinkPurchaseOnCrmPurchaseAttached(cmd command.LinkPurchaseToCrmHandler) 
 // Handle is the typed cqrs handler for `crm.purchase_attached.v1`.
 func (h *LinkPurchaseOnCrmPurchaseAttached) Handle(ctx context.Context, evt *crmevents.CrmPurchaseAttachedV1) error {
 	err := h.cmd.Handle(ctx, command.LinkPurchaseToCrmCommand{
-		PurchaseID: platformlead.PurchaseID(evt.PurchaseID.String()), PlatformLeadID: platformlead.ID(evt.PlatformLeadID.String()),
+		TenantID: platformlead.TenantID(evt.TenantIDClaim.String()), PurchaseID: platformlead.PurchaseID(evt.PurchaseID.String()), PlatformLeadID: platformlead.ID(evt.PlatformLeadID.String()),
 		CrmLeadID: evt.LeadID.String(), Existing: true,
 	})
 	if err != nil && !errors.Is(err, command.ErrPurchaseUnknown) {

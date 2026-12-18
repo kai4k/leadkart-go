@@ -3,6 +3,8 @@ package command_test
 import (
 	"context"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
+	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
 
@@ -102,7 +104,7 @@ func TestVerify_RequiresConsent(t *testing.T) {
 	cmd.ConsentGiven = false
 	_, err := f.handler.Handle(t.Context(), cmd)
 	fe, ok := fieldcheck.Of(err)
-	if !ok || fe.Field != "consent_given" || fe.Code != "required" {
+	if !ok || fe.Field != "consent_given" || fe.Code != "consent_required" {
 		t.Fatalf("err = %v, want a field refusal consent_given/required", err)
 	}
 	if len(f.outbox.Events) != 0 {
@@ -255,3 +257,29 @@ func TestVerify_ARolledBackUnitLeavesTheContactInCall(t *testing.T) {
 type downOutbox struct{ err error }
 
 func (o *downOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) error { return o.err }
+
+// A call that recorded "no consent" is not overridden by the form's box: the lead would show consent by the verifier while the call
+// says No. The refusal names the field and writes nothing; a later call that answers Yes lifts it.
+func TestVerify_RefusesWhenTheLatestCallRecordedNoConsent(t *testing.T) {
+	t.Parallel()
+	f := newVerifyFixture(t, nil)
+	calls := platformtest.NewFakeVerificationCallRepository()
+	h := f.handler.WithCalls(calls)
+	logCall := func(consent bool, at time.Time) {
+		call, err := verificationcall.New(verificationcall.ID(ids.NewV7().String()), f.contact, verificationcall.OutcomeVerified, "", time.Time{}, time.Time{}, f.agent, at)
+		require.NoError(t, err)
+		require.NoError(t, call.RecordConsent(consent))
+		require.NoError(t, calls.Add(t.Context(), call))
+	}
+	logCall(false, nowFunc())
+	_, err := h.Handle(t.Context(), f.cmd())
+	fe, ok := fieldcheck.Of(err)
+	require.True(t, ok, "err = %v", err)
+	require.Equal(t, "consent_given", fe.Field)
+	require.Equal(t, "consent_declined", fe.Code)
+	require.Empty(t, f.outbox.Events)
+
+	logCall(true, nowFunc().Add(time.Hour))
+	_, err = h.Handle(t.Context(), f.cmd())
+	require.NoError(t, err)
+}

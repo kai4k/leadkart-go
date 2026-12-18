@@ -24,17 +24,18 @@ type PublishLeadCommand struct {
 type PublishLeadHandler struct {
 	uow       pg.UnitOfWork
 	contacts  unverifiedcontact.Repository
+	mobiles   unverifiedcontact.MobileClaimer
 	leads     platformlead.Repository
 	outboxEnq OutboxEnqueuer
 	now       func() time.Time
 }
 
 // NewPublishLeadHandler wires the handler. now is the fallback for an event that carries no time.
-func NewPublishLeadHandler(uow pg.UnitOfWork, contacts unverifiedcontact.Repository, leads platformlead.Repository, outboxEnq OutboxEnqueuer, now func() time.Time) PublishLeadHandler {
-	if now == nil {
-		panic("command: NewPublishLeadHandler now required")
+func NewPublishLeadHandler(uow pg.UnitOfWork, contacts unverifiedcontact.Repository, mobiles unverifiedcontact.MobileClaimer, leads platformlead.Repository, outboxEnq OutboxEnqueuer, now func() time.Time) PublishLeadHandler {
+	if now == nil || mobiles == nil {
+		panic("command: NewPublishLeadHandler now and mobiles required")
 	}
-	return PublishLeadHandler{uow: uow, contacts: contacts, leads: leads, outboxEnq: outboxEnq, now: now}
+	return PublishLeadHandler{uow: uow, contacts: contacts, mobiles: mobiles, leads: leads, outboxEnq: outboxEnq, now: now}
 }
 
 // Handle publishes the lead of the event's contact.
@@ -55,11 +56,22 @@ func (h PublishLeadHandler) Handle(ctx context.Context, cmd PublishLeadCommand) 
 		if c.State() != unverifiedcontact.StateVerified {
 			return fmt.Errorf("publish lead: contact %s is %s, not verified: %w", ev.ContactID, c.State(), ErrContactAlreadyTerminal)
 		}
+		// The number's register lock, then the number's mark as it stands now: a mark committed after the verify is honoured, and one
+		// that arrives during this transaction waits for it, so its follower finds the lead. A refusal here is the mark itself, which is
+		// read below; a live holder is the contact's own lead or contact and is not this step's question.
+		if _, _, err := h.mobiles.Claim(ctx, c.Form().MobileE164(), c.ID()); err != nil && !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+			return fmt.Errorf("publish lead: lock number: %w", err)
+		}
+		c, err = h.contacts.GetByID(ctx, c.ID())
+		if err != nil {
+			return fmt.Errorf("publish lead: reload contact: %w", err)
+		}
+		mark := c.DoNotContact()
 		verifiedBy := unverifiedcontact.MembershipID(ev.VerifiedByMembershipID)
 		publish := platformlead.Publish{
 			Tier: platformlead.Tier(ev.Tier), SaleLimit: ev.SaleLimit, BasePricePaisa: ev.BasePricePaisa, PriceOverridePaisa: ev.PriceOverridePaisa,
 			GstVerified: ev.GstVerified, VerifiedVia: platformlead.VerifiedVia(ev.VerifiedVia), PublicNote: ev.PublicNote,
-			DoNotContactVersion: ev.DoNotContactVersion,
+			DoNotContactVersion: mark.Version, DoNotContactOn: mark.On,
 		}
 		if ev.ConsentAskedBy != "" {
 			publish.Consent = &platformlead.Consent{AskedBy: unverifiedcontact.MembershipID(ev.ConsentAskedBy), At: ev.ConsentAt}

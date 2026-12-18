@@ -501,3 +501,18 @@ func TestRequestPurchase_NoAssigneeCarriesNone(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Empty(t, got[0].AssignToMembershipID)
 }
+
+// The buyer's acknowledgement that they bought a number their CRM already holds is kept on the (final) purchase.
+func TestRequestPurchase_KeepsTheInCrmConfirmation(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	leadID := seedAvailableLead(t, f.leads)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	f.holds.Hold(tenant, leadID)
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer(), ConfirmInCrm: true})
+	require.NoError(t, err)
+	l, _ := f.leads.GetByID(t.Context(), leadID)
+	p, ok := l.Purchase(out.PurchaseID)
+	require.True(t, ok)
+	require.True(t, p.ConfirmedInCrm())
+}

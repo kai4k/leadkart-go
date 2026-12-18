@@ -128,8 +128,11 @@ func (u *Upload) Approval() *Approval {
 	return &c
 }
 
-// AddChunk extends the log with one committed chunk: rows received and contacts created (a chunk commits whole, so they agree).
+// AddChunk extends the log with one committed chunk (refused once the upload is approved: [ErrAlreadyApproved]): rows received and contacts created (a chunk commits whole, so they agree).
 func (u *Upload) AddChunk(rows, created int) error {
+	if u.approval != nil {
+		return ErrAlreadyApproved // the approval covers the contacts that existed when it was given
+	}
 	if rows < 1 || created != rows {
 		return fmt.Errorf("%w: a committed chunk has %d rows and created %d", ErrInvalid, rows, created)
 	}
@@ -152,7 +155,7 @@ func (u *Upload) Approve(a Approval, by unverifiedcontact.MembershipID, now time
 	}
 	reason := strings.TrimSpace(a.Reason)
 	if reason == "" {
-		return fieldcheck.Invalid(ErrInvalid, "reason", "required", "an approval needs a reason")
+		return fieldcheck.Invalid(ErrInvalid, "reason", "reason_required", "an approval needs a reason")
 	}
 	if err := textlimit.Chars("reason", reason, MaxReasonRunes); err != nil {
 		return fieldcheck.Invalid(ErrInvalid, "reason", "too_long", "reason must be at most %d characters", MaxReasonRunes)

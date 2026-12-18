@@ -70,6 +70,9 @@ func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseC
 	if cmd.AssignToMembershipID != "" {
 		opts = append(opts, platformlead.AssignTo(cmd.AssignToMembershipID))
 	}
+	if cmd.ConfirmInCrm {
+		opts = append(opts, platformlead.ConfirmedInCrm())
+	}
 	now := h.now()
 	err = h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
 		if err := l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now, opts...); err != nil {

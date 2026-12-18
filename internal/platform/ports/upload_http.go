@@ -39,7 +39,7 @@ type ContactUploadStateCountsDto struct {
 	Rejected int `json:"rejected"`
 }
 
-// ContactUploadApprovalDto is an upload's approval; approved_count is read from the contacts' states.
+// ContactUploadApprovalDto is an upload's approval; approved_count (the contacts verified at or after the approval) is answered with the upload itself, never on the list.
 type ContactUploadApprovalDto struct {
 	Tier               string    `json:"tier"`
 	SaleLimit          *int      `json:"sale_limit"`
@@ -47,21 +47,21 @@ type ContactUploadApprovalDto struct {
 	Reason             string    `json:"reason"`
 	By                 string    `json:"by"`
 	At                 time.Time `json:"at"`
-	ApprovedCount      int       `json:"approved_count"`
+	ApprovedCount      *int      `json:"approved_count,omitzero"`
 }
 
 // ContactUploadDto is one bulk upload of contacts. state is open (no approval), approving (approved, contacts still queued that the
 // approval will verify) or approved.
 type ContactUploadDto struct {
-	ID                     string                      `json:"id"`
-	FileName               string                      `json:"file_name"`
-	Rows                   int                         `json:"rows"`
-	Created                int                         `json:"created"`
-	UploadedByMembershipID string                      `json:"uploaded_by_membership_id"`
-	UploadedAt             time.Time                   `json:"uploaded_at"`
-	State                  string                      `json:"state"`
-	StateCounts            ContactUploadStateCountsDto `json:"state_counts"`
-	Approval               *ContactUploadApprovalDto   `json:"approval"`
+	ID                     string                       `json:"id"`
+	FileName               string                       `json:"file_name"`
+	Rows                   int                          `json:"rows"`
+	Created                int                          `json:"created"`
+	UploadedByMembershipID string                       `json:"uploaded_by_membership_id"`
+	UploadedAt             time.Time                    `json:"uploaded_at"`
+	State                  string                       `json:"state"`
+	StateCounts            *ContactUploadStateCountsDto `json:"state_counts,omitzero"`
+	Approval               *ContactUploadApprovalDto    `json:"approval"`
 }
 
 // ListContactUploadsResponse is the page of uploads.
@@ -83,10 +83,15 @@ type ApproveUploadRequest struct {
 func uploadDtoOf(v query.UploadView) ContactUploadDto {
 	d := ContactUploadDto{
 		ID: v.ID, FileName: v.FileName, Rows: v.Rows, Created: v.Created, UploadedByMembershipID: v.UploadedBy, UploadedAt: v.UploadedAt, State: v.State,
-		StateCounts: ContactUploadStateCountsDto{New: v.StateCounts.New, InCall: v.StateCounts.InCall, Busy: v.StateCounts.Busy, Verified: v.StateCounts.Verified, Rejected: v.StateCounts.Rejected},
+	}
+	if c := v.StateCounts; c != nil {
+		d.StateCounts = &ContactUploadStateCountsDto{New: c.New, InCall: c.InCall, Busy: c.Busy, Verified: c.Verified, Rejected: c.Rejected}
 	}
 	if a := v.Approval; a != nil {
-		d.Approval = &ContactUploadApprovalDto{Tier: a.Tier, SaleLimit: a.SaleLimit, PriceOverridePaisa: a.PriceOverridePaisa, Reason: a.Reason, By: a.By, At: a.At, ApprovedCount: a.ApprovedCount}
+		d.Approval = &ContactUploadApprovalDto{Tier: a.Tier, SaleLimit: a.SaleLimit, PriceOverridePaisa: a.PriceOverridePaisa, Reason: a.Reason, By: a.By, At: a.At}
+		if v.StateCounts != nil {
+			d.Approval.ApprovedCount = &a.ApprovedCount
+		}
 	}
 	return d
 }

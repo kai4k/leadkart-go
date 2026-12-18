@@ -594,7 +594,7 @@ func (f platformE2E) startPublishStep(t *testing.T) {
 	tx := pg.NewTransactor(f.Pool)
 	contacts := platformadapters.NewUnverifiedContactRepository(f.Pool, tx)
 	leads := e2eLeadRepository(f.Pool, tx)
-	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, leads, platformadapters.NewOutboxEnqueuer(), time.Now))
+	publish := platformsubscribers.NewPublishLeadOnContactVerified(platformcommand.NewPublishLeadHandler(tx, contacts, platformadapters.NewMobileRegistry(f.Pool), leads, platformadapters.NewOutboxEnqueuer(), time.Now))
 	s := leadPurchaseStack(t, f.Pool)
 	verifyUpload := platformsubscribers.NewVerifyUploadContacts(platformcommand.NewVerifyUploadContactsHandler(
 		platformadapters.NewContactUploadReader(f.Pool, tx),

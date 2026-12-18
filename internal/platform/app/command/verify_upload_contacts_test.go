@@ -3,8 +3,10 @@ package command_test
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -23,10 +25,10 @@ type fakeOpenContacts struct {
 	contacts *platformtest.FakeUnverifiedContactRepository
 }
 
-func (f fakeOpenContacts) OpenContactIDs(ctx context.Context, upload contactupload.ID, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error) {
+func (f fakeOpenContacts) OpenContactIDs(ctx context.Context, upload contactupload.ID, createdThrough time.Time, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error) {
 	var out []unverifiedcontact.ID
 	for id, c := range f.contacts.Store {
-		if c.UploadID() != upload.String() || id <= after {
+		if c.UploadID() != upload.String() || id <= after || c.CreatedAt().After(createdThrough) {
 			continue
 		}
 		switch c.State() {
@@ -68,8 +70,18 @@ func newUploadRig(t *testing.T) uploadRig {
 
 func (r uploadRig) addContact(t *testing.T, mobile string, upload contactupload.ID, move func(*unverifiedcontact.UnverifiedContact)) unverifiedcontact.ID {
 	t.Helper()
+	return r.addContactAtWith(t, mobile, upload, nowFunc(), move)
+}
+
+func (r uploadRig) addContactAt(t *testing.T, mobile string, upload contactupload.ID, at time.Time) unverifiedcontact.ID {
+	t.Helper()
+	return r.addContactAtWith(t, mobile, upload, at, nil)
+}
+
+func (r uploadRig) addContactAtWith(t *testing.T, mobile string, upload contactupload.ID, at time.Time, move func(*unverifiedcontact.UnverifiedContact)) unverifiedcontact.ID {
+	t.Helper()
 	c, err := unverifiedcontact.NewInUpload(unverifiedcontact.ID(ids.NewV7().String()), sampleFormWith(t, mobile),
-		unverifiedcontact.MembershipID(ids.NewV7().String()), upload.String(), nowFunc())
+		unverifiedcontact.MembershipID(ids.NewV7().String()), upload.String(), at)
 	require.NoError(t, err)
 	if move != nil {
 		move(c)
@@ -134,4 +146,55 @@ func TestVerifyUploadContacts_SkipsTerminalAndDnc(t *testing.T) {
 	// the same event again changes nothing: the verified ones are terminal, the marked one stays out
 	require.NoError(t, rig.h.Handle(t.Context(), rig.ev))
 	require.Len(t, rig.outbox.Events, 3)
+}
+
+// A contact that landed after the approval was given is not the approver's to verify: the run covers what existed then, and a
+// replayed approval event leaves the late one in the queue.
+func TestVerifyUploadContacts_LeavesContactsAddedAfterTheApproval(t *testing.T) {
+	t.Parallel()
+	rig := newUploadRig(t)
+	before := rig.addContact(t, "+919822200021", rig.upload, nil)
+	late := rig.addContactAt(t, "+919822200022", rig.upload, rig.ev.OccurredAtUTC.Add(time.Minute))
+	require.NoError(t, rig.h.Handle(t.Context(), rig.ev))
+	require.NoError(t, rig.h.Handle(t.Context(), rig.ev), "a replayed approval is the same run")
+
+	c, _ := rig.contacts.GetByID(t.Context(), before)
+	require.Equal(t, unverifiedcontact.StateVerified, c.State())
+	c, _ = rig.contacts.GetByID(t.Context(), late)
+	require.Equal(t, unverifiedcontact.StateNew, c.State(), "a contact added after the approval stays in the queue")
+}
+
+// poisoned fails the update of one contact, as an invariant that cannot be met does.
+type poisoned struct {
+	unverifiedcontact.Repository
+	bad unverifiedcontact.ID
+}
+
+func (p poisoned) UpdateByID(ctx context.Context, id unverifiedcontact.ID, fn func(*unverifiedcontact.UnverifiedContact) (bool, error)) error {
+	if id == p.bad {
+		return errors.New("poison contact")
+	}
+	return p.Repository.UpdateByID(ctx, id, fn)
+}
+
+// One contact that cannot be verified does not stall the run: the others are verified, and the failure is returned naming it, so the
+// event's dead letter records which contact.
+func TestVerifyUploadContacts_OneBadContactDoesNotStallTheRun(t *testing.T) {
+	t.Parallel()
+	rig := newUploadRig(t)
+	a := rig.addContact(t, "+919822200031", rig.upload, nil)
+	bad := rig.addContact(t, "+919822200032", rig.upload, nil)
+	z := rig.addContact(t, "+919822200033", rig.upload, nil)
+	one := command.NewVerifyUploadContactHandler(platformtest.NewFakeUnitOfWork(rig.contacts), poisoned{rig.contacts, bad}, platformtest.NewFakeTierReader(), rig.outbox, nowFunc,
+		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	h := command.NewVerifyUploadContactsHandler(fakeOpenContacts{rig.contacts}, one, 1)
+
+	err := h.Handle(t.Context(), rig.ev)
+	require.ErrorContains(t, err, bad.String())
+	for _, id := range []unverifiedcontact.ID{a, z} {
+		c, _ := rig.contacts.GetByID(t.Context(), id)
+		require.Equal(t, unverifiedcontact.StateVerified, c.State())
+	}
+	c, _ := rig.contacts.GetByID(t.Context(), bad)
+	require.Equal(t, unverifiedcontact.StateNew, c.State())
 }

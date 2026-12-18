@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -87,7 +88,7 @@ func (r *ContactUploadReader) ListUploads(ctx context.Context, sort listquery.So
 			}
 			rows = got
 		}
-		recs, err := r.withCounts(ctx, q, rows)
+		recs, err := r.withOpenness(ctx, q, rows)
 		out = recs
 		return err
 	})
@@ -99,6 +100,55 @@ func (r *ContactUploadReader) ListUploads(ctx context.Context, sort listquery.So
 
 // withCounts adds each upload's contacts by state (one read for the page's uploads).
 func (r *ContactUploadReader) withCounts(ctx context.Context, q *db.Queries, rows []db.PlatformContactUpload) ([]query.UploadRecord, error) {
+	out, ids, pgids, index := recordsOf(rows)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	counts, err := q.CountUploadContactStates(ctx, pgids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Counted = true
+	}
+	for _, c := range counts {
+		i, ok := index[pgconv.UUIDFromPg(c.UploadID)]
+		if !ok {
+			continue
+		}
+		out[i].StateCounts[c.State] = int(c.N)
+		out[i].Pending += int(c.NOpen)
+		out[i].ApprovedCount += int(c.NByApproval)
+	}
+	return out, nil
+}
+
+// withOpenness answers the page without counting any upload's contacts: an approved upload is told approving from approved by one
+// probe for a contact its approval would still verify.
+func (r *ContactUploadReader) withOpenness(ctx context.Context, q *db.Queries, rows []db.PlatformContactUpload) ([]query.UploadRecord, error) {
+	out, _, _, index := recordsOf(rows)
+	var approved []pgtype.UUID
+	for _, row := range rows {
+		if row.ApprovedAt.Valid {
+			approved = append(approved, row.ID)
+		}
+	}
+	if len(approved) == 0 {
+		return out, nil
+	}
+	still, err := q.ListUploadsStillOpen(ctx, approved)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range still {
+		if i, ok := index[pgconv.UUIDFromPg(id)]; ok {
+			out[i].Pending = 1
+		}
+	}
+	return out, nil
+}
+
+func recordsOf(rows []db.PlatformContactUpload) ([]query.UploadRecord, []uuid.UUID, []pgtype.UUID, map[uuid.UUID]int) {
 	out := make([]query.UploadRecord, len(rows))
 	index := make(map[uuid.UUID]int, len(rows))
 	ids := make([]uuid.UUID, len(rows))
@@ -108,27 +158,12 @@ func (r *ContactUploadReader) withCounts(ctx context.Context, q *db.Queries, row
 		ids[i], pgids[i] = pgconv.UUIDFromPg(row.ID), row.ID
 		index[ids[i]] = i
 	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	counts, err := q.CountUploadContactStates(ctx, pgids)
-	if err != nil {
-		return nil, err
-	}
-	for _, c := range counts {
-		i, ok := index[pgconv.UUIDFromPg(c.UploadID)]
-		if !ok {
-			continue
-		}
-		out[i].StateCounts[c.State] = int(c.N)
-		out[i].Pending += int(c.NOpen)
-	}
-	return out, nil
+	return out, ids, pgids, index
 }
 
 // OpenContactIDs answers the ids, in id order after the cursor, of the upload's contacts an approval would verify (in the queue and
 // not marked do-not-contact), up to limit. It reads inside the writer's transaction when ctx carries one.
-func (r *ContactUploadReader) OpenContactIDs(ctx context.Context, upload contactupload.ID, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error) {
+func (r *ContactUploadReader) OpenContactIDs(ctx context.Context, upload contactupload.ID, createdThrough time.Time, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error) {
 	uid, err := uuid.Parse(upload.String())
 	if err != nil {
 		return nil, fmt.Errorf("contact upload reader: upload id: %w", err)
@@ -141,7 +176,7 @@ func (r *ContactUploadReader) OpenContactIDs(ctx context.Context, upload contact
 	}
 	var out []unverifiedcontact.ID
 	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := r.q.WithTx(tx).ListOpenUploadContactIDs(ctx, db.ListOpenUploadContactIDsParams{UploadID: pgconv.PgUUID(uid), AfterID: pgconv.PgUUID(cursor), PageSize: pageLimit(limit)})
+		rows, err := r.q.WithTx(tx).ListOpenUploadContactIDs(ctx, db.ListOpenUploadContactIDsParams{UploadID: pgconv.PgUUID(uid), AfterID: pgconv.PgUUID(cursor), CreatedThrough: pgconv.PgRequiredTimestamp(createdThrough), PageSize: pageLimit(limit)})
 		for _, id := range rows {
 			out = append(out, unverifiedcontact.ID(pgconv.UUIDFromPg(id).String()))
 		}

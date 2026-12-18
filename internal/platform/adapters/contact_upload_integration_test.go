@@ -10,6 +10,7 @@ package adapters_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -59,12 +60,15 @@ func TestContactUpload_RoundTripAndReader(t *testing.T) {
 	require.Equal(t, 3, got.Pending)
 	require.Nil(t, got.Upload.Approval)
 
-	open, err := reader.OpenContactIDs(t.Context(), uploadID, "", 2)
+	open, err := reader.OpenContactIDs(t.Context(), uploadID, nowUTC().Add(time.Hour), "", 2)
 	require.NoError(t, err)
 	require.Len(t, open, 2)
-	rest, err := reader.OpenContactIDs(t.Context(), uploadID, open[1], 2)
+	rest, err := reader.OpenContactIDs(t.Context(), uploadID, nowUTC().Add(time.Hour), open[1], 2)
 	require.NoError(t, err)
 	require.Len(t, rest, 1)
+	earlier, err := reader.OpenContactIDs(t.Context(), uploadID, nowUTC().Add(-time.Hour), "", 10)
+	require.NoError(t, err)
+	require.Empty(t, earlier, "contacts created after the approval are not the approval's")
 
 	approval := contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}
 	require.NoError(t, uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) {
@@ -82,6 +86,13 @@ func TestContactUpload_RoundTripAndReader(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	require.Equal(t, uploadID, listed[0].Upload.ID)
+	require.False(t, listed[0].Counted, "the list never counts the contacts")
+	require.Empty(t, listed[0].StateCounts)
+	require.Equal(t, 1, listed[0].Pending, "an approved upload with contacts left to verify is approving")
+	after, err := reader.GetUpload(t.Context(), uploadID)
+	require.NoError(t, err)
+	require.True(t, after.Counted)
+	require.Zero(t, after.ApprovedCount, "nothing the approval verified yet")
 	_, err = reader.GetUpload(t.Context(), contactupload.ID(ids.NewV7().String()))
 	require.ErrorIs(t, err, contactupload.ErrNotFound)
 	_ = contactIDs

@@ -13,18 +13,21 @@ import (
 
 const countUploadContactStates = `-- name: CountUploadContactStates :many
 SELECT c.upload_id, c.state, count(*)::bigint AS n,
+       count(*) FILTER (WHERE c.state = 'verified' AND c.verified_at >= u.approved_at)::bigint AS n_by_approval,
        count(*) FILTER (WHERE c.state IN ('new', 'in_call', 'busy')
                         AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked))::bigint AS n_open
 FROM   platform.unverified_contacts c
+JOIN   platform.contact_uploads u ON u.id = c.upload_id
 WHERE  c.upload_id = ANY($1::uuid[])
 GROUP  BY c.upload_id, c.state
 `
 
 type CountUploadContactStatesRow struct {
-	UploadID pgtype.UUID
-	State    string
-	N        int64
-	NOpen    int64
+	UploadID    pgtype.UUID
+	State       string
+	N           int64
+	NByApproval int64
+	NOpen       int64
 }
 
 // The contacts of a page's uploads by state, and how many of the open ones (new, in call, busy) are not marked do-not-contact: the
@@ -42,6 +45,7 @@ func (q *Queries) CountUploadContactStates(ctx context.Context, ids []pgtype.UUI
 			&i.UploadID,
 			&i.State,
 			&i.N,
+			&i.NByApproval,
 			&i.NOpen,
 		); err != nil {
 			return nil, err
@@ -241,22 +245,60 @@ SELECT c.id
 FROM   platform.unverified_contacts c
 WHERE  c.upload_id = $1::uuid
 AND    c.state IN ('new', 'in_call', 'busy')
-AND    c.id > $2::uuid
+AND    c.created_at <= $2::timestamptz
+AND    c.id > $3::uuid
 AND    NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked)
 ORDER  BY c.id
-LIMIT  $3
+LIMIT  $4
 `
 
 type ListOpenUploadContactIDsParams struct {
-	UploadID pgtype.UUID
-	AfterID  pgtype.UUID
-	PageSize int32
+	UploadID       pgtype.UUID
+	CreatedThrough pgtype.Timestamptz
+	AfterID        pgtype.UUID
+	PageSize       int32
 }
 
 // The ids, in id order after after_id, of an upload's contacts still in the queue (new, in call, busy) whose number is not marked
-// do-not-contact: what the approval verifies, a page at a time.
+// do-not-contact, created at or before the approval (a contact that landed later is not the approver's to verify): what the approval verifies, a page at a time.
 func (q *Queries) ListOpenUploadContactIDs(ctx context.Context, arg ListOpenUploadContactIDsParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listOpenUploadContactIDs, arg.UploadID, arg.AfterID, arg.PageSize)
+	rows, err := q.db.Query(ctx, listOpenUploadContactIDs,
+		arg.UploadID,
+		arg.CreatedThrough,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUploadsStillOpen = `-- name: ListUploadsStillOpen :many
+SELECT u.id
+FROM   platform.contact_uploads u
+WHERE  u.id = ANY($1::uuid[])
+AND    EXISTS (SELECT 1 FROM platform.unverified_contacts c
+               WHERE c.upload_id = u.id AND c.state IN ('new', 'in_call', 'busy')
+               AND NOT EXISTS (SELECT 1 FROM platform.do_not_contact_numbers d WHERE d.mobile_e164 = c.mobile_e164 AND d.marked))
+`
+
+// Which of the given uploads still have a contact an approval would verify (open and not marked do-not-contact): one probe per upload that
+// stops at its first such contact, never a count of the upload's contacts. What the list reads to tell approving from approved.
+func (q *Queries) ListUploadsStillOpen(ctx context.Context, ids []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listUploadsStillOpen, ids)
 	if err != nil {
 		return nil, err
 	}

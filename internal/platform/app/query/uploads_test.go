@@ -34,7 +34,7 @@ func upload(id string, approved bool, pending int, counts map[string]int) query.
 	if approved {
 		s.Approval = &contactupload.Approval{Tier: platformlead.TierStandard, Reason: "ok"}
 	}
-	return query.UploadRecord{Upload: s, StateCounts: counts, Pending: pending}
+	return query.UploadRecord{Upload: s, StateCounts: counts, Pending: pending, Counted: true, ApprovedCount: counts["verified"]}
 }
 
 func TestContactUpload_StateDerived(t *testing.T) {
@@ -52,9 +52,20 @@ func TestContactUpload_StateDerived(t *testing.T) {
 		require.Equal(t, want, v.State, id)
 	}
 	v, _ := h.Handle(t.Context(), "approved")
-	require.Equal(t, 2, v.Approval.ApprovedCount, "approved_count is read from the verified contacts")
-	require.Equal(t, query.UploadStateCounts{Verified: 2, Rejected: 1}, v.StateCounts)
+	require.Equal(t, 2, v.Approval.ApprovedCount)
+	require.Equal(t, &query.UploadStateCounts{Verified: 2, Rejected: 1}, v.StateCounts)
+}
 
-	_, err := h.Handle(t.Context(), "missing")
+func TestUploadList_CarriesNoCounts(t *testing.T) {
+	t.Parallel()
+	r := upload("approving", true, 1, nil)
+	r.Counted, r.StateCounts = false, map[string]int{}
+	h := query.NewListUploadsHandler(fakeUploadReader{rows: []query.UploadRecord{r}})
+	page, err := h.Handle(t.Context(), query.ListUploadsQuery{PageSize: 10})
+	require.NoError(t, err)
+	require.Equal(t, query.UploadApproving, page.Items[0].State)
+	require.Nil(t, page.Items[0].StateCounts, "the list never counts an upload's contacts")
+
+	_, err = query.NewGetUploadHandler(fakeUploadReader{}).Handle(t.Context(), "missing")
 	require.ErrorIs(t, err, query.ErrUploadNotFound)
 }

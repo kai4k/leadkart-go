@@ -29,6 +29,10 @@ type UploadRecord struct {
 	StateCounts map[string]int
 	// Pending is how many of its contacts an approval would still verify: open and not marked do-not-contact.
 	Pending int
+	// Counted tells the contacts were counted (a single upload); the list answers only State from a probe, never the counts.
+	Counted bool
+	// ApprovedCount is the contacts the approval verified: verified at or after it, not by a call before it.
+	ApprovedCount int
 }
 
 // UploadView is an upload as the console shows it.
@@ -40,16 +44,16 @@ type UploadView struct {
 	UploadedBy string
 	UploadedAt time.Time
 	State      string
-	// StateCounts always names the five states.
-	StateCounts UploadStateCounts
+	// StateCounts names the five states; nil on the list, which never counts an upload's contacts.
+	StateCounts *UploadStateCounts
 	Approval    *UploadApprovalView
 }
 
 // UploadStateCounts are an upload's contacts by state.
 type UploadStateCounts struct{ New, InCall, Busy, Verified, Rejected int }
 
-// UploadApprovalView is the approval of an upload. ApprovedCount is read from the contacts' states (the upload's verified
-// contacts), never counted as the approval runs.
+// UploadApprovalView is the approval of an upload. ApprovedCount is read from the contacts (verified at or after the approval), never
+// counted as the approval runs; zero on the list.
 type UploadApprovalView struct {
 	Tier               string
 	SaleLimit          *int
@@ -127,13 +131,15 @@ func uploadViewOf(r UploadRecord) UploadView {
 	c := r.StateCounts
 	v := UploadView{
 		ID: s.ID.String(), FileName: s.FileName, Rows: s.Rows, Created: s.Created, UploadedBy: s.UploadedBy.String(), UploadedAt: s.UploadedAt,
-		StateCounts: UploadStateCounts{New: c["new"], InCall: c["in_call"], Busy: c["busy"], Verified: c["verified"], Rejected: c["rejected"]},
-		State:       UploadOpen,
+		State: UploadOpen,
+	}
+	if r.Counted {
+		v.StateCounts = &UploadStateCounts{New: c["new"], InCall: c["in_call"], Busy: c["busy"], Verified: c["verified"], Rejected: c["rejected"]}
 	}
 	if a := s.Approval; a != nil {
 		v.Approval = &UploadApprovalView{
 			Tier: string(a.Tier), SaleLimit: a.SaleLimit, PriceOverridePaisa: a.PriceOverridePaisa, Reason: a.Reason, By: a.By.String(), At: a.At,
-			ApprovedCount: c["verified"],
+			ApprovedCount: r.ApprovedCount,
 		}
 		v.State = UploadApproved
 		if r.Pending > 0 {

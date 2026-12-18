@@ -92,7 +92,7 @@ func TestE2E_Supply_UploadThenApprovePublishesBatch(t *testing.T) {
 		t.Fatalf("commit results = %+v, want three created", res)
 	}
 	up := f.uploadOf(t, op, importID)
-	if up.State != "open" || up.Rows != 3 || up.Created != 3 || up.StateCounts.New != 3 || up.Approval != nil || up.FileName != "april.xlsx" {
+	if up.State != "open" || up.Rows != 3 || up.Created != 3 || up.StateCounts == nil || up.StateCounts.New != 3 || up.Approval != nil || up.FileName != "april.xlsx" {
 		t.Fatalf("upload after the commit = %+v, want open, 3 rows, 3 new, no approval", up)
 	}
 	if d := f.contactDetail(t, op, res[0].ID); d.State != "new" || d.PlatformLeadID != nil {
@@ -125,7 +125,7 @@ func TestE2E_Supply_UploadThenApprovePublishesBatch(t *testing.T) {
 		}
 	}
 	final := f.uploadOf(t, op, importID)
-	if final.State != "approved" || final.StateCounts.Verified != 2 || final.StateCounts.Rejected != 1 || final.Approval.ApprovedCount != 2 {
+	if final.State != "approved" || final.StateCounts == nil || final.StateCounts.Verified != 2 || final.StateCounts.Rejected != 1 || final.Approval.ApprovedCount == nil || *final.Approval.ApprovedCount != 2 {
 		t.Fatalf("upload after the approval = %+v, want approved with 2 verified and 1 rejected", final)
 	}
 	if again := f.id.authedJSON(t, http.MethodPost, uploadsPath+"/"+importID.String()+"/approvals", op, platformports.ApproveUploadRequest{Tier: "standard", Reason: "again"}); again.status != http.StatusConflict || !jsonHasCode(again.body, "already_approved") {

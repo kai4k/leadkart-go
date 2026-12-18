@@ -61,7 +61,7 @@ func TestPublishLead_ReplayLeavesOneLeadOnTheRealTables(t *testing.T) {
 	require.True(t, d.Publishing, "the lead is not written until the worker step runs")
 
 	leads := adapters.NewPlatformLeadRepository(pool, rig.tx)
-	publish := command.NewPublishLeadHandler(rig.tx, rig.contacts, leads, adapters.NewOutboxEnqueuer(), nowUTC)
+	publish := command.NewPublishLeadHandler(rig.tx, rig.contacts, adapters.NewMobileRegistry(pool), leads, adapters.NewOutboxEnqueuer(), nowUTC)
 	ev := integrationevents.ContactVerifiedV1{ContactID: id.String(), PlatformLeadID: leadID.String(), Tier: "standard", SaleLimit: 3, BasePricePaisa: 50000,
 		VerifiedVia: "call", VerifiedByMembershipID: agent.String(), OccurredAtUTC: nowUTC()}
 	for range 2 {

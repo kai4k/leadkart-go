@@ -73,6 +73,9 @@ type Publish struct {
 	// DoNotContactVersion is the do-not-contact register's version the lead was verified at (the contact was not marked then): the
 	// lead follows only the changes newer than it.
 	DoNotContactVersion int64
+	// DoNotContactOn: the number carries the mark at that version, so the lead is written unlisted for it (a mark that landed between the
+	// verify and this publish).
+	DoNotContactOn bool
 }
 
 // maxPublicNote bounds the note a company sees beside the lead.
@@ -140,6 +143,9 @@ func newListing(p Publish, now time.Time) (listing, error) {
 		state: Listed, saleLimit: p.SaleLimit, basePrice: p.BasePricePaisa, override: cloneInt64(p.PriceOverridePaisa),
 		verifiedVia: p.VerifiedVia, lastVerifiedAt: now, consent: p.Consent, publicNote: strings.TrimSpace(p.PublicNote), version: 1,
 		dncVersion: p.DoNotContactVersion,
+	}
+	if p.DoNotContactOn {
+		li.state, li.unlistedReason, li.dncOn = Unlisted, UnlistedForDoNotContact, true
 	}
 	li.currentPrice = li.priceFor(0)
 	return li, nil
@@ -383,13 +389,13 @@ const (
 // [ErrInvalid]) so the port answers errors[field] = [code]. A nil limit or override is "the tier's own".
 func CheckPublishInput(tier Tier, saleLimit *int, override *int64) error {
 	if !tier.IsValid() {
-		return fieldcheck.Invalid(ErrInvalid, "tier", "invalid", "tier %q is not offered", tier)
+		return fieldcheck.Invalid(ErrInvalid, "tier", "invalid_tier", "tier %q is not offered", tier)
 	}
 	if saleLimit != nil && (*saleLimit < 1 || *saleLimit > MaxSaleLimit) {
-		return fieldcheck.Invalid(ErrInvalid, "sale_limit", "out_of_range", "sale_limit must be 1 to %d", MaxSaleLimit)
+		return fieldcheck.Invalid(ErrInvalid, "sale_limit", "invalid_sale_limit", "sale_limit must be 1 to %d", MaxSaleLimit)
 	}
 	if override != nil && (*override < 0 || *override > MaxPricePaisa) {
-		return fieldcheck.Invalid(ErrInvalid, "price_override_paisa", "out_of_range", "price_override_paisa must be 0 to %d", MaxPricePaisa)
+		return fieldcheck.Invalid(ErrInvalid, "price_override_paisa", "invalid_price", "price_override_paisa must be 0 to %d", MaxPricePaisa)
 	}
 	return nil
 }

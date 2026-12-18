@@ -15,6 +15,8 @@ var ErrPurchaseUnknown = errors.New("link purchase to crm: no such purchase")
 // LinkPurchaseToCrmCommand is the CRM's report of the lead a purchase landed on. PlatformLeadID is optional: the registration of a
 // bought lead names only the purchase, the attach names both.
 type LinkPurchaseToCrmCommand struct {
+	// TenantID is the company the CRM event belongs to; a purchase of another company is not this report's (ErrPurchaseUnknown).
+	TenantID       platformlead.TenantID
 	PurchaseID     platformlead.PurchaseID
 	PlatformLeadID platformlead.ID
 	CrmLeadID      string
@@ -48,6 +50,9 @@ func (h LinkPurchaseToCrmHandler) Handle(ctx context.Context, cmd LinkPurchaseTo
 		leadID = found
 	}
 	err := h.leads.UpdateByID(ctx, leadID, func(l *platformlead.PlatformLead) (bool, error) {
+		if p, ok := l.Purchase(cmd.PurchaseID); ok && p.TenantID() != cmd.TenantID {
+			return false, platformlead.ErrPurchaseNotFound // another company's purchase is not found by this report
+		}
 		return l.LinkCrmLead(cmd.PurchaseID, cmd.CrmLeadID, cmd.Existing)
 	})
 	switch {

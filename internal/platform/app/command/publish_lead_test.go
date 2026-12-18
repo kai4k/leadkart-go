@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -21,7 +23,7 @@ func publishFixture(t *testing.T) (verifyFixture, integrationevents.ContactVerif
 	}
 	ev := verifiedEvent(t, f.outbox)
 	publishOutbox := platformtest.NewFakeOutbox()
-	h := command.NewPublishLeadHandler(platformtest.NewFakeUnitOfWork(f.contacts, f.leads), f.contacts, f.leads, publishOutbox, nowFunc)
+	h := command.NewPublishLeadHandler(platformtest.NewFakeUnitOfWork(f.contacts, f.leads), f.contacts, platformtest.NewFakeMobileRegistry(f.contacts), f.leads, publishOutbox, nowFunc)
 	return f, ev, h, publishOutbox
 }
 
@@ -74,4 +76,37 @@ func TestPublishLead_RefusesAContactThatIsNotVerified(t *testing.T) {
 	if !errors.Is(err, unverifiedcontact.ErrNotFound) && !errors.Is(err, command.ErrContactNotFound) {
 		t.Fatalf("err = %v, want the contact not found", err)
 	}
+}
+
+// The number is marked do-not-contact after the verify and before the lead is published (the publish step was retrying): the lead is
+// written, but unlisted for that reason, at the register's version, so a company can never buy a number whose owner said stop.
+func TestPublishLead_ANumberMarkedAfterVerifyIsNotListed(t *testing.T) {
+	t.Parallel()
+	f, ev, h, _ := publishFixture(t)
+	markNumber(t, f.contacts, f.contact, f.agent)
+	if err := h.Handle(t.Context(), command.PublishLeadCommand{Event: ev}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	lead, err := f.leads.GetByID(t.Context(), platformlead.ID(ev.PlatformLeadID))
+	if err != nil {
+		t.Fatalf("lead not stored: %v", err)
+	}
+	if lead.IsAvailable() || lead.Listing().UnlistedReason != platformlead.UnlistedForDoNotContact || !lead.DoNotContactOn() {
+		t.Errorf("lead available=%v reason=%q dnc=%v, want unlisted for do_not_contact", lead.IsAvailable(), lead.Listing().UnlistedReason, lead.DoNotContactOn())
+	}
+	// the register's version, not the verify's: a follower with the same version changes nothing
+	if applied, _ := lead.FollowDoNotContact(ev.DoNotContactVersion+1, true, nowFunc()); applied {
+		t.Error("the lead took the verify's version, not the register's")
+	}
+}
+
+// A number never marked publishes listed, as before.
+func TestPublishLead_AnUnmarkedNumberIsListed(t *testing.T) {
+	t.Parallel()
+	f, ev, h, _ := publishFixture(t)
+	require.NoError(t, h.Handle(t.Context(), command.PublishLeadCommand{Event: ev}))
+	lead, err := f.leads.GetByID(t.Context(), platformlead.ID(ev.PlatformLeadID))
+	require.NoError(t, err)
+	require.True(t, lead.IsAvailable())
+	require.False(t, lead.DoNotContactOn())
 }

@@ -73,7 +73,7 @@ func TestApprove_OnceAndNeedsAReason(t *testing.T) {
 	fe, ok := fieldcheck.Of(err)
 	require.True(t, ok, "a blank reason is a field refusal: %v", err)
 	require.Equal(t, "reason", fe.Field)
-	require.Equal(t, "required", fe.Code)
+	require.Equal(t, "reason_required", fe.Code)
 
 	require.NoError(t, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, SaleLimit: &limit, Reason: " the list was called "}, by, at))
 	got := u.Approval()
@@ -103,4 +103,14 @@ func TestApprove_RefusesWhatTheTierAndBoundsRefuse(t *testing.T) {
 			require.Nil(t, u.Approval())
 		})
 	}
+}
+
+// An approval covers the contacts that exist when it is given: once approved the upload takes no more chunks.
+func TestAddChunk_RefusedAfterApproval(t *testing.T) {
+	t.Parallel()
+	u := newUpload(t)
+	require.NoError(t, u.AddChunk(10, 10))
+	require.NoError(t, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "called them"}, unverifiedcontact.MembershipID(ids.NewV7().String()), at))
+	require.ErrorIs(t, u.AddChunk(5, 5), contactupload.ErrAlreadyApproved)
+	require.Equal(t, 10, u.Created())
 }

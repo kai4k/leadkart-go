@@ -14,9 +14,9 @@ import (
 )
 
 // UploadContactLister is the read side of an approval, declared with its consumer: the ids, in id order after the cursor, of an
-// upload's contacts still in the queue (new, in call, busy) whose number is not marked do-not-contact.
+// upload's contacts created at or before createdThrough (the approval's time) and still in the queue (new, in call, busy) whose number is not marked do-not-contact.
 type UploadContactLister interface {
-	OpenContactIDs(ctx context.Context, upload contactupload.ID, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error)
+	OpenContactIDs(ctx context.Context, upload contactupload.ID, createdThrough time.Time, after unverifiedcontact.ID, limit int) ([]unverifiedcontact.ID, error)
 }
 
 // VerifyUploadContactCommand verifies one contact of an approved upload with the approval's terms.
@@ -112,8 +112,11 @@ func (h VerifyUploadContactHandler) Handle(ctx context.Context, cmd VerifyUpload
 	return verified, nil
 }
 
+// maxFailuresReported bounds how many failed contacts a run's error names.
+const maxFailuresReported = 20
+
 // VerifyUploadContactsHandler runs an approval: it pages the upload's open contacts and verifies each in its own transaction. A
-// contact that fails stops the run with its error (the event is delivered again, and the ones done are skipped); a contact that was
+// contact that fails does not stop the run: the others are verified and the run ends with an error naming the failed ones (the event is delivered again, and the ones done are skipped); a contact that was
 // called, verified or marked meanwhile is skipped by [VerifyUploadContactHandler]. The run is idempotent.
 type VerifyUploadContactsHandler struct {
 	lister   UploadContactLister
@@ -133,8 +136,9 @@ func NewVerifyUploadContactsHandler(lister UploadContactLister, verify VerifyUpl
 func (h VerifyUploadContactsHandler) Handle(ctx context.Context, ev integrationevents.ContactUploadApprovedV1) error {
 	upload := contactupload.ID(ev.UploadID)
 	var after unverifiedcontact.ID
+	var failed []error
 	for {
-		page, err := h.lister.OpenContactIDs(ctx, upload, after, h.pageSize)
+		page, err := h.lister.OpenContactIDs(ctx, upload, ev.OccurredAtUTC, after, h.pageSize)
 		if err != nil {
 			return fmt.Errorf("verify upload contacts: list open contacts: %w", err)
 		}
@@ -143,11 +147,18 @@ func (h VerifyUploadContactsHandler) Handle(ctx context.Context, ev integratione
 				ContactID: id, UploadID: upload, Tier: platformlead.Tier(ev.Tier), SaleLimit: ev.SaleLimit, PriceOverridePaisa: ev.PriceOverridePaisa,
 				ApprovedBy: unverifiedcontact.MembershipID(ev.ByMembershipID),
 			}); err != nil {
-				return fmt.Errorf("verify upload contacts: contact %s: %w", id, err)
+				if ctx.Err() != nil {
+					return fmt.Errorf("verify upload contacts: %w", ctx.Err())
+				}
+				// one contact that cannot be verified must not stall the others: the run goes on and the failure is returned at its end
+				failed = append(failed, fmt.Errorf("contact %s: %w", id, err))
 			}
 			after = id
 		}
 		if len(page) < h.pageSize {
+			if len(failed) > 0 {
+				return fmt.Errorf("verify upload contacts: %d contacts failed: %w", len(failed), errors.Join(failed[:min(len(failed), maxFailuresReported)]...))
+			}
 			return nil
 		}
 	}

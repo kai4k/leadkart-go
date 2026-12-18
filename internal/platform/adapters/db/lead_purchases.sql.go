@@ -110,9 +110,9 @@ const insertLeadPurchase = `-- name: InsertLeadPurchase :exec
 
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, requested_at, state,
-    list_price_paisa, assign_to_membership_id
+    list_price_paisa, assign_to_membership_id, confirm_in_crm
 ) VALUES (
-    $1, $2, $3, $4, $5, $5, $6, $7, $8
+    $1, $2, $3, $4, $5, $5, $6, $7, $8, $9
 )
 `
 
@@ -125,6 +125,7 @@ type InsertLeadPurchaseParams struct {
 	State                 string
 	ListPricePaisa        int64
 	AssignToMembershipID  pgtype.UUID
+	ConfirmInCrm          bool
 }
 
 // Platform module — marketplace purchase + tier queries. Per ADR 0065 and the purchase saga (ADR 0086).
@@ -140,6 +141,7 @@ func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchase
 		arg.State,
 		arg.ListPricePaisa,
 		arg.AssignToMembershipID,
+		arg.ConfirmInCrm,
 	)
 	return err
 }
