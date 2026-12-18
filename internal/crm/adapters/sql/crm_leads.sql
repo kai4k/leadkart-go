@@ -59,7 +59,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -80,7 +80,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -103,7 +103,7 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -431,7 +431,7 @@ CROSS  JOIN LATERAL (
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
-       pending_note, pending_follow_up_at, import_kind
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l

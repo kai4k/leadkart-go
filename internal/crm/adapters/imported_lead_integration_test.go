@@ -71,42 +71,64 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 	require.Empty(t, steps)
 }
 
-// ?source=imported in a company of 60,000 leads, half of them imported (a company that brought its book in), reads the imported slice in order
-// through its own partial index, no Sort (the ordinary statement; it no longer routes to the customers statement,
-// which holds converted leads only). The scoped form (one member's leads, the LATERAL arm of a rep or team list)
-// reads the member's imported leads in order through its own partial index, no Sort.
-func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
+// ?source=imported in a company of 60,000 leads, a tenth of them imported, reads the imported slice in order through
+// its own partial index, no Sort (the ordinary statement; it no longer routes to the customers statement, which
+// holds converted leads only). The scoped form (one member's leads, the LATERAL arm of a rep or team list) reads the
+// member's imported leads in order through the stored imported_assignee column's index, no Sort, whatever the
+// owners look like: imported leads spread over eight members (a few pages each), or one member holding most of
+// them (several pages).
+func TestImportedLeadsRead_SpreadOverManyOwners(t *testing.T) {
+	rows := importedSliceRows(t, "il", `md5('ia' || ((g / 10) % 8))::uuid`, 0, "")
+	require.Len(t, rows, 2, "the company read and the member-scoped read")
+	pgtest.SortGate(t, sharedPG.Pool(), rows)
+}
+
+func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
+	rows := importedSliceRows(t, "ic", `CASE WHEN (g / 10) % 10 < 8 THEN md5('ia0')::uuid ELSE md5('ia' || ((g / 10) % 30))::uuid END`, 0, "")
+	require.Len(t, rows, 2, "the company read and the member-scoped read")
+	pgtest.SortGate(t, sharedPG.Pool(), rows)
+}
+
+// A member holding less than a page of imported leads (thirty members share the slice): the planner prices a sort of
+// those few rows under the walk of the index, so the one Sort it plans sees at most a page.
+func TestImportedLeadsRead_ASmallBookSortsUnderAPage(t *testing.T) {
+	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 10) % 30))::uuid`, 1, "one member's imported leads, about thirty: under a page")
+	require.Len(t, rows, 2, "the company read and the member-scoped read")
+	pgtest.SortGate(t, sharedPG.Pool(), rows)
+}
+
+// importedSliceRows seeds six companies of 10,000 leads under tag, a tenth imported with owners by assignee (SQL over
+// g), and returns the SortGate rows of the company and the member-scoped imported reads of company 0 for member ia0.
+func importedSliceRows(t *testing.T, tag, assignee string, scopedSorts int, bound string) []pgtest.SortGateRow {
+	t.Helper()
 	ctx := t.Context()
-	owner := crmSeedOwner(t, "il")
+	owner := crmSeedOwner(t, tag)
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, import_kind, operator_person_id, assignee_membership_id, created_at)
-		SELECT gen_random_uuid(), md5('il' || (g % 6))::uuid,
-		       CASE WHEN g % 2 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 2 = 0 THEN NULL ELSE gen_random_uuid() END,
-		       CASE WHEN g % 2 = 0 THEN md5('ii' || (g % 6))::uuid END,
-		       CASE WHEN g % 2 = 0 THEN 'k' || g END,
-		       CASE WHEN g % 2 = 0 THEN 'leads' END,
-		       CASE WHEN g % 2 = 0 THEN md5('io')::uuid END,
-		       CASE WHEN g % 2 = 0 THEN md5('ia' || ((g / 2) % 3))::uuid END,
+		SELECT gen_random_uuid(), md5($1::text || (g % 6))::uuid,
+		       CASE WHEN g % 10 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
+		       CASE WHEN g % 10 = 0 THEN NULL ELSE gen_random_uuid() END,
+		       CASE WHEN g % 10 = 0 THEN md5('ii' || (g % 6))::uuid END,
+		       CASE WHEN g % 10 = 0 THEN 'k' || g END,
+		       CASE WHEN g % 10 = 0 THEN 'leads' END,
+		       CASE WHEN g % 10 = 0 THEN md5('io')::uuid END,
+		       CASE WHEN g % 10 = 0 THEN `+assignee+` END,
 		       now() - (g || ' minutes')::interval
-		FROM generate_series(1, 60000) g`)
+		FROM generate_series(1, 60000) g`, tag)
 	require.NoError(t, err)
-	pgtest.SeedTail(t, owner, crmTail("il", 6), "crm.crm_leads")
+	pgtest.SeedTail(t, owner, crmTail(tag, 6), "crm.crm_leads")
 	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
 	require.NoError(t, err)
-	var tenantID uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('il0')::uuid`).Scan(&tenantID))
-
-	var member uuid.UUID
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ia0')::uuid`).Scan(&member))
+	var tenantID, member uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5('ia0')::uuid`, tag).Scan(&tenantID, &member))
 	company := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true})
 	scoped := leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true, "owner_restricted": true, "owner_member": member})
 	stmt := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+	return []pgtest.SortGateRow{
 		{Name: "imported company", Statement: stmt, Named: company, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"idx_crm_leads_tenant_imported_created"}},
 		{Name: "imported scoped to one member", Statement: stmt, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-			WantIndexes: []string{"idx_crm_leads_tenant_assignee_imported_created"}},
-	})
+			WantIndexes: []string{"idx_crm_leads_tenant_imported_assignee_created"}, WantSorts: scopedSorts, SortBound: bound},
+	}
 }
 
 // A customer and a lead may carry the same source key (one key space per import kind); a second lead with the
