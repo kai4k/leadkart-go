@@ -61,7 +61,7 @@ func TestPaymentSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 
 	st := pgtest.ShippedStatement(t, "sql/payments.sql", "CountPaymentSearchKeys")
 	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "no-such-reference", "supplier_id": rare.String(),
-		"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan})
+		"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan, "exact_only": false})
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	rlstest.SetSessionTenant(t, ctx, tx, tid.String())
@@ -88,7 +88,7 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	base := func(desc bool) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "supplier_id": rare.String(), "methods": []string{}, "statuses": []string{}, "search_supplier_ids": []string{},
-			"number_prefix": "PAY-", "reference_prefix": "no-such-reference", "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "row_limit": 51,
+			"number_prefix": "PAY-", "reference_prefix": "no-such-reference", "key_limit": query.MaxSearchKeys, "scan_cap": query.MaxSearchScan, "exact_only": false, "row_limit": 51,
 			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()
@@ -98,7 +98,7 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	rows := []pgtest.SortGateRow{{
 		Name: "the count of a broad prefix", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", "CountPaymentSearchKeys"), Tenant: tid.String(), Modes: both,
 		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "PAY-", "reference_prefix": "no-such-reference", "supplier_id": rare.String(),
-			"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan},
+			"methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxSearchKeys + 1, "scan_cap": query.MaxSearchScan, "exact_only": false},
 		WantIndexes: []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference"}, MinRows: 1,
 	}}
 	for _, s := range []struct {
@@ -117,4 +117,42 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 		})
 	}
 	return rows
+}
+
+// AC3b fix wave 4 (M5), the payments' side of TestReceiptSearch_ACompleteNumberIsFoundUnderABroadPrefix: PAY-1000 is a complete number although
+// 6,000 numbers of 8 digits start with the same key text, over the scan cap.
+func TestPaymentSearch_ACompleteNumberIsFoundUnderABroadPrefix(t *testing.T) {
+	ctx := t.Context()
+	tid := uuid.New()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "purchase.supplier_payments", Where: "tenant_id = $1", Args: []any{tid}},
+		pgtest.Rows{Table: "purchase.suppliers", Where: "tenant_id = $1", Args: []any{tid}})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
+	   SELECT md5('number' || g)::uuid, $1, 'Supplier ' || g, 'other', '29', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 49) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO purchase.supplier_payments (id, tenant_id, number_seq, supplier_id, amount_paise, method, reference, paid_on, on_account_paise,
+	        created_at, created_by_membership_id)
+	   SELECT gen_random_uuid(), $1, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g END, md5('number' || (g % 50))::uuid, 500, 'neft', '',
+	          current_date - (g % 400), 500, now() - (g || ' seconds')::interval, gen_random_uuid()
+	   FROM generate_series(0, 6000) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE purchase.supplier_payments`)
+	require.NoError(t, err)
+
+	pool := purchasePool(t)
+	reader := adapters.PaymentReader{Reader: adapters.NewReader(pool, pg.NewTransactor(pool))}
+	list := func(prefix string) ([]query.PaymentRow, error) {
+		return reader.ListPage(ctx, tenant.ID(tid.String()), query.PaymentFilter{Search: &query.PaymentSearch{NumberPrefix: prefix, ReferencePrefix: "no-such-reference"}},
+			listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
+	}
+	rows, err := list("PAY-1000")
+	require.NoError(t, err, "PAY-1000 is a complete number, whatever starts with it")
+	require.Len(t, rows, 1)
+	require.EqualValues(t, 1000, rows[0].Number)
+	_, err = list("PAY-100")
+	require.ErrorIs(t, err, query.ErrSearchTooBroad, "PAY-100 is no number: it starts every number there is")
 }

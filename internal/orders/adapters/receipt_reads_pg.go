@@ -50,6 +50,7 @@ type receiptsListArgs struct {
 	methods, statuses             []string
 	from, to                      pgtype.Date
 	numberPrefix, referencePrefix string
+	exactOnly                     bool // the text read as the one complete number or reference it is ([narrowSearch])
 	cursorDate                    pgtype.Date
 	cursorNum                     int64
 	cursorID                      pgtype.UUID
@@ -195,15 +196,8 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 			}
 		}
 		if read == readMatching {
-			//nolint:gosec // MaxReceiptSearchKeys is a small constant
-			matches, cerr := q.CountReceiptSearchKeys(ctx, db.CountReceiptSearchKeysParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix,
-				ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads,
-				Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, ProbeLimit: int32(query.MaxReceiptSearchKeys) + 1, ScanCap: query.MaxReceiptSearchScan})
-			if cerr != nil {
-				return fmt.Errorf("orders receipts: count the text's matches: %w", cerr)
-			}
-			if int(matches.Matches) > query.MaxReceiptSearchKeys || matches.Capped {
-				return query.ErrReceiptSearchTooBroad
+			if nerr := narrowSearch(ctx, q, &a); nerr != nil {
+				return nerr
 			}
 		}
 		rows, qerr := r.listBySort(ctx, q, read, sort, a)
@@ -307,28 +301,28 @@ func listReceiptsMatching(ctx context.Context, q *db.Queries, sort listquery.Sor
 	case "date:desc":
 		rows, err := q.ListReceiptsMatchingByDateDesc(ctx, db.ListReceiptsMatchingByDateDescParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key, ScanCap: scan,
 			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
-			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, ExactOnly: a.exactOnly, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByDateDescRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "date:asc":
 		rows, err := q.ListReceiptsMatchingByDateAsc(ctx, db.ListReceiptsMatchingByDateAscParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key, ScanCap: scan,
 			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
-			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, ExactOnly: a.exactOnly, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByDateAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:desc":
 		rows, err := q.ListReceiptsMatchingByAmountDesc(ctx, db.ListReceiptsMatchingByAmountDescParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key, ScanCap: scan,
 			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
-			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, ExactOnly: a.exactOnly, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByAmountDescRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:asc":
 		rows, err := q.ListReceiptsMatchingByAmountAsc(ctx, db.ListReceiptsMatchingByAmountAscParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix, KeyLimit: key, ScanCap: scan,
 			ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods,
-			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, RowLimit: a.limit})
+			Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, SearchLeadIds: a.searchLeads, ExactOnly: a.exactOnly, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsMatchingByAmountAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err

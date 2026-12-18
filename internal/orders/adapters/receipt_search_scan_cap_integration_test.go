@@ -81,7 +81,7 @@ func TestReceiptSearch_AKeyReadStopsAtTheScanCap(t *testing.T) {
 	st := pgtest.ShippedStatement(t, "sql/receipts.sql", "CountReceiptSearchKeys")
 	args := st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "customer_lead_id": rare.String(),
 		"restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxReceiptSearchKeys + 1,
-		"scan_cap": query.MaxReceiptSearchScan})
+		"scan_cap": query.MaxReceiptSearchScan, "exact_only": false})
 	tx, err := pool.Begin(ctx)
 	require.NoError(t, err)
 	rlstest.SetSessionTenant(t, ctx, tx, tid.String())
@@ -110,7 +110,7 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	base := func(desc bool) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "customer_lead_id": rare.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
-			"search_lead_ids": nil, "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan,
+			"search_lead_ids": nil, "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false,
 			"row_limit": 51, "cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()
@@ -120,7 +120,7 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 	rows := []pgtest.SortGateRow{{
 		Name: "the count of a broad prefix", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "CountReceiptSearchKeys"), Tenant: tid.String(), Modes: both,
 		Named: map[string]any{"tenant_id": tid.String(), "number_prefix": "RCT-", "reference_prefix": "no-such-reference", "customer_lead_id": rare.String(),
-			"restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxReceiptSearchKeys + 1, "scan_cap": query.MaxReceiptSearchScan},
+			"restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{}, "probe_limit": query.MaxReceiptSearchKeys + 1, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false},
 		WantIndexes: []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference"}, MinRows: 1,
 	}}
 	for _, s := range []struct {
@@ -137,4 +137,46 @@ func receiptScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 		})
 	}
 	return rows
+}
+
+// AC3b fix wave 4 (M5): a complete number is always findable. Number 1000 is RCT-1000, and 6,000 numbers of 8 digits (10,000,000 ...) start with
+// the same key text, over the scan cap: the broad read refuses, the exact key (the first of its range) answers. A text that is not a
+// complete number of a visible receipt stays refused.
+func TestReceiptSearch_ACompleteNumberIsFoundUnderABroadPrefix(t *testing.T) {
+	ctx := t.Context()
+	tid := uuid.New()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: "tenant_id = $1", Args: []any{tid}})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+	        earmark, earmark_reason, created_at, created_by_membership_id)
+	   SELECT gen_random_uuid(), $1, CASE WHEN g = 0 THEN 1000 ELSE 10000000 + g END, md5('number' || (g % 50))::uuid, 500, 'upi',
+	          current_date - (g % 400), 500, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
+	   FROM generate_series(0, 6000) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
+	require.NoError(t, err)
+
+	pool := ordersPool(t)
+	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
+	list := func(prefix string, filter query.ReceiptFilter) ([]query.ReceiptRow, error) {
+		filter.Search = &query.ReceiptSearch{NumberPrefix: prefix, ReferencePrefix: "no-such-reference"}
+		return reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), filter, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
+	}
+	rows, err := list("RCT-1000", query.ReceiptFilter{})
+	require.NoError(t, err, "RCT-1000 is a complete number, whatever starts with it")
+	require.Len(t, rows, 1)
+	require.Equal(t, "RCT-1000", rows[0].Number)
+	_, err = list("RCT-100", query.ReceiptFilter{})
+	require.ErrorIs(t, err, query.ErrReceiptSearchTooBroad, "RCT-100 is no number: it starts every number there is")
+	var customer uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('number' || 0)::uuid`).Scan(&customer))
+	rows, err = list("RCT-1000", query.ReceiptFilter{CustomerLeadID: customer.String()})
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "the number of the customer asked for")
+	_, err = list("RCT-1000", query.ReceiptFilter{CustomerLeadID: uuid.NewString()})
+	require.ErrorIs(t, err, query.ErrReceiptSearchTooBroad, "a number that is not the asked customer's is a broad prefix again")
 }

@@ -41,41 +41,46 @@ SELECT count(*)::int AS matches,
        -- so the count is not complete and the search is too broad whatever it kept
        ((SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = $1
                                AND c.number_key >= $2::text AND c.number_key < $2::text || chr(1114111)
-                               ORDER BY c.number_key LIMIT $3) c1) >= $3
+                               AND    (NOT $3::boolean OR c.number_key = $2::text)
+                               ORDER BY c.number_key LIMIT $4) c1) >= $4
         OR (SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = $1
-                                  AND c.reference <> '' AND c.reference_key >= $4::text AND c.reference_key < $4::text || chr(1114111)
-                                  ORDER BY c.reference_key LIMIT $3) c2) >= $3)::boolean AS capped
+                                  AND c.reference <> '' AND c.reference_key >= $5::text AND c.reference_key < $5::text || chr(1114111)
+                                  AND    (NOT $3::boolean OR c.reference_key = $5::text)
+                                  ORDER BY c.reference_key LIMIT $4) c2) >= $4)::boolean AS capped
 FROM (
     (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
      WHERE  i.tenant_id = $1
      AND    i.number_key >= $2::text AND i.number_key < $2::text || chr(1114111)
+     AND    (NOT $3::boolean OR i.number_key = $2::text)
      ORDER  BY i.number_key
-     LIMIT  $3) n
+     LIMIT  $4) n
      WHERE  TRUE
-     AND    ($5::uuid IS NULL OR n.supplier_id = $5)
-     AND    (cardinality($6::text[]) = 0 OR n.method = ANY($6::text[]))
-     AND    (cardinality($7::text[]) = 0 OR n.status = ANY($7::text[]))
-     AND    ($8::date IS NULL OR n.paid_on >= $8::date)
-     AND    ($9::date IS NULL OR n.paid_on <= $9::date)
-     LIMIT  $10)
+     AND    ($6::uuid IS NULL OR n.supplier_id = $6)
+     AND    (cardinality($7::text[]) = 0 OR n.method = ANY($7::text[]))
+     AND    (cardinality($8::text[]) = 0 OR n.status = ANY($8::text[]))
+     AND    ($9::date IS NULL OR n.paid_on >= $9::date)
+     AND    ($10::date IS NULL OR n.paid_on <= $10::date)
+     LIMIT  $11)
     UNION ALL
     (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
      WHERE  i.tenant_id = $1
-     AND    i.reference <> '' AND i.reference_key >= $4::text AND i.reference_key < $4::text || chr(1114111)
+     AND    i.reference <> '' AND i.reference_key >= $5::text AND i.reference_key < $5::text || chr(1114111)
+     AND    (NOT $3::boolean OR i.reference_key = $5::text)
      ORDER  BY i.reference_key
-     LIMIT  $3) f
+     LIMIT  $4) f
      WHERE  NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
-     AND    ($5::uuid IS NULL OR f.supplier_id = $5)
-     AND    (cardinality($6::text[]) = 0 OR f.method = ANY($6::text[]))
-     AND    (cardinality($7::text[]) = 0 OR f.status = ANY($7::text[]))
-     AND    ($8::date IS NULL OR f.paid_on >= $8::date)
-     AND    ($9::date IS NULL OR f.paid_on <= $9::date)
-     LIMIT  $10)) k
+     AND    ($6::uuid IS NULL OR f.supplier_id = $6)
+     AND    (cardinality($7::text[]) = 0 OR f.method = ANY($7::text[]))
+     AND    (cardinality($8::text[]) = 0 OR f.status = ANY($8::text[]))
+     AND    ($9::date IS NULL OR f.paid_on >= $9::date)
+     AND    ($10::date IS NULL OR f.paid_on <= $10::date)
+     LIMIT  $11)) k
 `
 
 type CountPaymentSearchKeysParams struct {
 	TenantID        pgtype.UUID
 	NumberPrefix    string
+	ExactOnly       bool
 	ScanCap         int32
 	ReferencePrefix string
 	SupplierID      pgtype.UUID
@@ -96,6 +101,7 @@ func (q *Queries) CountPaymentSearchKeys(ctx context.Context, arg CountPaymentSe
 	row := q.db.QueryRow(ctx, countPaymentSearchKeys,
 		arg.TenantID,
 		arg.NumberPrefix,
+		arg.ExactOnly,
 		arg.ScanCap,
 		arg.ReferencePrefix,
 		arg.SupplierID,
@@ -1092,28 +1098,30 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.number_key = $6::text)
               ORDER  BY i.number_key
-              LIMIT  $13) n
+              LIMIT  $14) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.paid_on >= $11::date)
               AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $14)
+              LIMIT  $15)
              UNION ALL
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.reference_key = $7::text)
               ORDER  BY i.reference_key
-              LIMIT  $13) f
+              LIMIT  $14) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.paid_on >= $11::date)
               AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $14)) k
+              LIMIT  $15)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
              FROM   purchase.supplier_payments r
@@ -1147,6 +1155,7 @@ type ListSupplierPaymentsMatchingByAmountAscParams struct {
 	Statuses          []string
 	PaidFrom          pgtype.Date
 	PaidTo            pgtype.Date
+	ExactOnly         bool
 	ScanCap           int32
 	KeyLimit          int32
 }
@@ -1183,6 +1192,7 @@ func (q *Queries) ListSupplierPaymentsMatchingByAmountAsc(ctx context.Context, a
 		arg.Statuses,
 		arg.PaidFrom,
 		arg.PaidTo,
+		arg.ExactOnly,
 		arg.ScanCap,
 		arg.KeyLimit,
 	)
@@ -1263,28 +1273,30 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.number_key = $6::text)
               ORDER  BY i.number_key
-              LIMIT  $13) n
+              LIMIT  $14) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.paid_on >= $11::date)
               AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $14)
+              LIMIT  $15)
              UNION ALL
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.reference_key = $7::text)
               ORDER  BY i.reference_key
-              LIMIT  $13) f
+              LIMIT  $14) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.paid_on >= $11::date)
               AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $14)) k
+              LIMIT  $15)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
              FROM   purchase.supplier_payments r
@@ -1318,6 +1330,7 @@ type ListSupplierPaymentsMatchingByAmountDescParams struct {
 	Statuses          []string
 	PaidFrom          pgtype.Date
 	PaidTo            pgtype.Date
+	ExactOnly         bool
 	ScanCap           int32
 	KeyLimit          int32
 }
@@ -1354,6 +1367,7 @@ func (q *Queries) ListSupplierPaymentsMatchingByAmountDesc(ctx context.Context, 
 		arg.Statuses,
 		arg.PaidFrom,
 		arg.PaidTo,
+		arg.ExactOnly,
 		arg.ScanCap,
 		arg.KeyLimit,
 	)
@@ -1434,28 +1448,30 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.number_key = $6::text)
               ORDER  BY i.number_key
-              LIMIT  $13) n
+              LIMIT  $14) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.paid_on >= $11::date)
               AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $14)
+              LIMIT  $15)
              UNION ALL
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.reference_key = $7::text)
               ORDER  BY i.reference_key
-              LIMIT  $13) f
+              LIMIT  $14) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.paid_on >= $11::date)
               AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $14)) k
+              LIMIT  $15)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.paid_on
              FROM   purchase.supplier_payments r
@@ -1489,6 +1505,7 @@ type ListSupplierPaymentsMatchingByDateAscParams struct {
 	Statuses          []string
 	PaidFrom          pgtype.Date
 	PaidTo            pgtype.Date
+	ExactOnly         bool
 	ScanCap           int32
 	KeyLimit          int32
 }
@@ -1525,6 +1542,7 @@ func (q *Queries) ListSupplierPaymentsMatchingByDateAsc(ctx context.Context, arg
 		arg.Statuses,
 		arg.PaidFrom,
 		arg.PaidTo,
+		arg.ExactOnly,
 		arg.ScanCap,
 		arg.KeyLimit,
 	)
@@ -1605,28 +1623,30 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.number_key = $6::text)
               ORDER  BY i.number_key
-              LIMIT  $13) n
+              LIMIT  $14) n
               WHERE  TRUE
               AND    ($8::uuid IS NULL OR n.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.paid_on >= $11::date)
               AND    ($12::date IS NULL OR n.paid_on <= $12::date)
-              LIMIT  $14)
+              LIMIT  $15)
              UNION ALL
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = $2
               AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              AND    (NOT $13::boolean OR i.reference_key = $7::text)
               ORDER  BY i.reference_key
-              LIMIT  $13) f
+              LIMIT  $14) f
               WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
               AND    ($8::uuid IS NULL OR f.supplier_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.paid_on >= $11::date)
               AND    ($12::date IS NULL OR f.paid_on <= $12::date)
-              LIMIT  $14)) k
+              LIMIT  $15)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.paid_on
              FROM   purchase.supplier_payments r
@@ -1660,6 +1680,7 @@ type ListSupplierPaymentsMatchingByDateDescParams struct {
 	Statuses          []string
 	PaidFrom          pgtype.Date
 	PaidTo            pgtype.Date
+	ExactOnly         bool
 	ScanCap           int32
 	KeyLimit          int32
 }
@@ -1696,6 +1717,7 @@ func (q *Queries) ListSupplierPaymentsMatchingByDateDesc(ctx context.Context, ar
 		arg.Statuses,
 		arg.PaidFrom,
 		arg.PaidTo,
+		arg.ExactOnly,
 		arg.ScanCap,
 		arg.KeyLimit,
 	)

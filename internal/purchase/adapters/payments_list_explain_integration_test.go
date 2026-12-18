@@ -162,7 +162,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		// a typed text: the number and reference key reads (at most key_limit each) and the named suppliers' walks
 		textIndexes := []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex}
 		text := func(q string, set map[string]any) map[string]any {
-			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": 1000, "scan_cap": 5000, "search_supplier_ids": []string{}}))
+			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": 1000, "scan_cap": 5000, "exact_only": false, "search_supplier_ids": []string{}}))
 		}
 		add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound)
 		add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound)

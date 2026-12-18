@@ -166,7 +166,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
 	base := func(desc bool, set map[string]any) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
-			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": 1000, "scan_cap": 5000, "row_limit": 51,
+			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": 1000, "scan_cap": 5000, "exact_only": false, "row_limit": 51,
 			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()

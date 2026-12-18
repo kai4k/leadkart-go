@@ -210,6 +210,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.number_key = sqlc.arg('number_prefix')::text)
               ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
@@ -223,6 +224,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.reference_key = sqlc.arg('reference_prefix')::text)
               ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
@@ -348,6 +350,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.number_key = sqlc.arg('number_prefix')::text)
               ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
@@ -361,6 +364,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.reference_key = sqlc.arg('reference_prefix')::text)
               ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
@@ -486,6 +490,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.number_key = sqlc.arg('number_prefix')::text)
               ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
@@ -499,6 +504,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.reference_key = sqlc.arg('reference_prefix')::text)
               ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
@@ -624,6 +630,7 @@ keyed AS (
              (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.number_key = sqlc.arg('number_prefix')::text)
               ORDER  BY i.number_key
               LIMIT  sqlc.arg('scan_cap')) n
               WHERE  TRUE
@@ -637,6 +644,7 @@ keyed AS (
              (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
               WHERE  i.tenant_id = sqlc.arg('tenant_id')
               AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              AND    (NOT sqlc.arg('exact_only')::boolean OR i.reference_key = sqlc.arg('reference_prefix')::text)
               ORDER  BY i.reference_key
               LIMIT  sqlc.arg('scan_cap')) f
               WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
@@ -673,14 +681,17 @@ SELECT count(*)::int AS matches,
        -- so the count is not complete and the search is too broad whatever it kept
        ((SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = sqlc.arg('tenant_id')
                                AND c.number_key >= sqlc.arg('number_prefix')::text AND c.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+                               AND    (NOT sqlc.arg('exact_only')::boolean OR c.number_key = sqlc.arg('number_prefix')::text)
                                ORDER BY c.number_key LIMIT sqlc.arg('scan_cap')) c1) >= sqlc.arg('scan_cap')
         OR (SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = sqlc.arg('tenant_id')
                                   AND c.reference <> '' AND c.reference_key >= sqlc.arg('reference_prefix')::text AND c.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+                                  AND    (NOT sqlc.arg('exact_only')::boolean OR c.reference_key = sqlc.arg('reference_prefix')::text)
                                   ORDER BY c.reference_key LIMIT sqlc.arg('scan_cap')) c2) >= sqlc.arg('scan_cap'))::boolean AS capped
 FROM (
     (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
      WHERE  i.tenant_id = sqlc.arg('tenant_id')
      AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+     AND    (NOT sqlc.arg('exact_only')::boolean OR i.number_key = sqlc.arg('number_prefix')::text)
      ORDER  BY i.number_key
      LIMIT  sqlc.arg('scan_cap')) n
      WHERE  TRUE
@@ -694,6 +705,7 @@ FROM (
     (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
      WHERE  i.tenant_id = sqlc.arg('tenant_id')
      AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+     AND    (NOT sqlc.arg('exact_only')::boolean OR i.reference_key = sqlc.arg('reference_prefix')::text)
      ORDER  BY i.reference_key
      LIMIT  sqlc.arg('scan_cap')) f
      WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
