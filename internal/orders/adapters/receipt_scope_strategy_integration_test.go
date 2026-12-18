@@ -12,30 +12,22 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// AC3b fix wave 3 (N2): a company of 100,000 receipts of 5,000 customers (20 each), each with an account. A rep's scope is every lead
-// assigned to them, most of them prospects:
-//   - 2,000 leads of which 20 are customers: reduced to those 20 and read customer by customer, in milliseconds (the company's walk would
-//     read about 100,000/20 x a page of the company's receipts, one heap fetch each, for every page);
-//   - 300 customers (past the chunk of 200): two chunks of the customers' walk, merged;
-//   - 2,000 customers (40%): ten chunks, merged (a scoped read is always per customer: TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds).
-//
-// Each is paged to its end in every sort and equals the scope's receipts sorted here.
-func TestReceiptList_AScopeIsReducedToItsCustomersAndReadByTheStrategyItsShareChooses(t *testing.T) {
+// LF-SB: a company of 100,000 receipts of 5,000 customers (20 each), each with an account. A rep's scope is every lead assigned to them, most of them
+// prospects: 2,000 leads of which 20 are customers, 300 customers (6%), 2,000 customers (40%). The scope is a residual of the company's walk under
+// the scan budget, so a sparse scope reads short pages; each is paged to its end in every sort and equals the scope's receipts sorted here.
+func TestReceiptList_AScopePagedToItsEndAnswersItsReceipts(t *testing.T) {
 	ctx := t.Context()
 	tid := uuid.New()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -87,11 +79,6 @@ func TestReceiptList_AScopeIsReducedToItsCustomersAndReadByTheStrategyItsShareCh
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
 	const page = 500 // a page of a scope of 40,000 receipts is 80 reads, not 2,000
-	pageOf := func(scope []string, sort listquery.Sort, cursor pagination.Cursor) []query.ReceiptRow {
-		rows, lerr := reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, cursor, page)
-		require.NoError(t, lerr)
-		return rows
-	}
 	for _, tc := range []struct {
 		name           string
 		customers, ids int
@@ -117,23 +104,7 @@ func TestReceiptList_AScopeIsReducedToItsCustomersAndReadByTheStrategyItsShareCh
 				}
 				return c
 			})
-			var got []string
-			cursor := pagination.Cursor{}
-			for {
-				rows := pageOf(scope, sort, cursor)
-				for _, r := range rows {
-					got = append(got, r.ID)
-				}
-				if len(rows) < page {
-					break
-				}
-				last := rows[len(rows)-1]
-				cursor = pagination.Cursor{ID: last.ID, SortValue: last.ReceivedOn}
-				if sort.Key == "amount" {
-					amount := last.AmountPaise
-					cursor = pagination.Cursor{ID: last.ID, Num: &amount}
-				}
-			}
+			got := receiptIDsToEnd(t, reader, tid.String(), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, page)
 			wantIDs := make([]string, len(want))
 			for i, r := range want {
 				wantIDs[i] = r.id
@@ -142,23 +113,4 @@ func TestReceiptList_AScopeIsReducedToItsCustomersAndReadByTheStrategyItsShareCh
 		}
 	}
 
-	// the reduction probes the receipts by customer, one probe per lead of the scope (the walks of both strategies are gated per shape in
-	// TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans).
-	common := func(ids []string) map[string]any { return map[string]any{"tenant_id": tid.String(), "lead_ids": ids} }
-	pgtest.SortGate(t, pool, []pgtest.SortGateRow{
-		{Name: "the scope's customers: 2,000 leads of which 20 paid", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptCustomersOfScope"),
-			Named: common(scopeOf(20, 2000)), Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_orders_receipts_customer_amount"}, MinRows: 20},
-	})
-
-	// the sparse scope's first page costs the customers it has, not the company's receipts: best of five runs (a loaded machine
-	// slows a run, never every one), measured at about 50 ms here (2,000 probes of the receipts' customer index, then 20 customers' walks), bounded by the scope; the bound is loose on purpose
-	sparse := scopeOf(20, 2000)
-	best := time.Hour
-	for range 5 {
-		start := time.Now()
-		_, lerr := reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: sparse}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 20)
-		require.NoError(t, lerr)
-		best = min(best, time.Since(start))
-	}
-	require.Less(t, best, 150*time.Millisecond, "a scope of 20 customers among 2,000 leads, in a company of 100,000 receipts")
 }

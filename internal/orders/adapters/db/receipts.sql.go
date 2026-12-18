@@ -11,100 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countReceiptSearchKeys = `-- name: CountReceiptSearchKeys :one
-SELECT count(*)::int AS matches,
-       -- the key ranges are read only up to scan_cap rows (residuals apply outside): a range that fills it may hold more matches than were read,
-       -- so the count is not complete and the search is too broad whatever it kept
-       ((SELECT count(*) FROM (SELECT 1 FROM orders.receipts c WHERE c.tenant_id = $1
-                               AND c.number_key >= $2::text AND c.number_key < $2::text || chr(1114111)
-                               AND    (NOT $3::boolean OR c.number_key = $2::text)
-                               ORDER BY c.number_key LIMIT $4) c1) >= $4
-        OR (SELECT count(*) FROM (SELECT 1 FROM orders.receipts c WHERE c.tenant_id = $1
-                                  AND c.reference <> '' AND c.reference_key >= $5::text AND c.reference_key < $5::text || chr(1114111)
-                                  AND    (NOT $3::boolean OR c.reference_key = $5::text)
-                                  ORDER BY c.reference_key LIMIT $4) c2) >= $4)::boolean AS capped
-FROM (
-    (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-     WHERE  i.tenant_id = $1
-     AND    i.number_key >= $2::text AND i.number_key < $2::text || chr(1114111)
-     AND    (NOT $3::boolean OR i.number_key = $2::text)
-     ORDER  BY i.number_key
-     LIMIT  $4) n
-     WHERE  TRUE
-     AND    ($6::uuid IS NULL OR n.customer_lead_id = $6)
-     AND    (NOT $7::boolean OR n.customer_lead_id = ANY($8::uuid[]))
-     AND    ($9::uuid IS NULL OR n.order_id = $9)
-     AND    (cardinality($10::text[]) = 0 OR n.method = ANY($10::text[]))
-     AND    (cardinality($11::text[]) = 0 OR n.status = ANY($11::text[]))
-     AND    ($12::date IS NULL OR n.received_on >= $12::date)
-     AND    ($13::date IS NULL OR n.received_on <= $13::date)
-     LIMIT  $14)
-    UNION ALL
-    (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-     WHERE  i.tenant_id = $1
-     AND    i.reference <> '' AND i.reference_key >= $5::text AND i.reference_key < $5::text || chr(1114111)
-     AND    (NOT $3::boolean OR i.reference_key = $5::text)
-     ORDER  BY i.reference_key
-     LIMIT  $4) f
-     WHERE  NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
-     AND    ($6::uuid IS NULL OR f.customer_lead_id = $6)
-     AND    (NOT $7::boolean OR f.customer_lead_id = ANY($8::uuid[]))
-     AND    ($9::uuid IS NULL OR f.order_id = $9)
-     AND    (cardinality($10::text[]) = 0 OR f.method = ANY($10::text[]))
-     AND    (cardinality($11::text[]) = 0 OR f.status = ANY($11::text[]))
-     AND    ($12::date IS NULL OR f.received_on >= $12::date)
-     AND    ($13::date IS NULL OR f.received_on <= $13::date)
-     LIMIT  $14)) k
-`
-
-type CountReceiptSearchKeysParams struct {
-	TenantID        pgtype.UUID
-	NumberPrefix    string
-	ExactOnly       bool
-	ScanCap         int32
-	ReferencePrefix string
-	CustomerLeadID  pgtype.UUID
-	RestrictLeads   bool
-	LeadIds         []pgtype.UUID
-	OrderID         pgtype.UUID
-	Methods         []string
-	Statuses        []string
-	ReceivedFrom    pgtype.Date
-	ReceivedTo      pgtype.Date
-	ProbeLimit      int32
-}
-
-type CountReceiptSearchKeysRow struct {
-	Matches int32
-	Capped  bool
-}
-
-// How many receipts a typed text matches by their number or their reference, among the ones the caller may see and asked for (the scope, customer, order, status, method and date filters of the read), counting at most probe_limit of each (the handler
-// asks for one more than the most a search may read, key_limit): the receipts list refuses a text that matches more
-// (search_too_broad), so ListReceiptsMatching never reads a truncated set. Each side is a range of its key index under its LIMIT; the reference side leaves
-// out what the number side counted.
-func (q *Queries) CountReceiptSearchKeys(ctx context.Context, arg CountReceiptSearchKeysParams) (CountReceiptSearchKeysRow, error) {
-	row := q.db.QueryRow(ctx, countReceiptSearchKeys,
-		arg.TenantID,
-		arg.NumberPrefix,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.ReferencePrefix,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.OrderID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.ProbeLimit,
-	)
-	var i CountReceiptSearchKeysRow
-	err := row.Scan(&i.Matches, &i.Capped)
-	return i, err
-}
-
 const getHeldPaiseOfOrder = `-- name: GetHeldPaiseOfOrder :one
 SELECT COALESCE(SUM(r.amount_paise), 0)::bigint AS held_paise
 FROM   orders.receipts r
@@ -427,83 +333,33 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 	return items, nil
 }
 
-const listReceiptCustomersOfScope = `-- name: ListReceiptCustomersOfScope :many
-SELECT s.id::uuid AS customer_lead_id
-FROM   unnest($1::uuid[]) AS s(id)
-WHERE  EXISTS (SELECT 1 FROM orders.receipts r WHERE r.tenant_id = $2 AND r.customer_lead_id = s.id)
+const listReceiptsByIDs = `-- name: ListReceiptsByIDs :many
+SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
+       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
+       COALESCE(CASE WHEN x.order_id IS NOT NULL
+             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
+        END, 0)::bigint AS order_number_seq,
+       (CASE WHEN x.earmark = 'held'
+             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
+        END)::timestamptz AS order_invoiced_at,
+       (CASE WHEN x.cancelled_at IS NOT NULL AND x.order_id IS NOT NULL
+             THEN COALESCE((SELECT o.token_receipt_id = x.id FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id), false)
+                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = x.tenant_id AND e.receipt_id = x.id) IS NULL
+             ELSE false
+        END)::boolean AS order_effect_pending
+FROM (
+    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
+           COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
+    FROM   orders.receipts r
+    WHERE  r.tenant_id = $1 AND r.id = ANY($2::uuid[])) x
 `
 
-type ListReceiptCustomersOfScopeParams struct {
-	LeadIds  []pgtype.UUID
+type ListReceiptsByIDsParams struct {
 	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
 }
 
-// The customers of a rep's scope that have a receipt: the scope is every lead assigned to the rep, most of them prospects who never paid,
-// and the list reads only those, customer by customer. One
-// indexed probe of the receipts' customer index (idx_orders_receipts_customer_amount) per lead of the scope, in the receipts' own schema.
-func (q *Queries) ListReceiptCustomersOfScope(ctx context.Context, arg ListReceiptCustomersOfScopeParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope, arg.LeadIds, arg.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.UUID
-	for rows.Next() {
-		var customer_lead_id pgtype.UUID
-		if err := rows.Scan(&customer_lead_id); err != nil {
-			return nil, err
-		}
-		items = append(items, customer_lead_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsByAmountAsc = `-- name: ListReceiptsByAmountAsc :many
-SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
-       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
-       COALESCE(CASE WHEN x.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN x.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN x.cancelled_at IS NOT NULL AND x.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = x.id FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = x.tenant_id AND e.receipt_id = x.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM (
-    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
-           COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
-    FROM   orders.receipts r
-    WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.amount_paise, r.id) > ($6::bigint, $7::uuid)
-    ORDER  BY r.amount_paise ASC, r.id ASC
-    LIMIT  $8) x
-ORDER  BY x.amount_paise ASC, x.id ASC
-`
-
-type ListReceiptsByAmountAscParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorNum    int64
-	CursorID     pgtype.UUID
-	RowLimit     int32
-}
-
-type ListReceiptsByAmountAscRow struct {
+type ListReceiptsByIDsRow struct {
 	ID                 pgtype.UUID
 	NumberSeq          int64
 	CustomerLeadID     pgtype.UUID
@@ -524,2445 +380,19 @@ type ListReceiptsByAmountAscRow struct {
 	OrderEffectPending bool
 }
 
-// The receipts list (GET /orders/receipts) sorted by the receipt's amount (ADR 0089, list sort and filter), smallest first: keyset on (amount_paise, id) ASC, the first
-// page included (a bound above or below every row, never a NULL arm). The company's whole list: one walk of the sort's own index
-// (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
-// status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
-// The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
-// beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
-// Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
-// the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
-// from then), and whether a cancelled receipt's order step is still on its way (its order still names it as its token and no
-// outcome is recorded). EXPLAIN-gated per sort and filter shape (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsByAmountAsc(ctx context.Context, arg ListReceiptsByAmountAscParams) ([]ListReceiptsByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsByAmountAsc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.RowLimit,
-	)
+// The rows of the page a walk of the receipts list answered (WalkReceipts*): read by id, the caller keeps the walk's order. Three facts of the page's rows
+// ride along, each a probe of a primary key run only where it can matter (CASE): the order's number_seq, the order's invoiced_at for a receipt held as its
+// token (a held token waits for the invoice's money step from then), and whether a cancelled receipt's order step is still on its way (its order still names it
+// as its token and no outcome is recorded). Scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the whole table once per page.
+func (q *Queries) ListReceiptsByIDs(ctx context.Context, arg ListReceiptsByIDsParams) ([]ListReceiptsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listReceiptsByIDs, arg.TenantID, arg.Ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListReceiptsByAmountAscRow
+	var items []ListReceiptsByIDsRow
 	for rows.Next() {
-		var i ListReceiptsByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsByAmountDesc = `-- name: ListReceiptsByAmountDesc :many
-SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
-       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
-       COALESCE(CASE WHEN x.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN x.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN x.cancelled_at IS NOT NULL AND x.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = x.id FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = x.tenant_id AND e.receipt_id = x.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM (
-    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
-           COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
-    FROM   orders.receipts r
-    WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.amount_paise, r.id) < ($6::bigint, $7::uuid)
-    ORDER  BY r.amount_paise DESC, r.id DESC
-    LIMIT  $8) x
-ORDER  BY x.amount_paise DESC, x.id DESC
-`
-
-type ListReceiptsByAmountDescParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorNum    int64
-	CursorID     pgtype.UUID
-	RowLimit     int32
-}
-
-type ListReceiptsByAmountDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list (GET /orders/receipts) sorted by the receipt's amount (ADR 0089, list sort and filter), largest first: keyset on (amount_paise, id) DESC, the first
-// page included (a bound above or below every row, never a NULL arm). The company's whole list: one walk of the sort's own index
-// (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
-// status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
-// The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
-// beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
-// Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
-// the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
-// from then), and whether a cancelled receipt's order step is still on its way (its order still names it as its token and no
-// outcome is recorded). EXPLAIN-gated per sort and filter shape (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsByAmountDesc(ctx context.Context, arg ListReceiptsByAmountDescParams) ([]ListReceiptsByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsByAmountDesc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsByAmountDescRow
-	for rows.Next() {
-		var i ListReceiptsByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsByDateAsc = `-- name: ListReceiptsByDateAsc :many
-SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
-       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
-       COALESCE(CASE WHEN x.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN x.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN x.cancelled_at IS NOT NULL AND x.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = x.id FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = x.tenant_id AND e.receipt_id = x.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM (
-    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
-           COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
-    FROM   orders.receipts r
-    WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.received_on, r.id) > ($6::date, $7::uuid)
-    ORDER  BY r.received_on ASC, r.id ASC
-    LIMIT  $8) x
-ORDER  BY x.received_on ASC, x.id ASC
-`
-
-type ListReceiptsByDateAscParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorDate   pgtype.Date
-	CursorID     pgtype.UUID
-	RowLimit     int32
-}
-
-type ListReceiptsByDateAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list (GET /orders/receipts) sorted by the receipt's date (ADR 0089, list sort and filter), oldest first: keyset on (received_on, id) ASC, the first
-// page included (a bound above or below every row, never a NULL arm). The company's whole list: one walk of the sort's own index
-// (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
-// status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
-// The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
-// beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
-// Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
-// the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
-// from then), and whether a cancelled receipt's order step is still on its way (its order still names it as its token and no
-// outcome is recorded). EXPLAIN-gated per sort and filter shape (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsByDateAsc(ctx context.Context, arg ListReceiptsByDateAscParams) ([]ListReceiptsByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsByDateAsc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsByDateAscRow
-	for rows.Next() {
-		var i ListReceiptsByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsByDateDesc = `-- name: ListReceiptsByDateDesc :many
-SELECT x.id, x.number_seq, x.customer_lead_id, x.amount_paise, x.on_account_paise, x.refunded_paise, x.method, x.reference,
-       x.received_on, x.order_id, x.earmark, x.earmark_reason, x.created_at, x.cancelled_at, x.pending_since,
-       COALESCE(CASE WHEN x.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN x.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN x.cancelled_at IS NOT NULL AND x.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = x.id FROM orders.orders o WHERE o.tenant_id = x.tenant_id AND o.id = x.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = x.tenant_id AND e.receipt_id = x.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM (
-    SELECT r.id, r.tenant_id, r.number_seq, r.customer_lead_id, r.amount_paise, r.on_account_paise, r.refunded_paise, r.method, r.reference, r.received_on, r.order_id, r.earmark, r.earmark_reason, r.created_at, r.cancelled_at,
-           COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
-    FROM   orders.receipts r
-    WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.received_on, r.id) < ($6::date, $7::uuid)
-    ORDER  BY r.received_on DESC, r.id DESC
-    LIMIT  $8) x
-ORDER  BY x.received_on DESC, x.id DESC
-`
-
-type ListReceiptsByDateDescParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorDate   pgtype.Date
-	CursorID     pgtype.UUID
-	RowLimit     int32
-}
-
-type ListReceiptsByDateDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list (GET /orders/receipts) sorted by the receipt's date (ADR 0089, list sort and filter), newest first: keyset on (received_on, id) DESC, the first
-// page included (a bound above or below every row, never a NULL arm). The company's whole list: one walk of the sort's own index
-// (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
-// status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
-// The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's or a team's scope's (its customers that have receipts, walked per customer ScopeWalkMaxCustomers at a time and merged), an order's and a typed text's reads are the statements
-// beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
-// Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
-// the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
-// from then), and whether a cancelled receipt's order step is still on its way (its order still names it as its token and no
-// outcome is recorded). EXPLAIN-gated per sort and filter shape (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsByDateDesc(ctx context.Context, arg ListReceiptsByDateDescParams) ([]ListReceiptsByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsByDateDesc,
-		arg.TenantID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.RowLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsByDateDescRow
-	for rows.Next() {
-		var i ListReceiptsByDateDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsMatchingByAmountAsc = `-- name: ListReceiptsMatchingByAmountAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) > (c.v, c.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) > (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-) ,
-keyed AS (
-    SELECT h.id, h.amount_paise
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($15::uuid IS NULL OR n.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR n.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR n.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.received_on >= $11::date)
-              AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $18)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($15::uuid IS NULL OR f.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR f.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR f.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.received_on >= $11::date)
-              AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $18)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.amount_paise
-             FROM   orders.receipts r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($15::uuid IS NULL OR r.customer_lead_id = $15)
-             AND    (NOT $16::boolean OR r.customer_lead_id = ANY($17::uuid[]))
-             AND    ($8::uuid IS NULL OR r.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.received_on >= $11::date)
-             AND    ($12::date IS NULL OR r.received_on <= $12::date)
-             AND    (r.amount_paise, r.id) > ($4::bigint, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT m.id, m.amount_paise FROM (SELECT w.id, w.amount_paise FROM walk w UNION ALL SELECT kd.id, kd.amount_paise FROM keyed kd) m ORDER BY m.amount_paise ASC, m.id ASC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise ASC, p.id ASC
-`
-
-type ListReceiptsMatchingByAmountAscParams struct {
-	RowLimit        int32
-	TenantID        pgtype.UUID
-	SearchLeadIds   []pgtype.UUID
-	CursorNum       int64
-	CursorID        pgtype.UUID
-	NumberPrefix    string
-	ReferencePrefix string
-	OrderID         pgtype.UUID
-	Methods         []string
-	Statuses        []string
-	ReceivedFrom    pgtype.Date
-	ReceivedTo      pgtype.Date
-	ExactOnly       bool
-	ScanCap         int32
-	CustomerLeadID  pgtype.UUID
-	RestrictLeads   bool
-	LeadIds         []pgtype.UUID
-	KeyLimit        int32
-}
-
-type ListReceiptsMatchingByAmountAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's amount, smallest first, of the receipts a typed text matches: the receipts whose number or
-// reference starts with it (read through their key indexes, at most key_limit of each: the handler counts them first and refuses a
-// text that matches more, search_too_broad, so this read never sees a truncated set; each key is probed back by the receipts' key),
-// and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByAmountAsc, the
-// receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
-// keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsMatchingByAmountAsc(ctx context.Context, arg ListReceiptsMatchingByAmountAscParams) ([]ListReceiptsMatchingByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsMatchingByAmountAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchLeadIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.OrderID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsMatchingByAmountAscRow
-	for rows.Next() {
-		var i ListReceiptsMatchingByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsMatchingByAmountDesc = `-- name: ListReceiptsMatchingByAmountDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) < (c.v, c.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) < (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-) ,
-keyed AS (
-    SELECT h.id, h.amount_paise
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($15::uuid IS NULL OR n.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR n.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR n.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.received_on >= $11::date)
-              AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $18)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($15::uuid IS NULL OR f.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR f.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR f.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.received_on >= $11::date)
-              AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $18)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.amount_paise
-             FROM   orders.receipts r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($15::uuid IS NULL OR r.customer_lead_id = $15)
-             AND    (NOT $16::boolean OR r.customer_lead_id = ANY($17::uuid[]))
-             AND    ($8::uuid IS NULL OR r.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.received_on >= $11::date)
-             AND    ($12::date IS NULL OR r.received_on <= $12::date)
-             AND    (r.amount_paise, r.id) < ($4::bigint, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT m.id, m.amount_paise FROM (SELECT w.id, w.amount_paise FROM walk w UNION ALL SELECT kd.id, kd.amount_paise FROM keyed kd) m ORDER BY m.amount_paise DESC, m.id DESC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise DESC, p.id DESC
-`
-
-type ListReceiptsMatchingByAmountDescParams struct {
-	RowLimit        int32
-	TenantID        pgtype.UUID
-	SearchLeadIds   []pgtype.UUID
-	CursorNum       int64
-	CursorID        pgtype.UUID
-	NumberPrefix    string
-	ReferencePrefix string
-	OrderID         pgtype.UUID
-	Methods         []string
-	Statuses        []string
-	ReceivedFrom    pgtype.Date
-	ReceivedTo      pgtype.Date
-	ExactOnly       bool
-	ScanCap         int32
-	CustomerLeadID  pgtype.UUID
-	RestrictLeads   bool
-	LeadIds         []pgtype.UUID
-	KeyLimit        int32
-}
-
-type ListReceiptsMatchingByAmountDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's amount, largest first, of the receipts a typed text matches: the receipts whose number or
-// reference starts with it (read through their key indexes, at most key_limit of each: the handler counts them first and refuses a
-// text that matches more, search_too_broad, so this read never sees a truncated set; each key is probed back by the receipts' key),
-// and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByAmountDesc, the
-// receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
-// keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsMatchingByAmountDesc(ctx context.Context, arg ListReceiptsMatchingByAmountDescParams) ([]ListReceiptsMatchingByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsMatchingByAmountDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchLeadIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.OrderID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsMatchingByAmountDescRow
-	for rows.Next() {
-		var i ListReceiptsMatchingByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsMatchingByDateAsc = `-- name: ListReceiptsMatchingByDateAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.received_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) > (c.v, c.id)
-             ORDER  BY y.received_on ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.received_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) > (w.received_on, w.id)
-             ORDER  BY y.received_on ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-) ,
-keyed AS (
-    SELECT h.id, h.received_on
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($15::uuid IS NULL OR n.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR n.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR n.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.received_on >= $11::date)
-              AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $18)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($15::uuid IS NULL OR f.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR f.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR f.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.received_on >= $11::date)
-              AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $18)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.received_on
-             FROM   orders.receipts r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($15::uuid IS NULL OR r.customer_lead_id = $15)
-             AND    (NOT $16::boolean OR r.customer_lead_id = ANY($17::uuid[]))
-             AND    ($8::uuid IS NULL OR r.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.received_on >= $11::date)
-             AND    ($12::date IS NULL OR r.received_on <= $12::date)
-             AND    (r.received_on, r.id) > ($4::date, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT m.id, m.received_on FROM (SELECT w.id, w.received_on FROM walk w UNION ALL SELECT kd.id, kd.received_on FROM keyed kd) m ORDER BY m.received_on ASC, m.id ASC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.received_on ASC, p.id ASC
-`
-
-type ListReceiptsMatchingByDateAscParams struct {
-	RowLimit        int32
-	TenantID        pgtype.UUID
-	SearchLeadIds   []pgtype.UUID
-	CursorDate      pgtype.Date
-	CursorID        pgtype.UUID
-	NumberPrefix    string
-	ReferencePrefix string
-	OrderID         pgtype.UUID
-	Methods         []string
-	Statuses        []string
-	ReceivedFrom    pgtype.Date
-	ReceivedTo      pgtype.Date
-	ExactOnly       bool
-	ScanCap         int32
-	CustomerLeadID  pgtype.UUID
-	RestrictLeads   bool
-	LeadIds         []pgtype.UUID
-	KeyLimit        int32
-}
-
-type ListReceiptsMatchingByDateAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's date, oldest first, of the receipts a typed text matches: the receipts whose number or
-// reference starts with it (read through their key indexes, at most key_limit of each: the handler counts them first and refuses a
-// text that matches more, search_too_broad, so this read never sees a truncated set; each key is probed back by the receipts' key),
-// and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByDateAsc, the
-// receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
-// keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsMatchingByDateAsc(ctx context.Context, arg ListReceiptsMatchingByDateAscParams) ([]ListReceiptsMatchingByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsMatchingByDateAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchLeadIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.OrderID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsMatchingByDateAscRow
-	for rows.Next() {
-		var i ListReceiptsMatchingByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsMatchingByDateDesc = `-- name: ListReceiptsMatchingByDateDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.received_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) < (c.v, c.id)
-             ORDER  BY y.received_on DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.received_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    NOT (y.number_key >= $6::text AND y.number_key < $6::text || chr(1114111))
-             AND    NOT (y.reference <> '' AND y.reference_key >= $7::text AND y.reference_key < $7::text || chr(1114111))
-             AND    ($8::uuid IS NULL OR y.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) < (w.received_on, w.id)
-             ORDER  BY y.received_on DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-) ,
-keyed AS (
-    SELECT h.id, h.received_on
-    FROM   (
-             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.number_key = $6::text)
-              ORDER  BY i.number_key
-              LIMIT  $14) n
-              WHERE  TRUE
-              AND    ($15::uuid IS NULL OR n.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR n.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR n.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR n.received_on >= $11::date)
-              AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $18)
-             UNION ALL
-             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
-              WHERE  i.tenant_id = $2
-              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
-              AND    (NOT $13::boolean OR i.reference_key = $7::text)
-              ORDER  BY i.reference_key
-              LIMIT  $14) f
-              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($15::uuid IS NULL OR f.customer_lead_id = $15)
-              AND    (NOT $16::boolean OR f.customer_lead_id = ANY($17::uuid[]))
-              AND    ($8::uuid IS NULL OR f.order_id = $8)
-              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
-              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
-              AND    ($11::date IS NULL OR f.received_on >= $11::date)
-              AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $18)) k
-    CROSS  JOIN LATERAL (
-             SELECT r.id, r.received_on
-             FROM   orders.receipts r
-             WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($15::uuid IS NULL OR r.customer_lead_id = $15)
-             AND    (NOT $16::boolean OR r.customer_lead_id = ANY($17::uuid[]))
-             AND    ($8::uuid IS NULL OR r.order_id = $8)
-             AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR r.received_on >= $11::date)
-             AND    ($12::date IS NULL OR r.received_on <= $12::date)
-             AND    (r.received_on, r.id) < ($4::date, $5::uuid)
-             LIMIT  1) h
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT m.id, m.received_on FROM (SELECT w.id, w.received_on FROM walk w UNION ALL SELECT kd.id, kd.received_on FROM keyed kd) m ORDER BY m.received_on DESC, m.id DESC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.received_on DESC, p.id DESC
-`
-
-type ListReceiptsMatchingByDateDescParams struct {
-	RowLimit        int32
-	TenantID        pgtype.UUID
-	SearchLeadIds   []pgtype.UUID
-	CursorDate      pgtype.Date
-	CursorID        pgtype.UUID
-	NumberPrefix    string
-	ReferencePrefix string
-	OrderID         pgtype.UUID
-	Methods         []string
-	Statuses        []string
-	ReceivedFrom    pgtype.Date
-	ReceivedTo      pgtype.Date
-	ExactOnly       bool
-	ScanCap         int32
-	CustomerLeadID  pgtype.UUID
-	RestrictLeads   bool
-	LeadIds         []pgtype.UUID
-	KeyLimit        int32
-}
-
-type ListReceiptsMatchingByDateDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's date, newest first, of the receipts a typed text matches: the receipts whose number or
-// reference starts with it (read through their key indexes, at most key_limit of each: the handler counts them first and refuses a
-// text that matches more, search_too_broad, so this read never sees a truncated set; each key is probed back by the receipts' key),
-// and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByDateDesc, the
-// receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
-// keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsMatchingByDateDesc(ctx context.Context, arg ListReceiptsMatchingByDateDescParams) ([]ListReceiptsMatchingByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsMatchingByDateDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.SearchLeadIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.NumberPrefix,
-		arg.ReferencePrefix,
-		arg.OrderID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-		arg.ExactOnly,
-		arg.ScanCap,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.KeyLimit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsMatchingByDateDescRow
-	for rows.Next() {
-		var i ListReceiptsMatchingByDateDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfCustomersByAmountAsc = `-- name: ListReceiptsOfCustomersByAmountAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.amount_paise, y.id) > (c.v, c.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.amount_paise, y.id) > (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.amount_paise FROM walk w ORDER BY w.amount_paise ASC, w.id ASC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise ASC, p.id ASC
-`
-
-type ListReceiptsOfCustomersByAmountAscParams struct {
-	RowLimit     int32
-	TenantID     pgtype.UUID
-	LeadIds      []pgtype.UUID
-	CursorNum    int64
-	CursorID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-}
-
-type ListReceiptsOfCustomersByAmountAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's amount, smallest first, of the customers named (lead_ids: one customer's, or a rep's scope):
-// for each customer its receipts walked in the sort's order, one seek at a time (the first after the cursor, then each after the
-// previous: a LIMIT 1 read of idx_orders_receipts_customer_amount (tenant, customer, amount_paise, id), the keyset in its Index Cond), at most row_limit steps a customer;
-// the page is the first row_limit of the walked keys (one sort of at most customers x row_limit keys), then read by its keys. Why
-// this shape: the planner prices one customer's rows at the table's average, a handful, and for a page of them reads them all with a
-// bitmap and sorts them; a LIMIT 1 seek is an index walk at any estimate, so a customer's history is never read past its page (ADR 0089
-// sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The facts of the page's rows are probes after the cut, as in ListReceiptsByAmountAsc. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfCustomersByAmountAsc(ctx context.Context, arg ListReceiptsOfCustomersByAmountAscParams) ([]ListReceiptsOfCustomersByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfCustomersByAmountAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.LeadIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfCustomersByAmountAscRow
-	for rows.Next() {
-		var i ListReceiptsOfCustomersByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfCustomersByAmountDesc = `-- name: ListReceiptsOfCustomersByAmountDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.amount_paise, y.id) < (c.v, c.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.amount_paise, y.id) < (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.amount_paise FROM walk w ORDER BY w.amount_paise DESC, w.id DESC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise DESC, p.id DESC
-`
-
-type ListReceiptsOfCustomersByAmountDescParams struct {
-	RowLimit     int32
-	TenantID     pgtype.UUID
-	LeadIds      []pgtype.UUID
-	CursorNum    int64
-	CursorID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-}
-
-type ListReceiptsOfCustomersByAmountDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's amount, largest first, of the customers named (lead_ids: one customer's, or a rep's scope):
-// for each customer its receipts walked in the sort's order, one seek at a time (the first after the cursor, then each after the
-// previous: a LIMIT 1 read of idx_orders_receipts_customer_amount (tenant, customer, amount_paise, id), the keyset in its Index Cond), at most row_limit steps a customer;
-// the page is the first row_limit of the walked keys (one sort of at most customers x row_limit keys), then read by its keys. Why
-// this shape: the planner prices one customer's rows at the table's average, a handful, and for a page of them reads them all with a
-// bitmap and sorts them; a LIMIT 1 seek is an index walk at any estimate, so a customer's history is never read past its page (ADR 0089
-// sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The facts of the page's rows are probes after the cut, as in ListReceiptsByAmountDesc. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfCustomersByAmountDesc(ctx context.Context, arg ListReceiptsOfCustomersByAmountDescParams) ([]ListReceiptsOfCustomersByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfCustomersByAmountDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.LeadIds,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfCustomersByAmountDescRow
-	for rows.Next() {
-		var i ListReceiptsOfCustomersByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfCustomersByDateAsc = `-- name: ListReceiptsOfCustomersByDateAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.received_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.received_on, y.id) > (c.v, c.id)
-             ORDER  BY y.received_on ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.received_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.received_on, y.id) > (w.received_on, w.id)
-             ORDER  BY y.received_on ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.received_on FROM walk w ORDER BY w.received_on ASC, w.id ASC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.received_on ASC, p.id ASC
-`
-
-type ListReceiptsOfCustomersByDateAscParams struct {
-	RowLimit     int32
-	TenantID     pgtype.UUID
-	LeadIds      []pgtype.UUID
-	CursorDate   pgtype.Date
-	CursorID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-}
-
-type ListReceiptsOfCustomersByDateAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's date, oldest first, of the customers named (lead_ids: one customer's, or a rep's scope):
-// for each customer its receipts walked in the sort's order, one seek at a time (the first after the cursor, then each after the
-// previous: a LIMIT 1 read of idx_orders_receipts_customer_date (tenant, customer, received_on, id), the keyset in its Index Cond), at most row_limit steps a customer;
-// the page is the first row_limit of the walked keys (one sort of at most customers x row_limit keys), then read by its keys. Why
-// this shape: the planner prices one customer's rows at the table's average, a handful, and for a page of them reads them all with a
-// bitmap and sorts them; a LIMIT 1 seek is an index walk at any estimate, so a customer's history is never read past its page (ADR 0089
-// sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The facts of the page's rows are probes after the cut, as in ListReceiptsByDateAsc. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfCustomersByDateAsc(ctx context.Context, arg ListReceiptsOfCustomersByDateAscParams) ([]ListReceiptsOfCustomersByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfCustomersByDateAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.LeadIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfCustomersByDateAscRow
-	for rows.Next() {
-		var i ListReceiptsOfCustomersByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfCustomersByDateDesc = `-- name: ListReceiptsOfCustomersByDateDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.received_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest($3::uuid[]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = f.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.received_on, y.id) < (c.v, c.id)
-             ORDER  BY y.received_on DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.received_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.customer_lead_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.customer_lead_id = w.party
-             AND    (cardinality($6::text[]) = 0 OR y.method = ANY($6::text[]))
-             AND    (cardinality($7::text[]) = 0 OR y.status = ANY($7::text[]))
-             AND    ($8::date IS NULL OR y.received_on >= $8::date)
-             AND    ($9::date IS NULL OR y.received_on <= $9::date)
-             AND    (y.received_on, y.id) < (w.received_on, w.id)
-             ORDER  BY y.received_on DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.received_on FROM walk w ORDER BY w.received_on DESC, w.id DESC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.received_on DESC, p.id DESC
-`
-
-type ListReceiptsOfCustomersByDateDescParams struct {
-	RowLimit     int32
-	TenantID     pgtype.UUID
-	LeadIds      []pgtype.UUID
-	CursorDate   pgtype.Date
-	CursorID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-}
-
-type ListReceiptsOfCustomersByDateDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's date, newest first, of the customers named (lead_ids: one customer's, or a rep's scope):
-// for each customer its receipts walked in the sort's order, one seek at a time (the first after the cursor, then each after the
-// previous: a LIMIT 1 read of idx_orders_receipts_customer_date (tenant, customer, received_on, id), the keyset in its Index Cond), at most row_limit steps a customer;
-// the page is the first row_limit of the walked keys (one sort of at most customers x row_limit keys), then read by its keys. Why
-// this shape: the planner prices one customer's rows at the table's average, a handful, and for a page of them reads them all with a
-// bitmap and sorts them; a LIMIT 1 seek is an index walk at any estimate, so a customer's history is never read past its page (ADR 0089
-// sections 6 and 7; ListDebitNotesPageOfSuppliers is the canon). The status, method and date filters are residual of each seek.
-// The facts of the page's rows are probes after the cut, as in ListReceiptsByDateDesc. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfCustomersByDateDesc(ctx context.Context, arg ListReceiptsOfCustomersByDateDescParams) ([]ListReceiptsOfCustomersByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfCustomersByDateDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.LeadIds,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfCustomersByDateDescRow
-	for rows.Next() {
-		var i ListReceiptsOfCustomersByDateDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfOrderByAmountAsc = `-- name: ListReceiptsOfOrderByAmountAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest(ARRAY[$3::uuid]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = f.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) > (c.v, c.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = w.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) > (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.amount_paise FROM walk w ORDER BY w.amount_paise ASC, w.id ASC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise ASC, p.id ASC
-`
-
-type ListReceiptsOfOrderByAmountAscParams struct {
-	RowLimit       int32
-	TenantID       pgtype.UUID
-	OrderID        pgtype.UUID
-	CursorNum      int64
-	CursorID       pgtype.UUID
-	CustomerLeadID pgtype.UUID
-	RestrictLeads  bool
-	LeadIds        []pgtype.UUID
-	Methods        []string
-	Statuses       []string
-	ReceivedFrom   pgtype.Date
-	ReceivedTo     pgtype.Date
-}
-
-type ListReceiptsOfOrderByAmountAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's amount, smallest first, of one order's receipts: the same walk as ListReceiptsOfCustomersByAmountAsc
-// over idx_orders_receipts_order_amount (tenant, order, amount_paise, id), the one order the party. The customer filter and the caller's scope are residual of each seek
-// (an order's receipts are a handful), as are the status, method and date filters. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfOrderByAmountAsc(ctx context.Context, arg ListReceiptsOfOrderByAmountAscParams) ([]ListReceiptsOfOrderByAmountAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfOrderByAmountAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.OrderID,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfOrderByAmountAscRow
-	for rows.Next() {
-		var i ListReceiptsOfOrderByAmountAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfOrderByAmountDesc = `-- name: ListReceiptsOfOrderByAmountDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.amount_paise, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest(ARRAY[$3::uuid]) AS party) f
-    CROSS  JOIN (SELECT $4::bigint AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = f.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) < (c.v, c.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.amount_paise, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.amount_paise, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = w.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.amount_paise, y.id) < (w.amount_paise, w.id)
-             ORDER  BY y.amount_paise DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.amount_paise FROM walk w ORDER BY w.amount_paise DESC, w.id DESC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.amount_paise DESC, p.id DESC
-`
-
-type ListReceiptsOfOrderByAmountDescParams struct {
-	RowLimit       int32
-	TenantID       pgtype.UUID
-	OrderID        pgtype.UUID
-	CursorNum      int64
-	CursorID       pgtype.UUID
-	CustomerLeadID pgtype.UUID
-	RestrictLeads  bool
-	LeadIds        []pgtype.UUID
-	Methods        []string
-	Statuses       []string
-	ReceivedFrom   pgtype.Date
-	ReceivedTo     pgtype.Date
-}
-
-type ListReceiptsOfOrderByAmountDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's amount, largest first, of one order's receipts: the same walk as ListReceiptsOfCustomersByAmountDesc
-// over idx_orders_receipts_order_amount (tenant, order, amount_paise, id), the one order the party. The customer filter and the caller's scope are residual of each seek
-// (an order's receipts are a handful), as are the status, method and date filters. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfOrderByAmountDesc(ctx context.Context, arg ListReceiptsOfOrderByAmountDescParams) ([]ListReceiptsOfOrderByAmountDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfOrderByAmountDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.OrderID,
-		arg.CursorNum,
-		arg.CursorID,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfOrderByAmountDescRow
-	for rows.Next() {
-		var i ListReceiptsOfOrderByAmountDescRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfOrderByDateAsc = `-- name: ListReceiptsOfOrderByDateAsc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.received_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest(ARRAY[$3::uuid]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = f.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) > (c.v, c.id)
-             ORDER  BY y.received_on ASC, y.id ASC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.received_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = w.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) > (w.received_on, w.id)
-             ORDER  BY y.received_on ASC, y.id ASC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.received_on FROM walk w ORDER BY w.received_on ASC, w.id ASC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.received_on ASC, p.id ASC
-`
-
-type ListReceiptsOfOrderByDateAscParams struct {
-	RowLimit       int32
-	TenantID       pgtype.UUID
-	OrderID        pgtype.UUID
-	CursorDate     pgtype.Date
-	CursorID       pgtype.UUID
-	CustomerLeadID pgtype.UUID
-	RestrictLeads  bool
-	LeadIds        []pgtype.UUID
-	Methods        []string
-	Statuses       []string
-	ReceivedFrom   pgtype.Date
-	ReceivedTo     pgtype.Date
-}
-
-type ListReceiptsOfOrderByDateAscRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's date, oldest first, of one order's receipts: the same walk as ListReceiptsOfCustomersByDateAsc
-// over idx_orders_receipts_order_date (tenant, order, received_on, id), the one order the party. The customer filter and the caller's scope are residual of each seek
-// (an order's receipts are a handful), as are the status, method and date filters. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfOrderByDateAsc(ctx context.Context, arg ListReceiptsOfOrderByDateAscParams) ([]ListReceiptsOfOrderByDateAscRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfOrderByDateAsc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.OrderID,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfOrderByDateAscRow
-	for rows.Next() {
-		var i ListReceiptsOfOrderByDateAscRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.NumberSeq,
-			&i.CustomerLeadID,
-			&i.AmountPaise,
-			&i.OnAccountPaise,
-			&i.RefundedPaise,
-			&i.Method,
-			&i.Reference,
-			&i.ReceivedOn,
-			&i.OrderID,
-			&i.Earmark,
-			&i.EarmarkReason,
-			&i.CreatedAt,
-			&i.CancelledAt,
-			&i.PendingSince,
-			&i.OrderNumberSeq,
-			&i.OrderInvoicedAt,
-			&i.OrderEffectPending,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReceiptsOfOrderByDateDesc = `-- name: ListReceiptsOfOrderByDateDesc :many
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.received_on, x.party, 1 AS n
-    FROM   (SELECT DISTINCT unnest(ARRAY[$3::uuid]) AS party) f
-    CROSS  JOIN (SELECT $4::date AS v, $5::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = f.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) < (c.v, c.id)
-             ORDER  BY y.received_on DESC, y.id DESC
-             LIMIT  1) x
-    UNION ALL
-    SELECT x.id, x.received_on, x.party, w.n + 1
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT y.id, y.received_on, y.order_id AS party
-             FROM   orders.receipts y
-             WHERE  y.tenant_id = $2
-             AND    y.order_id = w.party
-             AND    ($6::uuid IS NULL OR y.customer_lead_id = $6)
-             AND    (NOT $7::boolean OR y.customer_lead_id = ANY($8::uuid[]))
-             AND    (cardinality($9::text[]) = 0 OR y.method = ANY($9::text[]))
-             AND    (cardinality($10::text[]) = 0 OR y.status = ANY($10::text[]))
-             AND    ($11::date IS NULL OR y.received_on >= $11::date)
-             AND    ($12::date IS NULL OR y.received_on <= $12::date)
-             AND    (y.received_on, y.id) < (w.received_on, w.id)
-             ORDER  BY y.received_on DESC, y.id DESC
-             LIMIT  1) x
-    WHERE  w.n < $1::integer
-)
-SELECT t.id, t.number_seq, t.customer_lead_id, t.amount_paise, t.on_account_paise, t.refunded_paise, t.method, t.reference,
-       t.received_on, t.order_id, t.earmark, t.earmark_reason, t.created_at, t.cancelled_at,
-       COALESCE(t.cancel_requested_at, t.cancelled_at, t.token_requested_at, t.created_at)::timestamptz AS pending_since,
-       COALESCE(CASE WHEN t.order_id IS NOT NULL
-             THEN (SELECT o.number_seq FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END, 0)::bigint AS order_number_seq,
-       (CASE WHEN t.earmark = 'held'
-             THEN (SELECT o.invoiced_at FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id)
-        END)::timestamptz AS order_invoiced_at,
-       -- scalar subqueries, not EXISTS: an EXISTS in the select list may be planned as a hashed subplan, a scan of the
-       -- whole table once per page
-       (CASE WHEN t.cancelled_at IS NOT NULL AND t.order_id IS NOT NULL
-             THEN COALESCE((SELECT o.token_receipt_id = t.id FROM orders.orders o WHERE o.tenant_id = t.tenant_id AND o.id = t.order_id), false)
-                  AND (SELECT e.receipt_id FROM orders.receipt_order_effects e WHERE e.tenant_id = t.tenant_id AND e.receipt_id = t.id) IS NULL
-             ELSE false
-        END)::boolean AS order_effect_pending
-FROM   (SELECT w.id, w.received_on FROM walk w ORDER BY w.received_on DESC, w.id DESC LIMIT $1::integer) p
-JOIN   orders.receipts t ON t.tenant_id = $2 AND t.id = p.id
-ORDER  BY p.received_on DESC, p.id DESC
-`
-
-type ListReceiptsOfOrderByDateDescParams struct {
-	RowLimit       int32
-	TenantID       pgtype.UUID
-	OrderID        pgtype.UUID
-	CursorDate     pgtype.Date
-	CursorID       pgtype.UUID
-	CustomerLeadID pgtype.UUID
-	RestrictLeads  bool
-	LeadIds        []pgtype.UUID
-	Methods        []string
-	Statuses       []string
-	ReceivedFrom   pgtype.Date
-	ReceivedTo     pgtype.Date
-}
-
-type ListReceiptsOfOrderByDateDescRow struct {
-	ID                 pgtype.UUID
-	NumberSeq          int64
-	CustomerLeadID     pgtype.UUID
-	AmountPaise        int64
-	OnAccountPaise     int64
-	RefundedPaise      int64
-	Method             string
-	Reference          string
-	ReceivedOn         pgtype.Date
-	OrderID            pgtype.UUID
-	Earmark            string
-	EarmarkReason      string
-	CreatedAt          pgtype.Timestamptz
-	CancelledAt        pgtype.Timestamptz
-	PendingSince       pgtype.Timestamptz
-	OrderNumberSeq     int64
-	OrderInvoicedAt    pgtype.Timestamptz
-	OrderEffectPending bool
-}
-
-// The receipts list sorted by the receipt's date, newest first, of one order's receipts: the same walk as ListReceiptsOfCustomersByDateDesc
-// over idx_orders_receipts_order_date (tenant, order, received_on, id), the one order the party. The customer filter and the caller's scope are residual of each seek
-// (an order's receipts are a handful), as are the status, method and date filters. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
-func (q *Queries) ListReceiptsOfOrderByDateDesc(ctx context.Context, arg ListReceiptsOfOrderByDateDescParams) ([]ListReceiptsOfOrderByDateDescRow, error) {
-	rows, err := q.db.Query(ctx, listReceiptsOfOrderByDateDesc,
-		arg.RowLimit,
-		arg.TenantID,
-		arg.OrderID,
-		arg.CursorDate,
-		arg.CursorID,
-		arg.CustomerLeadID,
-		arg.RestrictLeads,
-		arg.LeadIds,
-		arg.Methods,
-		arg.Statuses,
-		arg.ReceivedFrom,
-		arg.ReceivedTo,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReceiptsOfOrderByDateDescRow
-	for rows.Next() {
-		var i ListReceiptsOfOrderByDateDescRow
+		var i ListReceiptsByIDsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.NumberSeq,
@@ -3054,4 +484,617 @@ func (q *Queries) UpdateReceipt(ctx context.Context, arg UpdateReceiptParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const walkReceiptsByAmountAsc = `-- name: WalkReceiptsByAmountAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::bigint AS amount_paise, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.received_on >= $6::date)
+            AND ($7::date IS NULL OR s.received_on <= $7::date)
+            AND (NOT $8::boolean OR COALESCE(s.customer_lead_id = ANY($9::uuid[]), false))
+            AND ($10::uuid IS NULL OR s.customer_lead_id = $10::uuid)
+            AND (NOT $11::boolean
+                 OR (s.number_key >= $12::text AND s.number_key < $12::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $13::text AND s.reference_key < $13::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($14::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $15::uuid
+             AND    ($16::text <> 'customer' OR customer_lead_id = $10::uuid)
+             AND    ($16::text <> 'order' OR order_id = $17::uuid)
+             AND    ($16::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+                 AND    (amount_paise, id) > (c.amount_paise, c.id)
+                 ORDER  BY amount_paise ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.received_on >= $6::date)
+            AND ($7::date IS NULL OR s.received_on <= $7::date)
+            AND (NOT $8::boolean OR COALESCE(s.customer_lead_id = ANY($9::uuid[]), false))
+            AND ($10::uuid IS NULL OR s.customer_lead_id = $10::uuid)
+            AND (NOT $11::boolean
+                 OR (s.number_key >= $12::text AND s.number_key < $12::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $13::text AND s.reference_key < $13::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($14::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $15::uuid
+             AND    ($16::text <> 'customer' OR customer_lead_id = $10::uuid)
+             AND    ($16::text <> 'order' OR order_id = $17::uuid)
+             AND    ($16::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+                 AND    (amount_paise, id) > (w.amount_paise, w.id)
+                 ORDER  BY amount_paise ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
+)
+SELECT t.id, t.received_on, t.amount_paise, t.customer_lead_id, t.order_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.received_on, w.amount_paise, w.customer_lead_id, w.order_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkReceiptsByAmountAscParams struct {
+	ScanBudget      int32
+	CursorNum       int64
+	CursorID        pgtype.UUID
+	Statuses        []string
+	Methods         []string
+	ReceivedFrom    pgtype.Date
+	ReceivedTo      pgtype.Date
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	Customer        pgtype.UUID
+	Searching       bool
+	NumberPrefix    string
+	ReferencePrefix string
+	SearchLeadIds   []pgtype.UUID
+	WalkTenant      pgtype.UUID
+	Walk            string
+	ForOrder        pgtype.UUID
+	HasResidual     bool
+	PageSize        int32
+}
+
+type WalkReceiptsByAmountAscRow struct {
+	ID             pgtype.UUID
+	ReceivedOn     pgtype.Date
+	AmountPaise    int64
+	CustomerLeadID pgtype.UUID
+	OrderID        pgtype.UUID
+	Method         string
+	Status         *string
+	NumberKey      *string
+	Reference      string
+	ReferenceKey   *string
+	Matched        bool
+	IsLast         bool
+	Scanned        int64
+	N              int32
+}
+
+// The receipts list by the amount, smallest first (see WalkReceiptsByAmountDesc).
+func (q *Queries) WalkReceiptsByAmountAsc(ctx context.Context, arg WalkReceiptsByAmountAscParams) ([]WalkReceiptsByAmountAscRow, error) {
+	rows, err := q.db.Query(ctx, walkReceiptsByAmountAsc,
+		arg.ScanBudget,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.ReceivedFrom,
+		arg.ReceivedTo,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.Customer,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchLeadIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.ForOrder,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkReceiptsByAmountAscRow
+	for rows.Next() {
+		var i WalkReceiptsByAmountAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReceivedOn,
+			&i.AmountPaise,
+			&i.CustomerLeadID,
+			&i.OrderID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkReceiptsByAmountDesc = `-- name: WalkReceiptsByAmountDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::bigint AS amount_paise, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.received_on >= $6::date)
+            AND ($7::date IS NULL OR s.received_on <= $7::date)
+            AND (NOT $8::boolean OR COALESCE(s.customer_lead_id = ANY($9::uuid[]), false))
+            AND ($10::uuid IS NULL OR s.customer_lead_id = $10::uuid)
+            AND (NOT $11::boolean
+                 OR (s.number_key >= $12::text AND s.number_key < $12::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $13::text AND s.reference_key < $13::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($14::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $15::uuid
+             AND    ($16::text <> 'customer' OR customer_lead_id = $10::uuid)
+             AND    ($16::text <> 'order' OR order_id = $17::uuid)
+             AND    ($16::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+                 AND    (amount_paise, id) < (c.amount_paise, c.id)
+                 ORDER  BY amount_paise DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND ($6::date IS NULL OR s.received_on >= $6::date)
+            AND ($7::date IS NULL OR s.received_on <= $7::date)
+            AND (NOT $8::boolean OR COALESCE(s.customer_lead_id = ANY($9::uuid[]), false))
+            AND ($10::uuid IS NULL OR s.customer_lead_id = $10::uuid)
+            AND (NOT $11::boolean
+                 OR (s.number_key >= $12::text AND s.number_key < $12::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $13::text AND s.reference_key < $13::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($14::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $15::uuid
+             AND    ($16::text <> 'customer' OR customer_lead_id = $10::uuid)
+             AND    ($16::text <> 'order' OR order_id = $17::uuid)
+             AND    ($16::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+                 AND    (amount_paise, id) < (w.amount_paise, w.id)
+                 ORDER  BY amount_paise DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
+)
+SELECT t.id, t.received_on, t.amount_paise, t.customer_lead_id, t.order_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.received_on, w.amount_paise, w.customer_lead_id, w.order_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkReceiptsByAmountDescParams struct {
+	ScanBudget      int32
+	CursorNum       int64
+	CursorID        pgtype.UUID
+	Statuses        []string
+	Methods         []string
+	ReceivedFrom    pgtype.Date
+	ReceivedTo      pgtype.Date
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	Customer        pgtype.UUID
+	Searching       bool
+	NumberPrefix    string
+	ReferencePrefix string
+	SearchLeadIds   []pgtype.UUID
+	WalkTenant      pgtype.UUID
+	Walk            string
+	ForOrder        pgtype.UUID
+	HasResidual     bool
+	PageSize        int32
+}
+
+type WalkReceiptsByAmountDescRow struct {
+	ID             pgtype.UUID
+	ReceivedOn     pgtype.Date
+	AmountPaise    int64
+	CustomerLeadID pgtype.UUID
+	OrderID        pgtype.UUID
+	Method         string
+	Status         *string
+	NumberKey      *string
+	Reference      string
+	ReferenceKey   *string
+	Matched        bool
+	IsLast         bool
+	Scanned        int64
+	N              int32
+}
+
+// The receipts list by the amount, largest first: a walk of idx_orders_receipts_tenant_amount (a customer's idx_orders_receipts_customer_amount, an order's idx_orders_receipts_order_amount, the rare statuses' idx_orders_receipts_rare_amount); the date range is residual here.
+func (q *Queries) WalkReceiptsByAmountDesc(ctx context.Context, arg WalkReceiptsByAmountDescParams) ([]WalkReceiptsByAmountDescRow, error) {
+	rows, err := q.db.Query(ctx, walkReceiptsByAmountDesc,
+		arg.ScanBudget,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.ReceivedFrom,
+		arg.ReceivedTo,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.Customer,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchLeadIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.ForOrder,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkReceiptsByAmountDescRow
+	for rows.Next() {
+		var i WalkReceiptsByAmountDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReceivedOn,
+			&i.AmountPaise,
+			&i.CustomerLeadID,
+			&i.OrderID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkReceiptsByDateAsc = `-- name: WalkReceiptsByDateAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::date AS received_on, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean OR COALESCE(s.customer_lead_id = ANY($7::uuid[]), false))
+            AND ($8::uuid IS NULL OR s.customer_lead_id = $8::uuid)
+            AND (NOT $9::boolean
+                 OR (s.number_key >= $10::text AND s.number_key < $10::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $11::text AND s.reference_key < $11::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($12::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $13::uuid
+             AND    ($14::text <> 'customer' OR customer_lead_id = $8::uuid)
+             AND    ($14::text <> 'order' OR order_id = $15::uuid)
+             AND    ($14::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+             AND    ($16::date IS NULL OR received_on >= $16::date)
+             AND    ($17::date IS NULL OR received_on <= $17::date)
+                 AND    (received_on, id) > (c.received_on, c.id)
+                 ORDER  BY received_on ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean OR COALESCE(s.customer_lead_id = ANY($7::uuid[]), false))
+            AND ($8::uuid IS NULL OR s.customer_lead_id = $8::uuid)
+            AND (NOT $9::boolean
+                 OR (s.number_key >= $10::text AND s.number_key < $10::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $11::text AND s.reference_key < $11::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($12::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $13::uuid
+             AND    ($14::text <> 'customer' OR customer_lead_id = $8::uuid)
+             AND    ($14::text <> 'order' OR order_id = $15::uuid)
+             AND    ($14::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+             AND    ($16::date IS NULL OR received_on >= $16::date)
+             AND    ($17::date IS NULL OR received_on <= $17::date)
+                 AND    (received_on, id) > (w.received_on, w.id)
+                 ORDER  BY received_on ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
+)
+SELECT t.id, t.received_on, t.amount_paise, t.customer_lead_id, t.order_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.received_on, w.amount_paise, w.customer_lead_id, w.order_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkReceiptsByDateAscParams struct {
+	ScanBudget      int32
+	CursorDate      pgtype.Date
+	CursorID        pgtype.UUID
+	Statuses        []string
+	Methods         []string
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	Customer        pgtype.UUID
+	Searching       bool
+	NumberPrefix    string
+	ReferencePrefix string
+	SearchLeadIds   []pgtype.UUID
+	WalkTenant      pgtype.UUID
+	Walk            string
+	ForOrder        pgtype.UUID
+	ReceivedFrom    pgtype.Date
+	ReceivedTo      pgtype.Date
+	HasResidual     bool
+	PageSize        int32
+}
+
+type WalkReceiptsByDateAscRow struct {
+	ID             pgtype.UUID
+	ReceivedOn     pgtype.Date
+	AmountPaise    int64
+	CustomerLeadID pgtype.UUID
+	OrderID        pgtype.UUID
+	Method         string
+	Status         *string
+	NumberKey      *string
+	Reference      string
+	ReferenceKey   *string
+	Matched        bool
+	IsLast         bool
+	Scanned        int64
+	N              int32
+}
+
+// The receipts list by the receipt's date, oldest first (see WalkReceiptsByDateDesc).
+func (q *Queries) WalkReceiptsByDateAsc(ctx context.Context, arg WalkReceiptsByDateAscParams) ([]WalkReceiptsByDateAscRow, error) {
+	rows, err := q.db.Query(ctx, walkReceiptsByDateAsc,
+		arg.ScanBudget,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.Customer,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchLeadIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.ForOrder,
+		arg.ReceivedFrom,
+		arg.ReceivedTo,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkReceiptsByDateAscRow
+	for rows.Next() {
+		var i WalkReceiptsByDateAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReceivedOn,
+			&i.AmountPaise,
+			&i.CustomerLeadID,
+			&i.OrderID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkReceiptsByDateDesc = `-- name: WalkReceiptsByDateDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::date AS received_on, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean OR COALESCE(s.customer_lead_id = ANY($7::uuid[]), false))
+            AND ($8::uuid IS NULL OR s.customer_lead_id = $8::uuid)
+            AND (NOT $9::boolean
+                 OR (s.number_key >= $10::text AND s.number_key < $10::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $11::text AND s.reference_key < $11::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($12::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $13::uuid
+             AND    ($14::text <> 'customer' OR customer_lead_id = $8::uuid)
+             AND    ($14::text <> 'order' OR order_id = $15::uuid)
+             AND    ($14::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+             AND    ($16::date IS NULL OR received_on >= $16::date)
+             AND    ($17::date IS NULL OR received_on <= $17::date)
+                 AND    (received_on, id) < (c.received_on, c.id)
+                 ORDER  BY received_on DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.received_on, x.amount_paise, x.customer_lead_id, x.order_id, x.method, x.status, x.number_key, x.reference, x.reference_key, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.received_on, s.amount_paise, s.customer_lead_id, s.order_id, s.method, s.status, s.number_key, s.reference, s.reference_key, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.method = ANY($5::text[]))
+            AND (NOT $6::boolean OR COALESCE(s.customer_lead_id = ANY($7::uuid[]), false))
+            AND ($8::uuid IS NULL OR s.customer_lead_id = $8::uuid)
+            AND (NOT $9::boolean
+                 OR (s.number_key >= $10::text AND s.number_key < $10::text || chr(1114111))
+                 OR (s.reference <> '' AND s.reference_key >= $11::text AND s.reference_key < $11::text || chr(1114111))
+                 OR COALESCE(s.customer_lead_id = ANY($12::uuid[]), false))), false)::boolean AS matched
+             FROM (
+                 SELECT id, received_on, amount_paise, customer_lead_id, order_id, method, status, number_key, reference, reference_key
+                 FROM   orders.receipts
+                 WHERE  tenant_id = $13::uuid
+             AND    ($14::text <> 'customer' OR customer_lead_id = $8::uuid)
+             AND    ($14::text <> 'order' OR order_id = $15::uuid)
+             AND    ($14::text <> 'rare' OR status IN ('cancelled', 'pending', 'held'))
+             AND    ($16::date IS NULL OR received_on >= $16::date)
+             AND    ($17::date IS NULL OR received_on <= $17::date)
+                 AND    (received_on, id) < (w.received_on, w.id)
+                 ORDER  BY received_on DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $18::boolean THEN $1::int + 1 ELSE $19::int END
+    AND    w.m < $19::int
+)
+SELECT t.id, t.received_on, t.amount_paise, t.customer_lead_id, t.order_id, t.method, t.status, t.number_key, t.reference, t.reference_key,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.received_on, w.amount_paise, w.customer_lead_id, w.order_id, w.method, w.status, w.number_key, w.reference, w.reference_key, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkReceiptsByDateDescParams struct {
+	ScanBudget      int32
+	CursorDate      pgtype.Date
+	CursorID        pgtype.UUID
+	Statuses        []string
+	Methods         []string
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	Customer        pgtype.UUID
+	Searching       bool
+	NumberPrefix    string
+	ReferencePrefix string
+	SearchLeadIds   []pgtype.UUID
+	WalkTenant      pgtype.UUID
+	Walk            string
+	ForOrder        pgtype.UUID
+	ReceivedFrom    pgtype.Date
+	ReceivedTo      pgtype.Date
+	HasResidual     bool
+	PageSize        int32
+}
+
+type WalkReceiptsByDateDescRow struct {
+	ID             pgtype.UUID
+	ReceivedOn     pgtype.Date
+	AmountPaise    int64
+	CustomerLeadID pgtype.UUID
+	OrderID        pgtype.UUID
+	Method         string
+	Status         *string
+	NumberKey      *string
+	Reference      string
+	ReferenceKey   *string
+	Matched        bool
+	IsLast         bool
+	Scanned        int64
+	N              int32
+}
+
+// BEGIN generated by internal/orders/adapters/receiptsqlgen (go generate ./internal/orders/adapters, then go tool sqlc generate)
+// The receipts list (GET /orders/receipts) by the receipt's date, newest first: a walk of idx_orders_receipts_tenant_date (a customer's idx_orders_receipts_customer_date, an order's idx_orders_receipts_order_date, the rare statuses' idx_orders_receipts_rare_date), the date range in the seek, the status, method, scope and typed text residual.
+func (q *Queries) WalkReceiptsByDateDesc(ctx context.Context, arg WalkReceiptsByDateDescParams) ([]WalkReceiptsByDateDescRow, error) {
+	rows, err := q.db.Query(ctx, walkReceiptsByDateDesc,
+		arg.ScanBudget,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Methods,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.Customer,
+		arg.Searching,
+		arg.NumberPrefix,
+		arg.ReferencePrefix,
+		arg.SearchLeadIds,
+		arg.WalkTenant,
+		arg.Walk,
+		arg.ForOrder,
+		arg.ReceivedFrom,
+		arg.ReceivedTo,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkReceiptsByDateDescRow
+	for rows.Next() {
+		var i WalkReceiptsByDateDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReceivedOn,
+			&i.AmountPaise,
+			&i.CustomerLeadID,
+			&i.OrderID,
+			&i.Method,
+			&i.Status,
+			&i.NumberKey,
+			&i.Reference,
+			&i.ReferenceKey,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

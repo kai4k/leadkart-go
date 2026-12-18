@@ -170,26 +170,6 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 2, MaxParties: 200},
 		}, []string{"sorts rows no LIMIT bounds", "read 500 rows, over its bound of 102"}},
-		{"a capped search with a bound no argument of the row supports", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 1_000_000, KeyLimit: 5},
-		}, []string{"scan_cap 1000000 is not the row's scan_cap argument"}},
-		{"a capped search whose row names no scan_cap", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
-		}, []string{"is not the row's"}},
-		{"a capped search over its arms' caps", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
-		}, []string{"over its bound of 15 ("}},
-		{"a capped search within its caps", pgtest.SortGateRow{
-			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 10}, Tenant: company,
-			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 10},
-		}, nil},
 		{"a bound on a row that counts no Sort", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, Modes: both,
 			WantIndexes: []string{"idx_sortgate_tenant_name"}, Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 1},

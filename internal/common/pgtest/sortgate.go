@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -43,15 +42,12 @@ type SortGateRow struct {
 	WantSorts   int
 	// SortBound says in words what the sort sees; SortRows is the number: the most rows the scans under any Sort read (rows
 	// answered plus rows removed by filter or index recheck), measured by EXPLAIN (ANALYZE) on the row's seed. It is at most
-	// [SortRowsCeiling] (one page and its look-ahead row). A row states one bound: SortRows, Merged or Search; the LIMIT rule (no
-	// table read under a counted Sort without a Limit) holds for all three.
+	// [SortRowsCeiling] (one page and its look-ahead row). A row states one bound: SortRows or Merged; the LIMIT rule (no
+	// table read under a counted Sort without a Limit) holds for both.
 	SortBound string
 	SortRows  int
 	// Merged is the bound of a Sort that merges the page-bounded walks of several parties (a rep's customers, the suppliers a text names).
 	Merged *MergedWalks
-	// Search is the bound of a Sort over the keys of a capped search read (the interim of LF-SB, which replaces it with a budgeted walk of
-	// the sort's own index and no Sort).
-	Search *CappedSearch
 	// WantIndexCond names, for an index of WantIndexes, text its Index Cond must carry on some node of the plan: the keyset of a walk
 	// ("ROW(received_on, id) <") is the bound that makes the read stop at the page, and a keyset the planner turned into a Filter reads the
 	// index from its start and drops rows.
@@ -96,49 +92,23 @@ type MergedWalks struct {
 	Parties, MaxParties int
 }
 
-// CappedSearch bounds a Sort over the keys of a text search the caller caps: each of Arms key arms (a number prefix, a reference
-// prefix) reads at most ScanCap index rows and keeps KeyLimit keys, and each of Parties matched parties walks one page (the row's
-// row_limit). ScanCap and KeyLimit are the code's constants and must be the row's own scan_cap and key_limit arguments, so a bound
-// cannot outgrow the statement's arguments; Parties is capped by MaxParties as in [MergedWalks].
-type CappedSearch struct {
-	Arms, ScanCap, KeyLimit, Parties, MaxParties int
-}
-
 // sortBound is the rows the scans under a counted Sort may read, or why the row states no usable bound.
 func (r SortGateRow) sortBound() (int, error) {
 	stated := 0
-	for _, b := range []bool{r.SortRows != 0, r.Merged != nil, r.Search != nil} {
+	for _, b := range []bool{r.SortRows != 0, r.Merged != nil} {
 		if b {
 			stated++
 		}
 	}
 	switch {
 	case stated != 1:
-		return 0, fmt.Errorf("states %d bounds (SortRows, Merged, Search); a row states one", stated)
+		return 0, fmt.Errorf("states %d bounds (SortRows, Merged); a row states one", stated)
 	case r.Merged != nil:
 		m := r.Merged
 		if m.Parties < 1 || m.Parties > m.MaxParties {
 			return 0, fmt.Errorf("Merged.Parties %d must be between 1 and its code cap %d", m.Parties, m.MaxParties)
 		}
 		return m.Parties * SortRowsCeiling, nil
-	case r.Search != nil:
-		s := r.Search
-		if s.Arms < 1 || s.Parties < 0 || s.Parties > s.MaxParties {
-			return 0, fmt.Errorf("the search bound wants at least 1 arm and 0..%d parties (Arms %d, Parties %d)", s.MaxParties, s.Arms, s.Parties)
-		}
-		for key, want := range map[string]int{"scan_cap": s.ScanCap, "key_limit": s.KeyLimit} {
-			got, ok := r.Named[key]
-			if !ok || fmt.Sprint(got) != strconv.Itoa(want) || want < 1 {
-				return 0, fmt.Errorf("the search bound %s %d is not the row's %s argument (%v): the bound is read from the statement's own arguments", key, want, key, got)
-			}
-		}
-		page := SortRowsCeiling
-		if rl, ok := r.Named["row_limit"]; ok {
-			if _, err := fmt.Sscan(fmt.Sprint(rl), &page); err != nil || page < 1 {
-				return 0, fmt.Errorf("the search bound row_limit %v is not a number of rows", rl)
-			}
-		}
-		return s.Arms*(s.ScanCap+s.KeyLimit) + s.Parties*page, nil
 	case r.SortRows < 1 || r.SortRows > SortRowsCeiling:
 		return 0, fmt.Errorf("SortRows %d must be between 1 and %d (a page and its look-ahead row)", r.SortRows, SortRowsCeiling)
 	}
@@ -183,8 +153,8 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			t.Errorf("SortGate %s: %v", row.Name, err)
 			return
 		}
-	} else if row.Merged != nil || row.Search != nil {
-		t.Errorf("SortGate %s: states a Merged or Search bound but WantSorts 0 (the bound is for a counted Sort)", row.Name)
+	} else if row.Merged != nil {
+		t.Errorf("SortGate %s: states a Merged bound but WantSorts 0 (the bound is for a counted Sort)", row.Name)
 		return
 	}
 	want := slices.Sorted(slices.Values(row.WantIndexes))

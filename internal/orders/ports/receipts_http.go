@@ -183,10 +183,6 @@ func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
 				return
 			}
-			if errors.Is(err, query.ErrReceiptSearchTooBroad) {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchTooBroad, "that text starts too many receipt numbers or references: type more of it")
-				return
-			}
 			if !httpanswer.ListQueryProblem(w, err) {
 				internal(w, log, r, "list receipts", err)
 			}

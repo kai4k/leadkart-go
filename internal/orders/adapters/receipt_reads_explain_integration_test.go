@@ -23,7 +23,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
@@ -127,7 +126,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		          CASE WHEN (g / 60) % 2 = 0 THEN 'quotation_approved' ELSE 'invoiced' END, now(), gen_random_uuid()
 		   FROM generate_series(0, 29999) g WHERE g % 12 = 0 AND (g / 12) % 5 = 4`,
 		`ANALYZE orders.orders`,
-		`ANALYZE orders.receipts`,
+		`VACUUM (ANALYZE) orders.receipts`, // the UPDATE above left dead index entries; the gate counts every entry a walk reads, dead ones too
 		`ANALYZE orders.receipt_order_effects`,
 	} {
 		var args []any
@@ -158,118 +157,115 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	require.NoError(t, err)
 	bigScope, err := pgx.CollectRows(rows2, pgx.RowTo[string]) // a rep's 2,000 customers: read in chunks of the most one statement walks
 	require.NoError(t, err)
-	atThreshold := bigScope[:adapters.ScopeWalkMaxCustomers] // the most a rep's scope walked customer by customer
-	byNumber, byReference := "rct-3901", "UTR-3920"          // one receipt of the seeded company each: its number, its reference
-	inScope := "rct-3207"                                    // receipt 3206 of the seeded company: customer 3206 % 800 = 6, the first of the rep's scope
-	names := []string{customer, scope[1]}                    // the customers whose name matched the typed text
+	atTheMost := bigScope[:query.MaxReceiptSearchCustomers] // the most customers a typed name may match
+	byNumber, byReference := "rct-3901", "UTR-3920"         // one receipt of the seeded company each: its number, its reference
+	inScope := "rct-3207"                                   // receipt 3206 of the seeded company: customer 3206 % 800 = 6, the first of the rep's scope
+	names := []string{customer, scope[1]}                   // the customers whose name matched the typed text
 	day := time.Now().UTC().Truncate(24 * time.Hour)
 
-	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
-	base := func(desc bool, set map[string]any) map[string]any {
-		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
-			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false, "row_limit": 51,
-			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
-		if !desc {
-			out["cursor_id"] = uuid.Nil.String()
-		}
-		maps.Copy(out, set)
-		return out
-	}
 	for _, s := range []struct {
-		name, suffix, index, rare, customerIndex, orderIndex string
-		desc                                                 bool
-		later                                                map[string]any
+		name, statement, index, rare, customerIndex, orderIndex, keyset string
+		desc                                                            bool
+		later                                                           map[string]any
 	}{
-		{"date:desc", "ByDateDesc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", true,
+		{"date:desc", "WalkReceiptsByDateDesc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", "ROW(received_on, id) <", true,
 			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
-		{"date:asc", "ByDateAsc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", false,
+		{"date:asc", "WalkReceiptsByDateAsc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", "ROW(received_on, id) >", false,
 			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
-		{"amount:desc", "ByAmountDesc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", true,
+		{"amount:desc", "WalkReceiptsByAmountDesc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", "ROW(amount_paise, id) <", true,
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
-		{"amount:asc", "ByAmountAsc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", false,
+		{"amount:asc", "WalkReceiptsByAmountAsc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", "ROW(amount_paise, id) >", false,
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
 	} {
-		const onePage, walks = "one page of each customer's walk", "one page of each of the scope's walks"
+		amount := strings.Contains(s.name, "amount")
+		// base binds the walk's arguments at their neutral value; a row sets what it asks for. has_residual is what the reader computes: any filter
+		// the index does not serve (the date range is the index's own on a date sort; a customer is the index's own on a customer's walk)
+		base := func(set map[string]any) map[string]any {
+			out := map[string]any{"walk_tenant": tid.String(), "walk": "all", "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
+				"searching": false, "search_lead_ids": []string{}, "number_prefix": "", "reference_prefix": "", "scan_budget": pagination.ScanBudget, "page_size": 51,
+				"cursor_date": pagination.FirstPageTime(s.desc), "cursor_num": pagination.FirstPageNum(s.desc), "cursor_id": uuid.Max.String()}
+			if !s.desc {
+				out["cursor_id"] = uuid.Nil.String()
+			}
+			maps.Copy(out, set)
+			_, dated := out["received_from"]
+			_, customer := out["customer"]
+			out["has_residual"] = len(out["statuses"].([]string)) > 0 || len(out["methods"].([]string)) > 0 || out["restrict_leads"] == true || out["searching"] == true ||
+				(amount && dated) || (out["walk"] == "order" && customer)
+			return out
+		}
 		var rows []pgtest.SortGateRow
-		op := ">"
-		if s.desc {
-			op = "<"
-		}
-		keyset := "ROW(received_on, id) " + op // the walk's keyset in the Index Cond: the read stops at the page
-		if strings.Contains(s.name, "amount") {
-			keyset = "ROW(amount_paise, id) " + op
-		}
-		// every row is gated under the custom plans its reader runs (and, below, a generic plan that never scans the table), its walk's keyset in the Index Cond, and the order and the receipt's effect
-		// read only by probes of their unique keys
-		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) *pgtest.SortGateRow {
-			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", statement), Named: args, Tenant: tid.String(),
-				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1,
-				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){factProbes(t)}}
-			if indexes[0] != "idx_orders_receipts_tenant_number" { // a typed text starts at its prefix, not at a keyset
-				row.WantIndexCond = map[string]string{indexes[0]: keyset}
+		// add is one row of the gate: the walk of an index, held to the scan budget and to its own step count
+		add := func(name, index string, set map[string]any, spends bool) {
+			r := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.statement), Named: base(set), Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{index}, ScanBudget: pagination.ScanBudget, StepsColumn: "scanned",
+				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, _ pgtest.PlanMode, plan string) {
+					t.Helper()
+					found := false
+					pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+						found = found || (n.IndexName == index && strings.Contains(n.IndexCond, s.keyset))
+					})
+					if !found {
+						t.Errorf("%q is in no Index Cond of %s (it would be read as a Filter):\n%s", s.keyset, index, plan)
+					}
+				}}}
+			if spends {
+				r.ScanAtLeast = pagination.ScanBudget
 			}
-			if sorts > 0 {
-				row.SortRows = pgtest.SortRowsCeiling
-			}
-			rows = append(rows, row)
-			return &rows[len(rows)-1]
+			rows = append(rows, r)
 		}
-		// merged: the Sort merges the page-bounded walks of `parties` customers, at most the code's cap of them
-		merged := func(r *pgtest.SortGateRow, parties, most int) {
-			if parties > 1 {
-				r.SortRows, r.Merged = 0, &pgtest.MergedWalks{Parties: parties, MaxParties: most}
-			}
+		half := map[string]any{"received_from": day.AddDate(0, 0, -150), "received_to": day}
+		ofCustomer := func(id string, set map[string]any) map[string]any {
+			return mergeArgs(set, map[string]any{"walk": "customer", "customer": id})
 		}
-		// a typed text: two key arms (number, reference) under the scan cap and the matched customers' walks
-		search := func(r *pgtest.SortGateRow, parties int) {
-			r.SortRows = 0
-			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, Parties: parties, MaxParties: query.MaxReceiptSearchCustomers}
+		ofScope := func(ids []string, set map[string]any) map[string]any {
+			return mergeArgs(set, map[string]any{"restrict_leads": true, "lead_ids": ids})
 		}
-		company, ofCustomers, ofOrder, matching := "ListReceipts"+s.suffix, "ListReceiptsOfCustomers"+s.suffix, "ListReceiptsOfOrder"+s.suffix, "ListReceiptsMatching"+s.suffix
-		// the company's list and an order's: one walk of the sort's index, no Sort
-		add(company, "the company's list as it opens", base(s.desc, nil), []string{s.index}, 0, "")
-		add(company, "a later page", base(s.desc, s.later), []string{s.index}, 0, "")
-		add(company, "cancelled ones", base(s.desc, map[string]any{"statuses": []string{"cancelled"}}), []string{s.rare}, 0, "")
-		add(company, "pending and held", base(s.desc, map[string]any{"statuses": []string{"pending", "held"}}), []string{s.rare}, 0, "")
-		add(company, "cancelled and applied", base(s.desc, map[string]any{"statuses": []string{"cancelled", "applied"}}), []string{s.index}, 0, "")
-		add(company, "unapplied and partly applied", base(s.desc, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, "")
-		add(company, "one method", base(s.desc, map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, "")
-		add(company, "half the year's receipts", base(s.desc, map[string]any{"received_from": day.AddDate(0, 0, -150), "received_to": day}), []string{s.index}, 0, "")
-		add(ofOrder, "one order", base(s.desc, map[string]any{"order_id": orderID}), []string{s.orderIndex, "receipts_pkey"}, 1, "one page of the order's walk")
-		// a customer's, and a rep's scope: one walk of the customer index per customer, merged by one Sort of what the LIMITs cut
-		for _, c := range []struct {
-			name string
-			ids  []string
-			set  map[string]any
-		}{
-			{"a small customer", []string{customer}, nil},
-			{"a medium customer", []string{mediumCustomer}, nil},
-			{"the big customer", []string{bigCustomer}, nil},
-			{"the big customer's later page", []string{bigCustomer}, s.later},
-			{"the big customer's cancelled ones", []string{bigCustomer}, map[string]any{"statuses": []string{"cancelled"}}},
-			{"a rep's scope", scope, nil},
-			{"a rep's scope and the big customer", append(slices.Clone(scope), bigCustomer), nil},
-			{"a rep's scope, one method, half the year", scope, map[string]any{"methods": []string{"cash"}, "received_from": day.AddDate(0, 0, -150), "received_to": day}},
-		} {
-			merged(add(ofCustomers, c.name, base(s.desc, mergeArgs(c.set, map[string]any{"lead_ids": c.ids})), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)"), len(c.ids), adapters.ScopeWalkMaxCustomers)
+		text := func(q string, ids []string, set map[string]any) map[string]any {
+			return mergeArgs(set, map[string]any{"searching": true, "number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "search_lead_ids": ids})
 		}
-		// a rep's scope is always walked customer by customer, at most ScopeWalkMaxCustomers a statement (TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds)
-		merged(add(ofCustomers, "a rep's scope at the threshold", base(s.desc, map[string]any{"lead_ids": atThreshold}), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)"), len(atThreshold), adapters.ScopeWalkMaxCustomers)
-		// a typed text: the number and reference key reads (at most key_limit each, probed back by key) and its customers' walks
-		textIndexes := []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "receipts_pkey", s.customerIndex}
-		const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched customer's walk"
-		text := func(q string, set map[string]any) map[string]any {
-			return base(s.desc, mergeArgs(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q)}))
+		// the company's list and an order's: one walk of the sort's index; a rare status asked alone reads the rare index in the same order
+		add("the company's list as it opens", s.index, nil, false)
+		add("a later page", s.index, s.later, false)
+		add("cancelled ones", s.rare, map[string]any{"walk": "rare", "statuses": []string{"cancelled"}}, false)
+		add("pending and held", s.rare, map[string]any{"walk": "rare", "statuses": []string{"pending", "held"}}, false)
+		add("cancelled and applied", s.index, map[string]any{"statuses": []string{"cancelled", "applied"}}, false)
+		add("unapplied and partly applied", s.index, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}, false)
+		add("one method", s.index, map[string]any{"methods": []string{"cash"}}, false)
+		add("half the year's receipts", s.index, half, false)
+		add("one order", s.orderIndex, map[string]any{"walk": "order", "for_order": orderID}, false)
+		add("one order and its customer", s.orderIndex, map[string]any{"walk": "order", "for_order": orderID, "customer": customer}, false)
+		// a customer's: a walk of the customer index whatever its size
+		add("a small customer", s.customerIndex, ofCustomer(customer, nil), false)
+		add("a medium customer", s.customerIndex, ofCustomer(mediumCustomer, nil), false)
+		add("the big customer", s.customerIndex, ofCustomer(bigCustomer, nil), false)
+		add("the big customer's later page", s.customerIndex, ofCustomer(bigCustomer, s.later), false)
+		add("the big customer's cancelled ones", s.customerIndex, ofCustomer(bigCustomer, map[string]any{"statuses": []string{"cancelled"}}), true)
+		// a rep's scope: the caller's customers are a residual of the company's walk, however many they are
+		add("a rep's scope", s.index, ofScope(scope, nil), true)
+		add("a rep's scope and the big customer", s.index, ofScope(append(slices.Clone(scope), bigCustomer), nil), false)
+		add("a rep's scope, one method, half the year", s.index, ofScope(scope, mergeArgs(half, map[string]any{"methods": []string{"cash"}})), true)
+		add("a rep's scope of 2,000 customers", s.index, ofScope(bigScope, nil), false)
+		// a typed text: the number and reference prefixes and the customers matched by name are one residual of the company's walk
+		add("a number", s.index, text(byNumber, nil, nil), true)
+		add("a reference", s.index, text(byReference, nil, nil), true)
+		add("customers by name", s.index, text("sharma", names, nil), true)
+		add("customers by name, the big one among them", s.index, text("sharma", append(slices.Clone(names), bigCustomer), nil), false)
+		add("customers by name, at the most customers a name may match (query.MaxReceiptSearchCustomers)", s.index, text("sharma", atTheMost, nil), false)
+		add("a number within a rep's scope", s.index, text(inScope, nil, ofScope(scope, nil)), true)
+		add("a text that matches nothing", s.index, text("zz-nothing", nil, nil), true)
+		// the rows of a page are read by id, the order and the receipt's effect by probes of their unique keys
+		ids := make([]string, 51)
+		for i := range ids {
+			ids[i] = uuid.NewString()
 		}
-		search(add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound), 0)
-		search(add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound), 0)
-		search(add(matching, "customers by name", text("sharma", map[string]any{"search_lead_ids": names}), textIndexes, 2, textBound), len(names))
-		search(add(matching, "customers by name, the big one among them", text("sharma", map[string]any{"search_lead_ids": append(slices.Clone(names), bigCustomer)}), textIndexes, 2, textBound), len(names)+1)
-		search(add(matching, "customers by name, at the most customers a name may match (query.MaxReceiptSearchCustomers)", text("sharma", map[string]any{"search_lead_ids": atThreshold}), textIndexes, 1, textBound), len(atThreshold))
-		search(add(matching, "a number within a rep's scope", text(inScope, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound), 0)
+		byID := pgtest.SortGateRow{Name: s.name + "/the page's rows by id", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptsByIDs"),
+			Named: map[string]any{"tenant_id": tid.String(), "ids": ids}, Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{"receipts_pkey", "orders_pkey", "receipt_order_effects_pkey"}, PlanChecks: []func(testing.TB, pgtest.PlanMode, string){factProbes(t)}}
+		rows = append(rows, byID)
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)
-			requireGenericPlansReadByKey(t, tid.String(), rows)
+			requireGenericPlansReadByKey(t, tid.String(), []pgtest.SortGateRow{byID})
 		})
 	}
 

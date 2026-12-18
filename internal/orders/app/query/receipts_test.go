@@ -42,13 +42,14 @@ func receiptsNow() time.Time { return receiptsClock }
 // rowsReader answers fixed rows and records the filter it was asked for.
 type rowsReader struct {
 	rows      []query.ReceiptRow
+	resume    *query.ReceiptRow // where a read that stopped at its scan budget says it stopped
 	asked     *query.ReceiptFilter
 	askedSort listquery.Sort
 }
 
-func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.ReceiptFilter, sort listquery.Sort, _ pagination.Cursor, limit int) ([]query.ReceiptRow, error) {
+func (r *rowsReader) ListReceiptsPage(_ context.Context, _ tenant.ID, f query.ReceiptFilter, sort listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
 	r.asked, r.askedSort = &f, sort
-	return r.rows[:min(limit, len(r.rows))], nil
+	return query.ReceiptScan{Rows: r.rows[:min(limit, len(r.rows))], Resume: r.resume}, nil
 }
 
 // The receipts list is the caller's lead scope: a scope with no leads reads nothing; a rep's passes its leads. Each row
@@ -489,4 +490,23 @@ func TestListReceiptsPage_NameSearchCountsAtMostTheWalkCap(t *testing.T) {
 			require.Len(t, reader.asked.Search.LeadIDs, tc.matches)
 		})
 	}
+}
+
+// A read that spent its scan budget before the page filled is a short page, even an empty one, that says there is more and whose cursor
+// stands on the last key the walk scanned.
+func TestListReceiptsPage_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
+	t.Parallel()
+	resume := query.ReceiptRow{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), AmountPaise: 4_200}}
+	reader := &rowsReader{resume: &resume}
+	h := query.NewListReceiptsPageHandler(reader, &leadsFake{assignee: map[string]string{}}, query.WithClock(receiptsNow))
+	sort := listquery.Sort{Key: "amount", Dir: listquery.Desc}
+	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tenant.ID(scopeTenant), Scope: leadscope.All(), Sort: sort, PageSize: 5})
+	require.NoError(t, err)
+	require.Empty(t, page.Items)
+	require.True(t, page.HasMore)
+	cur, err := pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueNum)
+	require.NoError(t, err)
+	require.Equal(t, resume.ID, cur.ID)
+	require.NotNil(t, cur.Num)
+	require.EqualValues(t, 4_200, *cur.Num)
 }

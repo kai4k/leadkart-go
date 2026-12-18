@@ -18,17 +18,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// AC3b fix wave 2 (F6), wave 4 (I1): a rep's scope past adapters.ScopeWalkMaxCustomers is read per customer in chunks, merged,
-// and answers exactly what the customer-by-customer walk answers. 1,200 receipts of 300 customers (ties in the sort keys on purpose):
-// a scope of ScopeWalkMaxCustomers customers (one walk each) and one of ScopeWalkMaxCustomers + 1 and of all 300 (two chunks), each
+// AC3b fix wave 2 (F6), wave 4 (I1): a rep's scope, wide or narrow, is a residual of the company's walk and answers exactly its receipts, paged to the end through the short pages a spent scan budget gives. 1,200 receipts of 300 customers (ties in the sort keys on purpose):
+// a scope of 200, of 201 and of all 300 customers, each
 // paged to its end in every sort, equal to the scope's receipts sorted here.
 func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 	ctx := t.Context()
@@ -76,7 +73,7 @@ func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
 	const page = 20
-	for _, n := range []int{adapters.ScopeWalkMaxCustomers, adapters.ScopeWalkMaxCustomers + 1, 300} {
+	for _, n := range []int{query.MaxReceiptSearchCustomers, query.MaxReceiptSearchCustomers + 1, 300} {
 		scope := customers(n)
 		for _, sort := range []listquery.Sort{{Key: "date", Dir: listquery.Desc}, {Key: "date", Dir: listquery.Asc},
 			{Key: "amount", Dir: listquery.Desc}, {Key: "amount", Dir: listquery.Asc}} {
@@ -96,24 +93,7 @@ func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
 				}
 				return c
 			})
-			var got []string
-			cursor := pagination.Cursor{}
-			for {
-				rows, lerr := reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, cursor, page)
-				require.NoError(t, lerr)
-				for _, r := range rows {
-					got = append(got, r.ID)
-				}
-				if len(rows) < page {
-					break
-				}
-				last := rows[len(rows)-1]
-				cursor = pagination.Cursor{ID: last.ID, SortValue: last.ReceivedOn}
-				if sort.Key == "amount" {
-					amount := last.AmountPaise
-					cursor = pagination.Cursor{ID: last.ID, Num: &amount}
-				}
-			}
+			got := receiptIDsToEnd(t, reader, tid.String(), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, page)
 			wantIDs := make([]string, len(want))
 			for i, r := range want {
 				wantIDs[i] = r.id
