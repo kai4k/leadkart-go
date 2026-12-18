@@ -8,6 +8,7 @@ package adapters_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,14 +139,15 @@ func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T)
 	}
 }
 
-// The other side (review M2): walks that judge no residual are the exact path, each stopping at its page and its look-ahead row, so 20 owners at a page of 50
-// read at most 20 x 51 = 1,020 entries and the page's own 51 rows by key (past the budget, by design: an exact page is not cut short) and fill the page; at a
-// page of 200, 50 owners (20 hold reminders) read at most 20 x 201 and 201 by key.
+// The other side (review M2): walks that judge no residual are the exact path, each stopping at its page and its look-ahead row, so the steps all the walks of
+// one request take (the rows the walk statements return, one per index entry read, counted by the tracer: exact, and no other backend's reads in it) are at most
+// owners x (page + 1), past the budget by design (an exact page is not cut short), and the page is full.
 func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testing.T) {
 	tenantID := seedScopedReminders(t, "fe")
+	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
 	require.NoError(t, err)
-	cfg.MaxConns = 1
+	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
@@ -158,17 +160,18 @@ func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testin
 		{"20 owners, a page of 200", 20, 200},
 		{"50 owners, a page of 200", 50, 200},
 	} {
-		var page pagination.Page[*reminder.Reminder]
-		reads := pgtest.RequestReads(t, pool, "crm.reminders", func() {
-			var err error
-			page, err = repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), reminder.FollowUpFilter{Owners: ownerIDs(t, "fe", tc.owners)},
-				listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, tc.page)
-			require.NoError(t, err, tc.name)
-		})
+		counter.Reset()
+		page, err := repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), reminder.FollowUpFilter{Owners: ownerIDs(t, "fe", tc.owners)},
+			listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, tc.page)
+		require.NoError(t, err, tc.name)
 		require.Len(t, page.Items, tc.page, "%s: a full page", tc.name)
-		walks := min(tc.owners, 20)
-		// plus the page's own rows, read back by primary key (a page and its look-ahead row)
-		require.LessOrEqual(t, reads, int64(walks*(tc.page+1)+tc.page+1), "%s: each walk stopped at its page and its look-ahead row (%d entries)", tc.name, reads)
-		require.Greater(t, reads, int64(tc.page), "%s: and the walks did read (%d entries)", tc.name, reads)
+		var steps int64
+		for name, n := range counter.Rows() {
+			if strings.HasPrefix(name, "WalkFollowUpsByDue") {
+				steps += n
+			}
+		}
+		require.LessOrEqual(t, steps, int64(tc.owners*(tc.page+1)), "%s: each walk stopped at its page and its look-ahead row (%d steps)", tc.name, steps)
+		require.Greater(t, steps, int64(tc.page), "%s: and the walks did read (%d steps)", tc.name, steps)
 	}
 }

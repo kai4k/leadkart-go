@@ -18,26 +18,53 @@ import (
 type QueryCounter struct {
 	mu      sync.Mutex
 	names   map[string]int
+	rows    map[string]int64
 	batches int
 }
 
 // NewQueryCounter returns an empty counter.
-func NewQueryCounter() *QueryCounter { return &QueryCounter{names: map[string]int{}} }
+func NewQueryCounter() *QueryCounter {
+	return &QueryCounter{names: map[string]int{}, rows: map[string]int64{}}
+}
 
 // TraceQueryStart counts the statement.
 func (c *QueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	name := ""
-	if rest, ok := strings.CutPrefix(data.SQL, "-- name: "); ok {
-		name, _, _ = strings.Cut(rest, " ")
-	}
+	name := nameOf(data.SQL)
 	c.mu.Lock()
 	c.names[name]++
 	c.mu.Unlock()
-	return ctx
+	return context.WithValue(ctx, counterName{}, name)
 }
 
-// TraceQueryEnd satisfies pgx.QueryTracer.
-func (c *QueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+// TraceQueryEnd adds the rows the statement returned to its name's.
+func (c *QueryCounter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if name, ok := ctx.Value(counterName{}).(string); ok {
+		c.addRows(name, data.CommandTag.RowsAffected())
+	}
+}
+
+type counterName struct{}
+
+func (c *QueryCounter) addRows(name string, n int64) {
+	c.mu.Lock()
+	c.rows[name] += n
+	c.mu.Unlock()
+}
+
+func nameOf(sql string) string {
+	name := ""
+	if rest, ok := strings.CutPrefix(sql, "-- name: "); ok {
+		name, _, _ = strings.Cut(rest, " ")
+	}
+	return name
+}
+
+// Rows is the rows each statement returned, by query name: for a recursive walk, the steps it took, the index entries it read.
+func (c *QueryCounter) Rows() map[string]int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return maps.Clone(c.rows)
+}
 
 // TraceBatchStart counts one round trip of statements sent together.
 func (c *QueryCounter) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
@@ -50,6 +77,7 @@ func (c *QueryCounter) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.T
 // TraceBatchQuery counts a statement of a batch like any other.
 func (c *QueryCounter) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchQueryData) {
 	c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: data.SQL})
+	c.addRows(nameOf(data.SQL), data.CommandTag.RowsAffected())
 }
 
 // TraceBatchEnd satisfies pgx.BatchTracer.
@@ -66,6 +94,7 @@ func (c *QueryCounter) Batches() int {
 func (c *QueryCounter) Reset() {
 	c.mu.Lock()
 	clear(c.names)
+	clear(c.rows)
 	c.batches = 0
 	c.mu.Unlock()
 }
