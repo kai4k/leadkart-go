@@ -41,6 +41,7 @@ func TestPlanContactWalks_OneIndexPerRequestTheRestResiduals(t *testing.T) {
 		{"a number and a state", oldest, query.ContactFilter{QMobile: "+919000000001", States: []string{"new"}}, "mobile", 1, 1000, true},
 		{"the callback queue", byCallback, query.ContactFilter{}, "all", 1, 1000, false},
 		{"the callback queue of the busy state is no residual", byCallback, query.ContactFilter{States: []string{"busy"}}, "all", 1, 1000, false},
+		{"the callback queue of busy and another state is no residual", byCallback, query.ContactFilter{States: []string{"busy", "new"}}, "all", 1, 1000, false},
 		{"the callback queue and callback due is a range of its index", byCallback, query.ContactFilter{CallbackDue: true}, "all", 1, 1000, false},
 		{"the callback queue and a city", byCallback, query.ContactFilter{City: "pune"}, "all", 1, 1000, true},
 		{"a name search", byName, query.ContactFilter{QName: "anil"}, "all", 1, 1000, false},
@@ -78,5 +79,15 @@ func TestPlanContactWalks_OneIndexPerRequestTheRestResiduals(t *testing.T) {
 		if _, err := adapters.ContactWalks(tc.sort, tc.f); err == nil {
 			t.Errorf("%s was planned, want a refusal (the view refuses it first)", name)
 		}
+	}
+}
+
+// The callback queue lists the busy contacts: states without busy plan no walk (the HTTP view refuses the request before it gets here).
+func TestPlanContactWalks_TheCallbackQueueOfStatesWithoutBusyReadsNothing(t *testing.T) {
+	t.Parallel()
+	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
+	walks, err := adapters.ContactWalks(byCallback, query.ContactFilter{States: []string{"new", "verified"}})
+	if err != nil || len(walks) != 0 {
+		t.Fatalf("walks %+v, err %v; want none", walks, err)
 	}
 }

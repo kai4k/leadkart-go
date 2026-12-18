@@ -62,6 +62,7 @@ func TestListUnverifiedContacts_TheSearchDecidesTheOfferedSorts(t *testing.T) {
 		{"a number lists its holders newest first", "9876543210", "created_at:desc", http.StatusOK, "created_at:desc", ""},
 		{"a number defaults to created_at:asc", "9876543210", "", http.StatusOK, "created_at:asc", ""},
 		{"a number is not in callback order", "9876543210", "callback_at:asc", http.StatusBadRequest, "", listquery.CodeSortNotOffered},
+		{"the callback queue of the busy state", "", "callback_at:asc", http.StatusOK, "callback_at:asc", ""},
 		{"a number is not in name order", "9876543210", "contact_name:asc", http.StatusBadRequest, "", listquery.CodeSortNotOffered},
 		{"an unknown sort stays invalid_sort", "anil", "price:asc", http.StatusBadRequest, "", listquery.CodeInvalidSort},
 	} {
@@ -122,5 +123,35 @@ func TestListUnverifiedContacts_TheNameOrderCursorCarriesTheNameKey(t *testing.T
 	}
 	if code, body = listContacts(t, &contactLister{}, url.Values{"q": {"anil"}, "cursor": {other}}); code != http.StatusBadRequest || body["error"] != "invalid_cursor" {
 		t.Errorf("a created_at cursor on a name search: %d %v, want 400 invalid_cursor", code, body)
+	}
+}
+
+// The callback queue lists the busy contacts: asking for it among states that leave busy out is a sort the view does not offer, not an
+// empty page; with busy among them it is read.
+func TestListUnverifiedContacts_TheCallbackQueueNeedsTheBusyState(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		states   []string
+		wantCode int
+	}{
+		{"states without busy", []string{"new", "verified"}, http.StatusBadRequest},
+		{"busy alone", []string{"busy"}, http.StatusOK},
+		{"busy among others", []string{"new", "busy"}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			q := url.Values{"sort": {"callback_at:asc"}, "state": tc.states}
+			code, body := listContacts(t, &contactLister{}, q)
+			if code != tc.wantCode {
+				t.Fatalf("status %d (%v), want %d", code, body, tc.wantCode)
+			}
+			if code == http.StatusBadRequest && body["error"] != listquery.CodeSortNotOffered {
+				t.Errorf("problem %v, want %s", body, listquery.CodeSortNotOffered)
+			}
+			if code == http.StatusOK && body["view"] != "browse" {
+				t.Errorf("view %v, want browse", body["view"])
+			}
+		})
 	}
 }

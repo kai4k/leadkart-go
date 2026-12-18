@@ -65,7 +65,7 @@ type contactWalk struct {
 // planContactWalks chooses the walks of one list request. Each walk reads ONE ordered index, whose own equality, the created range and the
 // keyset are its conditions; every other filter is a residual, so the rows it reads are index rows, not rows that passed filters.
 // The created_at sorts pick the first of a number (idx_uvc_mobile_created), a city (idx_uvc_city_created), a geo state
-// (idx_uvc_state_geo_created), a state (idx_uvc_state_created_keyset, one walk per state; the budget is split across them, so a
+// (idx_uvc_state_geo_created), a state (its partial index idx_uvc_<state>_created, one walk per state; the budget is split across them, so a
 // request reads at most contactScanBudget rows in all) and the whole table (idx_uvc_created); the callback queue walks idx_uvc_callback and a
 // name search idx_uvc_name_key.
 func planContactWalks(sort listquery.Sort, f query.ContactFilter) ([]contactWalk, error) {
@@ -76,9 +76,12 @@ func planContactWalks(sort listquery.Sort, f query.ContactFilter) ([]contactWalk
 		if f.QMobile != "" {
 			return nil, errors.New("a number search is read in the created_at order")
 		}
-		onlyBusy := len(f.States) == 1 && f.States[0] == string(unverifiedcontact.StateBusy)
-		return []contactWalk{{selector: "all", budget: contactScanBudget,
-			residual: (len(f.States) > 0 && !onlyBusy) || f.StateGeo != "" || f.City != "" || hasRange || hasQ}}, nil
+		// the queue lists the busy contacts: a state filter without busy lists nothing (the HTTP view refuses it, so no walk is planned), and
+		// one with it is no residual (every row of the walk is busy)
+		if len(f.States) > 0 && !slices.Contains(f.States, string(unverifiedcontact.StateBusy)) {
+			return nil, nil
+		}
+		return []contactWalk{{selector: "all", budget: contactScanBudget, residual: f.StateGeo != "" || f.City != "" || hasRange || hasQ}}, nil
 	case query.SortContactName:
 		if !hasQ {
 			return nil, errors.New("the name order is the order of a name search")
@@ -198,7 +201,7 @@ func readWalk(
 	ctx context.Context, q *db.Queries, sort listquery.Sort, f query.ContactFilter, cursor pagination.Cursor, limit int, w contactWalk,
 ) ([]walkRow, error) {
 	var states []string
-	if w.selector != "state" && len(f.States) > 0 { // a state walk's equality is its own; the other walks leave the states as a residual
+	if w.selector != "state" && sort.Key != query.SortContactCallbackAt && len(f.States) > 0 { // a state walk's equality is its own; the other walks leave the states as a residual
 		states = f.States
 	}
 	stateGeo, city, mobile, qName := pgconv.ZeroToNil(f.StateGeo), pgconv.ZeroToNil(f.City), pgconv.ZeroToNil(f.QMobile), pgconv.ZeroToNil(f.QName)

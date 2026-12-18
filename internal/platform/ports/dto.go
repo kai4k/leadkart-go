@@ -98,6 +98,9 @@ type ListUnverifiedContactsResponse struct {
 	HasMore    bool                   `json:"has_more"`
 	NextCursor string                 `json:"next_cursor,omitzero"`
 	Sort       string                 `json:"sort"`
+	// View is what the request's q made the list: browse (no search), name (a name search) or number (a mobile number's holders). It decides
+	// the sorts the list offers, so the web need not parse a number to know them.
+	View string `json:"view"`
 }
 
 // ContactHolderDto is who else holds a contact's mobile number: another contact or a lead, with its state and when it came to be.
