@@ -16,7 +16,7 @@ import (
 // The statements take these parameters beside their own: cursor_id (the keyset's tiebreak, a uuid), scan_budget, page_size and has_residual.
 type WalkSet struct {
 	Table      string   // FROM target, e.g. "platform.unverified_contacts"
-	Columns    []string // what a step reads: the index's INCLUDE columns (an index-only seek); the first is the uuid tiebreak, `id`
+	Columns    []string // what a step reads, `id` first (the uuid tiebreak). A step is index-only only if the index INCLUDEs these; the receipts and payments indexes include none, so each of their steps is an Index Scan plus one heap fetch (the budget bounds the fetches, not the latency of a cold heap; INCLUDE columns are the owner's call)
 	Statements []WalkStatement
 }
 
