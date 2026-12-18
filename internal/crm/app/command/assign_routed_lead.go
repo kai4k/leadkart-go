@@ -27,8 +27,8 @@ type AssignRoutedLeadCommand struct {
 }
 
 // AssignRoutedLeadHandler gives a routed lead to the member the rules chose, if it is still nobody's: a lead a person assigned in the
-// meantime, or a member who has left, is left alone (the lead stays where it is; nothing to retry). The rules are no person, so the member they chose
-// is the one of record and the reason names the rule (a true system actor would change ADR 0077's history).
+// meantime, or a member who has left, is left alone (the lead stays where it is; nothing to retry). The history names the rules' author (the person who last
+// saved them) as assigner and the rule in its reason (a system actor would need an ADR 0077 change).
 type AssignRoutedLeadHandler struct {
 	assigner LeadAssigner
 	rules    distribution.Repository
@@ -44,7 +44,7 @@ func NewAssignRoutedLeadHandler(assigner LeadAssigner, rules distribution.Reposi
 
 // Handle assigns the lead.
 func (h AssignRoutedLeadHandler) Handle(ctx context.Context, cmd AssignRoutedLeadCommand) error {
-	_, err := h.rules.GetByTenant(ctx, cmd.TenantID)
+	rules, err := h.rules.GetByTenant(ctx, cmd.TenantID)
 	if errors.Is(err, distribution.ErrNotFound) {
 		return nil
 	}
@@ -57,7 +57,7 @@ func (h AssignRoutedLeadHandler) Handle(ctx context.Context, cmd AssignRoutedLea
 	}
 	_, err = h.assigner.Handle(ctx, AssignLeadCommand{
 		TenantID: cmd.TenantID, LeadID: cmd.LeadID, AssigneeMembershipID: cmd.Member,
-		AssignedByMembershipID: cmd.Member, Reason: reason, BatchID: cmd.BatchID, Scope: leadscope.All(), OnlyIfUnassigned: true,
+		AssignedByMembershipID: rules.UpdatedByMembershipID(), Reason: reason, BatchID: cmd.BatchID, Scope: leadscope.All(), OnlyIfUnassigned: true,
 	})
 	switch {
 	case errors.Is(err, ErrAssigneeNotEligible), errors.Is(err, ErrLeadNotFound), errors.Is(err, ErrLeadTerminal):

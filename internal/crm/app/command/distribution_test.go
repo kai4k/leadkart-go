@@ -168,7 +168,7 @@ func (a *assigner) Handle(_ context.Context, cmd command.AssignLeadCommand) (com
 	return command.AssignLeadResult{}, a.err
 }
 
-// The routed lead is assigned to the member chosen, only if it is still nobody's; a member who has left or a lead
+// The routed lead is assigned to the member chosen, by the rules' author, only if it is still nobody's; a member who has left or a lead
 // that is gone is no failure to retry.
 func TestAssignRoutedLead_OnlyIfStillUnassigned(t *testing.T) {
 	t.Parallel()
@@ -182,7 +182,7 @@ func TestAssignRoutedLead_OnlyIfStillUnassigned(t *testing.T) {
 	got := as.got[0]
 	require.True(t, got.OnlyIfUnassigned)
 	require.Equal(t, a, got.AssigneeMembershipID)
-	require.Equal(t, a, got.AssignedByMembershipID, "the rules are no person: the member they chose is the one of record, the reason names the rule")
+	require.Equal(t, s.author, got.AssignedByMembershipID)
 	require.Equal(t, "distribution rule 1", got.Reason)
 	require.True(t, got.Scope.Unrestricted())
 
