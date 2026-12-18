@@ -122,7 +122,7 @@ func browseCursor(sort listquery.Sort, l MarketplaceLead) pagination.Cursor {
 		c.Num = &n
 	case SortSlots:
 		n := int64(l.SlotsLeft())
-		c.Num = &n
+		c.Num, c.SortValue = &n, l.LastVerifiedAt
 	case SortOrderValue:
 		n := int64(l.OrderValueRank)
 		c.Num, c.SortValue = &n, l.LastVerifiedAt

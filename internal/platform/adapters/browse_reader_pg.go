@@ -263,13 +263,14 @@ func (a browseArgs) priceDesc(c pagination.Cursor) db.BrowsePriceDescParams {
 }
 
 func (a browseArgs) slots(c pagination.Cursor) db.BrowseSlotsParams {
-	_, n, id := bound(c, true)
+	t, n, id := bound(c, true)
 	return db.BrowseSlotsParams{
 		Tenant: a.tenant, States: a.states, Districts: a.districts, Cities: a.cities, PincodePrefixes: a.pincodePrefixes,
 		BusinessTypes: a.businessTypes, MedicineSystems: a.medicineSystems, OrderValues: a.orderValues, BuyTimelines: a.buyTimelines,
 		Tiers: a.tiers, ProductRanges: a.productRanges, DosageForms: a.dosageForms, HasDrugLicence: a.hasDrugLicence, HasGst: a.hasGst,
 		GstVerified: a.gstVerified, Exclusive: a.exclusive, PriceMin: a.priceMin, PriceMax: a.priceMax, VerifiedSince: a.verifiedSince,
-		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorNum: int32(min(n, math.MaxInt32)), CursorID: pgconv.PgUUID(id), PageSize: a.pageSize, //nolint:gosec // G115: clamped
+		SlotsMin: a.slotsMin, QTokens: a.qTokens, CursorNum: int32(min(n, math.MaxInt32)), CursorTime: pgconv.PgRequiredTimestamp(t), //nolint:gosec // G115: clamped
+		CursorID: pgconv.PgUUID(id), PageSize: a.pageSize,
 	}
 }
 

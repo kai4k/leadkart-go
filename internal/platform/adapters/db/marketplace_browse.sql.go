@@ -17,7 +17,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open_ranked ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
@@ -122,8 +122,9 @@ type BrowseNewestRow struct {
 // them. The exclusive arm reads one stored column, `exclusive_open` (listed, a limit of one, the slot free), and nothing else of the
 // open test: the planner estimates a column from its own statistics, while the product of the three correlated equalities it replaces
 // underestimated the arm several times over and chose a Sort. Each sort has a partial index over that column (idx_pl_xopen_*) on its
-// own keys; BrowseSlots' is on the id alone, because every open exclusive lead holds one slot (its slots term is the constant 1, in
-// the order and in the keyset). The sorts on another key read the same value as `exclusive_open_ranked`, so their indexes and the slots index never compete for one another's arm (the slots arm then seeks its own `id` index, and not another sort's index read whole under a Sort).
+// own keys. BrowseSlots orders by slots_left, then last_verified_at, then id: every open exclusive lead holds one slot, so the slots term
+// is the constant 1 there (in the order and in the keyset) and the slots arm of the exclusive filter is the verified order, which walks
+// idx_pl_xopen_verified; no index of its own.
 //
 // The purchases are left out by an anti join that does not apply to `exclusive`: an open exclusive lead (limit 1, count below it) has
 // no purchase by anyone that is not failed, because purchase_count is exactly a lead's non-failed purchases, written in the one save of
@@ -209,7 +210,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open_ranked ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
@@ -368,7 +369,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open_ranked ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
@@ -525,7 +526,7 @@ SELECT pl.id, pl.masked_name, pl.masked_pincode, pl.city, pl.district, pl.state_
        pl.product_ranges, pl.dosage_forms, pl.order_value, pl.buy_timeline, pl.has_drug_licence, pl.has_gst, pl.gst_verified,
        pl.tier, pl.sale_limit, pl.purchase_count, pl.current_price_paisa, pl.order_value_rank, pl.last_verified_at, pl.verified_via
 FROM   platform.platform_leads pl
-WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open_ranked ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
+WHERE  (CASE WHEN $1 IS TRUE THEN pl.exclusive_open ELSE pl.listing_state = 'listed' AND pl.slots_left > 0 END)
 AND    NOT EXISTS (SELECT 1 FROM platform.lead_purchases lp
                    WHERE lp.lead_id = pl.id AND lp.tenant_id = $2::uuid AND lp.state <> 'failed' AND $1 IS NOT TRUE)
 AND    ($3::text[] IS NULL OR pl.state_geo = ANY($3::text[]))
@@ -708,9 +709,10 @@ AND    ($20::int IS NULL OR pl.slots_left >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
-AND    (CASE WHEN $1 IS TRUE THEN pl.id < $22::uuid ELSE (pl.slots_left, pl.id) < ($23::int, $22::uuid) END)
-ORDER  BY (CASE WHEN $1 IS TRUE THEN 1 ELSE pl.slots_left END) DESC, pl.id DESC
-LIMIT  $24
+AND    (CASE WHEN $1 IS TRUE THEN (pl.last_verified_at, pl.id) < ($22::timestamptz, $23::uuid)
+            ELSE (pl.slots_left, pl.last_verified_at, pl.id) < ($24::int, $22::timestamptz, $23::uuid) END)
+ORDER  BY (CASE WHEN $1 IS TRUE THEN 1 ELSE pl.slots_left END) DESC, pl.last_verified_at DESC, pl.id DESC
+LIMIT  $25
 `
 
 type BrowseSlotsParams struct {
@@ -735,6 +737,7 @@ type BrowseSlotsParams struct {
 	VerifiedSince   pgtype.Timestamptz
 	SlotsMin        *int32
 	QTokens         []string
+	CursorTime      pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	CursorNum       int32
 	PageSize        int32
@@ -765,7 +768,7 @@ type BrowseSlotsRow struct {
 	VerifiedVia       string
 }
 
-// slots left, most first.
+// slots left, most first, then most recently verified (every open exclusive lead holds one slot, so there it is the verified order).
 func (q *Queries) BrowseSlots(ctx context.Context, arg BrowseSlotsParams) ([]BrowseSlotsRow, error) {
 	rows, err := q.db.Query(ctx, browseSlots,
 		arg.Exclusive,
@@ -789,6 +792,7 @@ func (q *Queries) BrowseSlots(ctx context.Context, arg BrowseSlotsParams) ([]Bro
 		arg.VerifiedSince,
 		arg.SlotsMin,
 		arg.QTokens,
+		arg.CursorTime,
 		arg.CursorID,
 		arg.CursorNum,
 		arg.PageSize,

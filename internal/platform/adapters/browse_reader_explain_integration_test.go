@@ -48,7 +48,7 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 		{"BrowseNewest", "idx_pl_open_verified", map[string]any{"cursor_time": first, "cursor_id": uuid.Max.String()}},
 		{"BrowsePriceAsc", "idx_pl_open_price", map[string]any{"cursor_num": int64(math.MinInt64), "cursor_id": pagination.FirstPageIDAsc}},
 		{"BrowsePriceDesc", "idx_pl_open_price", map[string]any{"cursor_num": int64(math.MaxInt64), "cursor_id": uuid.Max.String()}},
-		{"BrowseSlots", "idx_pl_open_slots", map[string]any{"cursor_num": int32(math.MaxInt32), "cursor_id": uuid.Max.String()}},
+		{"BrowseSlots", "idx_pl_open_slots", map[string]any{"cursor_num": int32(math.MaxInt32), "cursor_time": first, "cursor_id": uuid.Max.String()}},
 		{"BrowseOrderValue", "idx_pl_open_order_value", map[string]any{"cursor_rank": int16(math.MaxInt16), "cursor_time": first, "cursor_id": uuid.Max.String()}},
 	}
 	filters := browseGateFilters()
@@ -193,7 +193,7 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 		{"BrowseNewest", "idx_pl_open_verified", "idx_pl_xopen_verified", []string{"last_verified_at"}, []string{"cursor_time"}, "last_verified_at DESC, id DESC", "ROW(last_verified_at, id) <"},
 		{"BrowsePriceAsc", "idx_pl_open_price", "idx_pl_xopen_price", []string{"current_price_paisa"}, []string{"cursor_num"}, "current_price_paisa ASC, id ASC", "ROW(current_price_paisa, id) >"},
 		{"BrowsePriceDesc", "idx_pl_open_price", "idx_pl_xopen_price", []string{"current_price_paisa"}, []string{"cursor_num"}, "current_price_paisa DESC, id DESC", "ROW(current_price_paisa, id) <"},
-		{"BrowseSlots", "idx_pl_open_slots", "idx_pl_xopen_slots", []string{"slots_left"}, []string{"cursor_num"}, "slots_left DESC, id DESC", "ROW(slots_left, id) <"},
+		{"BrowseSlots", "idx_pl_open_slots", "idx_pl_xopen_verified", []string{"slots_left", "last_verified_at"}, []string{"cursor_num", "cursor_time"}, "slots_left DESC, last_verified_at DESC, id DESC", "ROW(slots_left, last_verified_at, id) <"},
 		{"BrowseOrderValue", "idx_pl_open_order_value", "idx_pl_xopen_order_value", []string{"order_value_rank", "last_verified_at"}, []string{"cursor_rank", "cursor_time"}, "order_value_rank DESC, last_verified_at DESC, id DESC", "ROW(order_value_rank, last_verified_at, id) <"},
 	}
 	for _, tier := range browseTiers {
@@ -222,6 +222,7 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 					where := "listing_state = 'listed' AND purchase_count < sale_limit"
 					base := map[string]any{"tenant": tenantSeed.String(), "page_size": int32(51)}
 					index, keyset := s.index, s.keyset
+					keys, names, order := s.keys, s.names, s.order
 					// the purchases are read by the lead (the anti join that leaves out what the company holds) and by company (the row-level
 					// policy lets a company see what it bought); the anti join probes by either unique key
 					wants := [][]string{{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"}, {s.index, "idx_lp_lead", "uq_lp_lead_tenant_live"}}
@@ -231,7 +232,9 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 						base["exclusive"] = true
 						index = s.exclusiveIndex
 						if s.stmt == "BrowseSlots" {
-							keyset = "id <" // every open exclusive lead holds one slot: the id is the slots order
+							// every open exclusive lead holds one slot: the slots term is the constant 1 and the order is the verified order
+							keys, names, order, keyset = []string{"last_verified_at"}, []string{"cursor_time"}, "last_verified_at DESC, id DESC", "ROW(last_verified_at, id) <"
+							base["cursor_num"] = int32(1)
 						}
 						// an open exclusive lead has no purchase by anyone (its slot is its only one), so the statement leaves the anti join out:
 						// only the policy reads the company's purchases
@@ -240,12 +243,12 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 						where += " AND sale_limit > 1"
 						base["exclusive"] = false
 					}
-					cols := strings.Join(s.keys, ", ") + ", "
+					cols := strings.Join(keys, ", ") + ", "
 					for _, pct := range []int{10, 50, 90} {
 						sel := "SELECT " + cols + "id::text AS cid FROM (SELECT id, listing_state, purchase_count, sale_limit, current_price_paisa, last_verified_at, order_value_rank, sale_limit - purchase_count AS slots_left FROM platform.platform_leads) pl WHERE " + where +
-							" ORDER BY " + s.order + " OFFSET (SELECT count(*) * " + strconv.Itoa(pct) + " / 100 FROM platform.platform_leads WHERE " + where + ") LIMIT 1"
-						dest := make([]any, len(s.keys)+1)
-						vals := make([]any, len(s.keys)+1)
+							" ORDER BY " + order + " OFFSET (SELECT count(*) * " + strconv.Itoa(pct) + " / 100 FROM platform.platform_leads WHERE " + where + ") LIMIT 1"
+						dest := make([]any, len(keys)+1)
+						vals := make([]any, len(keys)+1)
 						for i := range dest {
 							dest[i] = &vals[i]
 						}
@@ -256,10 +259,10 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 						for k, v := range base {
 							named[k] = v
 						}
-						for i, n := range s.names {
+						for i, n := range names {
 							named[n] = vals[i]
 						}
-						named["cursor_id"] = vals[len(s.keys)]
+						named["cursor_id"] = vals[len(keys)]
 						var total int
 						if err := owner.QueryRow(t.Context(), "SELECT count(*) FROM platform.platform_leads WHERE "+where).Scan(&total); err != nil {
 							t.Fatalf("count the set: %v", err)
@@ -336,7 +339,7 @@ func midCursorStrict(t testing.TB, plan, index, keyset string, wants [][]string,
 // exclusiveOpenIndex is, per browse sort, the partial index over exclusive_open that the exclusive arm walks.
 var exclusiveOpenIndex = map[string]string{
 	"BrowseNewest": "idx_pl_xopen_verified", "BrowsePriceAsc": "idx_pl_xopen_price", "BrowsePriceDesc": "idx_pl_xopen_price",
-	"BrowseSlots": "idx_pl_xopen_slots", "BrowseOrderValue": "idx_pl_xopen_order_value",
+	"BrowseSlots": "idx_pl_xopen_verified", "BrowseOrderValue": "idx_pl_xopen_order_value",
 }
 
 // The mid-cursor rule refuses what it exists to refuse, and accepts the one Sort it allows.

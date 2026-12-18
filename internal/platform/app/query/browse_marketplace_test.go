@@ -46,8 +46,8 @@ func TestBrowseHandler_CursorStandsOnTheValueOfTheSort(t *testing.T) {
 			}
 		}, true},
 		{listquery.Sort{Key: query.SortSlots, Dir: listquery.Desc}, func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead) {
-			if c.Num == nil || *c.Num != int64(l.SlotsLeft()) {
-				t.Fatalf("slots cursor %v", c.Num)
+			if c.Num == nil || *c.Num != int64(l.SlotsLeft()) || !c.SortValue.Equal(l.LastVerifiedAt) {
+				t.Fatalf("slots cursor %v %v", c.Num, c.SortValue)
 			}
 		}, true},
 		{listquery.Sort{Key: query.SortOrderValue, Dir: listquery.Desc}, func(t *testing.T, c pagination.Cursor, l query.MarketplaceLead) {

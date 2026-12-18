@@ -4376,7 +4376,7 @@ paths:
         has not bought them sees them: the name and the pincode masked, never an email, mobile, GSTIN, PAN, street or the full
         pincode. Each lead carries its `quote` by the company's account (a complimentary account is quoted 0 to pay and the list
         price beside it, a paid one the list price); the page carries `account_block` once (`null`, or why the company may not buy
-        now: `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`).
+        now: `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`). `sort=slots:desc` is the most slots left, and leads with as many slots left by most recently verified first.
         Filters are repeated params (`state=MH&state=GJ`, at most 25 values): `state`, `district`, `city`, `pincode_prefix`
         (exactly 3 digits, as many as the masked pincode shows), `business_type`, `medicine_system`, `order_value`,
         `buy_timeline`, `tier`, `product_ranges` and `dosage_forms` (a lead matches when it has any). `has_drug_licence`,

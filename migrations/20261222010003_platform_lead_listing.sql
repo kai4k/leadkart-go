@@ -66,7 +66,7 @@ CREATE INDEX IF NOT EXISTS idx_pl_open_price
     ON platform.platform_leads (current_price_paisa, id)
     WHERE listing_state = 'listed' AND slots_left > 0;
 CREATE INDEX IF NOT EXISTS idx_pl_open_slots
-    ON platform.platform_leads (slots_left, id)
+    ON platform.platform_leads (slots_left, last_verified_at, id)
     WHERE listing_state = 'listed' AND slots_left > 0;
 CREATE INDEX IF NOT EXISTS idx_pl_open_order_value
     ON platform.platform_leads (order_value_rank, last_verified_at, id)
