@@ -68,3 +68,13 @@ func RefusalChunkID(tenantID, importID, commandID uuid.UUID) uuid.UUID {
 	name = append(name, commandID[:]...)
 	return uuid.NewSHA1(refusalNamespace, name)
 }
+
+// followUpNamespace is the namespace the id of an imported lead's next-follow-up reminder is derived in.
+var followUpNamespace = uuid.MustParse("6f1c2c3e-5a0b-5d7e-9a41-0c8f3d2b7e11") //nolint:gochecknoglobals // read-only
+
+// ImportedFollowUpID is the id of the one reminder the next follow-up of an imported lead becomes: derived from
+// the lead and the due instant, so the same import event taken in twice is the same reminder (its primary key
+// refuses the second).
+func ImportedFollowUpID(leadID string, dueAt time.Time) string {
+	return uuid.NewSHA1(followUpNamespace, []byte(leadID+"|"+dueAt.UTC().Format(time.RFC3339))).String()
+}

@@ -147,7 +147,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 		sorts int
 		bound string
 	}{
-		{"stage lost", map[string]any{"stages": []string{"lost"}}, "idx_crm_leads_lost", 1, "the company's lost leads, a fortieth of them: the partial index holds only those"},
+		{"stage lost", map[string]any{"stages": []string{"lost"}}, "idx_crm_leads_lost_created", 0, ""},
 		{"stage that matches nothing", map[string]any{"stages": []string{"converted"}}, "idx_crm_leads_tenant_customers_created", 0, ""},
 		{"city", map[string]any{"cities": []string{"city 7"}}, "idx_crm_leads_tenant_city_key", 1, "the leads of one city key of the company"},
 		{"city that matches nothing", map[string]any{"cities": []string{"nowhere"}}, "idx_crm_leads_tenant_city_key", 1, "the leads of one city key of the company"},
@@ -170,6 +170,7 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 			WantIndexes: []string{fc.index},
 			WantSorts:   fc.sorts,
 			SortBound:   fc.bound,
+			SortRows:    pgtest.SortRowsCeiling,
 		})
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)

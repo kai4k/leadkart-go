@@ -116,7 +116,10 @@ type rolesPermissions struct {
 // everyone under them in the reporting hierarchy; ReadAll widens it to the company.
 //
 // ReadUnassigned (ADR 0076 V5) widens crm.leads.read to the leads that have no assignee yet.
-type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUnassigned string }
+//
+// Import lands the company's lead workbook (the leads kind) and its follow-up history (the lead_follow_ups
+// kind) through the workbook importer; admin tier only, like crm.customers.import.
+type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUnassigned, Import string }
 
 // crmPermissions groups the CRM bounded context surface. Slice 1 only
 // ships the Leads namespace; CallLogs / Reminders / AssignmentHistory
@@ -435,6 +438,7 @@ var IdentityPermissions = struct {
 			ReadAll:  "crm.leads.read_all",
 
 			ReadUnassigned: "crm.leads.read_unassigned",
+			Import:         "crm.leads.import",
 		},
 		Customers: crmCustomersPermissions{Import: "crm.customers.import"},
 	},
@@ -584,7 +588,7 @@ func allNames() []string {
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 
 		// CRM bounded context (ADR 0060).
-		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned,
+		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned, p.Crm.Leads.Import,
 		p.Crm.Customers.Import,
 
 		// Platform bounded context (ADR 0059).

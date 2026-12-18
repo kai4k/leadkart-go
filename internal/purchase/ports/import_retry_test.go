@@ -140,7 +140,7 @@ func TestPurchaseHTTP_RetryNeedsACommandID(t *testing.T) {
 	row := r.hold(bulkimport.KindSuppliers, command.ImportSupplierRow{Key: "S1", Name: "Retry Co", Kind: "Packing", State: "27"})
 	rec := r.post(t, suppliersRetry, retryBody(row, 4), "")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "import_command_id_required")
+	require.Contains(t, rec.Body.String(), "command_id_required")
 	require.Empty(t, r.suppliers.Suppliers)
 }
 

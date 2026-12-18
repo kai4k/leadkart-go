@@ -14,7 +14,8 @@ import (
 const getCallLogByID = `-- name: GetCallLogByID :one
 SELECT id, tenant_id, lead_id, outcome, notes,
        logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at
+       callback_window_start_at, callback_window_end_at,
+       import_id, source_key, by_name
 FROM   crm.call_logs
 WHERE  id = $1
 `
@@ -33,6 +34,9 @@ func (q *Queries) GetCallLogByID(ctx context.Context, id pgtype.UUID) (CrmCallLo
 		&i.CreatedAt,
 		&i.CallbackWindowStartAt,
 		&i.CallbackWindowEndAt,
+		&i.ImportID,
+		&i.SourceKey,
+		&i.ByName,
 	)
 	return i, err
 }
@@ -82,10 +86,103 @@ func (q *Queries) InsertCallLog(ctx context.Context, arg InsertCallLogParams) er
 	return err
 }
 
+const insertImportedCallLogs = `-- name: InsertImportedCallLogs :exec
+INSERT INTO crm.call_logs (
+    id, tenant_id, lead_id, outcome, notes, logged_by_membership_id, logged_at, created_at,
+    import_id, source_key, by_name
+)
+SELECT u.id, $1::uuid, u.lead_id, u.outcome, u.notes, u.logged_by_membership_id, u.logged_at, u.created_at,
+       $2::uuid, u.source_key, NULLIF(u.by_name, '')
+FROM   (SELECT unnest($3::uuid[]) AS id,
+               unnest($4::uuid[]) AS lead_id,
+               unnest($5::text[]) AS outcome,
+               unnest($6::text[]) AS notes,
+               unnest($7::uuid[]) AS logged_by_membership_id,
+               unnest($8::timestamptz[]) AS logged_at,
+               unnest($9::timestamptz[]) AS created_at,
+               unnest($10::text[]) AS source_key,
+               unnest($11::text[]) AS by_name) AS u
+`
+
+type InsertImportedCallLogsParams struct {
+	TenantID              pgtype.UUID
+	ImportID              pgtype.UUID
+	Ids                   []pgtype.UUID
+	LeadIds               []pgtype.UUID
+	Outcomes              []string
+	Notes                 []string
+	LoggedByMembershipIds []pgtype.UUID
+	LoggedAts             []pgtype.Timestamptz
+	CreatedAts            []pgtype.Timestamptz
+	SourceKeys            []string
+	ByNames               []string
+}
+
+// The calls of one lead follow-ups import chunk (calllog.NewImported), all of ONE tenant and ONE import, in one
+// multi-row statement (INSERT ... SELECT FROM unnest, never COPY: the table has FORCE RLS). A missing by_name
+// travels as ”. uq_call_logs_source_key refuses a key the company already holds.
+func (q *Queries) InsertImportedCallLogs(ctx context.Context, arg InsertImportedCallLogsParams) error {
+	_, err := q.db.Exec(ctx, insertImportedCallLogs,
+		arg.TenantID,
+		arg.ImportID,
+		arg.Ids,
+		arg.LeadIds,
+		arg.Outcomes,
+		arg.Notes,
+		arg.LoggedByMembershipIds,
+		arg.LoggedAts,
+		arg.CreatedAts,
+		arg.SourceKeys,
+		arg.ByNames,
+	)
+	return err
+}
+
+const listCallLogIDsBySourceKeys = `-- name: ListCallLogIDsBySourceKeys :many
+SELECT source_key::text AS source_key, id, import_id
+FROM   crm.call_logs
+WHERE  tenant_id = $1
+  AND  source_key = ANY($2::text[])
+`
+
+type ListCallLogIDsBySourceKeysParams struct {
+	TenantID pgtype.UUID
+	Keys     []string
+}
+
+type ListCallLogIDsBySourceKeysRow struct {
+	SourceKey string
+	ID        pgtype.UUID
+	ImportID  pgtype.UUID
+}
+
+// The keys among `keys` some call of the company carries as the key an import landed it under, each with its
+// call id and the import that landed it. Served by uq_call_logs_source_key.
+func (q *Queries) ListCallLogIDsBySourceKeys(ctx context.Context, arg ListCallLogIDsBySourceKeysParams) ([]ListCallLogIDsBySourceKeysRow, error) {
+	rows, err := q.db.Query(ctx, listCallLogIDsBySourceKeys, arg.TenantID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCallLogIDsBySourceKeysRow
+	for rows.Next() {
+		var i ListCallLogIDsBySourceKeysRow
+		if err := rows.Scan(&i.SourceKey, &i.ID, &i.ImportID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCallLogsPageByLead = `-- name: ListCallLogsPageByLead :many
 SELECT id, tenant_id, lead_id, outcome, notes,
        logged_by_membership_id, logged_at, created_at,
-       callback_window_start_at, callback_window_end_at
+       callback_window_start_at, callback_window_end_at,
+       import_id, source_key, by_name
 FROM   crm.call_logs
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -132,6 +229,9 @@ func (q *Queries) ListCallLogsPageByLead(ctx context.Context, arg ListCallLogsPa
 			&i.CreatedAt,
 			&i.CallbackWindowStartAt,
 			&i.CallbackWindowEndAt,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.ByName,
 		); err != nil {
 			return nil, err
 		}

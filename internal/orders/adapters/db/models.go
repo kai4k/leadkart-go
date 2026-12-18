@@ -165,6 +165,9 @@ type CrmCallLog struct {
 	CreatedAt             pgtype.Timestamptz
 	CallbackWindowStartAt pgtype.Timestamptz
 	CallbackWindowEndAt   pgtype.Timestamptz
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	ByName                *string
 }
 
 // CrmLead aggregate per ADR 0060 + BRD §6.3. Stage state machine + independent temperature axis. source_purchase_id is the idempotency key for the lead-purchased subscriber.
@@ -224,11 +227,29 @@ type CrmCrmLead struct {
 	// When the lead was last called (the latest call log); NULL = never contacted. A projection written only by SetLeadLastContacted.
 	LastContactedAt pgtype.Timestamptz
 	// The earliest due time of the lead's pending reminders; NULL = none pending. A projection written only by RecomputeLeadNextFollowUp.
-	NextFollowUpAt  pgtype.Timestamptz
-	PhoneKey        *string
-	CityKey         *string
-	GstinKey        *string
-	TemperatureRank *int16
+	NextFollowUpAt    pgtype.Timestamptz
+	PhoneKey          *string
+	CityKey           *string
+	GstinKey          *string
+	TemperatureRank   *int16
+	PendingNote       *string
+	PendingFollowUpAt pgtype.Timestamptz
+	// The import kind (customers or leads) that landed the record; NULL for a lead entered by hand or bought. With source_key it is unique per company.
+	ImportKind                   *string
+	ImportedAssigneeMembershipID pgtype.UUID
+}
+
+// LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.
+type CrmLeadNote struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	LeadID                pgtype.UUID
+	Body                  string
+	CreatedByMembershipID pgtype.UUID
+	ByName                string
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	CreatedAt             pgtype.Timestamptz
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.

@@ -19,7 +19,7 @@ import (
 // handleImportProducts is POST /api/v1/inventory/products/bulk: one chunk (at most
 // bulkimport.MaxRows rows) of a products import into the caller's company, landed row by row (ADR
 // 0081, bulkimporthttp.Handler). 200 answers every row's state (created, incomplete, already_there, to_fix)
-// with its record id on a commit. A commit must carry X-Command-Id (400 import_command_id_required);
+// with its record id on a commit. A commit must carry X-Command-Id (400 command_id_required);
 // 409 import_conflict when the company changed under it; 429 when the company's import budget is spent.
 func handleImportProducts(log *slog.Logger, h *command.ImportProductsHandler, budget bulkimporthttp.Limiter) http.Handler {
 	return bulkimporthttp.Handler(log, "import products", authn.ImportCaller, budget,

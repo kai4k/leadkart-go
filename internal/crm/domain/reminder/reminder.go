@@ -623,3 +623,13 @@ func (r *Reminder) PullEvents() []Event {
 func (r *Reminder) recordEvent(e Event) {
 	r.events = append(r.events, e)
 }
+
+// InBatch records, before the reminder is first stored, the bulk call that creates it: its pending
+// [CreatedEvent] names the call (batchID, a UUID the event mapping checks), so the call's reminders group downstream.
+func (r *Reminder) InBatch(batchID string) {
+	for i, e := range r.events {
+		if c, ok := e.(CreatedEvent); ok {
+			r.events[i] = c.inBatch(batchID)
+		}
+	}
+}

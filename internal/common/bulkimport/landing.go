@@ -40,7 +40,7 @@ const MaxAssumeKeys = 3 * MaxRows
 // all-or-nothing contract.
 func (k Kind) LandsPerRow() bool {
 	switch k {
-	case KindSuppliers, KindProducts, KindBatches, KindCustomers, KindCustomerAccounts, KindOpeningReceivables, KindOpeningPayables:
+	case KindSuppliers, KindProducts, KindBatches, KindCustomers, KindLeads, KindLeadFollowUps, KindCustomerAccounts, KindOpeningReceivables, KindOpeningPayables:
 		return true
 	}
 	return false

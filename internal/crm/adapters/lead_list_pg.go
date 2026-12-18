@@ -265,7 +265,7 @@ func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantI
 		return nil, nil // nobody: an empty page, never the company
 	}
 	desc := sort.Desc()
-	if view := viewStatement(f, sort); view != nil {
+	if view := viewStatement(f); view != nil {
 		if sort.String() != "created:desc" {
 			return nil, ErrViewNeedsDefaultSort
 		}
@@ -522,17 +522,16 @@ func resumeSegment(c pagination.Cursor, nullsFirst bool, segments int) int {
 }
 
 // viewStatement is the statement of a view that has one of its own (created:desc only, ListSpec.ViewSorts), or
-// nil: the handover batch and the customers (?missing=, and the imported source: today every imported lead is a
-// customer, Task 9 of the plan revisits that), each because its ordinary statement fails its plan
-// gate (see batchStatement and customerStatement in leadlistsgen).
-func viewStatement(f crmlead.ListFilter, sort listquery.Sort) leadSorter {
-	importedDefault := len(f.Sources) == 1 && f.Sources[0] == crmlead.SourceImported && sort.String() == "created:desc"
+// nil: the handover batch and the customers of ?missing= (an imported lead is a lead of any stage, so the
+// imported source reads the ordinary statement through its own partial index), each because its ordinary
+// statement fails its plan gate (see batchStatement and customerStatement in leadlistsgen).
+func viewStatement(f crmlead.ListFilter) leadSorter {
 	switch {
 	case f.BatchID != "":
 		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListBatchCrmLeadsPage(ctx, a.forListBatchCrmLeadsPage())
 		}
-	case f.Missing != "" || importedDefault:
+	case f.Missing != "":
 		return func(ctx context.Context, q *db.Queries, a leadListArgs) ([]db.CrmCrmLead, error) {
 			return q.ListCustomerCrmLeadsPage(ctx, a.forListCustomerCrmLeadsPage())
 		}

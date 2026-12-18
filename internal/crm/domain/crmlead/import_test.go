@@ -218,3 +218,42 @@ func TestMissingFields_AProspectNamesTheGapsItsActionsEnforce(t *testing.T) {
 		{Field: "state_code", Blocks: []completeness.Action{completeness.ActionQuoting, completeness.ActionInvoicing}},
 	}, l.MissingFields())
 }
+
+func TestNewImportedLead_StageCarry(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	origin, err := bulkimport.NewOrigin(uuid.New(), "L-1")
+	require.NoError(t, err)
+	by := uuid.NewString()
+	mk := func(st crmlead.ImportedState) (*crmlead.CrmLead, error) {
+		return crmlead.NewImportedLead(crmlead.ID(uuid.NewString()), tenant.ID(uuid.NewString()),
+			crmlead.Profile{ContactName: "Asha Pharma"}, origin, st, by, uuid.Nil, now)
+	}
+	l, err := mk(crmlead.ImportedState{Stage: crmlead.StageInterested, Temperature: crmlead.TemperatureHot, PendingNote: "call back", PendingFollowUpAt: now.Add(time.Hour)})
+	require.NoError(t, err)
+	require.Equal(t, crmlead.StageInterested, l.Stage())
+	require.Equal(t, crmlead.TemperatureHot, l.Temperature())
+	require.True(t, l.ConvertedAt().IsZero())
+	require.Equal(t, "call back", l.PendingNote())
+	require.Equal(t, now.Add(time.Hour), l.PendingFollowUpAt())
+
+	l, err = mk(crmlead.ImportedState{Stage: crmlead.StageLost, Temperature: crmlead.TemperatureDead, LostReason: "bought elsewhere"})
+	require.NoError(t, err)
+	require.Equal(t, now, l.LostAt())
+	require.Equal(t, by, l.LostByMembershipID())
+	require.Equal(t, "bought elsewhere", l.LostReason())
+
+	l, err = mk(crmlead.ImportedState{Stage: crmlead.StageConverted, Temperature: crmlead.TemperatureWarm})
+	require.NoError(t, err)
+	require.Equal(t, now, l.ConvertedAt())
+
+	for name, st := range map[string]crmlead.ImportedState{
+		"lost without a reason":   {Stage: crmlead.StageLost, Temperature: crmlead.TemperatureDead},
+		"a reason on a live lead": {Stage: crmlead.StageNew, Temperature: crmlead.TemperatureWarm, LostReason: "x"},
+		"unknown stage":           {Stage: "won", Temperature: crmlead.TemperatureWarm},
+		"unknown temperature":     {Stage: crmlead.StageNew, Temperature: "lukewarm"},
+	} {
+		_, err := mk(st)
+		require.ErrorIs(t, err, crmlead.ErrInvalid, name)
+	}
+}

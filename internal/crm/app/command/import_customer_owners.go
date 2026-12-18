@@ -55,16 +55,29 @@ type OwnerDirectory interface {
 }
 
 // errOwnersNotWired is a row naming an owner on a handler built without [ImportCustomersHandler.WithOwners].
-var errOwnersNotWired = errors.New("import customers: a row names an owner but no owner directory is wired")
+var errOwnersNotWired = errors.New("crm import: a row names an owner but no owner directory is wired")
+
+// ownerStep is the owner step both workbook imports of CRM share (lane OW): the directory the Owner mobile and
+// Owner email are matched in, and the assignment history the import's assignments are written to.
+type ownerStep struct {
+	owners       OwnerDirectory
+	history      assignmenthistory.Repository
+	newHistoryID func() assignmenthistory.ID
+}
+
+// newOwnerStep wires the owner step; every dependency is required.
+func newOwnerStep(dir OwnerDirectory, history assignmenthistory.Repository, newHistoryID func() assignmenthistory.ID) ownerStep {
+	if dir == nil || history == nil || newHistoryID == nil {
+		panic("command: WithOwners all dependencies required")
+	}
+	return ownerStep{owners: dir, history: history, newHistoryID: newHistoryID}
+}
 
 // WithOwners wires the owner step of the import (lane OW): the directory the Owner mobile and Owner email
 // are matched in, and the assignment history the import's assignments are written to. Production always
 // wires it; a handler without it refuses a row that names an owner.
 func (h ImportCustomersHandler) WithOwners(dir OwnerDirectory, history assignmenthistory.Repository, newHistoryID func() assignmenthistory.ID) ImportCustomersHandler {
-	if dir == nil || history == nil || newHistoryID == nil {
-		panic("command: ImportCustomersHandler.WithOwners all dependencies required")
-	}
-	h.owners, h.history, h.newHistoryID = dir, history, newHistoryID
+	h.ownerStep = newOwnerStep(dir, history, newHistoryID)
 	return h
 }
 
@@ -76,16 +89,16 @@ type rowOwner struct {
 
 // readOwner normalises a row's Owner mobile and Owner email; a value that is none is a note, never a hold,
 // quoting it masked as every owner note does (review M+-2: a typo'd number is still a person's number).
-func readOwner(r ImportCustomerRow) rowOwner {
+func readOwner(mobile, mail string) rowOwner {
 	var o rowOwner
-	if s := strings.TrimSpace(r.OwnerMobile); s != "" {
+	if s := strings.TrimSpace(mobile); s != "" {
 		if n, ok := phone.ParseIndianMobile(s); ok {
 			o.keys.Mobile = n.String()
 		} else {
 			o.notes = append(o.notes, completeness.DroppedNote(fieldOwnerMobile, completeness.NoteInvalid, maskMobile(s)))
 		}
 	}
-	if s := strings.TrimSpace(r.OwnerEmail); s != "" {
+	if s := strings.TrimSpace(mail); s != "" {
 		if a, err := email.New(s); err == nil {
 			o.keys.Email = a.String()
 		} else {
@@ -100,18 +113,18 @@ func readOwner(r ImportCustomerRow) rowOwner {
 // member, with a note); a key nobody holds is the customer's wait ([crmlead.CrmLead.AwaitOwner]) with a
 // masked note. The row's gaps and state follow (a customer nobody owns misses its owner). The assignments
 // ride the import id as their batch. One directory read per chunk.
-func (h ImportCustomersHandler) settleOwners(ctx context.Context, tenantID tenant.ID, req bulkimport.LandingRequest[ImportCustomerRow], out []bulkimport.Landed, made []*crmlead.CrmLead, now time.Time) error {
+func (h ownerStep) settleOwners(ctx context.Context, tenantID tenant.ID, importID uuid.UUID, ownerOf func(i int) (mobile, mail string), out []bulkimport.Landed, made []*crmlead.CrmLead, now time.Time) error {
 	byID := make(map[string]*crmlead.CrmLead, len(made))
 	for _, l := range made {
 		byID[l.ID().String()] = l
 	}
 	read := make(map[int]rowOwner, len(made))
 	var keys crmlead.OwnerKeySet
-	for i, r := range req.Rows {
+	for i := range out {
 		if byID[out[i].ID] == nil {
 			continue
 		}
-		o := readOwner(r)
+		o := readOwner(ownerOf(i))
 		read[i] = o
 		if o.keys.Mobile != "" {
 			keys.Mobiles = append(keys.Mobiles, o.keys.Mobile)
@@ -132,7 +145,7 @@ func (h ImportCustomersHandler) settleOwners(ctx context.Context, tenantID tenan
 	}
 	for i, o := range read {
 		l := byID[out[i].ID]
-		if err := settleOwner(l, o, matches, req.ImportID.String(), now); err != nil {
+		if err := settleOwner(l, o, matches, importID.String(), now); err != nil {
 			return fmt.Errorf("import customers: row %d: %w", i, err)
 		}
 		out[i].Notes = append(out[i].Notes, ownerNotes(o, matches)...)
@@ -202,7 +215,7 @@ func maskEmail(e string) string {
 
 // recordOwners writes the assignment history of the customers the chunk gave to their owner, in the
 // chunk's transaction, after the customers (lane OW).
-func (h ImportCustomersHandler) recordOwners(ctx context.Context, tenantID tenant.ID, made []*crmlead.CrmLead, batch uuid.UUID, now time.Time) error {
+func (h ownerStep) recordOwners(ctx context.Context, tenantID tenant.ID, made []*crmlead.CrmLead, batch uuid.UUID, now time.Time) error {
 	var entries []*assignmenthistory.Entry
 	for _, l := range made {
 		if l.AssigneeMembershipID() == "" {

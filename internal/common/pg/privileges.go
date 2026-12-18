@@ -32,6 +32,7 @@ var privilegeRevokingMigrations = []string{
 	"20261217010007_orders_token_answers.sql", "20261217010011_dispatch_order_records_kept.sql",
 	"20261217010013_orders_receipt_order_effects_kept.sql",
 	"20261220020004_identity_impersonation_sessions_kept.sql", "20261220020006_identity_mfa_kept.sql",
+	"20261225010002_crm_lead_notes_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -126,6 +127,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},
+		// A note on a lead is written once, never edited or removed (W3 lists 3b, notes).
+		"crm.lead_notes": {"SELECT", "INSERT"},
 	}
 }
 

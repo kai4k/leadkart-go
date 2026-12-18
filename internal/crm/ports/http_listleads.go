@@ -225,6 +225,8 @@ func leadsView(r listLeadsRequest) string {
 		return "unassigned"
 	case len(r.filter.Sources) == 1 && r.filter.Sources[0] == crmlead.SourceManual:
 		return "manual"
+	case len(r.filter.Sources) == 1 && r.filter.Sources[0] == crmlead.SourceImported:
+		return "imported"
 	}
 	return ""
 }

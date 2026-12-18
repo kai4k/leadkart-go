@@ -110,11 +110,13 @@ func (i ID) String() string { return string(i) }
 // Field length caps. Mirror the CHECK constraints in migration
 // 20260602000001 so domain validation matches DB validation.
 const (
-	contactNameMin  = 1
-	contactNameMax  = 200
-	lostReasonMax   = 1000
-	mobileE164Regex = `^\+91[0-9]{10}$` // matches BRD §5 phone-format
-	pincodeRegex    = `^[1-9][0-9]{5}$` // canon: India-Post, first digit 1-9 (rejects 000000)
+	contactNameMin = 1
+	contactNameMax = 200
+	lostReasonMax  = 1000
+	// LostReasonMaxChars is the most characters of a lost reason an import keeps (the byte bound is 1000, 4 bytes a character at most).
+	LostReasonMaxChars = 250
+	mobileE164Regex    = `^\+91[0-9]{10}$` // matches BRD §5 phone-format
+	pincodeRegex       = `^[1-9][0-9]{5}$` // canon: India-Post, first digit 1-9 (rejects 000000)
 )
 
 // pincodePattern is the compiled India-Post pincode rule (BRD §A-B.1),
@@ -199,6 +201,9 @@ type CrmLead struct {
 	// origin is the import and the row key a workbook import landed the lead under (a customer, [NewImported]); nil
 	// for a lead entered by hand or bought.
 	origin *bulkimport.Origin
+	// importKind is the import kind that landed the lead (customers or leads): its key space. Written at the first insert;
+	// empty on a lead read back from the table, which never writes it again.
+	importKind bulkimport.Kind
 
 	// Current assignee (mirrored from the latest crm.assignment_history row).
 	// Cleared (zero) when the lead has never been assigned.
@@ -210,6 +215,9 @@ type CrmLead struct {
 	assignmentVersion int64
 	// pendingOwner is the owner an imported customer nobody owns waits for (lane OW); zero otherwise.
 	pendingOwner OwnerKeys
+	// pendingNote and pendingFollowUpAt are an imported lead's next step until its import event is taken in ([NewImportedLead]).
+	pendingNote       string
+	pendingFollowUpAt time.Time
 
 	// Lifecycle metadata.
 	convertedAt             time.Time
@@ -626,6 +634,14 @@ func (l *CrmLead) assign(newAssignee, assignedBy, actOperatorID, reason, batchID
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) ChangeStage(newStage Stage, changedBy, reason string, now time.Time) error {
+	return l.ChangeStageInBatch(newStage, changedBy, reason, "", now)
+}
+
+// ChangeStageInBatch is [CrmLead.ChangeStage] made by a bulk call: the event names the call (batchID, a UUID).
+func (l *CrmLead) ChangeStageInBatch(newStage Stage, changedBy, reason, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if !newStage.IsValid() {
 		return fmt.Errorf("%w: target stage %q invalid", ErrInvalid, newStage)
 	}
@@ -660,6 +676,7 @@ func (l *CrmLead) ChangeStage(newStage Stage, changedBy, reason string, now time
 		ChangedByMembershipID: changedBy,
 		Reason:                reason,
 		At:                    now,
+		BatchID:               batchID,
 	})
 	return nil
 }
@@ -669,6 +686,14 @@ func (l *CrmLead) ChangeStage(newStage Stage, changedBy, reason string, now time
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) ChangeTemperature(newTemp Temperature, changedBy string, now time.Time) error {
+	return l.ChangeTemperatureInBatch(newTemp, changedBy, "", now)
+}
+
+// ChangeTemperatureInBatch is [CrmLead.ChangeTemperature] made by a bulk call: the event names the call.
+func (l *CrmLead) ChangeTemperatureInBatch(newTemp Temperature, changedBy, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if !newTemp.IsValid() {
 		return fmt.Errorf("%w: target temperature %q invalid", ErrInvalid, newTemp)
 	}
@@ -693,6 +718,7 @@ func (l *CrmLead) ChangeTemperature(newTemp Temperature, changedBy string, now t
 		NewTemperature:        newTemp,
 		ChangedByMembershipID: changedBy,
 		At:                    now,
+		BatchID:               batchID,
 	})
 	return nil
 }
@@ -706,6 +732,14 @@ func (l *CrmLead) ChangeTemperature(newTemp Temperature, changedBy string, now t
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) Convert(convertedBy string, now time.Time) error {
+	return l.ConvertInBatch(convertedBy, "", now)
+}
+
+// ConvertInBatch is [CrmLead.Convert] made by a bulk call: the event names the call (batchID, a UUID).
+func (l *CrmLead) ConvertInBatch(convertedBy, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if err := validateUUIDString("converted-by membership id", strings.TrimSpace(convertedBy)); err != nil {
 		return err
 	}
@@ -723,6 +757,7 @@ func (l *CrmLead) Convert(convertedBy string, now time.Time) error {
 		TenantID:                l.tenantID,
 		ConvertedByMembershipID: convertedBy,
 		At:                      now,
+		BatchID:                 batchID,
 	})
 	return nil
 }
@@ -735,6 +770,14 @@ func (l *CrmLead) Convert(convertedBy string, now time.Time) error {
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) Lose(lostBy, reason string, now time.Time) error {
+	return l.LoseInBatch(lostBy, reason, "", now)
+}
+
+// LoseInBatch is [CrmLead.Lose] made by a bulk call: the event names the call (batchID, a UUID).
+func (l *CrmLead) LoseInBatch(lostBy, reason, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if err := validateUUIDString("lost-by membership id", strings.TrimSpace(lostBy)); err != nil {
 		return err
 	}
@@ -760,6 +803,7 @@ func (l *CrmLead) Lose(lostBy, reason string, now time.Time) error {
 		LostByMembershipID: lostBy,
 		Reason:             reason,
 		At:                 now,
+		BatchID:            batchID,
 	})
 	return nil
 }

@@ -33,6 +33,7 @@ package calllogtest
 
 import (
 	"context"
+	"github.com/google/uuid"
 	"slices"
 	"strings"
 
@@ -125,4 +126,32 @@ func (r *FakeRepository) ForLead(tenantID tenant.ID, leadID crmlead.ID) []*calll
 		}
 	}
 	return out
+}
+
+// AddMany stores the calls of one import chunk; a source key already held is [calllog.ErrSourceKeyTaken].
+func (r *FakeRepository) AddMany(_ context.Context, _ tenant.ID, calls []*calllog.CallLog) error {
+	for _, c := range calls {
+		for _, have := range r.ByID {
+			if c.SourceKey() != "" && have.TenantID() == c.TenantID() && have.SourceKey() == c.SourceKey() {
+				return calllog.ErrSourceKeyTaken
+			}
+		}
+	}
+	for _, c := range calls {
+		_ = c.PullEvents()
+		r.ByID[c.ID()] = c
+	}
+	return nil
+}
+
+// ListIDsBySourceKeys is the calls of tenantID carrying one of keys.
+func (r *FakeRepository) ListIDsBySourceKeys(_ context.Context, tenantID tenant.ID, keys []string) (map[string]calllog.Keyed, error) {
+	out := map[string]calllog.Keyed{}
+	for _, c := range r.ByID {
+		if c.TenantID() == tenantID && c.SourceKey() != "" && slices.Contains(keys, c.SourceKey()) {
+			id, _ := uuid.Parse(c.ImportID())
+			out[c.SourceKey()] = calllog.Keyed{ID: c.ID(), ImportID: id}
+		}
+	}
+	return out, nil
 }
