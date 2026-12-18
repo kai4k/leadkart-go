@@ -35,9 +35,9 @@ func migrationSources(in []struct{ path, text string }) []migrationSource {
 var (
 	createTableRE = regexp.MustCompile(`(?im)^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)`)
 	createIndexRE = regexp.MustCompile(`(?i)CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+([\w.]+)`)
-	// a concurrent statement: CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] name ON table ..., DROP INDEX CONCURRENTLY [IF EXISTS] name
+	// a concurrent statement: CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] name ON table ..., DROP INDEX CONCURRENTLY [IF EXISTS] [schema.]name
 	concurrentCreateRE = regexp.MustCompile(`(?is)^\s*CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+([\w.]+)`)
-	concurrentDropRE   = regexp.MustCompile(`(?is)^\s*DROP\s+INDEX\s+CONCURRENTLY\s+(?:IF\s+EXISTS\s+)?(\w+)\s*$`)
+	concurrentDropRE   = regexp.MustCompile(`(?is)^\s*DROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?CONCURRENTLY\s+(?:IF\s+EXISTS\s+)?(?:\w+\.)?(\w+)\s*$`)
 	concurrentlyRE     = regexp.MustCompile(`(?i)\bCONCURRENTLY\b`)
 	noTransactionRe    = regexp.MustCompile(`(?im)^\s*--\s*\+goose\s+NO\s+TRANSACTION\b`)
 )
@@ -189,6 +189,12 @@ func TestMigrationIndexes_BothGatesAgreeOnTheTwoPractices(t *testing.T) {
 			mig("3.sql", "-- +goose NO TRANSACTION\nDROP INDEX CONCURRENTLY i;")}, 1, 0},
 		"a concurrent drop of a hot table's index": {[]migrationSource{mig("1.sql", hot), mig("2.sql", "-- +goose NO TRANSACTION\nCREATE INDEX CONCURRENTLY i ON crm.events (at);"),
 			mig("3.sql", "-- +goose NO TRANSACTION\nDROP INDEX CONCURRENTLY i;")}, 0, 0},
+		"a schema-qualified concurrent drop of a hot table's index": {[]migrationSource{mig("1.sql", hot), mig("2.sql", "-- +goose NO TRANSACTION\nCREATE INDEX CONCURRENTLY i ON crm.events (at);"),
+			mig("3.sql", "-- +goose NO TRANSACTION\nDROP INDEX CONCURRENTLY IF EXISTS crm.i;")}, 0, 0},
+		"a schema-qualified concurrent drop of a cold table's index": {[]migrationSource{mig("1.sql", cold), mig("2.sql", "CREATE INDEX i ON crm.notes (body);"),
+			mig("3.sql", "-- +goose NO TRANSACTION\nDROP INDEX CONCURRENTLY crm.i;")}, 1, 0},
+		"a hot table's migration: concurrent create Up, qualified concurrent drop Down": {[]migrationSource{mig("1.sql", hot),
+			mig("2.sql", "-- +goose NO TRANSACTION\n-- +goose Up\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx_events_at ON crm.events (at);\n-- +goose Down\nDROP INDEX CONCURRENTLY IF EXISTS crm.idx_events_at;")}, 0, 0},
 		"REINDEX CONCURRENTLY": {[]migrationSource{mig("1.sql", hot), mig("2.sql", "-- +goose NO TRANSACTION\nREINDEX TABLE CONCURRENTLY crm.events;")}, 1, 0},
 		"a comment that says so": {[]migrationSource{mig("1.sql", cold),
 			mig("2.sql", "-- not CONCURRENTLY, no NO TRANSACTION\nCREATE INDEX i ON crm.notes (body);")}, 0, 0},
