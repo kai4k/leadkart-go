@@ -47,6 +47,7 @@ func (noCustomers) SearchByName(context.Context, tenancy.ID, string, int) ([]str
 // A text that names too many customers, and one that starts too many receipt numbers, are each a 400 with their own
 // code, never a 500 and never a truncated list.
 func TestOrdersHTTP_ReceiptsListRefusesASearchThatIsTooBroad(t *testing.T) {
+	t.Parallel()
 	tid := tenant.ID(uuid.NewString())
 	p := wholeCompany()
 	for name, c := range map[string]struct {
@@ -58,6 +59,7 @@ func TestOrdersHTTP_ReceiptsListRefusesASearchThatIsTooBroad(t *testing.T) {
 		"receipts":  {tooBroadReader{}, noCustomers{}, "search_too_broad"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
 				Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(c.reader, unusedLeadSource{}, query.WithCustomers(c.dir))}}
 			rec := routedAs(t, a, tid, p, http.MethodGet, "/api/v1/orders/receipts?q=sh", "")
