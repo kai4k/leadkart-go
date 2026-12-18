@@ -234,7 +234,7 @@ func readSourceTree(root, top, ext string) ([]sourceFile, error) {
 			return rerr
 		}
 		head := string(src[:min(len(src), 4096)])
-		if strings.Contains(head, "Code generated") && strings.Contains(head, "DO NOT EDIT") {
+		if isGeneratedSource(src) {
 			return nil
 		}
 		if !strings.HasSuffix(rel, "_test.go") && strings.Contains(head, "//go:build integration") {
