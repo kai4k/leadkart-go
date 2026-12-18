@@ -10,5 +10,8 @@ var QueuedBehind = queuedBehind
 // gate reports what it must refuse.
 var CheckSortGateRow = checkSortGateRow
 
+// ClaimFinding exposes the check [Seeded] makes of whose statistics a table holds.
+var ClaimFinding = claimFinding
+
 // CheckMinRows exposes the row-count check of [SortGate] to the package's tests.
 var CheckMinRows = checkMinRows

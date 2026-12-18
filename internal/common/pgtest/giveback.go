@@ -38,6 +38,15 @@ type execer interface {
 // package's parallel tests run after them. Every failure fails the test.
 func (c *Container) GiveBack(t testing.TB, rows ...Rows) {
 	t.Helper()
+	// the test begins here: the statistics [Seeded] accepts are the ones written after this point
+	start, cancel := context.WithTimeout(t.Context(), ownerWorkLimit)
+	defer cancel()
+	if owner, err := pgx.Connect(start, c.ownerDSN); err != nil {
+		t.Errorf("pgtest.GiveBack: connect as owner: %v", err)
+	} else {
+		RecordStart(t, owner)
+		_ = owner.Close(start)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), ownerWorkLimit)
 		defer cancel()

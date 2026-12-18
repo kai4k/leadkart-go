@@ -606,3 +606,60 @@ func TestSortGate_MinMatchedCountsTheRowsTheWalkMatched(t *testing.T) {
 		t.Fatalf("rows match, MinMatched 1 is met: %v", got)
 	}
 }
+
+// Review m3: Seeded no longer trusts its caller. Statistics written before the test began (another test's ANALYZE, a give-back's VACUUM FULL
+// ANALYZE) are refused with the transaction that wrote them; the test's own ANALYZE after its start is accepted; a table with no statistics at all is
+// left to the gate that plans over it.
+func TestSeeded_RefusesStatisticsAnotherTestWrote(t *testing.T) {
+	sortgateTable(t) // the schema
+	owner := ownerConn(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		`CREATE TABLE pgtest_sortgate.claimed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`INSERT INTO pgtest_sortgate.claimed SELECT md5('k' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
+		`CREATE TABLE pgtest_sortgate.unanalysed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`ANALYZE pgtest_sortgate.claimed`, // before this test "began": somebody else's
+	} {
+		if _, err := owner.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = owner.Exec(context.WithoutCancel(ctx), `DROP TABLE pgtest_sortgate.claimed, pgtest_sortgate.unanalysed`)
+	})
+	pgtest.RecordStart(t, owner)
+	got, err := pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.claimed")
+	if err != nil || !strings.Contains(got, "before this test began") {
+		t.Fatalf("statistics written before the test are not refused: %q, %v", got, err)
+	}
+	if got, err = pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.unanalysed"); err != nil || got != "" {
+		t.Fatalf("a table with no statistics is judged by the gate, not here: %q, %v", got, err)
+	}
+	if _, err := owner.Exec(ctx, `ANALYZE pgtest_sortgate.claimed`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = pgtest.ClaimFinding(ctx, owner, t.Name(), "pgtest_sortgate.claimed"); err != nil || got != "" {
+		t.Fatalf("the test's own ANALYZE is refused: %q, %v", got, err)
+	}
+}
+
+// Review n1: LoopFindings judges the loops of the probe node (a probe that finds nothing reads nothing, so only its loops count it), by an upper bound or
+// exactly, and refuses a plan that never reads the index it names.
+func TestLoopFindings_CountsTheProbesOfAnIndex(t *testing.T) {
+	plan := `[{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Index Only Scan", "Index Name": "idx_probe", "Actual Loops": 2500}]}}]`
+	for name, tc := range map[string]struct {
+		bound pgtest.LoopBound
+		want  string
+	}{
+		"within its bound": {pgtest.LoopBound{Index: "idx_probe", AtMost: 2500}, ""},
+		"over its bound":   {pgtest.LoopBound{Index: "idx_probe", AtMost: 2000}, "probed 2500 times, more than the 2000"},
+		"not exactly":      {pgtest.LoopBound{Index: "idx_probe", Exactly: 2000}, "probed 2500 times, not the 2000"},
+		"exactly":          {pgtest.LoopBound{Index: "idx_probe", Exactly: 2500}, ""},
+		"another index":    {pgtest.LoopBound{Index: "idx_other", AtMost: 10}, "no node of the plan reads idx_other"},
+	} {
+		got := strings.Join(pgtest.LoopFindings(t, plan, tc.bound), "\n")
+		if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: findings %q, want %q", name, got, tc.want)
+		}
+	}
+}

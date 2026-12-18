@@ -36,7 +36,72 @@ type ownedStat struct {
 var (
 	ownedMu sync.Mutex
 	owned   = map[string]map[string]ownedStat{} // test name -> "schema.table" -> statistics
+	began   = map[string]int64{}                // test name -> the transaction id the shared database had reached when the test began (see [RecordStart])
 )
+
+// RecordStart notes the transaction id the database has reached now, as the start of the test: [Seeded] then accepts only statistics written after it
+// (ANALYZE rewrites a table's pg_statistic rows, so their xmin is the analysing transaction), which makes "this test analysed it" something the
+// database proves instead of something the caller says. [Container.GiveBack] calls it, as every seeding test does before it seeds.
+func RecordStart(t testing.TB, owner OwnerDB) {
+	t.Helper()
+	rows, err := owner.Query(t.Context(), `SELECT (txid_current() % 4294967296)::bigint`)
+	if err != nil {
+		t.Fatalf("pgtest.RecordStart: %v", err)
+		return
+	}
+	xid, err := pgx.CollectOneRow(rows, pgx.RowTo[int64])
+	if err != nil {
+		t.Fatalf("pgtest.RecordStart: %v", err)
+		return
+	}
+	ownedMu.Lock()
+	began[t.Name()] = xid
+	ownedMu.Unlock()
+	name := t.Name()
+	t.Cleanup(func() {
+		ownedMu.Lock()
+		delete(began, name)
+		ownedMu.Unlock()
+	})
+}
+
+// startOf is the recorded start of the test named name or of the nearest test above it, and whether there is one.
+func startOf(name string) (int64, bool) {
+	ownedMu.Lock()
+	defer ownedMu.Unlock()
+	for {
+		if x, ok := began[name]; ok {
+			return x, true
+		}
+		i := strings.LastIndex(name, "/")
+		if i < 0 {
+			return 0, false
+		}
+		name = name[:i]
+	}
+}
+
+// claimFinding says why table's statistics are not this test's own: they were written before the test began. A table with no statistics
+// (never analysed, or only vacuumed) is not judged here, the gate that plans over it refuses it by name; a test with no recorded start is
+// not judged either.
+func claimFinding(ctx context.Context, owner OwnerDB, name string, table string) (string, error) {
+	start, ok := startOf(name)
+	if !ok {
+		return "", nil
+	}
+	rows, err := owner.Query(ctx, `SELECT COALESCE(max(xmin::text::bigint), 0) FROM pg_statistic WHERE starelid = $1::regclass`, table)
+	if err != nil {
+		return "", err
+	}
+	xmin, err := pgx.CollectOneRow(rows, pgx.RowTo[int64])
+	if err != nil {
+		return "", err
+	}
+	if xmin != 0 && xmin <= start {
+		return fmt.Sprintf("pgtest.Seeded %s: its statistics were written by transaction %d, before this test began (transaction %d): another test analysed it, this one did not", table, xmin, start), nil
+	}
+	return "", nil
+}
 
 // Analyze runs ANALYZE on each table (as the owner) and records it as the test's own seeded table ([Seeded]).
 func Analyze(t testing.TB, owner OwnerDB, tables ...string) {
@@ -76,6 +141,13 @@ func Seeded(t testing.TB, owner OwnerDB, tables ...string) {
 		})
 		if err != nil || len(got) != 1 {
 			t.Fatalf("pgtest.Seeded %s: not one table (%d rows, %v)", table, len(got), err)
+			return
+		}
+		if why, err := claimFinding(ctx, owner, t.Name(), table); err != nil {
+			t.Fatalf("pgtest.Seeded %s: %v", table, err)
+			return
+		} else if why != "" {
+			t.Fatal(why)
 			return
 		}
 		ownedMu.Lock()

@@ -287,21 +287,27 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		rows = append(rows, byID)
 		// a rep's scope with no filter, in ONE statement (review I2-b): a LATERAL of each paying customer's own index under a LIMIT of the rows asked for,
 		// cut by its own ORDER BY ... LIMIT; at most customers x 51 index entries, however large the company, the most customers the code allows (ScopeMergeEntries / 51)
-		scopeArgs := func(customers []string) map[string]any {
-			a := map[string]any{"tenant_id": tid.String(), "lead_ids": customers, "row_limit": 51, "cursor_date": pagination.FirstPageTime(s.desc), "cursor_num": pagination.FirstPageNum(s.desc), "cursor_id": uuid.Max.String()}
+		scopeArgs := func(customers []string, limit int) map[string]any {
+			a := map[string]any{"tenant_id": tid.String(), "lead_ids": customers, "row_limit": limit, "cursor_date": pagination.FirstPageTime(s.desc), "cursor_num": pagination.FirstPageNum(s.desc), "cursor_id": uuid.Max.String()}
 			if !s.desc {
 				a["cursor_id"] = uuid.Nil.String()
 			}
 			return a
 		}
-		mergedRow := func(name string, customers []string) pgtest.SortGateRow {
-			return pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.scopeStatement), Named: scopeArgs(customers), Tenant: tid.String(),
+		mergedRow := func(name string, customers []string, limit int) pgtest.SortGateRow {
+			merged := &pgtest.MergedWalks{Parties: len(customers), MaxParties: adapters.ScopeMergeEntries / limit}
+			if limit != 51 {
+				merged.RowLimit = limit
+			}
+			return pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.scopeStatement), Named: scopeArgs(customers, limit), Tenant: tid.String(),
 				Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{s.customerIndex}, WantSorts: 1, SortBound: "each customer's page, merged and cut",
-				Merged: &pgtest.MergedWalks{Parties: len(customers), MaxParties: adapters.ScopeMergeEntries / 51}, MinRows: 51, StaleStatsOK: "a LIMIT of each customer's own index reads the same entries under any statistics"}
+				Merged: merged, MinRows: min(limit, 51), StaleStatsOK: "a LIMIT of each customer's own index reads the same entries under any statistics"}
 		}
-		rows = append(rows, mergedRow("a scope in one statement (10 customers)", append(slices.Clone(scope), bigScope[:90]...)),
-			mergedRow("a scope in one statement at the most customers (200: 200 x 51 = ScopeMergeEntries)", bigScope[:adapters.ScopeMaxCustomers]))
+		rows = append(rows, mergedRow("a scope in one statement (10 customers)", scope, 51),
+			mergedRow("a scope in one statement at the most customers (200: 200 x 51 = ScopeMergeEntries)", bigScope[:adapters.ScopeMaxCustomers], 51),
+			mergedRow("a scope in one statement at the largest page (50 customers x 201 rows = ScopeMergeEntries, a page of 200)", bigScope[:adapters.ScopeMergeEntries/201], 201))
 		// the scope's reduction: its paying customers among its leads, one probe of the customer index a lead, stopped at one more than the most it may have
+		const probed = "idx_orders_receipts_customer_amount"
 		leadsOf := func(paying []string, prospects int) []string {
 			out := slices.Clone(paying)
 			for range prospects {
@@ -309,15 +315,18 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 			}
 			return out
 		}
-		reduce := func(name string, leads []string, minRows int) pgtest.SortGateRow {
+		reduce := func(name string, leads []string, minRows int, loops pgtest.LoopBound) pgtest.SortGateRow {
 			return pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptCustomersOfScope"),
 				Named: map[string]any{"tenant_id": tid.String(), "lead_ids": leads, "max_customers": adapters.ScopeMaxCustomers + 1, "scan_budget": adapters.ScopeLeadProbes}, Tenant: tid.String(),
 				Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_orders_receipts_customer_amount"}, MinRows: minRows,
-				// the probes are the reads: at most one index entry a lead examined (ScopeLeadProbes of them), one more at the look-ahead
-				ScanBudget: adapters.ScopeLeadProbes}
+				// an empty probe reads nothing, so the reads cannot count the probes: the loops of the probe node do
+				ScanBudget: adapters.ScopeLeadProbes, Loops: &loops}
 		}
-		rows = append(rows, reduce("the scope's customers (10 of 2,000 leads)", leadsOf(scope, 1990), len(scope)),
-			reduce("the scope's customers, stopped at one more than the most (2,000 customers)", bigScope, adapters.ScopeMaxCustomers+1))
+		rows = append(rows, reduce("the scope's customers (10 of 2,000 leads)", leadsOf(scope, 1990), len(scope), pgtest.LoopBound{Index: probed, AtMost: adapters.ScopeLeadProbes}),
+			reduce("the scope's customers, stopped at one more than the most (2,000 customers)", bigScope, adapters.ScopeMaxCustomers+1, pgtest.LoopBound{Index: probed, AtMost: adapters.ScopeLeadProbes}),
+			// more leads than the reduction examines, none of them a customer: it probes exactly ScopeLeadProbes of them (the Go guard never sends it more, so the
+			// statement's own bound is proved here, under custom and generic plans)
+			reduce("the scope's customers, 2,500 leads that never paid: the first 2,000 are probed", leadsOf(nil, 2500), 0, pgtest.LoopBound{Index: probed, Exactly: adapters.ScopeLeadProbes}))
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)
 			requireGenericPlansReadByKey(t, tid.String(), []pgtest.SortGateRow{byID})

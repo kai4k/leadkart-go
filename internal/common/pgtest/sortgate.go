@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -92,6 +93,38 @@ type SortGateRow struct {
 	// (the page_size argument, a page and its look-ahead row) whatever scan budget it is allowed. It must be the row's own `page_size` argument. A
 	// walk that read on to the budget (a has_residual flag that did not stop it) passes ScanBudget and fails here.
 	PageReads int
+	// Loops, when set, holds the number of times the plan probed one index, as EXPLAIN (ANALYZE) counts the loops of its nodes: a statement that
+	// probes an index once per element of an array answers few rows when most probes find nothing, so the reads cannot show how many probes it
+	// made, the loops do.
+	Loops *LoopBound
+}
+
+// LoopBound bounds the loops of the plan's nodes on Index (summed): at most AtMost, and exactly Exactly when that is above 0.
+type LoopBound struct {
+	Index           string
+	AtMost, Exactly int
+}
+
+// LoopFindings says how a plan (EXPLAIN (ANALYZE) as JSON) breaks b.
+func LoopFindings(t testing.TB, plan string, b LoopBound) []string {
+	t.Helper()
+	loops, nodes := 0.0, 0
+	ParsePlan(t, plan).Walk(func(n PlanNode) {
+		if n.IndexName == b.Index {
+			loops += n.ActualLoops
+			nodes++
+		}
+	})
+	var out []string
+	switch {
+	case nodes == 0:
+		out = append(out, fmt.Sprintf("no node of the plan reads %s, so its loops cannot be counted", b.Index))
+	case b.AtMost > 0 && loops > float64(b.AtMost):
+		out = append(out, fmt.Sprintf("%s is probed %.0f times, more than the %d the statement may make", b.Index, loops, b.AtMost))
+	case b.Exactly > 0 && loops != float64(b.Exactly):
+		out = append(out, fmt.Sprintf("%s is probed %.0f times, not the %d the row's seed makes it spend", b.Index, loops, b.Exactly))
+	}
+	return out
 }
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
@@ -102,6 +135,9 @@ const SortRowsCeiling = 51
 // that number for the read (the gate fails a row over it), referenced from the code, never copied.
 type MergedWalks struct {
 	Parties, MaxParties int
+	// RowLimit is the rows each party's walk and the merge are cut to (the row's own row_limit argument): 0 is [SortRowsCeiling], a page of 50 and its
+	// look-ahead row; a larger page (the most is 201) states it, and the bound grows with it.
+	RowLimit int
 }
 
 // sortBound is the rows the scans under a counted Sort may read, or why the row states no usable bound.
@@ -120,7 +156,14 @@ func (r SortGateRow) sortBound() (int, error) {
 		if m.Parties < 1 || m.Parties > m.MaxParties {
 			return 0, fmt.Errorf("Merged.Parties %d must be between 1 and its code cap %d", m.Parties, m.MaxParties)
 		}
-		return m.Parties * SortRowsCeiling, nil
+		per := SortRowsCeiling
+		if m.RowLimit > 0 {
+			if got, ok := r.Named["row_limit"]; !ok || fmt.Sprint(got) != strconv.Itoa(m.RowLimit) {
+				return 0, fmt.Errorf("Merged.RowLimit %d is not the row's row_limit argument (%v)", m.RowLimit, got)
+			}
+			per = m.RowLimit
+		}
+		return m.Parties * per, nil
 	case r.SortRows < 1 || r.SortRows > SortRowsCeiling:
 		return 0, fmt.Errorf("SortRows %d must be between 1 and %d (a page and its look-ahead row)", r.SortRows, SortRowsCeiling)
 	}
@@ -244,6 +287,11 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			t.Logf("SortGate %s: read %d rows, %d steps, %d dead entries allowed", row.Name, reading.Reads, reading.Steps, row.DeadEntries)
 			for _, f := range ScanReadFindings(reading, row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
+			}
+		}
+		if row.Loops != nil {
+			for _, f := range LoopFindings(t, AnalyzeUnder(t, db, row.Tenant, mode, row.Statement, args), *row.Loops) {
+				t.Errorf("SortGate %s: %s: %s", row.Name, mode, f)
 			}
 		}
 		if sorts > 0 && sorts == row.WantSorts {
