@@ -11,6 +11,7 @@ import (
 	"errors"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/login"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -475,6 +476,43 @@ func TestLogin_EveryFailureBranchRunsTheVerifyFloor_RealHashOnlyForWrongPassword
 			}
 			if usedReal := r.hash != "" && slices.Contains(targets, r.hash); usedReal != b.realHash {
 				t.Fatalf("verify against the real hash = %v, want %v", usedReal, b.realHash)
+			}
+		})
+	}
+}
+
+// An address with no account answers, locks and costs the same whatever device token it carries (a token
+// signed for that very address included: a valid token proves nothing about an account), and no browser row
+// is ever written for it: the phantom counter is the only counter it touches.
+func TestLogin_UnknownAddressWithAnyDeviceTokenIsTheUnknownAddressSchedule(t *testing.T) {
+	t.Parallel()
+	for name, mint := range map[string]func(r knownRig, addr email.Address) command.DeviceToken{
+		"none": func(knownRig, email.Address) command.DeviceToken { return "" },
+		"signed for the address": func(r knownRig, addr email.Address) command.DeviceToken {
+			return command.DeviceToken(r.issuer.IssueDeviceToken(addr, mustDeviceID(t)))
+		},
+		"malformed": func(knownRig, email.Address) command.DeviceToken { return "v1.a.b.c" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newKnownRig(t)
+			addr, _ := email.New("nobody-" + strings.ReplaceAll(name, " ", "-") + "@flow.test")
+			token := mint(r, addr)
+			spy := &verifySpy{}
+			h := r.handler.WithPasswordVerifier(spy.verify)
+			var got []outcome
+			for range person.MaxFailedLogins + 1 {
+				_, err := h.Handle(t.Context(), command.LoginCommand{Email: addr, Password: "WRONG-password", DeviceToken: token})
+				got = append(got, classify(t, err))
+			}
+			if want := lockoutSurface(); !equalOutcomes(got, want) {
+				t.Fatalf("%v, want the unknown-email schedule %v", got, want)
+			}
+			if n := len(spy.snapshot()); n != person.MaxFailedLogins+1 {
+				t.Fatalf("%d verifies, want one per attempt", n)
+			}
+			if r.devices.Calls() != 0 || r.devices.Rows() != 0 {
+				t.Fatalf("an address with no account touched a browser row (%d statements, %d rows)", r.devices.Calls(), r.devices.Rows())
 			}
 		})
 	}

@@ -58,10 +58,11 @@ type Login struct {
 	// [PasswordSettled].
 	passwordSetAt time.Time
 	// The failed-attempt counter and lock of this login (lockout.go).
-	failedLoginCount  int
-	lockedUntil       time.Time
-	lastFailedLoginAt time.Time
-	events            []Event
+	count Counter
+	// deviceReset is set by an admin-issued password: the known browsers' counts of this login are
+	// cleared with its own ([Login.PullDeviceReset]).
+	deviceReset bool
+	events      []Event
 }
 
 // New is the login of a membership that has none yet: no password, a fresh security stamp, no
@@ -107,9 +108,7 @@ func UnmarshalFromDB(s Snapshot) *Login {
 		mustChangePassword:         s.MustChangePassword,
 		temporaryPasswordExpiresAt: s.TemporaryPasswordExpiresAt,
 		passwordSetAt:              s.PasswordSetAt,
-		failedLoginCount:           s.FailedLoginCount,
-		lockedUntil:                s.LockedUntil,
-		lastFailedLoginAt:          s.LastFailedLoginAt,
+		count:                      NewCounter(person.LockoutState{FailedCount: s.FailedLoginCount, LastFailedAt: s.LastFailedLoginAt, LockedUntil: s.LockedUntil}),
 	}
 }
 
@@ -232,6 +231,7 @@ func (l *Login) setTemporary(hash person.PasswordHash, expiresAt, now time.Time)
 	l.securityStamp = person.NewSecurityStamp()
 	l.mustChangePassword = true
 	l.temporaryPasswordExpiresAt = expiresAt.UTC()
+	l.deviceReset = true
 	if l.clearLockout() {
 		l.recordEvent(AccountUnlockedEvent{Owner: l.Owner(), At: now})
 	}

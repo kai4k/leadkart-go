@@ -36,6 +36,13 @@ type Repository interface {
 	// in owner.TenantID.
 	UpdateByID(ctx context.Context, owner Owner, updateFn func(*Login) (bool, error)) error
 
+	AttemptCounter
+}
+
+// AttemptCounter counts one sign-in attempt on the logins it was tried on: the logins' own rows
+// ([Repository]) or one known browser's rows ([DeviceCountProvider.On]). Both run one rule ([Counter]) in one
+// statement shape, so the sign-in takes the same steps on either.
+type AttemptCounter interface {
 	// UpdateByIDsOnFailedLogins counts one failed password attempt against the login of each of ids
 	// and applies the lock policy p (built by the domain, [StandardLockoutPolicy]; the statement takes no thresholds of its own), in ONE atomic statement (the rows locked in membership order,
 	// the new count and lock computed from the locked rows, no read-modify-write in Go), so

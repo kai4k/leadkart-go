@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -96,5 +98,48 @@ func TestLogin_EveryBranchRunsOneVerifyPerLogin(t *testing.T) {
 				t.Fatalf("%d verifies, want %d", got, b.want)
 			}
 		})
+	}
+}
+
+// The known browser (ADR 0079 amendment): a device token of any kind (none, valid, another email's, tampered,
+// malformed, expired) changes neither the number of password verifies nor the number of counter statements
+// of an attempt, so no case is told from another by its work; and an address with no account answers the same
+// whatever token it carries (the phantom counter, no browser row).
+func TestLogin_EveryKindOfDeviceTokenCostsTheSameWork(t *testing.T) {
+	t.Parallel()
+	for _, right := range []bool{false, true} {
+		r := newKnownRig(t)
+		valid := r.firstDeviceToken(t)
+		parts := strings.Split(valid.Reveal(), ".")
+		tampered := command.DeviceToken(strings.Join([]string{parts[0], parts[1], parts[2], "AAAA" + parts[3][4:]}, "."))
+		expired := command.DeviceToken(r.issuer.IssueDeviceToken(r.p.Email(), mustDeviceID(t)))
+		r.advance(jwt.DeviceTokenTTL + time.Hour)
+		kinds := map[string]command.DeviceToken{
+			"none": "", "valid": command.DeviceToken(r.issuer.IssueDeviceToken(r.p.Email(), mustDeviceID(t))),
+			"another email's": command.DeviceToken(r.issuer.IssueDeviceToken(otherAddress(t), mustDeviceID(t))),
+			"tampered":        tampered, "malformed": "v1.x.y.z", "expired": expired,
+		}
+		password := "WRONG-password"
+		if right {
+			password = knownPassword
+		}
+		type work struct{ verifies, statements int }
+		got := map[string]work{}
+		for name, token := range kinds {
+			spy := &verifySpy{}
+			h := r.handler.WithPasswordVerifier(spy.verify)
+			before := r.logins.CounterCalls() + r.devices.Calls()
+			_, _ = h.Handle(t.Context(), command.LoginCommand{Email: r.p.Email(), Password: password, DeviceToken: token})
+			got[name] = work{len(spy.snapshot()), r.logins.CounterCalls() + r.devices.Calls() - before}
+			// A right password opens a challenge here; the second step is a request of its own.
+		}
+		for name, w := range got {
+			if w != got["none"] {
+				t.Errorf("right=%v: %s costs %+v, want what no token costs, %+v", right, name, w, got["none"])
+			}
+		}
+		if got["none"].verifies != 1 {
+			t.Errorf("right=%v: %d verifies, want 1", right, got["none"].verifies)
+		}
 	}
 }

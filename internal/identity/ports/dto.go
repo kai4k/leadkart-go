@@ -65,6 +65,10 @@ type LoginResponse struct {
 	AccessTokenExpiresAt time.Time `json:"access_token_expires_at"`
 	TokenType            string    `json:"token_type"` // always "Bearer"
 	MustChangePassword   bool      `json:"must_change_password"`
+	// DeviceToken is the known-browser token a full sign-in answers (new or renewed; ADR 0079 amendment):
+	// the BFF keeps it in an httpOnly cookie and sends it back as the X-Device-Token header. A secret,
+	// never logged. Absent on a refresh and on a company switch.
+	DeviceToken string `json:"device_token,omitempty"`
 }
 
 // ----- Company choice (ADR 0079) --------------------------------------------
