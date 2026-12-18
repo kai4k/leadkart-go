@@ -16,10 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -240,6 +238,10 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 						// an open exclusive lead has no purchase by anyone (its slot is its only one), so the statement leaves the anti join out:
 						// only the policy reads the company's purchases
 						wants = [][]string{{index, "idx_lp_tenant_purchased"}, {index, "idx_lp_lead"}}
+						if tier.name == "tiny" {
+							// five open exclusive leads: the planner may read them whole through the verified index and sort them; that set is a stated alternative
+							wants = append(wants, []string{"idx_pl_xopen_verified", "idx_lp_tenant_purchased"}, []string{"idx_pl_xopen_verified", "idx_lp_lead"})
+						}
 					case "shared":
 						where += " AND sale_limit > 1"
 						base["exclusive"] = false
@@ -271,8 +273,8 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 			for _, c := range checks {
 				args := c.statement.Args(t, nil, c.named)
 				plan := c.statement.PlanBoth(t, conn.Conn(), tenantSeed.String(), args...)["custom"]
-				analyse := func() string { return analyseCell(t, conn.Conn(), tenantSeed.String(), c.statement, args) }
-				for _, problem := range midCursorFindings(t, plan, analyse, c.index, c.keyset, c.wants) {
+				analysed := pgtest.AnalyzeUnder(t, conn.Conn(), tenantSeed.String(), pgtest.Custom, c.statement, args)
+				for _, problem := range midCursorFindings(t, plan, analysed, c.index, c.keyset, c.wants) {
 					t.Errorf("%s: %s:\n%s", c.name, problem, plan)
 				}
 			}
@@ -280,53 +282,47 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 	}
 }
 
-// midCursorFindings is what is wrong with the plans of a page at a cursor. A plan with no Sort is an ordered walk and is strict: the scan
-// node of index has the keyset in its Index Cond (a keyset that is not there, or only on a non-leading column, is a walk of the whole index
-// that filters), there is no Seq Scan, and the plan reads exactly one of the wanted index sets. A plan with a Sort is judged by what it
-// measured, by the shared [pgtest.SortFindings]: the scans under the Sort read at most a page and its look-ahead row (rows answered plus
-// rows removed by filter or recheck, over all loops) and none is a Seq Scan; analyse runs the statement for real and returns that plan.
-func midCursorFindings(t testing.TB, plan string, analyse func() string, index, keyset string, wants [][]string) []string {
+// midCursorFindings is what is wrong with a page at a cursor, judged on two plans of the same statement: the one the planner made and the
+// one the statement measured (EXPLAIN ANALYZE). They must agree, or the verdict would judge a plan the first never made: the same number
+// of Sort nodes and the same index set, else a finding. Every plan reads exactly one of the wanted index sets, with a Sort or without
+// (a small tier the planner reads whole through a sibling index is allowed only where the cell lists that set). No plan has a Seq Scan.
+// A plan with no Sort is an ordered walk and is strict: the scan node of index has the keyset in its Index Cond (a keyset that is not
+// there, or only on a non-leading column, is a walk of the whole index that filters). A plan with a Sort is judged by what it measured,
+// by the shared [pgtest.SortFindings]: the scans under the Sort read at most one page and its look-ahead row (rows answered plus rows
+// removed by filter or recheck, over all loops).
+func midCursorFindings(t testing.TB, planned, analysed, index, keyset string, wants [][]string) []string {
 	t.Helper()
-	found, seq, sorts := false, 0, 0
-	pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-		found = found || (n.IndexName == index && strings.Contains(n.IndexCond, keyset))
-		switch n.NodeType {
-		case "Seq Scan":
-			seq++
-		case "Sort", "Incremental Sort":
-			sorts++
-		}
-	})
-	if sorts > 0 {
-		return pgtest.SortFindings(t, analyse(), pgtest.SortGateRow{Name: "mid-cursor", SortBound: "one page and its look-ahead row after the cursor", SortRows: pgtest.SortRowsCeiling})
+	shape := func(plan string) (found bool, sorts int) {
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			found = found || (n.IndexName == index && strings.Contains(n.IndexCond, keyset))
+			if n.NodeType == "Sort" || n.NodeType == "Incremental Sort" {
+				sorts++
+			}
+		})
+		return found, sorts
 	}
-	switch {
-	case !found:
-		return []string{fmt.Sprintf("the keyset %q is not in the Index Cond of the %s scan node (a Filter re-reads every earlier page)", keyset, index)}
-	case seq > 0:
-		return []string{"the plan has a Seq Scan"}
-	case !slices.ContainsFunc(wants, func(w []string) bool { return slices.Equal(pgtest.IndexNames(plan), slices.Sorted(slices.Values(w))) }):
-		return []string{fmt.Sprintf("the plan reads %v, want one of %v", pgtest.IndexNames(plan), wants)}
+	plannedFound, plannedSorts := shape(planned)
+	analysedFound, analysedSorts := shape(analysed)
+	var out []string
+	if plannedSorts != analysedSorts || !slices.Equal(pgtest.IndexNames(planned), pgtest.IndexNames(analysed)) {
+		return []string{fmt.Sprintf("the analysed plan differs from the planned plan: %d Sort node(s) reading %v, planned %d reading %v",
+			analysedSorts, pgtest.IndexNames(analysed), plannedSorts, pgtest.IndexNames(planned))}
 	}
-	return nil
-}
-
-// analyseCell runs a statement under EXPLAIN (ANALYZE) in a rolled-back transaction of the company, so the plan carries the rows read.
-func analyseCell(t testing.TB, conn *pgx.Conn, tenant string, s pgtest.Statement, args []any) string {
-	t.Helper()
-	tx, err := conn.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("analyse: begin: %v", err)
+	if !slices.ContainsFunc(wants, func(w []string) bool {
+		return slices.Equal(pgtest.IndexNames(planned), slices.Sorted(slices.Values(w)))
+	}) {
+		out = append(out, fmt.Sprintf("the plan reads %v, want one of %v", pgtest.IndexNames(planned), wants))
 	}
-	rlstest.SetSessionTenant(t, t.Context(), tx, tenant)
-	plan, err := s.Analyze(t.Context(), tx, args...)
-	if rerr := tx.Rollback(t.Context()); rerr != nil {
-		t.Fatalf("analyse: rollback: %v", rerr)
+	if plannedSorts > 0 {
+		return append(out, pgtest.SortFindings(t, analysed, pgtest.SortGateRow{Name: "mid-cursor", SortBound: "one page and its look-ahead row after the cursor", SortRows: pgtest.SortRowsCeiling})...)
 	}
-	if err != nil {
-		t.Fatalf("analyse: %v", err)
+	if !plannedFound || !analysedFound {
+		out = append(out, fmt.Sprintf("the keyset %q is not in the Index Cond of the %s scan node (a Filter re-reads every earlier page)", keyset, index))
 	}
-	return plan
+	if seq := slices.ContainsFunc([]string{planned, analysed}, func(p string) bool { return strings.Contains(p, `"Node Type": "Seq Scan"`) }); seq {
+		out = append(out, "the plan has a Seq Scan")
+	}
+	return out
 }
 
 // exclusiveOpenIndex is, per browse sort, the partial index over exclusive_open that the exclusive arm walks.
@@ -335,8 +331,9 @@ var exclusiveOpenIndex = map[string]string{
 	"BrowseSlots": "idx_pl_xopen_verified", "BrowseOrderValue": "idx_pl_xopen_order_value",
 }
 
-// The mid-cursor rule refuses what it exists to refuse: a Sort that read more than a page, one over a Seq Scan, an ordered walk whose scan
-// does not seek or reads another index; and accepts a Sort whose scans measured at most a page, seeking or reading a small set whole.
+// The mid-cursor rule refuses what it exists to refuse: a Sort that read more than a page, one over a Seq Scan or over an unlisted index, an
+// analysed plan that is not the planned one, an ordered walk whose scan does not seek or reads another index; and accepts a Sort whose scans
+// measured at most a page through a listed index set, seeking or reading a small set whole.
 // arch-test:parallel-safe — a pure function over literal plan strings: no database, no process-global state, no side effects.
 func TestMidCursorFindings_RefuseWhatReadsMoreThanAPageUnderASort(t *testing.T) {
 	t.Parallel()
@@ -344,7 +341,7 @@ func TestMidCursorFindings_RefuseWhatReadsMoreThanAPageUnderASort(t *testing.T) 
 		return `{"Node Type": "Index Scan", "Index Name": "` + index + `", "Index Cond": "` + cond + `"}`
 	}
 	measured := func(index string, rows, removed int) string {
-		return fmt.Sprintf(`{"Node Type": "Index Scan", "Index Name": %q, "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}`, index, rows, removed)
+		return fmt.Sprintf(`{"Node Type": "Index Scan", "Index Name": %q, "Index Cond": "(ROW(last_verified_at, id) < ROW(1, 2))", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}`, index, rows, removed)
 	}
 	sorted := func(child string) string {
 		return `[{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Sort", "Plans": [` + child + `]}]}}]`
@@ -352,22 +349,26 @@ func TestMidCursorFindings_RefuseWhatReadsMoreThanAPageUnderASort(t *testing.T) 
 	walk := func(child string) string { return `[{"Plan": {"Node Type": "Limit", "Plans": [` + child + `]}}]` }
 	const keyset = "ROW(last_verified_at, id) <"
 	seeks := scan("idx_pl_xopen_verified", "(ROW(last_verified_at, id) < ROW(1, 2))")
-	wants := [][]string{{"idx_pl_xopen_verified"}}
+	own := [][]string{{"idx_pl_xopen_verified"}}
+	withSibling := [][]string{{"idx_pl_xopen_verified"}, {"idx_pl_xopen_price"}}
 	for name, c := range map[string]struct {
-		plan     string // the plan the planner made
-		analysed string // the plan the statement measured (used when the first holds a Sort)
-		wantFail bool
+		planned, analysed string
+		wants             [][]string
+		wantFail          bool
 	}{
-		"an ordered walk":                                     {walk(seeks), "", false},
-		"a Sort over a scan that read a page":                 {sorted(seeks), sorted(measured("idx_pl_xopen_verified", 37, 0)), false},
-		"a small tier read whole under a Sort":                {sorted(scan("idx_pl_xopen_price", "(id < 'x')")), sorted(measured("idx_pl_xopen_price", 2, 3)), false},
-		"a Sort over a scan that read more than a page":       {sorted(seeks), sorted(measured("idx_pl_xopen_verified", 20, 40)), true},
-		"a Sort over a Seq Scan":                              {sorted(`{"Node Type": "Seq Scan"}`), sorted(`{"Node Type": "Seq Scan", "Relation Name": "platform_leads", "Actual Rows": 3, "Actual Loops": 1}`), true},
-		"an ordered walk whose scan filters (non-leading)":    {walk(scan("idx_pl_xopen_verified", "(id < 'x')")), "", true},
-		"an ordered walk of another index":                    {walk(scan("idx_pl_xopen_price", "(ROW(last_verified_at, id) < ROW(1, 2))")), "", true},
-		"an ordered walk that has a Seq Scan beside its scan": {walk(`{"Node Type": "Seq Scan"}, ` + seeks), "", true},
+		"an ordered walk":                                     {walk(seeks), walk(seeks), own, false},
+		"a Sort over a scan that read a page":                 {sorted(seeks), sorted(measured("idx_pl_xopen_verified", 37, 0)), own, false},
+		"a small tier read whole through a listed sibling":    {sorted(scan("idx_pl_xopen_price", "(id < 'x')")), sorted(measured("idx_pl_xopen_price", 2, 3)), withSibling, false},
+		"a Sort over an unlisted index that read a page":      {sorted(scan("idx_pl_xopen_price", "(id < 'x')")), sorted(measured("idx_pl_xopen_price", 2, 0)), own, true},
+		"a Sort whose analysed plan has no Sort":              {sorted(seeks), walk(measured("idx_pl_xopen_verified", 5, 0)), own, true},
+		"an analysed plan that reads another index":           {sorted(seeks), sorted(measured("idx_pl_xopen_price", 5, 0)), own, true},
+		"a Sort over a scan that read more than a page":       {sorted(seeks), sorted(measured("idx_pl_xopen_verified", 20, 40)), own, true},
+		"a Sort over a Seq Scan":                              {sorted(`{"Node Type": "Seq Scan"}`), sorted(`{"Node Type": "Seq Scan", "Relation Name": "platform_leads", "Actual Rows": 3, "Actual Loops": 1}`), own, true},
+		"an ordered walk whose scan filters (non-leading)":    {walk(scan("idx_pl_xopen_verified", "(id < 'x')")), walk(scan("idx_pl_xopen_verified", "(id < 'x')")), own, true},
+		"an ordered walk of another index":                    {walk(scan("idx_pl_xopen_price", "(ROW(last_verified_at, id) < ROW(1, 2))")), walk(scan("idx_pl_xopen_price", "(ROW(last_verified_at, id) < ROW(1, 2))")), own, true},
+		"an ordered walk that has a Seq Scan beside its scan": {walk(`{"Node Type": "Seq Scan"}, ` + seeks), walk(`{"Node Type": "Seq Scan"}, ` + seeks), own, true},
 	} {
-		got := midCursorFindings(t, c.plan, func() string { return c.analysed }, "idx_pl_xopen_verified", keyset, wants)
+		got := midCursorFindings(t, c.planned, c.analysed, "idx_pl_xopen_verified", keyset, c.wants)
 		if (len(got) > 0) != c.wantFail {
 			t.Errorf("%s: findings %q, want failure %v", name, got, c.wantFail)
 		}
