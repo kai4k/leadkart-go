@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -12,7 +13,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 	"github.com/leadkart/leadkart-go/internal/platform/ports"
@@ -172,4 +175,42 @@ func TestPurchase_TheLeadIsProbedOnlyWhenTheAssignVerdictRefuses(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, code, body)
 	require.Equal(t, 1, market.Probes, "one light probe to tell 403 from 404")
 	require.Zero(t, market.DetailReads)
+}
+
+// soldOutLeads is a lead repository whose every update finds the lead sold out: the slot went between the precheck and the request.
+type soldOutLeads struct{ platformlead.Repository }
+
+func (soldOutLeads) UpdateByID(context.Context, platformlead.ID, func(*platformlead.PlatformLead) (bool, error)) error {
+	return platformlead.ErrSoldOut
+}
+
+// An eligible assignee with a lead that sold out under the request is the purchase's own refusal, 409 lead_sold_out (re-review L3):
+// the assign verdict neither hides it nor turns it into a 404.
+func TestPurchase_AnEligibleAssigneeAndASoldOutLeadIs409LeadSoldOut(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	perms := append([]string{crm.Assign, crm.Read, crm.ReadTeam}, buyerPerms...)
+	mine := ids.NewV7().String()
+	claims := tenantClaims(perms)
+	a, _, accounts := buildApp(t)
+	a.LeadTeam, a.Members = team{under: []string{mine}, current: map[string]bool{mine: true}}, team{under: []string{mine}, current: map[string]bool{mine: true}}
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	acct, err := leadaccount.NewForTenant(leadaccount.TenantID(claims.TenantID), "Buyer Pharma", "buyer-pharma", now)
+	require.NoError(t, err)
+	require.NoError(t, accounts.Add(t.Context(), acct))
+	allowance, last := 5, time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+	e, err := leadaccount.NewEntitlement(leadaccount.ModeComplimentary, &allowance, &last, nil, leadaccount.BusinessDay(now))
+	require.NoError(t, err)
+	require.NoError(t, accounts.UpdateByID(t.Context(), leadaccount.TenantID(claims.TenantID), func(l *leadaccount.LeadAccount) (bool, error) {
+		return true, l.ChangeEntitlement(e, ids.NewV7().String(), "pilot", now)
+	}))
+	a.Commands.RequestPurchase = command.NewRequestPurchaseHandler(soldOutLeads{}, func() time.Time { return now }, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
+	market := platformtest.NewFakeMarketplace()
+	a.Queries.GetMarketplaceLead = query.NewGetMarketplaceLeadHandler(market)
+	a.Queries.LeadVisible = query.NewLeadVisibleHandler(market)
+
+	rec := doRequest(t, wireMux(t, claims, a), "POST", "/api/v1/marketplace/purchases",
+		ports.RequestPurchaseBody{LeadID: ids.NewV7().String(), AssignToMembershipID: mine})
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "lead_sold_out")
 }

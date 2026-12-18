@@ -17,4 +17,4 @@ SELECT id, contact_id, outcome_code, notes,
        logged_at, logged_by_membership_id, consent_given
 FROM   platform.verification_calls
 WHERE  contact_id = $1
-ORDER  BY logged_at DESC;
+ORDER  BY logged_at DESC, id DESC;

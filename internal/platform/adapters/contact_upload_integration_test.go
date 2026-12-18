@@ -333,3 +333,25 @@ func (s uploadScene) publish(t *testing.T, id unverifiedcontact.ID, via platform
 		VerifiedVia: string(via), VerifiedByMembershipID: s.staff.String(), OccurredAtUTC: nowUTC()}
 	require.NoError(t, publish.Handle(t.Context(), command.PublishLeadCommand{Event: ev}))
 }
+
+// Two calls logged at the same instant: the one with the higher id is the latest answer, for the SQL that counts and probes and for
+// the Go that decides (L2 of the leftovers re-review): the contact whose latest answer is Yes is verified by the approval, not skipped
+// as declined because the older No came first out of the list.
+func TestContactUpload_TwoCallsAtOneInstantAgreeOnTheLatestConsent(t *testing.T) {
+	now := nowUTC()
+	s := newUploadScene(t, now.Add(-2*time.Hour))
+	at := now.Add(-time.Hour)
+	s.logCall(t, s.ids[0], false, at) // the lower id: the older answer
+	s.logCall(t, s.ids[0], true, at)  // the higher id: the latest answer
+	var calls []*verificationcall.VerificationCall
+	require.NoError(t, s.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
+		var err error
+		calls, err = adapters.NewVerificationCallRepository(s.pool, s.tx).ListByContact(ctx, s.ids[0])
+		return err
+	}))
+	require.Len(t, calls, 2)
+	require.True(t, *calls[0].ConsentGiven(), "newest first: the tie is broken by the id, descending")
+
+	require.NoError(t, s.runApproval(t, s.approve(t, now)))
+	require.Equal(t, unverifiedcontact.StateVerified, s.stateOf(t, s.ids[0]), "the latest answer is Yes: the approval verifies it")
+}
