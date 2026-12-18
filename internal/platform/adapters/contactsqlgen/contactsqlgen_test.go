@@ -46,7 +46,10 @@ func TestRenderSteps_IsTheSameWalkWithAnotherTail(t *testing.T) {
 		t.Error("each rendering holds four walks")
 	}
 	body := func(s string) string { head, _, _ := strings.Cut(s, "\n)\nSELECT"); return head }
-	if body(prod) != strings.Replace(body(steps), "ListContactsOldestSteps", "ListContactsOldest", 1) {
-		t.Error("the first walk of the steps rendering differs from the production one before its last SELECT")
+	prodWalks, stepWalks := strings.Split(prod, "-- name: ")[1:], strings.Split(steps, "-- name: ")[1:]
+	for i := range prodWalks {
+		if body(prodWalks[i]) != strings.Replace(body(stepWalks[i]), "Steps :many", " :many", 1) {
+			t.Errorf("walk %d of the steps rendering differs from the production one before its last SELECT", i+1)
+		}
 	}
 }

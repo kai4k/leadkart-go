@@ -50,7 +50,7 @@ var (
 // cheap and rarely short: a thousand LIMIT 1 seeks, each one descent of an index of a few levels (so about a thousand index entries read and
 // some thousands of buffer hits, not a handful of pages), measured at 2.5 ms warm over the 230,000-row gate table, with at most as many heap
 // fetches behind them when the visibility map is stale; cold reads were not measured, and the descents are the part a cold cache pays most for,
-// so no request holds a connection for long only while the index is warm; and at a match rate of one row in twenty a page
+// so a request holds a connection for long only when the index is cold; and at a match rate of one row in twenty a page
 // of fifty still fills in one read. A read that spends the budget before the page fills answers the rows it found, even none, with
 // more=true and a cursor on the last key it scanned (DynamoDB's FilterExpression and LastEvaluatedKey, the same trade: bounded work per
 // request for a page that may be short). It reads one row more than the budget to know the index goes on; that row is not returned and not

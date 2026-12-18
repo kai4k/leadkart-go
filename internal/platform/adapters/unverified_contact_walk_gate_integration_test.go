@@ -305,6 +305,7 @@ func contactWalkGate(t *testing.T, dead deadEntries) int {
 				row.StepsColumn = "scanned" // the walk's own step count: reads == steps (+ the seed's dead entries) on every row
 				if dead != nil {
 					row.DeadEntries = dead(t, conn.Conn(), row, stmt)
+					row.DeadEntriesExact = true // the seed pins its dead versions: the count is steps + D, not up to it
 				}
 				if strings.Contains(r.name, "sixty") {
 					row.MinRows = 1
