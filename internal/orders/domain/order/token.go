@@ -1,6 +1,7 @@
 package order
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -128,6 +129,7 @@ func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor m
 	o.state = StateQuotationApproved
 	o.tokenRef = TokenRef{}
 	o.stockReleaseRequestID, o.stockReleaseRequestedAt = releaseRequestID, &now
+	o.stockReleaseAsk = StockReleaseAsk{PriorState: prior, ReservationRequestID: reserved, ReopenedAt: now, By: actor}
 	o.reservationRequestID = ""
 	o.confirmedAt, o.packedAt = nil, nil
 	o.creditTermsDays = nil
@@ -186,3 +188,37 @@ func (o *Order) MoveToken(from, to TokenRef, actor membership.ID, now time.Time)
 	o.recordEvent(TokenMovedEvent{OrderID: o.id, TenantID: o.tenantID, Prior: from, Token: to, MovedAt: now, MovedByMembership: actor})
 	return true, nil
 }
+
+// StockReleaseAsk is what a return to quotation told Inventory when it asked for the order's stock to be released: kept
+// while the release waits, so Try again ([Order.ResendStockRelease]) says the same thing.
+type StockReleaseAsk struct {
+	PriorState           State
+	ReservationRequestID string
+	ReopenedAt           time.Time
+	By                   membership.ID
+}
+
+// ErrNoStockReleasePending is returned by [Order.ResendStockRelease] when no release waits for Inventory's answer.
+var ErrNoStockReleasePending = errors.New("order: no stock release is waiting")
+
+// ResendStockRelease is "Try again" of a stalled stock release (ADR 0086 section 5): the order records the reopen again
+// under the release request and the facts the first ask kept, and restarts its stall clock at now. Inventory decides each
+// release request once and answers a repeat from its row, so a late first answer and this one release the stock once.
+func (o *Order) ResendStockRelease(now time.Time) error {
+	if o.stockReleaseRequestID == "" || o.stockReleaseAsk.ReopenedAt.IsZero() {
+		return ErrNoStockReleasePending
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: a time is required", ErrInvalid)
+	}
+	ask := o.stockReleaseAsk
+	o.stockReleaseRequestedAt = &now
+	o.recordEvent(ReopenedEvent{
+		OrderID: o.id, TenantID: o.tenantID, PriorState: ask.PriorState, ReservationRequestID: ask.ReservationRequestID,
+		ReleaseRequestID: o.stockReleaseRequestID, Reason: ReopenReasonTokenWithdrawn, ReopenedAt: ask.ReopenedAt, ReopenedByMembership: ask.By,
+	})
+	return nil
+}
+
+// StockReleaseAsk returns what the waiting release's first ask said (zero when none waits). Adapter only.
+func (o *Order) StockReleaseAsk() StockReleaseAsk { return o.stockReleaseAsk }

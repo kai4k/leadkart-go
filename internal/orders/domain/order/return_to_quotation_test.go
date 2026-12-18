@@ -215,3 +215,31 @@ func TestOrder_ConfirmKeepsItsReservationRequest(t *testing.T) {
 	require.NoError(t, fresh.RecordToken(receiptRef(), actor, fixedNow()))
 	require.ErrorIs(t, fresh.Confirm(actor, fixedNow(), ""), order.ErrInvalid, "a confirm names its reservation")
 }
+
+// Try again of a stalled stock release (ADR 0086 §5): the order asks Inventory again under the release the return kept,
+// with the facts of the first ask (what the order was, what it had reserved, when and by whom it went back), and restarts
+// its stall clock. An order that waits for nothing has nothing to send.
+func TestOrder_ResendStockRelease(t *testing.T) {
+	t.Parallel()
+	actor := membership.ID(ids.NewV7().String())
+	at := fixedNow().Add(time.Hour)
+	held, reserve, releaseID := receiptRef(), ids.NewV7().String(), ids.NewV7().String()
+	o := tokenOrderAt(t, order.StatePacked, held, reserve)
+	_, err := o.ReturnToQuotation(held, releaseID, actor, at)
+	require.NoError(t, err)
+	first := o.PullEvents()
+	require.Len(t, first, 1)
+
+	later := at.Add(time.Hour)
+	require.NoError(t, o.ResendStockRelease(later))
+	pending, since := o.StockReleasePending()
+	require.Equal(t, releaseID, pending, "the same release")
+	require.Equal(t, later, *since, "the stall clock restarts")
+	require.Equal(t, first, o.PullEvents(), "the same request, as the first ask made it")
+
+	require.True(t, o.StockReleased(releaseID))
+	require.ErrorIs(t, o.ResendStockRelease(later), order.ErrNoStockReleasePending)
+
+	token := tokenOrderAt(t, order.StateTokenPaid, receiptRef(), "")
+	require.ErrorIs(t, token.ResendStockRelease(later), order.ErrNoStockReleasePending)
+}

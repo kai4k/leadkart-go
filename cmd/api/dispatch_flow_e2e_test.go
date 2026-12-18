@@ -295,12 +295,19 @@ func (b *busRecorder) packedOf(orderID string) int {
 // note through the API. It is started once per pool.
 func startOrderEventStack(t *testing.T, pool *pgxpool.Pool) *fulfilmentStack {
 	t.Helper()
+	return startOrderEventStackKeeping(t, pool, orderEventStackHandler)
+}
+
+// startOrderEventStackKeeping is [startOrderEventStack] with the handlers keep answers true for (a test that leaves one
+// answer out, to see the step wait for it). Like it, it is started once per pool.
+func startOrderEventStackKeeping(t *testing.T, pool *pgxpool.Pool, keep func(handlerName string) bool) *fulfilmentStack {
+	t.Helper()
 	if v, loaded := orderEventStacks.Load(pool); loaded {
 		return v.(*fulfilmentStack)
 	}
 	rec := &busRecorder{}
 	stack := startFulfilmentStackWith(t, pool, fulfilmentOptions{
-		keep:  orderEventStackHandler,
+		keep:  keep,
 		extra: rec.handlers(),
 	})
 	orderEventStacks.Store(pool, stack)

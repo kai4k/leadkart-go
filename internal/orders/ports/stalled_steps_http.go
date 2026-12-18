@@ -13,9 +13,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
 )
 
-// The four routes of a step that did not finish (ADR 0086 section 5; AC3b):
+// The five routes of a step that did not finish (ADR 0086 section 5; AC3b):
 //
 //	POST orders/{orderId}/cancellations/retry                 the cancelled order asks for its settlement again (orders.manage)
+//	POST orders/{orderId}/stock-releases/retry                the order asks Inventory again to release its stock (orders.manage)
 //	POST receipts/{receiptId}/retry                          a token receipt asks again for its next step: its order's answer, or its invoice's application (payments.record)
 //	POST receipts/{receiptId}/cancellations/retry           a cancelled receipt sends its word to its order again (payments.record, the cancel's)
 //	POST receipts/{receiptId}/effect-dismissals {reason}  a failed order step of a receipt cancel is dismissed (payments.record)
@@ -108,5 +109,20 @@ func handleRetryReceiptCancel(log *slog.Logger, a app.Application) http.Handler 
 		}
 		err := a.Commands.ResendReceiptCancel.Handle(r.Context(), command.ResendReceiptCancelCommand{TenantID: tid, ReceiptID: id})
 		answerReceipt(w, log, r, a, tid, id, creditWrite{op: "retry receipt cancel"}, err)
+	})
+}
+
+// handleRetryStockRelease is POST /orders/orders/{orderId}/stock-releases/retry: 200 the order as its GET.
+func handleRetryStockRelease(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, tid, id, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "retry stock release") {
+			return
+		}
+		err := a.Commands.ResendStockRelease.Handle(r.Context(), command.ResendStockReleaseCommand{TenantID: tid, OrderID: id})
+		writeOrderResult(w, log, r, a, tid, id, "retry stock release", err)
 	})
 }

@@ -1236,7 +1236,11 @@ type OrdersOrder struct {
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
 	// When the settlement of the cancel was last asked for: the cancel's moment, or a retry's (the stall clock).
-	CancelRequestedAt pgtype.Timestamptz
+	CancelRequestedAt                  pgtype.Timestamptz
+	StockReleasePriorState             *string
+	StockReleaseReservationRequestID   pgtype.UUID
+	StockReleaseReopenedAt             pgtype.Timestamptz
+	StockReleaseReopenedByMembershipID pgtype.UUID
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.

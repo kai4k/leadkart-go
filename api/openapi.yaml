@@ -8923,6 +8923,38 @@ paths:
         '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/orders/{orderId}/stock-releases/retry:
+    post:
+      tags: [orders]
+      summary: Try again the release of the stock of an order sent back to quotation
+      description: |
+        ADR 0086 section 5. An order that went back to quotation from confirmed or packed asks Inventory to release its stock;
+        one that waits for the answer past the stall time reads `stock_release.stalled`. This asks Inventory again under the
+        same release request, with the facts of the first ask (the state the order was in, the reservation it voids, when and by
+        whom it went back), and restarts the stall clock; Inventory decides each release request once, so a late first answer
+        and this one release the stock once. 404 `order_not_found` (not there, or outside the caller's lead scope); 409
+        `not_pending` when no release waits. Answers 200 the order as its GET, else 204. Gate `orders.manage`, that of the
+        action that sent the order back.
+      x-required-permissions: [orders.orders.manage]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders/{orderId}/complete:
     post:
       tags: [orders]
@@ -12531,11 +12563,6 @@ components:
         scope, ADR 0076), or the follow-up read failed after the commit (logged; the client refetches
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
-    ListQueryRefused:
-      description: "A list query the shared grammar refused (ADR 0089, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`, `too_many_values` (more than 25 values of one repeated filter), `invalid_<field>_from`, `invalid_<field>_to` and `invalid_<field>_range` (a date range that is unreadable or ends before it starts), `invalid_<field>_min`, `invalid_<field>_max` (an amount range), `phone_query_too_short`, `search_query_too_short` and `search_query_too_long`. The body is an ErrorResponse."
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
     BadRequest:
       description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 0089, list sort and filter, §1)."
       content:
@@ -12760,10 +12787,6 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
-    ListSort:
-      type: string
-      description: "A list sort as `key` or `key:dir` (`asc` | `desc`); the keys a list offers are the enum on its `sort` parameter."
-      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
     # ===== Errors ======================================================
     StatusCounts:
       type: object

@@ -143,6 +143,8 @@ type Order struct {
 	reservationRequestID    string
 	stockReleaseRequestID   string
 	stockReleaseRequestedAt *time.Time
+	// stockReleaseAsk is what the first ask of the release said (set with it, cleared with it): a Try again sends it as it was.
+	stockReleaseAsk StockReleaseAsk
 
 	events []Event
 }
@@ -314,6 +316,8 @@ type Snapshot struct {
 	ReservationRequestID    string
 	StockReleaseRequestID   string
 	StockReleaseRequestedAt *time.Time
+	// StockReleaseAsk is what the first ask of the release said, zero when none waits.
+	StockReleaseAsk StockReleaseAsk
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -354,6 +358,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		reservationRequestID:    s.ReservationRequestID,
 		stockReleaseRequestID:   s.StockReleaseRequestID,
 		stockReleaseRequestedAt: s.StockReleaseRequestedAt,
+		stockReleaseAsk:         s.StockReleaseAsk,
 	}
 }
 
@@ -510,7 +515,7 @@ func (o *Order) StockReleased(requestID string) bool {
 	if requestID == "" || o.stockReleaseRequestID != requestID {
 		return false
 	}
-	o.stockReleaseRequestID, o.stockReleaseRequestedAt = "", nil
+	o.stockReleaseRequestID, o.stockReleaseRequestedAt, o.stockReleaseAsk = "", nil, StockReleaseAsk{}
 	return true
 }
 

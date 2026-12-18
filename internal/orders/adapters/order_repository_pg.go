@@ -248,36 +248,47 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 	}
 	releaseID, releaseAt := o.StockReleasePending()
 	cr := cancelRequestToPg(o)
+	ask := o.StockReleaseAsk()
+	var askPriorState *string
+	var askAt *time.Time
+	if releaseID != "" {
+		s := ask.PriorState.String()
+		askPriorState, askAt = &s, &ask.ReopenedAt
+	}
 	return db.UpdateOrderParams{
-		ID:                           pgconv.PgUUID(oid),
-		State:                        o.State().String(),
-		InvoiceID:                    pgUUIDFromStringOrNull(o.InvoiceID()),
-		ConsignmentNoteID:            pgUUIDFromStringOrNull(o.ConsignmentNoteID()),
-		ConfirmedAt:                  pgconv.PgTimestampPtr(o.ConfirmedAt()),
-		PackedAt:                     pgconv.PgTimestampPtr(o.PackedAt()),
-		InvoicedAt:                   pgconv.PgTimestampPtr(o.InvoicedAt()),
-		DispatchedAt:                 pgconv.PgTimestampPtr(o.DispatchedAt()),
-		DeliveredAt:                  pgconv.PgTimestampPtr(o.DeliveredAt()),
-		CompletedAt:                  pgconv.PgTimestampPtr(o.CompletedAt()),
-		CancelledAt:                  pgconv.PgTimestampPtr(o.CancelledAt()),
-		CancellationReason:           o.CancellationReason(),
-		CreditTermsDays:              termsToPg(o.CreditTermsDays()),
-		CreditOverrideByMembershipID: overrideByToPg(o),
-		CreditOverrideReason:         overrideReasonToPg(o),
-		CreditOverrideAt:             pgconv.PgTimestampPtr(overrideAt(o)),
-		TokenReceiptID:               receipt,
-		TokenPaymentID:               payment,
-		ReservationRequestID:         pgUUIDFromStringOrNull(o.ReservationRequestID()),
-		StockReleaseRequestID:        pgUUIDFromStringOrNull(releaseID),
-		StockReleaseRequestedAt:      pgconv.PgTimestampPtr(releaseAt),
-		CancelMoney:                  cancelMoneyToPg(o.CancelMoney()),
-		CancelPriorState:             cr.priorState,
-		CancelRefundMethod:           cr.refundMethod,
-		CancelRefundReference:        cr.refundReference,
-		CancelRefundOn:               cr.refundOn,
-		CancelledByMembershipID:      cr.by,
-		CancelledByOperatorPersonID:  cr.operator,
-		CancelRequestedAt:            cr.requestedAt,
+		ID:                                 pgconv.PgUUID(oid),
+		State:                              o.State().String(),
+		InvoiceID:                          pgUUIDFromStringOrNull(o.InvoiceID()),
+		ConsignmentNoteID:                  pgUUIDFromStringOrNull(o.ConsignmentNoteID()),
+		ConfirmedAt:                        pgconv.PgTimestampPtr(o.ConfirmedAt()),
+		PackedAt:                           pgconv.PgTimestampPtr(o.PackedAt()),
+		InvoicedAt:                         pgconv.PgTimestampPtr(o.InvoicedAt()),
+		DispatchedAt:                       pgconv.PgTimestampPtr(o.DispatchedAt()),
+		DeliveredAt:                        pgconv.PgTimestampPtr(o.DeliveredAt()),
+		CompletedAt:                        pgconv.PgTimestampPtr(o.CompletedAt()),
+		CancelledAt:                        pgconv.PgTimestampPtr(o.CancelledAt()),
+		CancellationReason:                 o.CancellationReason(),
+		CreditTermsDays:                    termsToPg(o.CreditTermsDays()),
+		CreditOverrideByMembershipID:       overrideByToPg(o),
+		CreditOverrideReason:               overrideReasonToPg(o),
+		CreditOverrideAt:                   pgconv.PgTimestampPtr(overrideAt(o)),
+		TokenReceiptID:                     receipt,
+		TokenPaymentID:                     payment,
+		ReservationRequestID:               pgUUIDFromStringOrNull(o.ReservationRequestID()),
+		StockReleaseRequestID:              pgUUIDFromStringOrNull(releaseID),
+		StockReleaseRequestedAt:            pgconv.PgTimestampPtr(releaseAt),
+		CancelMoney:                        cancelMoneyToPg(o.CancelMoney()),
+		CancelPriorState:                   cr.priorState,
+		CancelRefundMethod:                 cr.refundMethod,
+		CancelRefundReference:              cr.refundReference,
+		CancelRefundOn:                     cr.refundOn,
+		CancelledByMembershipID:            cr.by,
+		CancelledByOperatorPersonID:        cr.operator,
+		CancelRequestedAt:                  cr.requestedAt,
+		StockReleasePriorState:             askPriorState,
+		StockReleaseReservationRequestID:   pgUUIDFromStringOrNull(ask.ReservationRequestID),
+		StockReleaseReopenedAt:             pgconv.PgTimestampPtr(askAt),
+		StockReleaseReopenedByMembershipID: pgUUIDFromStringOrNull(ask.By.String()),
 	}, nil
 }
 
@@ -389,6 +400,7 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		ReservationRequestID:    stringFromPgUUID(row.ReservationRequestID),
 		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),
 		StockReleaseRequestedAt: pgconv.TimePtrFromPg(row.StockReleaseRequestedAt),
+		StockReleaseAsk:         stockReleaseAskFromPg(row),
 		CancelMoney:             order.MoneyChoice(strFromPtr(row.CancelMoney)),
 		CancelRequest:           cancelRequestFromPg(row),
 	}), nil
@@ -462,4 +474,17 @@ func cancelRequestFromPg(row db.OrdersOrder) order.CancelRequest {
 			RefundedOn: pgconv.TimeFromPgDate(row.CancelRefundOn)}
 	}
 	return req
+}
+
+// stockReleaseAskFromPg is what the first ask of a waiting stock release said (zero when none waits).
+func stockReleaseAskFromPg(row db.OrdersOrder) order.StockReleaseAsk {
+	if row.StockReleasePriorState == nil {
+		return order.StockReleaseAsk{}
+	}
+	return order.StockReleaseAsk{
+		PriorState:           order.State(*row.StockReleasePriorState),
+		ReservationRequestID: stringFromPgUUID(row.StockReleaseReservationRequestID),
+		ReopenedAt:           pgconv.TimeFromPg(row.StockReleaseReopenedAt),
+		By:                   membership.ID(stringFromPgUUID(row.StockReleaseReopenedByMembershipID)),
+	}
 }

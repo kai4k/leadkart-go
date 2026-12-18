@@ -38,6 +38,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
@@ -1088,39 +1089,19 @@ func TestE2E_OrdersTryAgainOfACancellationRestartsItsStallClock(t *testing.T) {
 	events.resume()
 }
 
-// AC3b fix wave I2: every state the reads call stalled has a way out. Four orders are left waiting (a token the order has not
-// answered, a held token whose order is invoiced but whose invoice step has not run, a receipt cancel the order has not
-// answered, a cancel whose settlement has not run) and the clock moves past the stall time; each reads stalled, its
-// Try again is a route that answers 200 (never not_pending), and the read then says it is waiting afresh.
+// AC3b fix wave I2 and wave 2 (F2): every state the reads call stalled has a way out. The states are the ones
+// [ordersports.StalledStates] lists, each with a scenario below (the test fails when one has none, or one is no state):
+// the order is left waiting, the clock moves past the stall time, each reads stalled, its Try again is the state's route
+// and answers 200 (never not_pending), and the read then says it is waiting afresh. The stock release waits because this
+// stack leaves out Inventory's answer ([inventorysubscribers.HandlerReleaseOnOrderReopened]).
 func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 	var skew atomic.Int64
 	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
 	tok := f.registerAndLogin(t, "everystall").AccessToken
-	events := startOrderEventStack(t, f.Pool)
+	events := startOrderEventStackKeeping(t, f.Pool, func(h string) bool {
+		return orderEventStackHandler(h) && h != inventorysubscribers.HandlerReleaseOnOrderReopened
+	})
 	idOf := func(orderPath string) string { return strings.TrimPrefix(orderPath, "/api/v1/orders/orders/") }
-
-	receiptCancelled := payToken(t, f, tok, idOf(ordersApprovedOrder(t, f, tok)), 25_000)
-	heldOrder := ordersConfirmedOrder(t, f, tok)
-	events.pause()
-	pendingOrder := ordersApprovedOrder(t, f, tok)
-	o := readOrder(t, f, tok, idOf(pendingOrder))
-	pending := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
-		Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: idOf(pendingOrder)})
-	if r := f.authedJSON(t, http.MethodPost, heldOrder+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}); r.status != http.StatusOK {
-		t.Fatalf("pack: %d %s", r.status, r.body)
-	}
-	if r := f.authedJSON(t, http.MethodPost, heldOrder+"/invoice", tok, nil); r.status != http.StatusOK {
-		t.Fatalf("invoice: %d %s", r.status, r.body)
-	}
-	held := readOrder(t, f, tok, idOf(heldOrder)).Token.ReceiptID
-	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receiptCancelled+"/cancellations", tok,
-		ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
-		t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
-	}
-	cancelledOrder := ordersApprovedOrder(t, f, tok)
-	if r := f.authedJSON(t, http.MethodPost, cancelledOrder+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
-		t.Fatalf("cancel the order: %d %s", r.status, r.body)
-	}
 
 	stalledReceipt := func(id string) bool {
 		t.Helper()
@@ -1137,36 +1118,128 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 		t.Fatalf("receipt %s is not in the list", id)
 		return false
 	}
-	stalledCancel := func() bool {
-		c := readOrder(t, f, tok, idOf(cancelledOrder)).Cancellation
-		return c != nil && c.Stalled
-	}
-	states := []struct {
-		name    string
+	type scenario struct {
 		route   string
 		stalled func() bool
-	}{
-		{"a token the order has not answered", receiptsPath + "/" + pending + "/retry", func() bool { return stalledReceipt(pending) }},
-		{"a held token at its order's invoice", receiptsPath + "/" + held + "/retry", func() bool { return stalledReceipt(held) }},
-		{"a receipt cancel the order has not answered", receiptsPath + "/" + receiptCancelled + "/cancellations/retry", func() bool { return stalledReceipt(receiptCancelled) }},
-		{"a cancel whose settlement has not run", cancelledOrder + "/cancellations/retry", stalledCancel},
 	}
-	for _, s := range states {
-		if s.stalled() {
-			t.Fatalf("%s: stalled before its time", s.name)
+	// A state is left waiting in two parts: what needs the events running, then (they are paused) what needs them not to.
+	type state struct {
+		running func()
+		paused  func() scenario
+	}
+	var receiptCancelled, heldOrder, stockOrder string
+	states := map[string]state{
+		"a token the order has not answered": {paused: func() scenario {
+			pendingOrder := ordersApprovedOrder(t, f, tok)
+			o := readOrder(t, f, tok, idOf(pendingOrder))
+			pending := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
+				Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: idOf(pendingOrder)})
+			return scenario{receiptsPath + "/" + pending + "/retry", func() bool { return stalledReceipt(pending) }}
+		}},
+		"a held token at its order's invoice": {
+			running: func() { heldOrder = ordersConfirmedOrder(t, f, tok) },
+			paused: func() scenario {
+				if r := f.authedJSON(t, http.MethodPost, heldOrder+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}); r.status != http.StatusOK {
+					t.Fatalf("pack: %d %s", r.status, r.body)
+				}
+				if r := f.authedJSON(t, http.MethodPost, heldOrder+"/invoice", tok, nil); r.status != http.StatusOK {
+					t.Fatalf("invoice: %d %s", r.status, r.body)
+				}
+				held := readOrder(t, f, tok, idOf(heldOrder)).Token.ReceiptID
+				return scenario{receiptsPath + "/" + held + "/retry", func() bool { return stalledReceipt(held) }}
+			},
+		},
+		"a receipt cancel the order has not answered": {
+			running: func() { receiptCancelled = payToken(t, f, tok, idOf(ordersApprovedOrder(t, f, tok)), 25_000) },
+			paused: func() scenario {
+				if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receiptCancelled+"/cancellations", tok,
+					ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+					t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+				}
+				return scenario{receiptsPath + "/" + receiptCancelled + "/cancellations/retry", func() bool { return stalledReceipt(receiptCancelled) }}
+			},
+		},
+		"a cancel whose settlement has not run": {paused: func() scenario {
+			cancelled := ordersApprovedOrder(t, f, tok)
+			if r := f.authedJSON(t, http.MethodPost, cancelled+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
+				t.Fatalf("cancel the order: %d %s", r.status, r.body)
+			}
+			return scenario{cancelled + "/cancellations/retry", func() bool {
+				c := readOrder(t, f, tok, idOf(cancelled)).Cancellation
+				return c != nil && c.Stalled
+			}}
+		}},
+		"a stock release Inventory has not answered": {
+			running: func() {
+				stockOrder = ordersConfirmedOrder(t, f, tok)
+				receipt := readOrder(t, f, tok, idOf(stockOrder)).Token.ReceiptID
+				if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receipt+"/cancellations", tok,
+					ordersports.CancelReceiptRequest{Reason: "the cheque came back", Order: "back_to_quotation"}); r.status != http.StatusOK {
+					t.Fatalf("cancel the token receipt: %d %s", r.status, r.body)
+				}
+				waitFor(t, "the order goes back to quotation and waits for its stock release", func() bool {
+					o := readOrder(t, f, tok, idOf(stockOrder))
+					return o.State == "quotation_approved" && o.StockRelease != nil
+				})
+			},
+			paused: func() scenario {
+				return scenario{stockOrder + "/stock-releases/retry", func() bool {
+					s := readOrder(t, f, tok, idOf(stockOrder)).StockRelease
+					return s != nil && s.Stalled
+				}}
+			},
+		},
+	}
+	registered := map[string]string{}
+	for _, s := range ordersports.StalledStates {
+		registered[s.Name] = s.Retry
+		if _, ok := states[s.Name]; !ok {
+			t.Errorf("%q is a stalled state of ordersports.StalledStates with no scenario here: add its way out", s.Name)
+		}
+	}
+	for name := range states {
+		if _, ok := registered[name]; !ok {
+			t.Errorf("the scenario %q is no state of ordersports.StalledStates", name)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+
+	for _, s := range ordersports.StalledStates {
+		if r := states[s.Name].running; r != nil {
+			r()
+		}
+	}
+	events.pause()
+	scenarios := make([]scenario, 0, len(ordersports.StalledStates))
+	for _, s := range ordersports.StalledStates {
+		sc := states[s.Name].paused()
+		// the route the scenario tries is the state's own: {receiptId} / {orderId} filled in
+		method, pattern, _ := strings.Cut(s.Retry, " ")
+		tail := pattern[strings.LastIndex(pattern, "}")+1:]
+		if method != http.MethodPost || !strings.HasSuffix(sc.route, tail) {
+			t.Errorf("%s: the scenario tries %s, the state's retry is %s", s.Name, sc.route, s.Retry)
+		}
+		scenarios = append(scenarios, sc)
+	}
+	for i, sc := range scenarios {
+		if sc.stalled() {
+			t.Fatalf("%s: stalled before its time", ordersports.StalledStates[i].Name)
 		}
 	}
 	skew.Store(int64(messaging.SagaStallAfter + time.Minute))
-	for _, s := range states {
-		if !s.stalled() {
-			t.Errorf("%s: not stalled past the stall time", s.name)
+	for i, sc := range scenarios {
+		name := ordersports.StalledStates[i].Name
+		if !sc.stalled() {
+			t.Errorf("%s: not stalled past the stall time", name)
 			continue
 		}
-		if r := f.authedJSON(t, http.MethodPost, s.route, tok, nil); r.status != http.StatusOK {
-			t.Errorf("%s: Try again %s answered %d %s, want 200", s.name, s.route, r.status, r.body)
+		if r := f.authedJSON(t, http.MethodPost, sc.route, tok, nil); r.status != http.StatusOK {
+			t.Errorf("%s: Try again %s answered %d %s, want 200", name, sc.route, r.status, r.body)
 		}
-		if s.stalled() {
-			t.Errorf("%s: still stalled after Try again", s.name)
+		if sc.stalled() {
+			t.Errorf("%s: still stalled after Try again", name)
 		}
 	}
 	events.resume()
