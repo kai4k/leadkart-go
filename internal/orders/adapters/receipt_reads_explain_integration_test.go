@@ -166,7 +166,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
 	base := func(desc bool, set map[string]any) map[string]any {
 		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
-			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": 1000, "row_limit": 51,
+			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": 1000, "scan_cap": 5000, "row_limit": 51,
 			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
 		if !desc {
 			out["cursor_id"] = uuid.Nil.String()
@@ -231,7 +231,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		add(company, "a rep's scope of 2,000 customers, a later page", base(s.desc, mergeArgs(wide, s.later)), []string{s.index}, 0, "")
 		// a typed text: the number and reference key reads (at most key_limit each, probed back by key) and its customers' walks
 		textIndexes := []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "receipts_pkey", s.customerIndex}
-		const textBound = "at most key_limit keys of each key read and one page of each matched customer's walk"
+		const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched customer's walk"
 		text := func(q string, set map[string]any) map[string]any {
 			return base(s.desc, mergeArgs(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q)}))
 		}

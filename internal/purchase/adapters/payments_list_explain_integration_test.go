@@ -113,7 +113,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 	// each page row's supplier name and the page's rows by key are probes after the cut
 	probes := []string{"suppliers_pkey"}
 	const onePage = "one page of each supplier's walk"
-	const textBound = "at most key_limit keys of each key read and one page of each matched supplier's walk"
+	const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched supplier's walk"
 	for _, s := range []struct {
 		name, suffix, index, cancelled, supplierIndex string
 		desc                                          bool
@@ -162,7 +162,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		// a typed text: the number and reference key reads (at most key_limit each) and the named suppliers' walks
 		textIndexes := []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex}
 		text := func(q string, set map[string]any) map[string]any {
-			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": 1000, "search_supplier_ids": []string{}}))
+			return base(s.desc, mergeSet(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q), "key_limit": 1000, "scan_cap": 5000, "search_supplier_ids": []string{}}))
 		}
 		add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound)
 		add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound)

@@ -207,9 +207,11 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.paid_on
     FROM   (
-             (SELECT n.id FROM purchase.supplier_payments n
-              WHERE  n.tenant_id = sqlc.arg('tenant_id')
-              AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) n
+              WHERE  TRUE
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
@@ -217,10 +219,11 @@ keyed AS (
               AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
-             (SELECT f.id FROM purchase.supplier_payments f
-              WHERE  f.tenant_id = sqlc.arg('tenant_id')
-              AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
-              AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) f
+              WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
@@ -340,9 +343,11 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.paid_on
     FROM   (
-             (SELECT n.id FROM purchase.supplier_payments n
-              WHERE  n.tenant_id = sqlc.arg('tenant_id')
-              AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) n
+              WHERE  TRUE
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
@@ -350,10 +355,11 @@ keyed AS (
               AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
-             (SELECT f.id FROM purchase.supplier_payments f
-              WHERE  f.tenant_id = sqlc.arg('tenant_id')
-              AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
-              AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) f
+              WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
@@ -473,9 +479,11 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.amount_paise
     FROM   (
-             (SELECT n.id FROM purchase.supplier_payments n
-              WHERE  n.tenant_id = sqlc.arg('tenant_id')
-              AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) n
+              WHERE  TRUE
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
@@ -483,10 +491,11 @@ keyed AS (
               AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
-             (SELECT f.id FROM purchase.supplier_payments f
-              WHERE  f.tenant_id = sqlc.arg('tenant_id')
-              AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
-              AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) f
+              WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
@@ -606,9 +615,11 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.amount_paise
     FROM   (
-             (SELECT n.id FROM purchase.supplier_payments n
-              WHERE  n.tenant_id = sqlc.arg('tenant_id')
-              AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+             (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) n
+              WHERE  TRUE
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
@@ -616,10 +627,11 @@ keyed AS (
               AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
-             (SELECT f.id FROM purchase.supplier_payments f
-              WHERE  f.tenant_id = sqlc.arg('tenant_id')
-              AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
-              AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+              WHERE  i.tenant_id = sqlc.arg('tenant_id')
+              AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+              LIMIT  sqlc.arg('scan_cap')) f
+              WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
               AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
               AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
               AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
@@ -648,11 +660,21 @@ ORDER  BY p.amount_paise ASC, p.id ASC;
 
 -- name: CountPaymentSearchKeys :one
 -- How many payments a typed text matches by their number or their reference, among the ones the read asks for (its supplier, status, method and date filters), counting at most probe_limit of each (the reader asks for one more than the most a search may read, key_limit): the list refuses a text that matches more (search_too_broad), so ListSupplierPaymentsMatching never reads a truncated set.
-SELECT count(*)::int AS matches
+SELECT count(*)::int AS matches,
+       -- the key ranges are read only up to scan_cap rows (residuals apply outside): a range that fills it may hold more matches than were read,
+       -- so the count is not complete and the search is too broad whatever it kept
+       ((SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = sqlc.arg('tenant_id')
+                               AND c.number_key >= sqlc.arg('number_prefix')::text AND c.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+                               LIMIT sqlc.arg('scan_cap')) c1) >= sqlc.arg('scan_cap')
+        OR (SELECT count(*) FROM (SELECT 1 FROM purchase.supplier_payments c WHERE c.tenant_id = sqlc.arg('tenant_id')
+                                  AND c.reference <> '' AND c.reference_key >= sqlc.arg('reference_prefix')::text AND c.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+                                  LIMIT sqlc.arg('scan_cap')) c2) >= sqlc.arg('scan_cap'))::boolean AS capped
 FROM (
-    (SELECT n.id FROM purchase.supplier_payments n
-     WHERE  n.tenant_id = sqlc.arg('tenant_id')
-     AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+    (SELECT n.id FROM (SELECT i.id, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+     WHERE  i.tenant_id = sqlc.arg('tenant_id')
+     AND    i.number_key >= sqlc.arg('number_prefix')::text AND i.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+     LIMIT  sqlc.arg('scan_cap')) n
+     WHERE  TRUE
      AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
      AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
      AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
@@ -660,10 +682,11 @@ FROM (
      AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
      LIMIT  sqlc.arg('probe_limit'))
     UNION ALL
-    (SELECT f.id FROM purchase.supplier_payments f
-     WHERE  f.tenant_id = sqlc.arg('tenant_id')
-     AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
-     AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+    (SELECT f.id FROM (SELECT i.id, i.number_key, i.supplier_id, i.method, i.status, i.paid_on FROM purchase.supplier_payments i
+     WHERE  i.tenant_id = sqlc.arg('tenant_id')
+     AND    i.reference <> '' AND i.reference_key >= sqlc.arg('reference_prefix')::text AND i.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
+     LIMIT  sqlc.arg('scan_cap')) f
+     WHERE  NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
      AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
      AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
      AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))

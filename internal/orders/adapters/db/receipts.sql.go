@@ -25,37 +25,50 @@ func (q *Queries) CountCustomerAccountsOfCompany(ctx context.Context, tenantID p
 }
 
 const countReceiptSearchKeys = `-- name: CountReceiptSearchKeys :one
-SELECT count(*)::int AS matches
+SELECT count(*)::int AS matches,
+       -- the key ranges are read only up to scan_cap rows (residuals apply outside): a range that fills it may hold more matches than were read,
+       -- so the count is not complete and the search is too broad whatever it kept
+       ((SELECT count(*) FROM (SELECT 1 FROM orders.receipts c WHERE c.tenant_id = $1
+                               AND c.number_key >= $2::text AND c.number_key < $2::text || chr(1114111)
+                               LIMIT $3) c1) >= $3
+        OR (SELECT count(*) FROM (SELECT 1 FROM orders.receipts c WHERE c.tenant_id = $1
+                                  AND c.reference <> '' AND c.reference_key >= $4::text AND c.reference_key < $4::text || chr(1114111)
+                                  LIMIT $3) c2) >= $3)::boolean AS capped
 FROM (
-    (SELECT n.id FROM orders.receipts n
-     WHERE  n.tenant_id = $1
-     AND    n.number_key >= $2::text AND n.number_key < $2::text || chr(1114111)
-     AND    ($3::uuid IS NULL OR n.customer_lead_id = $3)
-     AND    (NOT $4::boolean OR n.customer_lead_id = ANY($5::uuid[]))
-     AND    ($6::uuid IS NULL OR n.order_id = $6)
-     AND    (cardinality($7::text[]) = 0 OR n.method = ANY($7::text[]))
-     AND    (cardinality($8::text[]) = 0 OR n.status = ANY($8::text[]))
-     AND    ($9::date IS NULL OR n.received_on >= $9::date)
-     AND    ($10::date IS NULL OR n.received_on <= $10::date)
-     LIMIT  $11)
+    (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+     WHERE  i.tenant_id = $1
+     AND    i.number_key >= $2::text AND i.number_key < $2::text || chr(1114111)
+     LIMIT  $3) n
+     WHERE  TRUE
+     AND    ($5::uuid IS NULL OR n.customer_lead_id = $5)
+     AND    (NOT $6::boolean OR n.customer_lead_id = ANY($7::uuid[]))
+     AND    ($8::uuid IS NULL OR n.order_id = $8)
+     AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+     AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+     AND    ($11::date IS NULL OR n.received_on >= $11::date)
+     AND    ($12::date IS NULL OR n.received_on <= $12::date)
+     LIMIT  $13)
     UNION ALL
-    (SELECT f.id FROM orders.receipts f
-     WHERE  f.tenant_id = $1
-     AND    f.reference <> '' AND f.reference_key >= $12::text AND f.reference_key < $12::text || chr(1114111)
-     AND    NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
-     AND    ($3::uuid IS NULL OR f.customer_lead_id = $3)
-     AND    (NOT $4::boolean OR f.customer_lead_id = ANY($5::uuid[]))
-     AND    ($6::uuid IS NULL OR f.order_id = $6)
-     AND    (cardinality($7::text[]) = 0 OR f.method = ANY($7::text[]))
-     AND    (cardinality($8::text[]) = 0 OR f.status = ANY($8::text[]))
-     AND    ($9::date IS NULL OR f.received_on >= $9::date)
-     AND    ($10::date IS NULL OR f.received_on <= $10::date)
-     LIMIT  $11)) k
+    (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+     WHERE  i.tenant_id = $1
+     AND    i.reference <> '' AND i.reference_key >= $4::text AND i.reference_key < $4::text || chr(1114111)
+     LIMIT  $3) f
+     WHERE  NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
+     AND    ($5::uuid IS NULL OR f.customer_lead_id = $5)
+     AND    (NOT $6::boolean OR f.customer_lead_id = ANY($7::uuid[]))
+     AND    ($8::uuid IS NULL OR f.order_id = $8)
+     AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+     AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+     AND    ($11::date IS NULL OR f.received_on >= $11::date)
+     AND    ($12::date IS NULL OR f.received_on <= $12::date)
+     LIMIT  $13)) k
 `
 
 type CountReceiptSearchKeysParams struct {
 	TenantID        pgtype.UUID
 	NumberPrefix    string
+	ScanCap         int32
+	ReferencePrefix string
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
@@ -65,17 +78,23 @@ type CountReceiptSearchKeysParams struct {
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
 	ProbeLimit      int32
-	ReferencePrefix string
+}
+
+type CountReceiptSearchKeysRow struct {
+	Matches int32
+	Capped  bool
 }
 
 // How many receipts a typed text matches by their number or their reference, among the ones the caller may see and asked for (the scope, customer, order, status, method and date filters of the read), counting at most probe_limit of each (the handler
 // asks for one more than the most a search may read, key_limit): the receipts list refuses a text that matches more
 // (search_too_broad), so ListReceiptsMatching never reads a truncated set. Each side is a range of its key index under its LIMIT; the reference side leaves
 // out what the number side counted.
-func (q *Queries) CountReceiptSearchKeys(ctx context.Context, arg CountReceiptSearchKeysParams) (int32, error) {
+func (q *Queries) CountReceiptSearchKeys(ctx context.Context, arg CountReceiptSearchKeysParams) (CountReceiptSearchKeysRow, error) {
 	row := q.db.QueryRow(ctx, countReceiptSearchKeys,
 		arg.TenantID,
 		arg.NumberPrefix,
+		arg.ScanCap,
+		arg.ReferencePrefix,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
@@ -85,11 +104,10 @@ func (q *Queries) CountReceiptSearchKeys(ctx context.Context, arg CountReceiptSe
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
 		arg.ProbeLimit,
-		arg.ReferencePrefix,
 	)
-	var matches int32
-	err := row.Scan(&matches)
-	return matches, err
+	var i CountReceiptSearchKeysRow
+	err := row.Scan(&i.Matches, &i.Capped)
+	return i, err
 }
 
 const getHeldPaiseOfOrder = `-- name: GetHeldPaiseOfOrder :one
@@ -999,36 +1017,39 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.amount_paise
     FROM   (
-             (SELECT n.id FROM orders.receipts n
-              WHERE  n.tenant_id = $2
-              AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              LIMIT  $13) n
+              WHERE  TRUE
+              AND    ($14::uuid IS NULL OR n.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR n.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR n.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.received_on >= $11::date)
               AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $16)
+              LIMIT  $17)
              UNION ALL
-             (SELECT f.id FROM orders.receipts f
-              WHERE  f.tenant_id = $2
-              AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
-              AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              LIMIT  $13) f
+              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($14::uuid IS NULL OR f.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR f.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR f.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.received_on >= $11::date)
               AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $16)) k
+              LIMIT  $17)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
-             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
+             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
+             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1071,6 +1092,7 @@ type ListReceiptsMatchingByAmountAscParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
+	ScanCap         int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
@@ -1119,6 +1141,7 @@ func (q *Queries) ListReceiptsMatchingByAmountAsc(ctx context.Context, arg ListR
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
+		arg.ScanCap,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
@@ -1204,36 +1227,39 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.amount_paise
     FROM   (
-             (SELECT n.id FROM orders.receipts n
-              WHERE  n.tenant_id = $2
-              AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              LIMIT  $13) n
+              WHERE  TRUE
+              AND    ($14::uuid IS NULL OR n.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR n.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR n.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.received_on >= $11::date)
               AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $16)
+              LIMIT  $17)
              UNION ALL
-             (SELECT f.id FROM orders.receipts f
-              WHERE  f.tenant_id = $2
-              AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
-              AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              LIMIT  $13) f
+              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($14::uuid IS NULL OR f.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR f.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR f.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.received_on >= $11::date)
               AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $16)) k
+              LIMIT  $17)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
-             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
+             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
+             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1276,6 +1302,7 @@ type ListReceiptsMatchingByAmountDescParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
+	ScanCap         int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
@@ -1324,6 +1351,7 @@ func (q *Queries) ListReceiptsMatchingByAmountDesc(ctx context.Context, arg List
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
+		arg.ScanCap,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
@@ -1409,36 +1437,39 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.received_on
     FROM   (
-             (SELECT n.id FROM orders.receipts n
-              WHERE  n.tenant_id = $2
-              AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              LIMIT  $13) n
+              WHERE  TRUE
+              AND    ($14::uuid IS NULL OR n.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR n.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR n.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.received_on >= $11::date)
               AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $16)
+              LIMIT  $17)
              UNION ALL
-             (SELECT f.id FROM orders.receipts f
-              WHERE  f.tenant_id = $2
-              AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
-              AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              LIMIT  $13) f
+              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($14::uuid IS NULL OR f.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR f.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR f.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.received_on >= $11::date)
               AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $16)) k
+              LIMIT  $17)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.received_on
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
-             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
+             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
+             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1481,6 +1512,7 @@ type ListReceiptsMatchingByDateAscParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
+	ScanCap         int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
@@ -1529,6 +1561,7 @@ func (q *Queries) ListReceiptsMatchingByDateAsc(ctx context.Context, arg ListRec
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
+		arg.ScanCap,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
@@ -1614,36 +1647,39 @@ WITH RECURSIVE walk AS (
 keyed AS (
     SELECT h.id, h.received_on
     FROM   (
-             (SELECT n.id FROM orders.receipts n
-              WHERE  n.tenant_id = $2
-              AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+             (SELECT n.id FROM (SELECT i.id, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.number_key >= $6::text AND i.number_key < $6::text || chr(1114111)
+              LIMIT  $13) n
+              WHERE  TRUE
+              AND    ($14::uuid IS NULL OR n.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR n.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR n.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR n.received_on >= $11::date)
               AND    ($12::date IS NULL OR n.received_on <= $12::date)
-              LIMIT  $16)
+              LIMIT  $17)
              UNION ALL
-             (SELECT f.id FROM orders.receipts f
-              WHERE  f.tenant_id = $2
-              AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
-              AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
-              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+             (SELECT f.id FROM (SELECT i.id, i.number_key, i.customer_lead_id, i.order_id, i.method, i.status, i.received_on FROM orders.receipts i
+              WHERE  i.tenant_id = $2
+              AND    i.reference <> '' AND i.reference_key >= $7::text AND i.reference_key < $7::text || chr(1114111)
+              LIMIT  $13) f
+              WHERE  NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($14::uuid IS NULL OR f.customer_lead_id = $14)
+              AND    (NOT $15::boolean OR f.customer_lead_id = ANY($16::uuid[]))
               AND    ($8::uuid IS NULL OR f.order_id = $8)
               AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
               AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
               AND    ($11::date IS NULL OR f.received_on >= $11::date)
               AND    ($12::date IS NULL OR f.received_on <= $12::date)
-              LIMIT  $16)) k
+              LIMIT  $17)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.received_on
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
-             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
+             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
+             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1686,6 +1722,7 @@ type ListReceiptsMatchingByDateDescParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
+	ScanCap         int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
@@ -1734,6 +1771,7 @@ func (q *Queries) ListReceiptsMatchingByDateDesc(ctx context.Context, arg ListRe
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
+		arg.ScanCap,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,

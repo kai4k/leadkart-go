@@ -133,11 +133,11 @@ func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 		if read == readMatching {
 			matches, cerr := q.CountPaymentSearchKeys(ctx, db.CountPaymentSearchKeysParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix,
 				ReferencePrefix: a.referencePrefix, SupplierID: a.supplier, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to,
-				ProbeLimit: int32(query.MaxSearchKeys) + 1}) //nolint:gosec // a small constant
+				ProbeLimit: int32(query.MaxSearchKeys) + 1, ScanCap: query.MaxSearchScan}) //nolint:gosec // a small constant
 			if cerr != nil {
 				return fmt.Errorf("count the text's matches: %w", cerr)
 			}
-			if int(matches) > query.MaxSearchKeys {
+			if int(matches.Matches) > query.MaxSearchKeys || matches.Capped {
 				return query.ErrSearchTooBroad
 			}
 		}
@@ -228,22 +228,22 @@ func listPaymentsOfSuppliers(ctx context.Context, q *db.Queries, sort listquery.
 func listPaymentsMatching(ctx context.Context, q *db.Queries, sort listquery.Sort, a paymentsListArgs) ([]db.ListSupplierPaymentsByDateDescRow, error) {
 	switch sort.String() {
 	case "date:desc":
-		rows, err := q.ListSupplierPaymentsMatchingByDateDesc(ctx, db.ListSupplierPaymentsMatchingByDateDescParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListSupplierPaymentsMatchingByDateDesc(ctx, db.ListSupplierPaymentsMatchingByDateDescParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByDateDescRow) db.ListSupplierPaymentsByDateDescRow {
 			return db.ListSupplierPaymentsByDateDescRow(x)
 		}), err
 	case "date:asc":
-		rows, err := q.ListSupplierPaymentsMatchingByDateAsc(ctx, db.ListSupplierPaymentsMatchingByDateAscParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListSupplierPaymentsMatchingByDateAsc(ctx, db.ListSupplierPaymentsMatchingByDateAscParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByDateAscRow) db.ListSupplierPaymentsByDateDescRow {
 			return db.ListSupplierPaymentsByDateDescRow(x)
 		}), err
 	case "amount:desc":
-		rows, err := q.ListSupplierPaymentsMatchingByAmountDesc(ctx, db.ListSupplierPaymentsMatchingByAmountDescParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListSupplierPaymentsMatchingByAmountDesc(ctx, db.ListSupplierPaymentsMatchingByAmountDescParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByAmountDescRow) db.ListSupplierPaymentsByDateDescRow {
 			return db.ListSupplierPaymentsByDateDescRow(x)
 		}), err
 	case "amount:asc":
-		rows, err := q.ListSupplierPaymentsMatchingByAmountAsc(ctx, db.ListSupplierPaymentsMatchingByAmountAscParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+		rows, err := q.ListSupplierPaymentsMatchingByAmountAsc(ctx, db.ListSupplierPaymentsMatchingByAmountAscParams{TenantID: a.tenant, SearchSupplierIds: a.searchSuppliers, SupplierID: a.supplier, NumberPrefix: a.numberPrefix, ReferencePrefix: a.referencePrefix, KeyLimit: int32(query.MaxSearchKeys), ScanCap: query.MaxSearchScan, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertRows(rows, func(x db.ListSupplierPaymentsMatchingByAmountAscRow) db.ListSupplierPaymentsByDateDescRow {
 			return db.ListSupplierPaymentsByDateDescRow(x)
 		}), err
