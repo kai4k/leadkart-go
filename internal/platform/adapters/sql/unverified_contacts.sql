@@ -238,7 +238,8 @@ LIMIT  sqlc.arg(page_size);
 SELECT count(*) FROM platform.verification_calls WHERE contact_id = sqlc.arg(contact_id)::uuid;
 
 -- name: ListMobileHolders :many
--- Everything that holds this contact's mobile number besides the contact itself: other contacts (any state) and leads.
+-- Everything that holds this contact's mobile number besides the contact itself: other contacts (any state) and leads, oldest first, at most
+-- max_rows (the caller asks one more than it shows, to know there are more).
 SELECT 'contact'::text AS kind, id, state, created_at AS at
 FROM   platform.unverified_contacts
 WHERE  mobile_e164 = sqlc.arg(mobile)::text AND id <> sqlc.arg(except_id)::uuid
@@ -246,7 +247,8 @@ UNION ALL
 SELECT 'lead'::text, id, listing_state, created_at
 FROM   platform.platform_leads
 WHERE  mobile_e164 = sqlc.arg(mobile)::text AND source_contact_id <> sqlc.arg(except_id)::uuid
-ORDER  BY at, id;
+ORDER  BY at, id
+LIMIT  sqlc.arg(max_rows)::int;
 
 -- name: LockMobile :exec
 -- Serialises every writer of one mobile number until its transaction ends, so the holder check and the write are one step.

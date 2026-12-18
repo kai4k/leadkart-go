@@ -145,7 +145,9 @@ type ContactDetailDto struct {
 	RejectedAt       *time.Time         `json:"rejected_at"`
 	DoNotContactMark DoNotContactDto    `json:"do_not_contact_mark"`
 	Duplicates       []ContactHolderDto `json:"duplicates"`
-	CallsCount       int                `json:"calls_count"`
+	// DuplicatesMore is true when the number has more holders than the duplicates listed (the oldest 50).
+	DuplicatesMore bool `json:"duplicates_more"`
+	CallsCount     int  `json:"calls_count"`
 }
 
 // CallbackWindowDto is the window a busy call asked to be called back in.

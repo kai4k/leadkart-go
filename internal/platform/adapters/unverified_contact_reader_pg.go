@@ -320,9 +320,12 @@ func (r *UnverifiedContactReader) GetContact(ctx context.Context, id unverifiedc
 		if mark.Version > 0 { // a number never marked has no entry
 			d.DoNotContactMark = query.ContactDNC{On: mark.On, Reason: mark.Reason, SetAt: &mark.SetAt, SetByID: mark.SetBy.String()}
 		}
-		holders, err := q.ListMobileHolders(ctx, db.ListMobileHoldersParams{Mobile: row.MobileE164, ExceptID: pgconv.PgUUID(uid)})
+		holders, err := q.ListMobileHolders(ctx, db.ListMobileHoldersParams{Mobile: row.MobileE164, ExceptID: pgconv.PgUUID(uid), MaxRows: query.MaxContactDuplicates + 1})
 		if err != nil {
 			return err
+		}
+		if d.DuplicatesMore = len(holders) > query.MaxContactDuplicates; d.DuplicatesMore {
+			holders = holders[:query.MaxContactDuplicates]
 		}
 		for _, h := range holders {
 			d.Duplicates = append(d.Duplicates, unverifiedcontact.Holder{

@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
 // pagedIDs reads the whole list page by page through the handler, as the HTTP layer does (the cursor is encoded and decoded between pages,
@@ -283,5 +284,26 @@ func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *tes
 	wantNext = append(wantNext, want[10])
 	if !slices.Equal(got, wantNext[:min(50, len(wantNext))]) {
 		t.Fatalf("second page = %v\nwant       %v\n(the cursor must stand on the walk's key of the last row, not on the row as it reads now)", got, wantNext)
+	}
+}
+
+// The detail names at most MaxContactDuplicates other holders of the number, oldest first, and says there are more: a number held sixty
+// times (a mistyped number on a whole import) does not make one record read answer sixty rows.
+func TestContactDetail_TheHoldersOfANumberAreCapped(t *testing.T) {
+	// arch-test:no-parallel — owns the table (TruncateAll)
+	sharedPG.TruncateAll(t)
+	seedMobileHolders(t, gateSixtyHolders, 60)
+	pool := platformPool(t)
+	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
+	var id string
+	if err := ownerConn(t).QueryRow(t.Context(), `SELECT id::text FROM platform.unverified_contacts WHERE mobile_e164 = $1 AND state = 'verified'`, gateSixtyHolders).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	d, err := reader.GetContact(t.Context(), unverifiedcontact.ID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Duplicates) != query.MaxContactDuplicates || !d.DuplicatesMore {
+		t.Errorf("%d holders, more %v; want %d and more", len(d.Duplicates), d.DuplicatesMore, query.MaxContactDuplicates)
 	}
 }

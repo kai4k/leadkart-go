@@ -985,15 +985,17 @@ func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldest
 const listMobileHolders = `-- name: ListMobileHolders :many
 SELECT 'contact'::text AS kind, id, state, created_at AS at
 FROM   platform.unverified_contacts
-WHERE  mobile_e164 = $1::text AND id <> $2::uuid
+WHERE  mobile_e164 = $2::text AND id <> $3::uuid
 UNION ALL
 SELECT 'lead'::text, id, listing_state, created_at
 FROM   platform.platform_leads
-WHERE  mobile_e164 = $1::text AND source_contact_id <> $2::uuid
+WHERE  mobile_e164 = $2::text AND source_contact_id <> $3::uuid
 ORDER  BY at, id
+LIMIT  $1::int
 `
 
 type ListMobileHoldersParams struct {
+	MaxRows  int32
 	Mobile   string
 	ExceptID pgtype.UUID
 }
@@ -1005,9 +1007,10 @@ type ListMobileHoldersRow struct {
 	At    pgtype.Timestamptz
 }
 
-// Everything that holds this contact's mobile number besides the contact itself: other contacts (any state) and leads.
+// Everything that holds this contact's mobile number besides the contact itself: other contacts (any state) and leads, oldest first, at most
+// max_rows (the caller asks one more than it shows, to know there are more).
 func (q *Queries) ListMobileHolders(ctx context.Context, arg ListMobileHoldersParams) ([]ListMobileHoldersRow, error) {
-	rows, err := q.db.Query(ctx, listMobileHolders, arg.Mobile, arg.ExceptID)
+	rows, err := q.db.Query(ctx, listMobileHolders, arg.MaxRows, arg.Mobile, arg.ExceptID)
 	if err != nil {
 		return nil, err
 	}

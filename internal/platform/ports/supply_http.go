@@ -161,7 +161,7 @@ func contactDetailDtoOf(d query.ContactDetail) ContactDetailDto {
 		UnverifiedContactDto: contactDtoOf(d.UnverifiedContactView), RejectionReason: d.RejectionReason, Email: d.Email, Pincode: d.Pincode,
 		District: d.District, Street: d.Street, HasDrugLicence: d.HasDrugLicence, HasGst: d.HasGst, GstNumber: d.GstNumber, HasPan: d.HasPan,
 		PanNumber: d.PanNumber, BusinessType: d.BusinessType, MedicineSystem: d.MedicineSystem, ProductRanges: nonNil(d.ProductRanges),
-		DosageForms: nonNil(d.DosageForms), OrderValue: d.OrderValue, BuyTimeline: d.BuyTimeline, CallsCount: d.CallsCount,
+		DosageForms: nonNil(d.DosageForms), OrderValue: d.OrderValue, BuyTimeline: d.BuyTimeline, CallsCount: d.CallsCount, DuplicatesMore: d.DuplicatesMore,
 		VerifiedAt: d.VerifiedAt, RejectedAt: d.RejectedAt, Duplicates: make([]ContactHolderDto, 0, len(d.Duplicates)),
 		DoNotContactMark: DoNotContactDto{On: d.DoNotContactMark.On, Reason: d.DoNotContactMark.Reason, SetAt: d.DoNotContactMark.SetAt},
 	}
