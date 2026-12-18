@@ -19,6 +19,7 @@ func TestImportsHTTP_ListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
 	h := handleListImports(silentLogFn(), appOver(importlogtest.NewFakeRepository()))
 	bindtest.ForTenant(t, pagination.ListImportsImports, httpTenant,
+		nil, // the cursor is minted by the Postgres reader: see bindtest.Page1
 		func(t *testing.T, b pagination.Binding) string {
 			token, err := pagination.Encode(pagination.Cursor{SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)
