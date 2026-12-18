@@ -935,6 +935,17 @@ func TestResendReceiptCancel(t *testing.T) {
 	require.Len(t, r.receipts.Events, 1)
 	require.Equal(t, first, r.receipts.Events[0], "the same word to the order")
 
+	// an order that no longer names the receipt as its token has nothing waiting: no word again, no clock restarted
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, order.ID(r.orderID), func(o *order.Order) (bool, error) {
+		reopened, err := o.ReopenToken(order.TokenRef{Kind: order.TokenReceipt, ID: id.String()}, r.by, now())
+		require.NoError(t, err)
+		require.True(t, reopened)
+		return true, nil
+	}))
+	r.receipts.Events = nil
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd), command.ErrNothingPending, "the order no longer names it")
+	require.Empty(t, r.receipts.Events)
+
 	r.deliver(t, first)
 	require.ErrorIs(t, resend.Handle(t.Context(), cmd), command.ErrNothingPending, "the order answered")
 
