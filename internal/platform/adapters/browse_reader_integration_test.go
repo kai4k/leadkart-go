@@ -305,7 +305,7 @@ func TestBrowse_EachSortPagesWithNoRowTwice(t *testing.T) {
 	}
 	kinds := map[string]pagination.ValueKind{
 		query.SortLastVerifiedAt: pagination.ValueTime, query.SortPrice: pagination.ValueNum,
-		query.SortSlots: pagination.ValueNum, query.SortOrderValue: pagination.ValueTimeNum,
+		query.SortSlots: pagination.ValueTimeNum, query.SortOrderValue: pagination.ValueTimeNum,
 	}
 	for _, s := range []listquery.Sort{
 		newestDesc,
