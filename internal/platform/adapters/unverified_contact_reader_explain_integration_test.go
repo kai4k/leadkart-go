@@ -381,6 +381,7 @@ func TestContactListStatements_SeekAtAMidListCursor(t *testing.T) {
 		{"ListContactsNewest", "idx_uvc_created", "created_at", "created_at DESC, id DESC", "true", "ROW(created_at, id) <"},
 		{"ListContactsByCallback", "idx_uvc_callback", "busy_callback_at", "busy_callback_at ASC, id ASC", "state = 'busy'", "ROW(busy_callback_at, id) >"},
 	} {
+		// arch-test:serial — the subtests plan on one pooled connection
 		t.Run(c.stmt, func(t *testing.T) {
 			var at time.Time
 			var id string

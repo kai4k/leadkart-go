@@ -180,6 +180,7 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 	}
 	for _, s := range sorts {
 		for _, ex := range []string{"any", "exclusive", "shared"} {
+			// arch-test:serial — the subtests plan on one pooled connection
 			t.Run(s.stmt+"/"+ex, func(t *testing.T) {
 				where := "listing_state = 'listed' AND purchase_count < sale_limit"
 				named := map[string]any{"tenant": tenantSeed.String(), "page_size": int32(51)}
