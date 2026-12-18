@@ -185,6 +185,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   version and announces it), then adds the GST rates the company uses under GST rates.
 - **Tell:** the company administrator, before they raise their first order.
 
+### crm.subscribers.AssignRoutedLead
+
+- **Does:** on `crm.lead_routed.v1`, gives the lead to the member the company's distribution rules chose, if it is still nobody's.
+- **Missed:** the lead stays in the company's pool although the rules named a member for it (its pick is recorded, so it is not routed again).
+- **Check:** `SELECT p.lead_id, p.member FROM crm.distribution_picks p JOIN crm.crm_leads l ON l.id = p.lead_id AND l.tenant_id = p.tenant_id WHERE p.member IS NOT NULL AND l.assignee_membership_id IS NULL;` (a row: missed).
+- **Remedy:** a manager assigns the lead on its page (or in bulk); do not replay the event, a lead returned to the pool since must not go back to an old pick.
+- **Tell:** the managers of the company, if more than a few leads were missed.
+
 ### crm.subscribers.CreateCallbackReminder
 
 - **Does:** on `crm.call_logged.v1` with a callback window, creates the pending callback reminder for the lead.

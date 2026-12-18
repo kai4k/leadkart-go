@@ -37,6 +37,7 @@ var ErrReminderTerminal = errors.New("crm: reminder is in a terminal state")
 //   - [reminder.TypeCallback]   — SourceCallLogID REQUIRED (UUID).
 //   - [reminder.TypeMatureLead] — SourceCallLogID + CreatedBy left empty.
 //   - [reminder.TypeManual]     — CreatedByMembershipID REQUIRED.
+//   - [reminder.TypeFirstCall]  — system-created; no creator, no source call.
 type CreateReminderCommand struct {
 	TenantID               tenant.ID
 	LeadID                 crmlead.ID
@@ -226,6 +227,8 @@ func buildReminder(id reminder.ID, cmd CreateReminderCommand, now time.Time) (*r
 			cmd.AssignedToMembershipID, cmd.CreatedByMembershipID,
 			cmd.DueAt, cmd.Notes, now,
 		)
+	case reminder.TypeFirstCall:
+		return reminder.NewFirstCallReminder(id, cmd.TenantID, cmd.LeadID, cmd.AssignedToMembershipID, cmd.DueAt, cmd.Notes, now)
 	default:
 		return nil, fmt.Errorf("crm create_reminder: unhandled type %q", cmd.Type)
 	}

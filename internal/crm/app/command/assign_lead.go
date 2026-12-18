@@ -62,6 +62,9 @@ type AssignLeadCommand struct {
 	// ExpectedAssignee, when set, is who the caller selected the lead from (the bulk call's
 	// "everything member A holds"): a lead that moved since is [ErrLeadMoved], not overridden.
 	ExpectedAssignee string
+	// OnlyIfUnassigned limits the command to a lead nobody holds: one that has an owner is left as it is, with no history row and no event
+	// (the distribution rules assign a new lead only if a person did not first).
+	OnlyIfUnassigned bool
 }
 
 // assigneeEligibility answers whether member may receive a lead from the caller.
@@ -208,6 +211,10 @@ func (h AssignLeadHandler) assignWithinTx(ctx context.Context, cmd AssignLeadCom
 			return false, crmlead.ErrNotFound
 		}
 		captured.previous = l.AssigneeMembershipID()
+		if cmd.OnlyIfUnassigned && captured.previous != "" {
+			captured.noop = true
+			return false, nil
+		}
 		if cmd.ExpectedAssignee != "" && captured.previous != cmd.ExpectedAssignee {
 			return false, ErrLeadMoved
 		}

@@ -49,6 +49,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 		WithOwners(bridges.NewOwnerDirectory(tx), history, newHistoryID)
 	importFollowUps := crmcommand.NewImportFollowUpsHandler(tx, calls, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now,
 		func() calllog.ID { return calllog.ID(ids.NewV7().String()) }, ids.NewV7).WithMembers(bridges.NewOwnerDirectory(tx))
+	distributionRules := crmadapters.NewDistributionRepository(pool, tx)
 	return crmapp.Application{
 		// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
 		// reader names who has left and who stands in for them
@@ -77,6 +78,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			ImportCustomers:       &importCustomers,
 			ImportLeads:           &importLeads,
 			ImportFollowUps:       &importFollowUps,
+			SetDistributionRules:  crmcommand.NewSetDistributionRulesHandler(distributionRules, tree, now),
 		},
 		Queries: crmapp.Queries{
 			GetLead:       crmquery.NewGetLeadHandler(leads),
@@ -91,11 +93,12 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			ListReminderAssignments: crmquery.NewListReminderAssignmentsHandler(crmadapters.NewReminderAssignmentHistoryPG(pool, tx)),
 			ListClosedLeadReminders: crmquery.NewListClosedLeadRemindersHandler(reminders),
 
-			LeadOwner:       crmquery.NewLeadOwnerHandler(reads),
-			LeadParty:       crmquery.NewLeadPartyHandler(reads),
-			LeadAssignments: crmquery.NewLeadAssignmentsHandler(reads),
-			CustomersByKey:  crmquery.NewCustomersByKeyHandler(reads),
-			LeadOwnersAmong: crmquery.NewLeadOwnersAmongHandler(crmadapters.NewLeadOwners(pool, tx)),
+			LeadOwner:            crmquery.NewLeadOwnerHandler(reads),
+			LeadParty:            crmquery.NewLeadPartyHandler(reads),
+			LeadAssignments:      crmquery.NewLeadAssignmentsHandler(reads),
+			CustomersByKey:       crmquery.NewCustomersByKeyHandler(reads),
+			LeadOwnersAmong:      crmquery.NewLeadOwnersAmongHandler(crmadapters.NewLeadOwners(pool, tx)),
+			GetDistributionRules: crmquery.NewGetDistributionRulesHandler(distributionRules),
 		},
 	}
 }

@@ -67,7 +67,7 @@ func TestWiring_TheCrmListHandlersAreOnTheRouterAndTheScanIsAWorker(t *testing.T
 		crmsubscribers.HandlerLeadLastContacted, crmsubscribers.HandlerLeadNextFollowUp, crmsubscribers.HandlerLeadNextFollowUpSent,
 		crmsubscribers.HandlerLeadNextFollowUpCancelled, crmsubscribers.HandlerLeadNextFollowUpReassigned,
 		crmsubscribers.HandlerLeadNextFollowUpRescheduled, crmsubscribers.HandlerLeadLostReminders, crmsubscribers.HandlerReminderLeadOwner,
-		crmsubscribers.HandlerCreateCallbackReminder,
+		crmsubscribers.HandlerCreateCallbackReminder, crmsubscribers.HandlerRouteRegisteredLeads, crmsubscribers.HandlerAssignRoutedLead, crmsubscribers.HandlerFirstCallReminder,
 	} {
 		if !slices.Contains(names, want) {
 			t.Errorf("the router holds no handler %q", want)

@@ -2201,7 +2201,7 @@ paths:
         (`rate_limit.bulk_import`, every bulk route together; 30 a minute, burst 60, by default): 429
         `import_rate_limited` with `Retry-After`.
 
-        Row fields and codes (`results[].errors` maps a row field to its codes): any field `required`, `too_long`,
+        Row fields and codes (`results[].errors` maps a row field to its codes): any field `required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`,
         `invalid` (a name or address that is not valid; `manager_email` too); `email`: `duplicate_in_import`,
         `already_member`, `staff_email` (an address of LeadKart staff, never imported by a company; owner decision 3
         of 2026-12-08, dry run included); `role_ids`: `required`, `unknown_role`, `role_not_assignable`; `manager_email`:
@@ -10831,7 +10831,7 @@ paths:
         - name: type
           in: query
           required: false
-          schema: { type: array, items: { type: string, enum: [callback, mature_lead, manual] } }
+          schema: { type: array, items: { type: string, enum: [callback, mature_lead, manual, first_call] } }
         - name: owner
           in: query
           description: A member id; repeatable. The member a reminder reminds.
@@ -10985,6 +10985,59 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/distribution-rules:
+    get:
+      tags: [crm]
+      summary: Read the company's lead distribution rules
+      description: |
+        The rules that say who a new lead with no assignee goes to (marketplace design call 23). A company that never wrote
+        any answers an empty set (`rules: []`, no cap, no fallback, no first-call hours, `version` 0, `updated_at` and
+        `updated_by_membership_id` null). Gated `crm.distribution_rules.manage` or `crm.leads.assign`. `states` are GST state
+        codes ("27"). A rule's rotation position is never on the wire.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The company's rules
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DistributionRulesDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      tags: [crm]
+      summary: Replace the company's lead distribution rules
+      description: |
+        Writes the whole rule set (every rule's rotation starts again), with the reason it changed. Rules are tried in order: a
+        `territory` rule names at least one of `pincode_prefixes`, `districts`, `states` and takes a lead matching every group it
+        names; a `round_robin` rule may name none and takes what no rule above took; members of a rule take leads in turn. A member
+        holding `cap_open_leads` open leads is passed over (the fallback too). `fallback_membership_id` takes what no rule took
+        (null leaves it in the pool). `first_call_hours` sets the reminder to call a newly assigned lead (null sets none). At most
+        20 rules, 50 members a rule, 100 entries a group, 720 first-call hours. Gated `crm.distribution_rules.manage`. The answer
+        (ADR 0074) is the rules as the GET reads them.
+        Refusals are 422 with a per-field code naming the field (`rules[0].members`, `reason`, ...): `required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`,
+        `not_a_member` (a member who is not with the company).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetDistributionRulesRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The rules as the GET reads them
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DistributionRulesDto' }
+        '204': { description: "The write committed but the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
 
   /api/v1/notifications:
     get:
@@ -11143,7 +11196,7 @@ paths:
         `errors{"<group>.<setting>": [<code>]}` (codes: `out_of_range`, `invalid_type`,
         `not_an_option`, `required`, `duplicate`, `too_many`, `not_in_allowed`,
         `value_required`, `value_not_allowed`, `invalid_format`, `too_long`, `in_future`,
-        `unknown_setting`, `managed_elsewhere`, `series_too_long`) or on `reason` (`required`, `too_long`,
+        `unknown_setting`, `managed_elsewhere`, `series_too_long`) or on `reason` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`,
         `invalid_characters`), `expected_version`, `changes`; nothing is changed. Changing
         `payment.advance_mode` to `percent` or `fixed` needs `payment.advance_value` in the
         same patch (`value_required`); the invoice and credit-note prefixes must differ
@@ -13489,7 +13542,7 @@ paths:
         number, `null`, a nested object or an array member is 422 `inbox_payload_invalid` naming it), no text holds a
         NUL character (`invalid_characters`). The `source_key` of a keyed row is not editable (422
         `inbox_payload_invalid`, `errors.source_key: ["not_editable"]`); a row held without a key must name one that
-        passes the key rules (`required`, `too_long`, `invalid_characters`).
+        passes the key rules (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, `invalid_characters`).
 
         409 `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when the row is resolved or
         dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox
@@ -14490,8 +14543,8 @@ components:
       type: object
       required: [label, reason]
       description: |
-        Refusals: `errors.label` (`required`, `too_long`, `invalid_characters`,
-        `duplicate`, `too_many`), `errors.reason` (`required`, `too_long`,
+        Refusals: `errors.label` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, `invalid_characters`,
+        `duplicate`, `too_many`), `errors.reason` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`,
         `invalid_characters`).
       properties:
         label: { type: string, maxLength: 40 }
@@ -14546,9 +14599,9 @@ components:
         A product takes its rate only from this list, and the product master refuses any
         other rate too.
         Refusals: `errors.rate_bps` (`required`, `out_of_range`, `not_a_gst_slab`), `errors.label` /
-        `errors.confirmed_by` (`required`, `too_long`, `invalid_characters`; `label` also
+        `errors.confirmed_by` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, `invalid_characters`; `label` also
         `duplicate`), `errors.confirmed_on` (`invalid_format`, `in_future`),
-        `errors.reason` (`required`, `too_long`, `invalid_characters`).
+        `errors.reason` (`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, `invalid_characters`).
       properties:
         rate_bps: { type: integer, enum: [0, 500, 1800, 4000] }
         label: { type: string, maxLength: 40 }
@@ -15745,7 +15798,7 @@ components:
       type: object
       required: [code]
       properties:
-        code: { type: string, description: "`required`, `too_long`, `invalid`, `invalid_characters`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`. (`not_whole` is a note since 2026-12-14: a fractional opening stock lands with none.)" }
+        code: { type: string, description: "`required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, `invalid`, `invalid_characters`, `duplicate_in_workbook`, `clashes_with`, `waiting_for`, `parent_dismissed`. (`not_whole` is a note since 2026-12-14: a fractional opening stock lands with none.)" }
         field: { type: string, description: "The row member at fault." }
         ref:
           type: object
@@ -16856,7 +16909,7 @@ components:
         responsible_membership_id:     { type: string, format: uuid, description: "While the assignee has left: the assignee's nearest active manager, who is accountable for the reminder until its lead is reassigned (ADR 0076 L4). The assignee never changes; absent while the assignee is active. Written by the mature-lead scan at creation and kept current by the hourly custody sweep." }
         created_by_membership_id:      { type: string, format: uuid }
         source_call_log_id:            { type: string, format: uuid, description: 'populated only for type=callback' }
-        type:                          { type: string, enum: [callback, mature_lead, manual] }
+        type:                          { type: string, enum: [callback, mature_lead, manual, first_call] }
         state:                         { type: string, enum: [pending, sent, cancelled] }
         due_at:                        { type: string, format: date-time }
         notes:                         { type: string }
@@ -17189,6 +17242,38 @@ components:
       required: [lines]
       properties:
         lines: { type: array, items: { $ref: '#/components/schemas/CheckoutLineDto' }, description: "A line for every lead of the cart, in the order given." }
+
+    DistributionRuleDto:
+      type: object
+      required: [kind, pincode_prefixes, districts, states, members]
+      properties:
+        kind:             { type: string, enum: [territory, round_robin] }
+        pincode_prefixes: { type: array, items: { type: string }, description: "Leading digits of a pincode; a lead matches on any one." }
+        districts:        { type: array, items: { type: string }, description: "Matched ignoring case." }
+        states:           { type: array, items: { type: string }, description: "GST state codes (\"27\"), as a lead's profile holds them." }
+        members:          { type: array, items: { type: string, format: uuid }, description: "Membership ids the rule rotates through." }
+
+    DistributionRulesDto:
+      type: object
+      required: [rules, cap_open_leads, fallback_membership_id, first_call_hours, updated_at, updated_by_membership_id, version]
+      properties:
+        rules:                    { type: array, items: { $ref: '#/components/schemas/DistributionRuleDto' } }
+        cap_open_leads:           { type: integer, nullable: true }
+        fallback_membership_id:   { type: string, format: uuid, nullable: true }
+        first_call_hours:         { type: integer, nullable: true }
+        updated_at:               { type: string, format: date-time, nullable: true, description: Null while the company has no rules. }
+        updated_by_membership_id: { type: string, format: uuid, nullable: true }
+        version:                  { type: integer, format: int64, description: 0 while the company has no rules. }
+
+    SetDistributionRulesRequest:
+      type: object
+      required: [rules, reason]
+      properties:
+        rules:                  { type: array, maxItems: 20, items: { $ref: '#/components/schemas/DistributionRuleDto' } }
+        cap_open_leads:         { type: integer, nullable: true, minimum: 1 }
+        fallback_membership_id: { type: string, format: uuid, nullable: true }
+        first_call_hours:       { type: integer, nullable: true, minimum: 1, maximum: 720 }
+        reason:                 { type: string, maxLength: 500, description: Why the rules change; kept with the audit. }
 
     PurchaseLeadDto:
       type: object

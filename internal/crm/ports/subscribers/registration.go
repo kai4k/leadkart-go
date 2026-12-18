@@ -95,3 +95,22 @@ func LeadLostHandlers(sub *LeadLostSubscriber) []cqrs.EventHandler {
 	// Replay-safe: it cancels only what is still pending, so a late delivery finds nothing to do.
 	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadLostReminders, sub.Handle))}
 }
+
+// DistributionHandlers returns the cqrs handlers of the distribution rules: a new lead is routed, a routed lead is assigned, and an
+// assigned lead gets its first-call reminder. A nil subscriber registers none.
+func DistributionHandlers(route *RouteRegisteredLeadsSubscriber, assign *AssignRoutedLeadSubscriber, firstCall *FirstCallReminderSubscriber) []cqrs.EventHandler {
+	var out []cqrs.EventHandler
+	if route != nil {
+		// Replay-safe: a lead is decided once (its pick is recorded), so a late delivery finds it decided.
+		out = append(out, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerRouteRegisteredLeads, route.Handle)))
+	}
+	if assign != nil {
+		// Not replay-safe: a lead returned to the pool since must not be given again to the member an old decision named.
+		out = append(out, cqrs.NewEventHandler(HandlerAssignRoutedLead, assign.Handle))
+	}
+	if firstCall != nil {
+		// Replay-safe: the reminder's id comes from the assignment, so a late delivery meets its key.
+		out = append(out, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerFirstCallReminder, firstCall.Handle)))
+	}
+	return out
+}

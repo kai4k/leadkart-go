@@ -1742,6 +1742,17 @@ OpenAPI is the contract; this is what the web must do:
 - Send `X-Command-Id`: a retry of the same command answers the first answer (`X-Idempotent-Replay: true`) and buys nothing twice. A checkout sent again with a new id is a new command: leads bought already answer `already_owned`.
 - An unexpected failure on a line stops the checkout with a 500; the lines requested before it are real pending purchases the buyer finds in My purchases.
 
+## 5bh. Lead distribution rules and the first-call reminder (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 17)
+
+OpenAPI is the contract; this is what the web must do:
+
+- **`GET /crm/distribution-rules`** (`crm.distribution_rules.manage` or `crm.leads.assign`) answers `{rules: [{kind, pincode_prefixes, districts, states, members}], cap_open_leads, fallback_membership_id, first_call_hours, updated_at, updated_by_membership_id, version}`. A company that never wrote rules answers `rules: []`, the three settings null, `version` 0 and `updated_*` null.
+- **`PUT /crm/distribution-rules`** (`crm.distribution_rules.manage`) takes the same fields plus `reason` (1..500) and replaces the whole set; every rule's rotation starts again. Answer `200` = the rules as the GET reads them. Send `X-Command-Id`.
+- **`kind`** `territory` (names at least one of `pincode_prefixes`, `districts`, `states`) or `round_robin` (may name none: takes what no rule above took). A lead matches a rule on every group the rule names, and on any one entry of a group. **`states` are GST state codes** (`"27"`), not names. A rule's rotation position is never on the wire.
+- **Refusals** are 422 with per-field keys (`rules[0].members`, `reason`, `fallback_membership_id`, ...): `required`, `too_long`, `too_many`, `too_small`, `out_of_range`, `invalid_kind`, `invalid_id`, `invalid_pincode_prefix`, `invalid_district`, `invalid_state`, `territory_needs_an_area`, `duplicate`, and `not_a_member` for a member who is not with the company. Limits: 20 rules, 50 members a rule, 100 entries a group, `cap_open_leads` ≥ 1, `first_call_hours` 1..720.
+- **What the rules do.** A lead registered with no assignee (typed in without one, imported, or bought without `assign_to_membership_id`) is routed once: the first rule that takes it picks its next member who holds fewer than `cap_open_leads` open leads; otherwise the fallback member (the cap applies to it too); otherwise the lead stays in the pool. The lead is assigned as the author of the rules, with the reason `distribution rule N` or `distribution fallback`; a lead somebody assigned meanwhile is left alone. `crm.lead_routed.v1` is the event.
+- **First call.** When `first_call_hours` is set, an assignment of a lead that has never been called and holds no pending reminder raises a reminder of type `first_call` due at assignment + the hours. `reminders[].type` may now be `first_call`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

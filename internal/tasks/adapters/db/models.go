@@ -239,6 +239,27 @@ type CrmCrmLead struct {
 	ImportedAssigneeMembershipID pgtype.UUID
 }
 
+// What the distribution rules decided for a lead (marketplace 2.11): written once, so a replayed routing step finds it. Append-only. Tenant-scoped FORCE RLS.
+type CrmDistributionPick struct {
+	TenantID  pgtype.UUID
+	LeadID    pgtype.UUID
+	Member    pgtype.UUID
+	RuleIndex *int32
+	PickedAt  pgtype.Timestamptz
+}
+
+// A company's lead distribution rules (marketplace 2.11): one row, written by staff of the company, never deleted. Tenant-scoped FORCE RLS.
+type CrmDistributionRule struct {
+	TenantID              pgtype.UUID
+	Rules                 []byte
+	CapOpenLeads          *int32
+	FallbackMembershipID  pgtype.UUID
+	FirstCallHours        *int32
+	Version               int64
+	UpdatedAt             pgtype.Timestamptz
+	UpdatedByMembershipID pgtype.UUID
+}
+
 // LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.
 type CrmLeadNote struct {
 	ID                    pgtype.UUID
