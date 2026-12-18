@@ -188,10 +188,14 @@ func TestReceiptList_ARepWithFewCustomersFillsAPageInOneRequest(t *testing.T) {
 	}
 }
 
-// Review I2: the switch is on the reduced scope, a count the request knows. A scope of 200 paying customers is walked per customer and merged (one
-// statement a customer, one reduction); one of 201 is the company's walk with the scope as a residual (one walk statement). The result is the
-// scope's receipts either way.
-func TestReceiptList_AScopeOfTwoHundredCustomersMergesAndOfTwoHundredAndOneWalksTheCompany(t *testing.T) {
+// Review I2-b (ruling): a rep's scope is read by one of three paths, picked by k, the paying customers it reduces to (counted once, stopping at 201), and
+// by p, the rows the reader is asked for (a page and its look-ahead row):
+//   - no filter, k x p <= 10,200 (200 x 51): ONE statement, a LATERAL of each customer's index under a LIMIT p, merged and cut by its own;
+//   - a filter or a typed text, k <= 19: each customer's walk in ONE pgx batch (one round trip), each with an equal share of the scan budget;
+//   - anything else: the company's walk with the scope (and the filter) as residuals.
+//
+// Both sides of every boundary: k x p = 10,200 and 10,251, and k = 19 and 20 with a filter.
+func TestReceiptList_AScopeIsReadByTheOneStatementTheBatchOrTheCompanyWalk(t *testing.T) {
 	tid, owner := seedScopeCompany(t)
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
@@ -202,33 +206,84 @@ func TestReceiptList_AScopeOfTwoHundredCustomersMergesAndOfTwoHundredAndOneWalks
 	t.Cleanup(pool.Close)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
 	sort := listquery.Sort{Key: "date", Dir: listquery.Desc}
-	walks := func() (merged, reductions int) {
-		for name, n := range counter.Counts() {
-			if strings.HasPrefix(name, "WalkReceipts") {
-				merged += n
-			}
-			if name == "ListReceiptCustomersOfScope" {
-				reductions = n
-			}
-		}
-		return merged, reductions
-	}
+	const merged, batch, walk = "ListReceiptKeysOfScopeByDateDesc", "WalkReceiptsByDateDescBatch", "WalkReceiptsByDateDesc"
 	for _, tc := range []struct {
-		customers, walkStatements int
-	}{{query.MaxReceiptSearchCustomers, query.MaxReceiptSearchCustomers}, {query.MaxReceiptSearchCustomers + 1, 1}} {
+		name                                  string
+		customers, limit                      int
+		filtered                              bool
+		mergedStmts, batchStmts, walkStmts, b int // the statements of each path and the batches sent
+	}{
+		{"no filter, 200 x 51 = 10,200: one statement", adapters.ScopeMaxCustomers, 51, false, 1, 0, 0, 0},
+		{"no filter, 201 customers (201 x 51 = 10,251): the company's walk", adapters.ScopeMaxCustomers + 1, 51, false, 0, 0, 1, 0},
+		{"no filter, 50 x 201 = 10,050: one statement", 50, 201, false, 1, 0, 0, 0},
+		{"no filter, 51 x 201 = 10,251: the company's walk", 51, 201, false, 0, 0, 1, 0},
+		{"a filter, 19 customers: one batch of 19 walks", adapters.ScopeBatchMaxCustomers, 51, true, 0, adapters.ScopeBatchMaxCustomers, 0, 1},
+		{"a filter, 20 customers: the company's walk", adapters.ScopeBatchMaxCustomers + 1, 51, true, 0, 0, 1, 0},
+	} {
 		scope := scopeOf(t, owner, tc.customers, 1000)
 		counter.Reset()
-		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, pagination.Cursor{}, 50)
-		require.NoError(t, err)
-		require.Len(t, scan.Rows, 50)
-		statements, reductions := walks()
-		require.Equal(t, tc.walkStatements, statements, "%d paying customers: walk statements", tc.customers)
-		require.Equal(t, 1, reductions, "%d paying customers: the scope is reduced once", tc.customers)
+		f := query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}
+		if tc.filtered {
+			f.Methods = []string{"upi"}
+		}
+		scan, err := reader.ListReceiptsPage(t.Context(), tenant.ID(tid.String()), f, sort, pagination.Cursor{}, tc.limit)
+		require.NoError(t, err, tc.name)
+		counts := counter.Counts()
+		require.Equal(t, 1, counts["ListReceiptCustomersOfScope"], "%s: the scope is reduced once", tc.name)
+		require.Equal(t, tc.mergedStmts, counts[merged], "%s: merged statements", tc.name)
+		require.Equal(t, tc.batchStmts, counts[batch], "%s: batched walks", tc.name)
+		require.Equal(t, tc.walkStmts, counts[walk], "%s: company walks", tc.name)
+		require.Equal(t, tc.b, counter.Batches(), "%s: batches sent", tc.name)
+		if tc.mergedStmts+tc.batchStmts > 0 {
+			require.Len(t, scan.Rows, tc.limit, "%s: a full page", tc.name)
+		}
 	}
 }
 
+// Review N1: with a filter, a scope with one big customer among many small ones was starved by an equal share of the budget (every walk 5 entries: ~600 requests
+// of 200 statements to the end). A scope of 20 or more customers with a filter is the company's walk: 200 customers, one with 3,000 receipts and 199 with 37, asked
+// for cash receipts only, reaches its end in about the company walk's count and never sends the per-customer batch.
+func TestReceiptList_AFilteredScopeWithOneBigCustomerTakesTheCompanyWalk(t *testing.T) {
+	ctx := t.Context()
+	tid := uuid.New()
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: "tenant_id = $1", Args: []any{tid}})
+	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
+	        earmark, earmark_reason, created_at, created_by_membership_id)
+	   SELECT gen_random_uuid(), $1, 50000 + g, md5('skew' || CASE WHEN g < 3000 THEN 0 ELSE 1 + (g - 3000) % 199 END)::uuid, 100 + (g * 37) % 900,
+	          CASE WHEN g % 4 = 0 THEN 'cash' ELSE 'upi' END, current_date - (g % 300), 100 + (g * 37) % 900, 'none', '', now() - (g || ' seconds')::interval, gen_random_uuid()
+	   FROM generate_series(0, 10362) g`, tid)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
+	require.NoError(t, err)
+	rows, err := owner.Query(ctx, `SELECT md5('skew' || k)::uuid::text FROM generate_series(0, 199) k`)
+	require.NoError(t, err)
+	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+
+	counter := pgtest.NewQueryCounter()
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	require.NoError(t, err)
+	cfg.ConnConfig.Tracer = counter
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
+	f := query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope, Methods: []string{"cash"}}
+	toFill, toEnd, got := requestsOf(t, reader, tid.String(), f, listquery.Sort{Key: "date", Dir: listquery.Desc}, 50)
+	t.Logf("a filtered scope of 200 customers, one of 3,000 receipts: first page full after %d request(s), the end after %d (%d receipts)", toFill, toEnd, got)
+	require.Equal(t, 2591, got, "every cash receipt of the scope (10,363 / 4, rounded up)")
+	require.LessOrEqual(t, toEnd, 80, "about the company walk's count (the old equal share took ~600)")
+	require.Zero(t, counter.Counts()["WalkReceiptsByDateDescBatch"], "no per-customer batch for 200 customers")
+	require.Zero(t, counter.Batches())
+}
+
 // A residual in a scoped read spends the scan budget split across the customers' walks, and the page is complete only up to the earliest key a walk
-// stopped at: 30 customers of 60 receipts each, every third a cash one, the scope asking for cash only. Each walk gets 33 entries of
+// stopped at: 19 customers of 60 receipts each (and 20: the company's walk), every third a cash one, the scope asking for cash only. Each walk gets 33 entries of
 // its 60, so every walk stops before its end and the merge must resume at the earliest stop, in every sort, and still answer exactly the scope's
 // cash receipts.
 func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
@@ -242,51 +297,53 @@ func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise,
 	        earmark, earmark_reason, created_at, created_by_membership_id)
-	   SELECT gen_random_uuid(), $1, 20000 + g, md5('res' || (g % 30))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
+	   SELECT gen_random_uuid(), $1, 20000 + g, md5('res' || (g % 20))::uuid, 100 + (g * 37) % 90, CASE WHEN g % 3 = 0 THEN 'cash' ELSE 'upi' END,
 	          current_date - (g % 25), 100 + (g * 37) % 90, 'none', '', now() - (g || ' minutes')::interval, gen_random_uuid()
-	   FROM generate_series(0, 1799) g`, tid)
+	   FROM generate_series(0, 1199) g`, tid)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `ANALYZE orders.receipts`)
 	require.NoError(t, err)
-	rows, err := owner.Query(ctx, `SELECT md5('res' || k)::uuid::text FROM generate_series(0, 29) k`)
+	rows, err := owner.Query(ctx, `SELECT md5('res' || k)::uuid::text FROM generate_series(0, 19) k`)
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
-	f := query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope, Methods: []string{"cash"}}
-	for _, sort := range []listquery.Sort{{Key: "date", Dir: listquery.Desc}, {Key: "date", Dir: listquery.Asc},
-		{Key: "amount", Dir: listquery.Desc}, {Key: "amount", Dir: listquery.Asc}} {
-		type receipt struct {
-			id     string
-			amount int64
-			on     string
+	for _, customers := range []int{adapters.ScopeBatchMaxCustomers, adapters.ScopeBatchMaxCustomers + 1} { // the per-customer batch, then the company walk
+		f := query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope[:customers], Methods: []string{"cash"}}
+		for _, sort := range []listquery.Sort{{Key: "date", Dir: listquery.Desc}, {Key: "date", Dir: listquery.Asc},
+			{Key: "amount", Dir: listquery.Desc}, {Key: "amount", Dir: listquery.Asc}} {
+			type receipt struct {
+				id     string
+				amount int64
+				on     string
+			}
+			rows, qerr := owner.Query(ctx, `SELECT id::text, amount_paise, received_on::text FROM orders.receipts WHERE tenant_id = $1 AND method = 'cash' AND customer_lead_id = ANY($2::uuid[])`, tid, scope[:customers])
+			require.NoError(t, qerr)
+			want, cerr := pgx.CollectRows(rows, func(r pgx.CollectableRow) (receipt, error) {
+				var x receipt
+				return x, r.Scan(&x.id, &x.amount, &x.on)
+			})
+			require.NoError(t, cerr)
+			slices.SortFunc(want, func(a, b receipt) int {
+				c := strings.Compare(a.on, b.on)
+				if sort.Key == "amount" {
+					c = int(a.amount - b.amount)
+				}
+				if c == 0 {
+					c = strings.Compare(a.id, b.id)
+				}
+				if sort.Dir == listquery.Desc {
+					c = -c
+				}
+				return c
+			})
+			wantIDs := make([]string, len(want))
+			for i, r := range want {
+				wantIDs[i] = r.id
+			}
+			require.Equal(t, wantIDs, receiptIDsToEnd(t, reader, tid.String(), f, sort, 25), "%d customers, %s", customers, sort)
 		}
-		rows, qerr := owner.Query(ctx, `SELECT id::text, amount_paise, received_on::text FROM orders.receipts WHERE tenant_id = $1 AND method = 'cash'`, tid)
-		require.NoError(t, qerr)
-		want, cerr := pgx.CollectRows(rows, func(r pgx.CollectableRow) (receipt, error) {
-			var x receipt
-			return x, r.Scan(&x.id, &x.amount, &x.on)
-		})
-		require.NoError(t, cerr)
-		slices.SortFunc(want, func(a, b receipt) int {
-			c := strings.Compare(a.on, b.on)
-			if sort.Key == "amount" {
-				c = int(a.amount - b.amount)
-			}
-			if c == 0 {
-				c = strings.Compare(a.id, b.id)
-			}
-			if sort.Dir == listquery.Desc {
-				c = -c
-			}
-			return c
-		})
-		wantIDs := make([]string, len(want))
-		for i, r := range want {
-			wantIDs[i] = r.id
-		}
-		require.Equal(t, wantIDs, receiptIDsToEnd(t, reader, tid.String(), f, sort, 25), sort.String())
 	}
 }

@@ -67,8 +67,19 @@ func walks() listsqlgen.WalkSet {
 	return listsqlgen.WalkSet{Table: "orders.receipts", Columns: columns, Statements: statements}
 }
 
-// Render answers the four walk statements, as the SQL file holds them between its markers.
-func Render() (string, error) { return walks().Render(false) }
+// Render answers the four walk statements and their four batch twins (the same text, named with a Batch suffix, for the scope's walks sent in
+// one round trip), as the SQL file holds them between its markers.
+func Render() (string, error) {
+	one, err := walks().Render(false)
+	if err != nil {
+		return "", err
+	}
+	batch, err := walks().RenderBatch()
+	if err != nil {
+		return "", err
+	}
+	return one + "\n" + batch, nil
+}
 
 // RenderSteps answers the same four walks with every step as its row id and step number (see listsqlgen.WalkSet.Render).
 func RenderSteps() (string, error) { return walks().Render(true) }

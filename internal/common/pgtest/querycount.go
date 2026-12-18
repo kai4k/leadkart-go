@@ -16,8 +16,9 @@ import (
 // as the ConnConfig.Tracer of a pool of the test's own, so a test can prove a read or a write is
 // a fixed number of statements whatever its size.
 type QueryCounter struct {
-	mu    sync.Mutex
-	names map[string]int
+	mu      sync.Mutex
+	names   map[string]int
+	batches int
 }
 
 // NewQueryCounter returns an empty counter.
@@ -38,10 +39,34 @@ func (c *QueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pg
 // TraceQueryEnd satisfies pgx.QueryTracer.
 func (c *QueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+// TraceBatchStart counts one round trip of statements sent together.
+func (c *QueryCounter) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	c.mu.Lock()
+	c.batches++
+	c.mu.Unlock()
+	return ctx
+}
+
+// TraceBatchQuery counts a statement of a batch like any other.
+func (c *QueryCounter) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.TraceBatchQueryData) {
+	c.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: data.SQL})
+}
+
+// TraceBatchEnd satisfies pgx.BatchTracer.
+func (c *QueryCounter) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+// Batches is how many batches were sent (each one round trip, however many statements it holds).
+func (c *QueryCounter) Batches() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.batches
+}
+
 // Reset forgets every count.
 func (c *QueryCounter) Reset() {
 	c.mu.Lock()
 	clear(c.names)
+	c.batches = 0
 	c.mu.Unlock()
 }
 

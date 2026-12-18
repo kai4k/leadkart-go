@@ -336,19 +336,23 @@ func (q *Queries) ListEarmarkedReceiptIDsByOrder(ctx context.Context, arg ListEa
 const listReceiptCustomersOfScope = `-- name: ListReceiptCustomersOfScope :many
 SELECT s.id::uuid AS customer_lead_id
 FROM   unnest($1::uuid[]) AS s(id)
-WHERE  EXISTS (SELECT 1 FROM orders.receipts r WHERE r.tenant_id = $2 AND r.customer_lead_id = s.id)
+CROSS  JOIN LATERAL (SELECT 1 FROM orders.receipts r WHERE r.tenant_id = $2 AND r.customer_lead_id = s.id LIMIT 1) p
+LIMIT  $3::integer
 `
 
 type ListReceiptCustomersOfScopeParams struct {
-	LeadIds  []pgtype.UUID
-	TenantID pgtype.UUID
+	LeadIds      []pgtype.UUID
+	TenantID     pgtype.UUID
+	MaxCustomers int32
 }
 
-// The customers of a rep's scope that have a receipt: the scope is every lead assigned to the rep, most of them prospects who never paid, and a
-// scope of a few paying customers is read customer by customer (the customers' walks, merged). One indexed probe of the receipts' customer
-// index (idx_orders_receipts_customer_amount) per lead of the scope.
+// The customers of a rep's scope that have a receipt, at most max_customers of them (the caller asks for one more than it will read per customer, and a
+// scope with more is the company's walk): the scope is every lead assigned to the rep, most of them prospects who never paid. One probe of the receipts'
+// customer index (idx_orders_receipts_customer_amount) per lead of the scope, stopped by the LIMIT once enough have paid; EXPLAIN-gated.
+// A LATERAL probe with its own LIMIT 1, not an EXISTS: a semi join may be planned (generically) as a merge join that reads the customer index from its first
+// customer to its last.
 func (q *Queries) ListReceiptCustomersOfScope(ctx context.Context, arg ListReceiptCustomersOfScopeParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope, arg.LeadIds, arg.TenantID)
+	rows, err := q.db.Query(ctx, listReceiptCustomersOfScope, arg.LeadIds, arg.TenantID, arg.MaxCustomers)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +364,228 @@ func (q *Queries) ListReceiptCustomersOfScope(ctx context.Context, arg ListRecei
 			return nil, err
 		}
 		items = append(items, customer_lead_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceiptKeysOfScopeByAmountAsc = `-- name: ListReceiptKeysOfScopeByAmountAsc :many
+SELECT k.id, k.received_on, k.amount_paise
+FROM   unnest($1::uuid[]) AS f(party)
+CROSS  JOIN LATERAL (
+         SELECT y.id, y.received_on, y.amount_paise
+         FROM   orders.receipts y
+         WHERE  y.tenant_id = $2 AND y.customer_lead_id = f.party
+         AND    (y.amount_paise, y.id) > ($3::bigint, $4::uuid)
+         ORDER  BY y.amount_paise ASC, y.id ASC
+         LIMIT  $5::integer) k
+ORDER  BY k.amount_paise ASC, k.id ASC
+LIMIT  $5::integer
+`
+
+type ListReceiptKeysOfScopeByAmountAscParams struct {
+	LeadIds   []pgtype.UUID
+	TenantID  pgtype.UUID
+	CursorNum int64
+	CursorID  pgtype.UUID
+	RowLimit  int32
+}
+
+type ListReceiptKeysOfScopeByAmountAscRow struct {
+	ID          pgtype.UUID
+	ReceivedOn  pgtype.Date
+	AmountPaise int64
+}
+
+// The scope's receipts by the amount, smallest first (see ListReceiptKeysOfScopeByAmountDesc).
+func (q *Queries) ListReceiptKeysOfScopeByAmountAsc(ctx context.Context, arg ListReceiptKeysOfScopeByAmountAscParams) ([]ListReceiptKeysOfScopeByAmountAscRow, error) {
+	rows, err := q.db.Query(ctx, listReceiptKeysOfScopeByAmountAsc,
+		arg.LeadIds,
+		arg.TenantID,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceiptKeysOfScopeByAmountAscRow
+	for rows.Next() {
+		var i ListReceiptKeysOfScopeByAmountAscRow
+		if err := rows.Scan(&i.ID, &i.ReceivedOn, &i.AmountPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceiptKeysOfScopeByAmountDesc = `-- name: ListReceiptKeysOfScopeByAmountDesc :many
+SELECT k.id, k.received_on, k.amount_paise
+FROM   unnest($1::uuid[]) AS f(party)
+CROSS  JOIN LATERAL (
+         SELECT y.id, y.received_on, y.amount_paise
+         FROM   orders.receipts y
+         WHERE  y.tenant_id = $2 AND y.customer_lead_id = f.party
+         AND    (y.amount_paise, y.id) < ($3::bigint, $4::uuid)
+         ORDER  BY y.amount_paise DESC, y.id DESC
+         LIMIT  $5::integer) k
+ORDER  BY k.amount_paise DESC, k.id DESC
+LIMIT  $5::integer
+`
+
+type ListReceiptKeysOfScopeByAmountDescParams struct {
+	LeadIds   []pgtype.UUID
+	TenantID  pgtype.UUID
+	CursorNum int64
+	CursorID  pgtype.UUID
+	RowLimit  int32
+}
+
+type ListReceiptKeysOfScopeByAmountDescRow struct {
+	ID          pgtype.UUID
+	ReceivedOn  pgtype.Date
+	AmountPaise int64
+}
+
+// The scope's receipts by the amount, largest first (see ListReceiptKeysOfScopeByDateDesc), over idx_orders_receipts_customer_amount.
+func (q *Queries) ListReceiptKeysOfScopeByAmountDesc(ctx context.Context, arg ListReceiptKeysOfScopeByAmountDescParams) ([]ListReceiptKeysOfScopeByAmountDescRow, error) {
+	rows, err := q.db.Query(ctx, listReceiptKeysOfScopeByAmountDesc,
+		arg.LeadIds,
+		arg.TenantID,
+		arg.CursorNum,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceiptKeysOfScopeByAmountDescRow
+	for rows.Next() {
+		var i ListReceiptKeysOfScopeByAmountDescRow
+		if err := rows.Scan(&i.ID, &i.ReceivedOn, &i.AmountPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceiptKeysOfScopeByDateAsc = `-- name: ListReceiptKeysOfScopeByDateAsc :many
+SELECT k.id, k.received_on, k.amount_paise
+FROM   unnest($1::uuid[]) AS f(party)
+CROSS  JOIN LATERAL (
+         SELECT y.id, y.received_on, y.amount_paise
+         FROM   orders.receipts y
+         WHERE  y.tenant_id = $2 AND y.customer_lead_id = f.party
+         AND    (y.received_on, y.id) > ($3::date, $4::uuid)
+         ORDER  BY y.received_on ASC, y.id ASC
+         LIMIT  $5::integer) k
+ORDER  BY k.received_on ASC, k.id ASC
+LIMIT  $5::integer
+`
+
+type ListReceiptKeysOfScopeByDateAscParams struct {
+	LeadIds    []pgtype.UUID
+	TenantID   pgtype.UUID
+	CursorDate pgtype.Date
+	CursorID   pgtype.UUID
+	RowLimit   int32
+}
+
+type ListReceiptKeysOfScopeByDateAscRow struct {
+	ID          pgtype.UUID
+	ReceivedOn  pgtype.Date
+	AmountPaise int64
+}
+
+// The scope's receipts by the receipt's date, oldest first (see ListReceiptKeysOfScopeByDateDesc).
+func (q *Queries) ListReceiptKeysOfScopeByDateAsc(ctx context.Context, arg ListReceiptKeysOfScopeByDateAscParams) ([]ListReceiptKeysOfScopeByDateAscRow, error) {
+	rows, err := q.db.Query(ctx, listReceiptKeysOfScopeByDateAsc,
+		arg.LeadIds,
+		arg.TenantID,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceiptKeysOfScopeByDateAscRow
+	for rows.Next() {
+		var i ListReceiptKeysOfScopeByDateAscRow
+		if err := rows.Scan(&i.ID, &i.ReceivedOn, &i.AmountPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceiptKeysOfScopeByDateDesc = `-- name: ListReceiptKeysOfScopeByDateDesc :many
+SELECT k.id, k.received_on, k.amount_paise
+FROM   unnest($1::uuid[]) AS f(party)
+CROSS  JOIN LATERAL (
+         SELECT y.id, y.received_on, y.amount_paise
+         FROM   orders.receipts y
+         WHERE  y.tenant_id = $2 AND y.customer_lead_id = f.party
+         AND    (y.received_on, y.id) < ($3::date, $4::uuid)
+         ORDER  BY y.received_on DESC, y.id DESC
+         LIMIT  $5::integer) k
+ORDER  BY k.received_on DESC, k.id DESC
+LIMIT  $5::integer
+`
+
+type ListReceiptKeysOfScopeByDateDescParams struct {
+	LeadIds    []pgtype.UUID
+	TenantID   pgtype.UUID
+	CursorDate pgtype.Date
+	CursorID   pgtype.UUID
+	RowLimit   int32
+}
+
+type ListReceiptKeysOfScopeByDateDescRow struct {
+	ID          pgtype.UUID
+	ReceivedOn  pgtype.Date
+	AmountPaise int64
+}
+
+// A rep's scope with no filter, read as one statement: for each of its paying customers (lead_ids, at most as many as the caller allows) the first
+// row_limit receipts after the keyset in the sort's order (a LIMIT of the customer's own index idx_orders_receipts_customer_date, the keyset in its Index
+// Cond), the first row_limit of all of them. At most customers x row_limit index entries, in one round trip. EXPLAIN-gated (MergedWalks).
+func (q *Queries) ListReceiptKeysOfScopeByDateDesc(ctx context.Context, arg ListReceiptKeysOfScopeByDateDescParams) ([]ListReceiptKeysOfScopeByDateDescRow, error) {
+	rows, err := q.db.Query(ctx, listReceiptKeysOfScopeByDateDesc,
+		arg.LeadIds,
+		arg.TenantID,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceiptKeysOfScopeByDateDescRow
+	for rows.Next() {
+		var i ListReceiptKeysOfScopeByDateDescRow
+		if err := rows.Scan(&i.ID, &i.ReceivedOn, &i.AmountPaise); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

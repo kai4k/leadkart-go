@@ -35,11 +35,20 @@ type WalkStatement struct {
 // its row id and step number, each statement named with a Steps suffix. The steps variant is the same template, so a test that counts the rows
 // a walk stepped over counts the rows the shipped walk steps over.
 func (w WalkSet) Render(steps bool) (string, error) {
-	tmpl := template.Must(template.New("walk").Parse(walkTemplate))
-	tail, suffix := w.productionTail(), ""
 	if steps {
-		tail, suffix = stepsTail, "Steps"
+		return w.render(stepsTail, "Steps", ":many")
 	}
+	return w.render(w.productionTail(), "", ":many")
+}
+
+// RenderBatch answers the same walks as the shipped ones, each named with a Batch suffix and annotated for sqlc's batch mode (:batchmany), so a
+// reader can send several walks of one list (one per customer) in a single round trip. The text of a statement is the shipped walk's, no other.
+func (w WalkSet) RenderBatch() (string, error) {
+	return w.render(w.productionTail(), "Batch", ":batchmany")
+}
+
+func (w WalkSet) render(tail, suffix, kind string) (string, error) {
+	tmpl := template.Must(template.New("walk").Parse(walkTemplate))
 	var b bytes.Buffer
 	for _, st := range w.Statements {
 		op, dir := ">", "ASC"
@@ -47,7 +56,7 @@ func (w WalkSet) Render(steps bool) (string, error) {
 			op, dir = "<", "DESC"
 		}
 		if err := tmpl.Execute(&b, map[string]any{
-			"Name": st.Name + suffix, "Tail": tail, "Doc": st.Doc, "Cols": strings.Join(w.Columns, ", "), "Key": st.Key, "KeyParam": st.KeyParam,
+			"Name": st.Name + suffix, "Kind": kind, "Tail": tail, "Doc": st.Doc, "Cols": strings.Join(w.Columns, ", "), "Key": st.Key, "KeyParam": st.KeyParam,
 			"Op": op, "Dir": dir, "Seek": st.Seek, "Residual": strings.Join(st.Residuals, "\n            AND "), "Table": w.Table,
 			"Out": prefixed("x.", w.Columns),
 		}); err != nil {
@@ -77,7 +86,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 // stepsTail is the test variant's last SELECT: every step.
 const stepsTail = `SELECT w.id, w.n FROM walk w ORDER BY w.n;`
 
-const walkTemplate = `-- name: {{.Name}} :many
+const walkTemplate = `-- name: {{.Name}} {{.Kind}}
 -- {{.Doc}}
 WITH RECURSIVE walk AS (
     SELECT {{.Out}}, x.matched, 1 AS n, x.matched::int AS m

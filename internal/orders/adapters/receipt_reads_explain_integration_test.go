@@ -113,7 +113,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		// forty of the big customer's extra receipts are cancelled (the cancelled shape of a big customer reads some)
 		`UPDATE orders.receipts SET on_account_paise = amount_paise, cancelled_at = now(), cancel_reason = 'entered twice', cancelled_by_membership_id = gen_random_uuid()
 		   WHERE id IN (SELECT md5($1::text || 'big' || g)::uuid FROM generate_series(0, 2999) g WHERE g % 75 = 0)`,
-		// a rep with 2,000 customers (ADR 0089 section 7, the scope past adapters.ScopeWalkMaxCustomers): two receipts each, spread over the dates
+		// a rep with 2,000 customers (ADR 0089 section 7, the scope past adapters.ScopeMaxCustomers): two receipts each, spread over the dates
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
 		        earmark_reason, created_at, created_by_membership_id)
 		   SELECT md5($1::text || 'sc' || g)::uuid, md5($1::text || 0)::uuid, 40001 + g, md5($1::text || 'sc' || (g % 2000))::uuid, 100 + (g * 41) % 5000, 'upi',
@@ -168,17 +168,17 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	day := time.Now().UTC().Truncate(24 * time.Hour)
 
 	for _, s := range []struct {
-		name, statement, index, rare, customerIndex, orderIndex, keyset string
-		desc                                                            bool
-		later                                                           map[string]any
+		name, statement, index, rare, customerIndex, orderIndex, keyset, scopeStatement string
+		desc                                                                            bool
+		later                                                                           map[string]any
 	}{
-		{"date:desc", "WalkReceiptsByDateDesc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", "ROW(received_on, id) <", true,
+		{"date:desc", "WalkReceiptsByDateDesc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", "ROW(received_on, id) <", "ListReceiptKeysOfScopeByDateDesc", true,
 			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
-		{"date:asc", "WalkReceiptsByDateAsc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", "ROW(received_on, id) >", false,
+		{"date:asc", "WalkReceiptsByDateAsc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", "ROW(received_on, id) >", "ListReceiptKeysOfScopeByDateAsc", false,
 			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
-		{"amount:desc", "WalkReceiptsByAmountDesc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", "ROW(amount_paise, id) <", true,
+		{"amount:desc", "WalkReceiptsByAmountDesc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", "ROW(amount_paise, id) <", "ListReceiptKeysOfScopeByAmountDesc", true,
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
-		{"amount:asc", "WalkReceiptsByAmountAsc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", "ROW(amount_paise, id) >", false,
+		{"amount:asc", "WalkReceiptsByAmountAsc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", "ROW(amount_paise, id) >", "ListReceiptKeysOfScopeByAmountAsc", false,
 			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
 	} {
 		amount := strings.Contains(s.name, "amount")
@@ -259,12 +259,12 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		add("a rep's scope and the big customer", s.index, ofScope(append(slices.Clone(scope), bigCustomer), nil), false)
 		add("a rep's scope, one method, half the year", s.index, ofScope(scope, mergeArgs(half, map[string]any{"methods": []string{"cash"}})), true)
 		add("a rep's scope of 2,000 customers", s.index, ofScope(bigScope, nil), false)
-		// the scope read per customer (a scope of at most query.MaxReceiptSearchCustomers paying customers, ScopeWalkMaxCustomers): each customer's walk
+		// the scope read per customer (a scope of at most query.MaxReceiptSearchCustomers paying customers, ScopeMaxCustomers): each customer's walk
 		// runs on the customer's own index, with the whole budget when no residual drops its rows and an equal share of it (1,000 over the customers)
 		// when one does; the scope past the threshold is the company's walk with the scope as a residual
-		add("a rep's scope at the threshold, past it (201 customers)", s.index, ofScope(bigScope[:adapters.ScopeWalkMaxCustomers+1], nil), false)
+		add("a rep's scope at the threshold, past it (201 customers)", s.index, ofScope(bigScope[:adapters.ScopeMaxCustomers+1], nil), false)
 		add("a rep's customer, a residual and its share of the budget at the threshold (200 customers)", s.customerIndex,
-			ofCustomer(bigCustomer, map[string]any{"methods": []string{"no-such-method"}, "scan_budget": pagination.ScanBudget / adapters.ScopeWalkMaxCustomers}), true)
+			ofCustomer(bigCustomer, map[string]any{"methods": []string{"no-such-method"}, "scan_budget": pagination.ScanBudget / adapters.ScopeMaxCustomers}), true)
 		// a typed text: the number and reference prefixes and the customers matched by name are one residual of the company's walk
 		add("a number", s.index, text(byNumber, nil, nil), true)
 		add("a number prefix as broad as the company (a typed \"rct-\")", s.index, text("rct-", nil, nil), false)
@@ -283,11 +283,43 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		byID := pgtest.SortGateRow{Name: s.name + "/the page's rows by id", Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptsByIDs"),
 			Named: map[string]any{"tenant_id": tid.String(), "ids": ids}, Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"receipts_pkey", "orders_pkey", "receipt_order_effects_pkey"}, PlanChecks: []func(testing.TB, pgtest.PlanMode, string){factProbes(t)}}
+		walkRows := slices.Clone(rows) // every walk row, for the generic Seq Scan check; the rows below plan their own statements
 		rows = append(rows, byID)
+		// a rep's scope with no filter, in ONE statement (review I2-b): a LATERAL of each paying customer's own index under a LIMIT of the rows asked for,
+		// cut by its own ORDER BY ... LIMIT; at most customers x 51 index entries, however large the company, the most customers the code allows (ScopeMergeEntries / 51)
+		scopeArgs := func(customers []string) map[string]any {
+			a := map[string]any{"tenant_id": tid.String(), "lead_ids": customers, "row_limit": 51, "cursor_date": pagination.FirstPageTime(s.desc), "cursor_num": pagination.FirstPageNum(s.desc), "cursor_id": uuid.Max.String()}
+			if !s.desc {
+				a["cursor_id"] = uuid.Nil.String()
+			}
+			return a
+		}
+		mergedRow := func(name string, customers []string) pgtest.SortGateRow {
+			return pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", s.scopeStatement), Named: scopeArgs(customers), Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{s.customerIndex}, WantSorts: 1, SortBound: "each customer's page, merged and cut",
+				Merged: &pgtest.MergedWalks{Parties: len(customers), MaxParties: adapters.ScopeMergeEntries / 51}, MinRows: 51, StaleStatsOK: "a LIMIT of each customer's own index reads the same entries under any statistics"}
+		}
+		rows = append(rows, mergedRow("a scope in one statement (10 customers)", append(slices.Clone(scope), bigScope[:90]...)),
+			mergedRow("a scope in one statement at the most customers (200: 200 x 51 = ScopeMergeEntries)", bigScope[:adapters.ScopeMaxCustomers]))
+		// the scope's reduction: its paying customers among its leads, one probe of the customer index a lead, stopped at one more than the most it may have
+		leadsOf := func(paying []string, prospects int) []string {
+			out := slices.Clone(paying)
+			for range prospects {
+				out = append(out, uuid.NewString())
+			}
+			return out
+		}
+		reduce := func(name string, leads []string, minRows int) pgtest.SortGateRow {
+			return pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptCustomersOfScope"),
+				Named: map[string]any{"tenant_id": tid.String(), "lead_ids": leads, "max_customers": adapters.ScopeMaxCustomers + 1}, Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_orders_receipts_customer_amount"}, MinRows: minRows}
+		}
+		rows = append(rows, reduce("the scope's customers (10 of 2,000 leads)", leadsOf(scope, 1990), len(scope)),
+			reduce("the scope's customers, stopped at one more than the most (2,000 customers)", bigScope, adapters.ScopeMaxCustomers+1))
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, ordersPool(t), rows)
 			requireGenericPlansReadByKey(t, tid.String(), []pgtest.SortGateRow{byID})
-			requireNoSeqScanUnderGenericPlans(t, tid.String(), rows[:len(rows)-1]) // every walk row; the last is the by-id row
+			requireNoSeqScanUnderGenericPlans(t, tid.String(), walkRows)
 		})
 	}
 
