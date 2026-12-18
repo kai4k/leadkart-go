@@ -42,6 +42,11 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 		crmcommand.NewClaimOwnersHandler(tx, crmLeads, ownerDirectory, crmHistory, time.Now, newCrmHistoryID, ids.NewV7).WithPersons(ownerDirectory))
 	crmHeldRowsReleased := crmsubscribers.NewHeldRowsReleasedSubscriber(crmImportCustomers, logger)
 	crmCallback := crmsubscribers.NewCallbackReminderCreator(crmCreateReminder)
+	crmLeadProjection := crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(pool, tx))
+	// Losing a lead ends its follow-ups: each pending reminder is cancelled, one per transaction (fix wave I6).
+	crmLostLeadReminders := crmsubscribers.NewLeadLostSubscriber(crmcommand.NewCancelLostLeadRemindersHandler(crmReminders, time.Now))
+	// The owner of a lead on its pending reminders (the follow-ups worklist's read model, fix wave 2): re-projected on every owner change.
+	crmReminderLeadOwner := crmsubscribers.NewReminderLeadOwnerSubscriber(crmadapters.NewReminderLeadOwnerPG(pool, tx))
 	// ADR 0076 L4: a leaver's reminders are owned by their effective manager, on the row. The scan writes
 	// it at creation, the membership events refresh it the moment a member leaves or returns, and the
 	// hourly custody sweep repairs the rest. All three read the shared tree reader.
@@ -55,6 +60,11 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	).WithCustody(reminderTree)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register crm mature-lead scan worker: %w", err)
 	}
+	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderDueScanWorker(
+		crmadapters.NewReminderDueScannerPG(pool, tx), crmReminders, logger, time.Now,
+	)); err != nil {
+		return moduleWiring{}, fmt.Errorf("register crm reminder due scan worker: %w", err)
+	}
 	if err := river.AddWorkerSafely(workers, crmjobs.NewReminderCustodyWorker(
 		reminderCustody, reminderTree, logger,
 	)); err != nil {
@@ -62,12 +72,20 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	}
 	return moduleWiring{
 		handlers: append(append(crmsubscribers.Handlers(crmIngest, crmCallback, crmMembershipCustody, handover), crmsubscribers.HeldRowsReleasedHandlers(crmHeldRowsReleased)...),
-			crmsubscribers.OwnerRelinkHandlers(crmOwnerRelink)...),
+			append(crmsubscribers.OwnerRelinkHandlers(crmOwnerRelink), append(crmsubscribers.LeadProjectionHandlers(crmLeadProjection),
+				append(crmsubscribers.LeadLostHandlers(crmLostLeadReminders), crmsubscribers.ReminderLeadOwnerHandlers(crmReminderLeadOwner)...)...)...)...),
 		periodics: []*river.PeriodicJob{
 			river.NewPeriodicJob(
 				river.PeriodicInterval(crmjobs.MatureLeadScanInterval),
 				func() (river.JobArgs, *river.InsertOpts) {
 					return crmjobs.MatureLeadScanJob{}, nil
+				},
+				&river.PeriodicJobOpts{RunOnStart: false},
+			),
+			river.NewPeriodicJob(
+				river.PeriodicInterval(crmjobs.ReminderDueScanInterval),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return crmjobs.ReminderDueScanJob{}, nil
 				},
 				&river.PeriodicJobOpts{RunOnStart: false},
 			),

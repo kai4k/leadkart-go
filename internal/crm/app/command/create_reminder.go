@@ -140,12 +140,17 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 	// concurrent reassignment cannot slip between the check and the write.
 	// A typo'd lead_id surfaces as 404 rather than as a hard FK error.
 	var r *reminder.Reminder
+	var leadOwner string
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 		if err := h.leads.UpdateByID(ctx, cmd.TenantID, cmd.LeadID, func(l *crmlead.CrmLead) (bool, error) {
 			if !leadInScope(l, cmd.OnlyAssignedTo) {
 				return false, crmlead.ErrNotFound
 			}
-			return false, nil // a guard, nothing to persist
+			if l.Stage() == crmlead.StageLost {
+				return false, crmlead.ErrTerminal // losing a lead ends its follow-ups for good; a converted lead keeps its own
+			}
+			leadOwner = l.AssigneeMembershipID() // read under the lead's row lock: the worklist's read model of the new reminder
+			return false, nil                    // a guard, nothing to persist
 		}); err != nil {
 			return err
 		}
@@ -155,6 +160,7 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 		if r, err = buildReminder(h.newReminderID(), cmd, h.now()); err != nil {
 			return fmt.Errorf("crm create_reminder: factory: %w", err)
 		}
+		r.ProjectLeadOwner(leadOwner)
 		if cmd.ResponsibleMembershipID != "" {
 			if err = r.StandInFor(cmd.ResponsibleMembershipID); err != nil {
 				return fmt.Errorf("crm create_reminder: stand-in: %w", err)
@@ -174,6 +180,8 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 	switch {
 	case errors.Is(err, crmlead.ErrNotFound):
 		return CreateReminderResult{}, ErrLeadNotFound
+	case errors.Is(err, crmlead.ErrTerminal):
+		return CreateReminderResult{}, ErrLeadTerminal
 	case errors.Is(err, reminder.ErrAlreadyExists):
 		// For mature-lead the scheduler can probe the existing row;
 		// for callback the subscriber needs neither — the partial

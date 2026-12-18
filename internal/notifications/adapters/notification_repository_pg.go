@@ -23,9 +23,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 )
 
-// DedupWindow mirrors the time-windowed dedup probe in the Add path: a sourced
-// notification to the same recipient within this window of an existing one is
-// suppressed (at-least-once replay safety). Matches notificationtest.DedupWindow.
+// DedupWindow is the time-windowed dedup probe of the notices that may repeat later
+// ([notification.RepeatsAfterTheWindow]): a sourced notification to the same recipient within this window of an
+// existing one is suppressed (at-least-once replay safety). Every other sourced notice is held once by a unique index.
+// Matches notificationtest.DedupWindow.
 const DedupWindow = 5 * time.Minute
 
 // NotificationRepository is the pgx/sqlc-backed [notification.Repository].
@@ -72,23 +73,21 @@ func (r *NotificationRepository) addOnTx(ctx context.Context, tx pgx.Tx, n *noti
 	createdBy := membershipToPgUUID(n.CreatedByMembershipID())
 
 	if n.SourceEntityID() != "" {
-		cutoff := n.CreatedAt().Add(-DedupWindow)
-		rows, derr := q.InsertNotificationDeduped(ctx, db.InsertNotificationDedupedParams{
-			ID:                    pgconv.PgUUID(id),
-			TenantID:              pgconv.PgUUID(tid),
-			RecipientMembershipID: pgconv.PgUUID(rid),
-			Category:              n.Category().String(),
-			Title:                 n.Title(),
-			Body:                  n.Body(),
-			State:                 n.State().String(),
-			SourceModule:          n.SourceModule(),
-			SourceEntityType:      n.SourceEntityType(),
-			SourceEntityID:        n.SourceEntityID(),
-			DeepLink:              n.DeepLink(),
-			CreatedByMembershipID: createdBy,
-			CreatedAt:             pgconv.PgRequiredTimestamp(n.CreatedAt()),
-			DedupCutoff:           pgconv.PgRequiredTimestamp(cutoff),
-		})
+		start := db.InsertNotificationOnceParams{
+			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), RecipientMembershipID: pgconv.PgUUID(rid),
+			Category: n.Category().String(), Title: n.Title(), Body: n.Body(), State: n.State().String(),
+			SourceModule: n.SourceModule(), SourceEntityType: n.SourceEntityType(), SourceEntityID: n.SourceEntityID(),
+			DeepLink: n.DeepLink(), CreatedByMembershipID: createdBy, CreatedAt: pgconv.PgRequiredTimestamp(n.CreatedAt()),
+		}
+		// A notice that may repeat later keeps the 5-minute window against a redelivery; every other one is once per
+		// recipient and source id, held by uq_notifications_once_per_source, however late the redelivery comes.
+		var rows int64
+		var derr error
+		if notification.RepeatsAfterTheWindow(n.SourceEntityType(), n.Category()) {
+			rows, derr = q.InsertNotificationDeduped(ctx, withCutoff(start, n.CreatedAt().Add(-DedupWindow)))
+		} else {
+			rows, derr = q.InsertNotificationOnce(ctx, start)
+		}
 		if derr != nil {
 			return fmt.Errorf("notification repo: deduped insert: %w", derr)
 		}
@@ -364,4 +363,14 @@ func membershipToPgUUID(m membership.ID) pgtype.UUID {
 		return pgconv.PgUUIDOrNull(uuid.Nil)
 	}
 	return pgconv.PgUUIDOrNull(parsed)
+}
+
+// withCutoff is the once-only insert's arguments plus the dedup window's cutoff, for a notice that may repeat later.
+func withCutoff(p db.InsertNotificationOnceParams, cutoff time.Time) db.InsertNotificationDedupedParams {
+	return db.InsertNotificationDedupedParams{
+		ID: p.ID, TenantID: p.TenantID, RecipientMembershipID: p.RecipientMembershipID, Category: p.Category,
+		Title: p.Title, Body: p.Body, State: p.State, SourceModule: p.SourceModule, SourceEntityType: p.SourceEntityType,
+		SourceEntityID: p.SourceEntityID, DeepLink: p.DeepLink, CreatedByMembershipID: p.CreatedByMembershipID,
+		CreatedAt: p.CreatedAt, DedupCutoff: pgconv.PgRequiredTimestamp(cutoff),
+	}
 }

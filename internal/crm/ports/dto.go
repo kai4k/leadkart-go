@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 )
 
 // ----- Lead read DTOs --------------------------------------------------------
@@ -61,6 +62,11 @@ type LeadDto struct {
 	CreatedAt               time.Time      `json:"created_at"`
 	CreatedByMembershipID   string         `json:"created_by_membership_id,omitzero"`
 
+	// LastContactedAt is the latest call logged on the lead, NextFollowUpAt the earliest due time of its
+	// pending reminders; absent = never contacted / none pending.
+	LastContactedAt time.Time `json:"last_contacted_at,omitzero"`
+	NextFollowUpAt  time.Time `json:"next_follow_up_at,omitzero"`
+
 	ProfileUpdatedAt             time.Time `json:"profile_updated_at,omitzero"`
 	ProfileUpdatedByMembershipID string    `json:"profile_updated_by_membership_id,omitzero"`
 
@@ -76,6 +82,8 @@ type ListLeadsResponse struct {
 	Items      []LeadDto `json:"items"`
 	HasMore    bool      `json:"has_more"`
 	NextCursor string    `json:"next_cursor,omitzero"`
+	// Sort is the order the page is in, as the request named it (or the default).
+	Sort string `json:"sort"`
 }
 
 // ----- Mutation requests + responses ----------------------------------------
@@ -144,6 +152,22 @@ type ChangeTemperatureRequest struct {
 type LogCallRequest struct {
 	Outcome string `json:"outcome"`
 	Notes   string `json:"notes,omitzero"`
+	// CallbackWindowStartAt and CallbackWindowEndAt are the window the contact asked to be called back in (RFC 3339):
+	// both or neither, the end after the start. A window makes the one callback reminder.
+	CallbackWindowStartAt *time.Time `json:"callback_window_start_at,omitzero"`
+	CallbackWindowEndAt   *time.Time `json:"callback_window_end_at,omitzero"`
+}
+
+// callbackWindow reads the request's window: both or neither, the end after the start; false is an invalid window.
+func (r LogCallRequest) callbackWindow() (calllog.CallbackWindow, bool) {
+	switch {
+	case r.CallbackWindowStartAt == nil && r.CallbackWindowEndAt == nil:
+		return calllog.CallbackWindow{}, true
+	case r.CallbackWindowStartAt == nil || r.CallbackWindowEndAt == nil,
+		r.CallbackWindowStartAt.IsZero() || !r.CallbackWindowEndAt.After(*r.CallbackWindowStartAt):
+		return calllog.CallbackWindow{}, false
+	}
+	return calllog.CallbackWindow{Start: r.CallbackWindowStartAt.UTC(), End: r.CallbackWindowEndAt.UTC()}, true
 }
 
 // LogCallResponse returns the new call-log ID.
@@ -279,6 +303,11 @@ type ReminderDto struct {
 	CancelledByMembershipID  string    `json:"cancelled_by_membership_id,omitzero"`
 	CancelReason             string    `json:"cancel_reason,omitzero"`
 	CreatedAt                time.Time `json:"created_at"`
+
+	// the lead the reminder belongs to, named by the follow-ups list and by a reschedule
+	LeadName      string `json:"lead_name,omitzero"`
+	LeadPhoneE164 string `json:"lead_phone_e164,omitzero"`
+	LeadCity      string `json:"lead_city,omitzero"`
 }
 
 // ListRemindersResponse is the cursor-paginated reminder page shape.
@@ -286,6 +315,7 @@ type ListRemindersResponse struct {
 	Items      []ReminderDto `json:"items"`
 	HasMore    bool          `json:"has_more"`
 	NextCursor string        `json:"next_cursor,omitzero"`
+	Sort       string        `json:"sort"`
 }
 
 // CreateReminderRequest is the body for POST /api/v1/crm/leads/{leadId}/reminders.
@@ -309,6 +339,14 @@ type CancelReminderRequest struct {
 	Reason string `json:"reason"`
 }
 
+// RescheduleReminderRequest is the body for POST /api/v1/crm/reminders/{reminderId}/reschedule.
+//
+// `due_at` is REQUIRED, an RFC 3339 timestamp after now. `notes` replaces the note when present; absent keeps it.
+type RescheduleReminderRequest struct {
+	DueAt time.Time `json:"due_at"`
+	Notes *string   `json:"notes,omitzero"`
+}
+
 // ----- Error code constants -------------------------------------------------
 
 const (
@@ -322,6 +360,7 @@ const (
 	errCodeLeadNotFound          = "lead_not_found"
 	errCodeAssigneeNotEligible   = "assignee_not_eligible"
 	errCodeInvalidResponsible    = "invalid_responsible"
+	errCodeSearchTooBroad        = "search_too_broad"
 	errCodeTooManyLeads          = "too_many_leads"
 	errCodeInvalidAssigneeStatus = "invalid_assignee_status"
 	errCodeInvalidFilter         = "invalid_filter"
@@ -345,6 +384,9 @@ const (
 	errCodeInvalidDueAt          = "invalid_due_at"
 	errCodeReminderNotFound      = "reminder_not_found"
 	errCodeReminderTerminal      = "reminder_terminal"
+	errCodeReminderNotPending    = "reminder_not_pending"
+	errCodeDueInPast             = "due_in_past"
+	errCodeInvalidCallbackWindow = "invalid_callback_window"
 )
 
 // errorResponse is the wire shape for non-success responses. RFC 9457

@@ -125,3 +125,38 @@ func TestHandlers_RegistersTheStockAlertHandlersUnderStableNames(t *testing.T) {
 		}
 	}
 }
+
+// Fix wave 2 F4: the expiry tier re-emitted after a policy change carries a new last sellable day, and the notice
+// states that day: it is a second notice; the same event delivered again is not.
+func TestStockAlerts_ATierReEmittedWithANewLastSellableDayIsASecondNotice(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	m := membership.ID(ids.NewV7().String())
+	sub := newSub(repo, fixedRecipients{people: []membership.ID{m}})
+	evt := inventoryevents.BatchExpiringSoonV1{
+		BatchID: uuid.New(), ProductID: uuid.New(), TenantIDClaim: tid, BatchNumber: "LOT-9", ProductSKU: "AMOX-500", ProductName: "Amoxicillin",
+		ExpiryDate: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), LastSellableDay: time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC),
+		DaysUntilExpiry: 68, TierDays: 90, FreeQuantity: 80, OccurredAtUTC: alertNow,
+	}
+	count := func() int {
+		page, err := repo.ListPageForRecipient(t.Context(), tenant.ID(tid.String()), m, notification.ListFilter{}, pagination.Cursor{}, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page.Items)
+	}
+	first := evt
+	if err := sub.HandleExpiring(t.Context(), &first); err != nil {
+		t.Fatal(err)
+	}
+	again := evt
+	if err := sub.HandleExpiring(t.Context(), &again); err != nil || count() != 1 {
+		t.Fatalf("the same event twice: %d notices, err %v, want 1", count(), err)
+	}
+	moved := evt
+	moved.LastSellableDay = time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
+	if err := sub.HandleExpiring(t.Context(), &moved); err != nil || count() != 2 {
+		t.Fatalf("a new last sellable day: %d notices, err %v, want 2", count(), err)
+	}
+}

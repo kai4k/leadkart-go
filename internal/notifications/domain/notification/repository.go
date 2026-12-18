@@ -78,3 +78,18 @@ type Repository interface {
 		ctx context.Context, tenantID tenant.ID, recipient membership.ID, readAt int64,
 	) (int64, error)
 }
+
+// RepeatsAfterTheWindow reports whether a notice of this source type and category may legitimately reach the same
+// recipient with the same source id again later: a lead assigned to the same member a second time, a work item
+// assigned or overdue again, a cheque that bounces again. Those keep the 5-minute window against a redelivery. Every
+// other notice is one per recipient and source id, whatever is delivered twice and however late (a unique index holds
+// it): a source that is new is once-only until it is listed here on purpose.
+func RepeatsAfterTheWindow(sourceType string, c Category) bool {
+	switch sourceType {
+	case "work_item", "cheque_bounced":
+		return true
+	case "lead":
+		return c == CategoryLeadAssigned
+	}
+	return false
+}

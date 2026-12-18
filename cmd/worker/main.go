@@ -300,10 +300,8 @@ func run(ctx context.Context, stdout *os.File) error {
 	if err != nil {
 		return fmt.Errorf("messaging event processor: %w", err)
 	}
-	for _, h := range cqrsHandlers {
-		if err := router.AddCqrsHandler(eventProcessor, h); err != nil {
-			return fmt.Errorf("register cqrs handler: %w", err)
-		}
+	if err := registerHandlers(router, eventProcessor, cqrsHandlers); err != nil {
+		return err
 	}
 	// A handler attempt that timed out is dead-lettered after one retry; this delivers it
 	// again, off the lane (bounded, with backoff; review G2b H1).
@@ -407,6 +405,17 @@ func runWorkerServices(
 
 	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 		return err
+	}
+	return nil
+}
+
+// registerHandlers puts every module's typed handlers on the router, each with the canonical resilience stack. The
+// worker and the wiring test both call it, so the test sees what the running router would hold.
+func registerHandlers(router *messaging.Router, processor *cqrs.EventProcessor, handlers []cqrs.EventHandler) error {
+	for _, h := range handlers {
+		if err := router.AddCqrsHandler(processor, h); err != nil {
+			return fmt.Errorf("register cqrs handler: %w", err)
+		}
 	}
 	return nil
 }

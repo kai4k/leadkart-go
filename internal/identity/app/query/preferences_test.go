@@ -19,7 +19,7 @@ var at = time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 func viewOf(v preference.Values) query.PreferencesView {
 	return query.PreferencesView{
 		Palette: string(v.Palette), Mode: string(v.Mode), Dock: string(v.Dock),
-		AutoHideDock: v.AutoHideDock, Density: string(v.Density), Transparency: string(v.Transparency),
+		AutoHideDock: v.AutoHideDock, Density: string(v.Density), Transparency: string(v.Transparency), Shortcuts: v.Shortcuts,
 	}
 }
 

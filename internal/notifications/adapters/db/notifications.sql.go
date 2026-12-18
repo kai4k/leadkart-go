@@ -179,6 +179,57 @@ func (q *Queries) InsertNotificationDeduped(ctx context.Context, arg InsertNotif
 	return result.RowsAffected(), nil
 }
 
+const insertNotificationOnce = `-- name: InsertNotificationOnce :execrows
+INSERT INTO notifications.notifications (
+    id, tenant_id, recipient_membership_id, category, title, body, state,
+    source_module, source_entity_type, source_entity_id, deep_link,
+    created_by_membership_id, created_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT DO NOTHING
+`
+
+type InsertNotificationOnceParams struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	RecipientMembershipID pgtype.UUID
+	Category              string
+	Title                 string
+	Body                  string
+	State                 string
+	SourceModule          string
+	SourceEntityType      string
+	SourceEntityID        string
+	DeepLink              string
+	CreatedByMembershipID pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+}
+
+// Sourced insert for a notice that is one per recipient and source id (notification.RepeatsAfterTheWindow is false):
+// the unique index uq_notifications_once_per_source holds it however late a redelivery comes. Returns rows-affected
+// (1 inserted, 0 already there).
+func (q *Queries) InsertNotificationOnce(ctx context.Context, arg InsertNotificationOnceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertNotificationOnce,
+		arg.ID,
+		arg.TenantID,
+		arg.RecipientMembershipID,
+		arg.Category,
+		arg.Title,
+		arg.Body,
+		arg.State,
+		arg.SourceModule,
+		arg.SourceEntityType,
+		arg.SourceEntityID,
+		arg.DeepLink,
+		arg.CreatedByMembershipID,
+		arg.CreatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listLiveNotificationsForRecipientPage = `-- name: ListLiveNotificationsForRecipientPage :many
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,

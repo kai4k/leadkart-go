@@ -153,6 +153,7 @@ type PreferencesRequest struct {
 	AutoHideDock bool   `json:"auto_hide_dock"`
 	Density      string `json:"density"`
 	Transparency string `json:"transparency"`
+	Shortcuts    bool   `json:"shortcuts"`
 }
 
 // PreferencesDto is the response of GET and PUT: the look, plus when it was saved. GET always

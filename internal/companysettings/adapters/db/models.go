@@ -221,6 +221,14 @@ type CrmCrmLead struct {
 	SourceKey          *string
 	PendingOwnerMobile *string
 	PendingOwnerEmail  *string
+	// When the lead was last called (the latest call log); NULL = never contacted. A projection written only by SetLeadLastContacted.
+	LastContactedAt pgtype.Timestamptz
+	// The earliest due time of the lead's pending reminders; NULL = none pending. A projection written only by RecomputeLeadNextFollowUp.
+	NextFollowUpAt  pgtype.Timestamptz
+	PhoneKey        *string
+	CityKey         *string
+	GstinKey        *string
+	TemperatureRank *int16
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -243,6 +251,8 @@ type CrmReminder struct {
 	CreatedAt                pgtype.Timestamptz
 	// The assignee's nearest active manager while the assignee has left (ADR 0076 L4); NULL while the assignee is active. Cleared when the reminder follows its lead to a new assignee.
 	ResponsibleMembershipID pgtype.UUID
+	DueNotifiedAt           pgtype.Timestamptz
+	LeadOwnerMembershipID   pgtype.UUID
 }
 
 // ADR 0076 W7. Append-only: one row per move of a reminder to a lead's new assignee. Never updated, never deleted.
@@ -532,6 +542,7 @@ type IdentityPersonPreference struct {
 	Density      string
 	Transparency string
 	UpdatedAt    pgtype.Timestamptz
+	Shortcuts    bool
 }
 
 // Per-handler inbox dedup. (message_id, handler_name) PK guarantees at-most-once-per-handler delivery.

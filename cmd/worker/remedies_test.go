@@ -27,6 +27,13 @@ const deadLettersRunbook = "../../docs/runbooks/dead-letters.md"
 // touches neither): the handlers and saga counters the worker registers, read without a database.
 func wiredModules(t *testing.T) []moduleWiring {
 	t.Helper()
+	modules, _ := wiredModulesOn(t, river.NewWorkers())
+	return modules
+}
+
+// wiredModulesOn is [wiredModules] over the given river worker set, and returns the host dependencies it wired them over.
+func wiredModulesOn(t *testing.T, workers *river.Workers) ([]moduleWiring, hostDeps) {
+	t.Helper()
 	pool, err := pg.NewPool(t.Context(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1", pg.PoolConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -40,11 +47,12 @@ func wiredModules(t *testing.T) []moduleWiring {
 		t.Fatal(err)
 	}
 	t.Cleanup(hc.Close)
-	modules, _, err := wireModules(newHostDeps(pool, hc, log, time.Now), river.NewWorkers(), "test-signing-key-at-least-32-bytes-long")
+	deps := newHostDeps(pool, hc, log, time.Now)
+	modules, _, err := wireModules(deps, workers, "test-signing-key-at-least-32-bytes-long")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return modules
+	return modules, deps
 }
 
 // replaySafeSection is the runbook's one section for every replay-safe handler that failed without timing

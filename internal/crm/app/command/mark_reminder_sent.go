@@ -109,6 +109,8 @@ func mapReminderError(err error) error {
 		return ErrReminderNotFound
 	case errors.Is(err, reminder.ErrConflict):
 		return ErrReminderTerminal
+	case errors.Is(err, reminder.ErrNotPending):
+		return ErrReminderNotPending
 	default:
 		return fmt.Errorf("crm reminder: %w", err)
 	}

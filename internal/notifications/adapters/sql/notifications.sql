@@ -38,6 +38,18 @@ WHERE NOT EXISTS (
     AND    d.created_at > sqlc.arg(dedup_cutoff)
 );
 
+-- name: InsertNotificationOnce :execrows
+-- Sourced insert for a notice that is one per recipient and source id (notification.RepeatsAfterTheWindow is false):
+-- the unique index uq_notifications_once_per_source holds it however late a redelivery comes. Returns rows-affected
+-- (1 inserted, 0 already there).
+INSERT INTO notifications.notifications (
+    id, tenant_id, recipient_membership_id, category, title, body, state,
+    source_module, source_entity_type, source_entity_id, deep_link,
+    created_by_membership_id, created_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT DO NOTHING;
+
 -- name: GetNotificationByID :one
 SELECT id, tenant_id, recipient_membership_id, category, title, body, state,
        source_module, source_entity_type, source_entity_id, deep_link,

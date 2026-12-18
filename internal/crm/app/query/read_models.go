@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
@@ -26,15 +27,22 @@ type CallLogLister interface {
 
 // LeadLoader reads one lead of the company; [crmlead.ErrNotFound] when it has none.
 type LeadLoader interface {
-	GetByID(ctx context.Context, tenantID tenant.ID, id crmlead.ID) (*crmlead.CrmLead, error)
+	GetListed(ctx context.Context, tenantID tenant.ID, id crmlead.ID) (crmlead.Listed, error)
 }
 
 // LeadPager reads one keyset page of the company's leads under a filter.
 type LeadPager interface {
-	ListPage(ctx context.Context, tenantID tenant.ID, filter crmlead.ListFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*crmlead.CrmLead], error)
+	ListSorted(ctx context.Context, tenantID tenant.ID, filter crmlead.ListFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[crmlead.Listed], error)
 }
 
-// PendingReminderLister reads one keyset page of the pending reminders under a filter.
-type PendingReminderLister interface {
-	ListPagePending(ctx context.Context, tenantID tenant.ID, filter reminder.PendingFilter, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error)
+// ReminderLoader reads one reminder of the company; [reminder.ErrNotFound] when it has none.
+type ReminderLoader interface {
+	GetByID(ctx context.Context, tenantID tenant.ID, id reminder.ID) (*reminder.Reminder, error)
+}
+
+// BusinessDayReader answers the company's civil-time offset from UTC in minutes (its commerce policy's business
+// day): the list turns a civil date into the instants it spans there. The composition root binds it to
+// the commerce policy Orders keeps (cmd/internal/bridges).
+type BusinessDayReader interface {
+	OffsetMinutes(ctx context.Context, tenantID tenant.ID) (int, error)
 }

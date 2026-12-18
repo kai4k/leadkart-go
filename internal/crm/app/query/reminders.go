@@ -1,14 +1,9 @@
 package query
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // ReminderView is the wire-shaped read model for the pending-reminders
@@ -32,6 +27,9 @@ type ReminderView struct {
 	CancelledByMembershipID  string
 	CancelReason             string
 	CreatedAt                time.Time
+
+	// the lead the reminder belongs to, named by the follow-ups worklist and by a reschedule (zero elsewhere)
+	LeadName, LeadPhoneE164, LeadCity string
 }
 
 func reminderToView(r *reminder.Reminder) ReminderView {
@@ -54,60 +52,4 @@ func reminderToView(r *reminder.Reminder) ReminderView {
 		CancelReason:             r.CancelReason(),
 		CreatedAt:                r.CreatedAt(),
 	}
-}
-
-// ListPendingRemindersQuery carries the cursor-pagination + filter
-// inputs for the dashboard "today / upcoming / overdue" view per BRD
-// §4.6. PageSize is clamped per ADR 0038.
-//
-// SelfFilter is the caller's lead scope (ADR 0075, 0076 V6): only the
-// reminders on leads assigned to one of these members are listed, whoever a
-// reminder reminds. nil = unrestricted. Filter.AssigneeMembershipID still
-// narrows to the member a reminder reminds.
-type ListPendingRemindersQuery struct {
-	TenantID   tenant.ID
-	Cursor     pagination.Cursor
-	PageSize   int
-	Filter     reminder.PendingFilter
-	SelfFilter []string // nil = unrestricted; a team scope lists several (ADR 0075)
-	// Mine is "my reminders" (ADR 0076 L4): the reminders that remind this member plus those whose
-	// custody projection names them (the leavers they stand in for), both through their indexes. The
-	// projection is kept current by the membership events, so the read needs no tree walk. It
-	// combines with SelfFilter, the lead scope the caller already resolved. "" = no narrowing.
-	Mine string
-}
-
-// ListPendingRemindersHandler runs the dashboard list.
-type ListPendingRemindersHandler struct {
-	reminders PendingReminderLister
-}
-
-// NewListPendingRemindersHandler wires the handler.
-func NewListPendingRemindersHandler(reminders PendingReminderLister) ListPendingRemindersHandler {
-	if reminders == nil {
-		panic("query: NewListPendingRemindersHandler reminders read model required")
-	}
-	return ListPendingRemindersHandler{reminders: reminders}
-}
-
-// Handle returns the paginated pending-reminder page projected to read-model
-// Views (strict CQRS — the aggregate must not reach the port).
-func (h ListPendingRemindersHandler) Handle(ctx context.Context, q ListPendingRemindersQuery) (pagination.Page[ReminderView], error) {
-	if q.TenantID.IsZero() {
-		return pagination.Page[ReminderView]{}, errors.New("crm list_pending_reminders: tenant id required")
-	}
-	filter := q.Filter
-	filter.Mine = q.Mine
-	if q.SelfFilter != nil {
-		filter.LeadAssigneeIn = q.SelfFilter
-	}
-	page, err := h.reminders.ListPagePending(ctx, q.TenantID, filter, q.Cursor, pagination.ClampPageSize(q.PageSize))
-	if err != nil {
-		return pagination.Page[ReminderView]{}, fmt.Errorf("crm list_pending_reminders: %w", err)
-	}
-	views := make([]ReminderView, 0, len(page.Items))
-	for _, r := range page.Items {
-		views = append(views, reminderToView(r))
-	}
-	return pagination.Page[ReminderView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }

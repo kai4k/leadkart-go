@@ -24,7 +24,7 @@ INSERT INTO crm.reminders (
     due_at, notes,
     sent_at, marked_sent_by_membership_id,
     cancelled_at, cancelled_by_membership_id, cancel_reason,
-    created_at, responsible_membership_id
+    created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6,
@@ -32,7 +32,7 @@ INSERT INTO crm.reminders (
     $9, $10,
     $11, $12,
     $13, $14, $15,
-    $16, $17
+    $16, $17, $18, $19
 );
 
 -- name: GetReminderByID :one
@@ -42,7 +42,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2;
@@ -57,17 +57,18 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  id = $2
 FOR UPDATE;
 
 -- name: UpdateReminderState :exec
--- Rewrites the mutable columns: the lifecycle and the assignee (a pending
--- reminder follows its lead to the lead's new assignee, ADR 0076 W7).
--- tenant_id + lead_id + created_by + source_call_log_id + type + due_at +
--- notes + created_at are aggregate-immutable — this query
+-- Rewrites the mutable columns: the lifecycle, the assignee (a pending
+-- reminder follows its lead to the lead's new assignee, ADR 0076 W7), and what a
+-- reschedule changes: the due time, the note and the due notice.
+-- tenant_id + lead_id + created_by + source_call_log_id + type + created_at
+-- are aggregate-immutable — this query
 -- intentionally does NOT write them.
 UPDATE crm.reminders
 SET    state                       = $2,
@@ -77,7 +78,10 @@ SET    state                       = $2,
        cancelled_by_membership_id  = $6,
        cancel_reason               = $7,
        assigned_to_membership_id   = $8,
-       responsible_membership_id   = $9
+       responsible_membership_id   = $9,
+       due_at                      = $10,
+       notes                       = $11,
+       due_notified_at             = $12
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = $1;
 
@@ -122,44 +126,12 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders rem
 WHERE  rem.tenant_id = $1
   AND  rem.state = 'pending'
   AND  (sqlc.narg('assignee')::uuid IS NULL OR rem.assigned_to_membership_id = sqlc.narg('assignee')::uuid)
   -- the caller's lead scope (ADR 0076 V6): a reminder is visible exactly when its lead is
-  AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR rem.lead_id IN (
-            SELECT l.id FROM crm.crm_leads l
-            WHERE  l.tenant_id = $1
-              AND  (l.assignee_membership_id = ANY(sqlc.narg('lead_assignees')::uuid[])
-                    OR (sqlc.arg('lead_unassigned')::bool AND l.assignee_membership_id IS NULL))))
-  AND  (sqlc.narg('type')::text IS NULL OR type = sqlc.narg('type')::text)
-  AND  (sqlc.narg('lead_id')::uuid IS NULL OR lead_id = sqlc.narg('lead_id')::uuid)
-  AND  (sqlc.narg('cursor_due_at')::timestamptz IS NULL OR
-        (due_at, id) > (sqlc.narg('cursor_due_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER  BY due_at ASC, id ASC
-LIMIT  sqlc.arg('page_size')::int;
-
--- name: ListMyPendingRemindersPage :many
--- "My reminders" (the Home read, ADR 0076 L4): the pending reminders that remind $mine plus those whose
--- custody projection names $mine. A statement of its own so each arm is a plain equality that the
--- planner serves from its own partial index (idx_crm_reminders_pending_assignee_due,
--- idx_crm_reminders_pending_responsible_due) under a custom AND a generic plan; folded into the
--- catch-all list as "$n IS NULL OR ..." arms, a generic plan scanned the tenant's whole pending set.
--- Same (due_at ASC, id ASC) keyset and lead scope as ListPendingRemindersPage.
-SELECT id, tenant_id, lead_id, assigned_to_membership_id,
-       created_by_membership_id, source_call_log_id,
-       type, state,
-       due_at, notes,
-       sent_at, marked_sent_by_membership_id,
-       cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
-FROM   crm.reminders rem
-WHERE  rem.tenant_id = $1
-  AND  rem.state = 'pending'
-  AND  (rem.assigned_to_membership_id = sqlc.arg('mine')::uuid
-        OR rem.responsible_membership_id = sqlc.arg('mine')::uuid)
-  AND  (sqlc.narg('assignee')::uuid IS NULL OR rem.assigned_to_membership_id = sqlc.narg('assignee')::uuid)
   AND  (sqlc.narg('lead_assignees')::uuid[] IS NULL OR rem.lead_id IN (
             SELECT l.id FROM crm.crm_leads l
             WHERE  l.tenant_id = $1
@@ -184,7 +156,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id = $2
@@ -204,7 +176,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        due_at, notes,
        sent_at, marked_sent_by_membership_id,
        cancelled_at, cancelled_by_membership_id, cancel_reason,
-       created_at, responsible_membership_id
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = $1
   AND  lead_id   = $2
@@ -226,3 +198,45 @@ WHERE  stage       = 'converted'
   AND  assignee_membership_id IS NOT NULL
 ORDER  BY tenant_id, converted_at ASC, id ASC
 LIMIT  $2;
+
+-- name: ListRemindersDueToNotifyAllTenants :many
+-- The due scan's candidates, across companies under platform scope: pending reminders whose due notice is not yet
+-- raised and whose due time is at or before the cutoff (now plus the notice lead), earliest first. Candidates only,
+-- no lock: the once-only guarantee is Reminder.MarkDueNotified under UpdateByID's row lock. Served by
+-- idx_crm_reminders_due_unnotified (due_at, id), in its order. A lost lead's reminder is never a candidate (its follow-ups
+-- are cancelled when it is lost; this covers the moment between the two): an anti-join probing the lead by its key.
+SELECT r.tenant_id, r.id
+FROM   crm.reminders r
+WHERE  r.state = 'pending'
+  AND  r.due_notified_at IS NULL
+  AND  r.due_at <= sqlc.arg('cutoff')::timestamptz
+  AND  NOT EXISTS (SELECT 1 FROM crm.crm_leads l
+                   WHERE  l.tenant_id = r.tenant_id AND l.id = r.lead_id AND l.stage = 'lost')
+ORDER  BY r.due_at, r.id
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ProjectLeadOwnerOnPendingReminders :execrows
+-- The read-model column lead_owner_membership_id (NULL = the pool) of one lead's pending reminders, set from the
+-- lead's CURRENT owner read here, in the statement, never from an event: a late, repeated or reordered delivery writes
+-- the same value. One lead per transaction. Updates only the rows that differ. The lead's row is read, not locked: the
+-- value is a projection that the creation path and the next owner change write again.
+UPDATE crm.reminders r
+SET    lead_owner_membership_id = l.assignee_membership_id
+FROM   crm.crm_leads l
+WHERE  r.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  r.lead_id = sqlc.arg('lead_id')::uuid
+  AND  r.state = 'pending'
+  AND  l.tenant_id = r.tenant_id
+  AND  l.id = r.lead_id
+  AND  COALESCE(r.lead_owner_membership_id, '00000000-0000-0000-0000-000000000000'::uuid) <> COALESCE(l.assignee_membership_id, '00000000-0000-0000-0000-000000000000'::uuid);
+
+-- name: ListLeadsInScope :many
+-- Of the named leads, those the caller's lead scope names: owned by one of the members, or in the pool when the scope
+-- says so. The follow-ups worklist checks each page of reminders with this against the lead itself, by primary key, so
+-- who may see a row never rests on the lead_owner_membership_id projection. Bounded by the page.
+SELECT l.id
+FROM   crm.crm_leads l
+WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  l.id = ANY(sqlc.arg('lead_ids')::uuid[])
+  AND  (l.assignee_membership_id = ANY(sqlc.arg('members')::uuid[])
+        OR (sqlc.arg('pool')::bool AND l.assignee_membership_id IS NULL));

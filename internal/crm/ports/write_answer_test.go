@@ -22,6 +22,10 @@ import (
 
 type readFailingLeads struct{ crmlead.Repository }
 
+func (readFailingLeads) GetListed(_ context.Context, _ tenant.ID, _ crmlead.ID) (crmlead.Listed, error) {
+	return crmlead.Listed{}, errors.New("read side down")
+}
+
 func (readFailingLeads) GetByID(_ context.Context, _ tenant.ID, _ crmlead.ID) (*crmlead.CrmLead, error) {
 	return nil, errors.New("read side down")
 }

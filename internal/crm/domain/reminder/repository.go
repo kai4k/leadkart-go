@@ -3,6 +3,7 @@ package reminder
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -93,11 +94,6 @@ type PendingFilter struct {
 	// membership when the caller lacks crm.leads.read_all.
 	AssigneeMembershipID string
 
-	// Mine, when non-empty, is "my reminders" (ADR 0076 L4): the reminders that remind this member
-	// plus those whose custody projection (responsible_membership_id, ADR 0076 H5/L4) names them,
-	// the reminders of the leavers they stand in for. Two indexed arms, no tree walk.
-	Mine string
-
 	// LeadAssigneeIn restricts to reminders on leads assigned to one of these
 	// memberships when non-nil: the caller's lead scope (ADR 0075, 0076 V6, a
 	// reminder is visible exactly when its lead is). crmlead.UnassignedPool in
@@ -113,3 +109,15 @@ type PendingFilter struct {
 
 // Compile-time guarantee that the sentinel errors are wrapped-comparable.
 var _ = errors.Is
+
+// FollowUpFilter narrows the follow-ups worklist (the pending reminders in due order). Zero is off, except
+// the slices, where nil is off and a non-nil empty slice matches nothing.
+type FollowUpFilter struct {
+	Owners    []string // the member a reminder reminds, any of
+	Mine      string   // "my reminders" (ADR 0076 L4): reminds this member, or whose custody projection names them
+	LeadScope []string // the caller's lead scope (ADR 0076 V6); crmlead.UnassignedPool stands for leads with no assignee
+	Types     []string
+	LeadIDs   []string // only the reminders on these leads (a lead, or the leads a name or phone search found)
+	DueFrom   *time.Time
+	DueTo     *time.Time // exclusive
+}

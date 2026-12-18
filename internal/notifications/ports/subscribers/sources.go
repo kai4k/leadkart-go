@@ -8,8 +8,11 @@ package subscribers
 // TestEverySourceTypeHasATarget fails on one the target list does not know (review GOR-M8), so a new
 // subscriber never silently ships notices without a page.
 const (
-	SourceLead                 = "lead"
-	SourceLeadBatch            = "lead_batch"
+	SourceLead      = "lead"
+	SourceLeadBatch = "lead_batch"
+	// SourceReminder is a due follow-up; its source id opens with the lead (the notice opens the lead), then the
+	// reminder and its due time.
+	SourceReminder             = "reminder"
 	SourceWorkItem             = "work_item"
 	SourceOrder                = "order"
 	SourceTargetPlan           = "target_plan"
@@ -63,7 +66,7 @@ const (
 // SourceTypes is every source type the subscribers write.
 func SourceTypes() []string {
 	return []string{
-		SourceLead, SourceLeadBatch, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
+		SourceLead, SourceLeadBatch, SourceReminder, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
 		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,

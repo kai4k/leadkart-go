@@ -315,10 +315,11 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"revoke":      true,
 		// Tasks work-item state-transition sub-actions per Stripe canon
 		// (POST /work-items/{id}/start). BRD §6.8 state machine.
-		"start":     true,
-		"complete":  true,
-		"reassign":  true,
-		"dashboard": true,
+		"start":      true,
+		"complete":   true,
+		"reassign":   true,
+		"reschedule": true, // verb: move a pending reminder to a later time (crm), like assign and cancel
+		"dashboard":  true,
 		// Dispatch consignment-note state-transition sub-actions per Stripe
 		// canon (POST /consignment-notes/{id}/dispatch). BRD §6.6 state
 		// machine (pending → dispatched → in_transit → delivered | failed).

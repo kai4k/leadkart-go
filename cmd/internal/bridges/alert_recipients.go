@@ -5,6 +5,11 @@ package bridges
 
 import (
 	"context"
+	"slices"
+
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 
 	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -69,4 +74,67 @@ func (r PurchaseAlertRecipients) OrderAlertRecipients(ctx context.Context, tenan
 func (r PurchaseAlertRecipients) PaymentAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
 	p := permission.IdentityPermissions
 	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Purchase.Payments.Read)
+}
+
+// ActiveMembers binds Notifications' "can this person be told" to Identity's IsActiveMemberHandler: only an Active
+// member is, never one who left or was switched off.
+type ActiveMembers struct {
+	Query identityquery.IsActiveMemberHandler
+}
+
+var _ notificationscommand.ActiveMemberChecker = ActiveMembers{}
+
+// IsActive satisfies the Notifications port.
+func (a ActiveMembers) IsActive(ctx context.Context, tenantID tenant.ID, member membership.ID) (bool, error) {
+	return a.Query.Handle(ctx, identityquery.IsActiveMemberQuery{TenantID: tenantID, Member: member})
+}
+
+// LeadConvertedRecipients binds the Notifications port of who is told a lead converted to CRM's owner of the lead
+// and Identity's reporting tree: the owner, and the owner's direct manager above them, each only while Active, never
+// the one who converted it, never twice.
+type LeadConvertedRecipients struct {
+	Owners interface {
+		OwnerOf(ctx context.Context, tenantID tenant.ID, leadID string) (membership.ID, bool, error)
+	}
+	Managers interface {
+		Ancestors(ctx context.Context, tenantID tenancy.ID, memberID string) ([]hierarchy.Node, error)
+	}
+	Active notificationscommand.ActiveMemberChecker
+}
+
+var _ notificationscommand.LeadConvertedRecipientResolver = LeadConvertedRecipients{}
+
+// LeadConvertedRecipients satisfies the Notifications port.
+func (r LeadConvertedRecipients) LeadConvertedRecipients(ctx context.Context, tenantID tenant.ID, leadID string, convertedBy membership.ID) ([]membership.ID, error) {
+	owner, ok, err := r.Owners.OwnerOf(ctx, tenantID, leadID)
+	if err != nil || !ok {
+		return nil, err // a lead nobody owns tells nobody
+	}
+	var out []membership.ID
+	add := func(m membership.ID) error {
+		if m == convertedBy || slices.Contains(out, m) {
+			return nil
+		}
+		active, err := r.Active.IsActive(ctx, tenantID, m)
+		if err != nil {
+			return err
+		}
+		if active {
+			out = append(out, m)
+		}
+		return nil
+	}
+	if err := add(owner); err != nil {
+		return nil, err
+	}
+	above, err := r.Managers.Ancestors(ctx, tenancy.ID(tenantID.String()), owner.String())
+	if err != nil {
+		return nil, err
+	}
+	if len(above) > 0 && !above[0].Left { // the direct manager only: the next one up is not told in their stead
+		if err := add(membership.ID(above[0].ID)); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

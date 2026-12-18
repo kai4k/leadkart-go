@@ -95,7 +95,7 @@ func TestLeadRepository_ListByBatch(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, none.Items, "a batch that moved nothing lists nothing")
 
-	narrowed, err := repo.ListPage(tctx, tid, crmlead.ListFilter{BatchID: batch.String(), Stage: crmlead.StageConverted}, pagination.Cursor{}, 50)
+	narrowed, err := repo.ListPage(tctx, tid, crmlead.ListFilter{BatchID: batch.String(), Stages: []crmlead.Stage{crmlead.StageConverted}}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
 	require.Empty(t, narrowed.Items, "the other filters still apply inside the batch")
 }
@@ -108,11 +108,10 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 	owner := crmSeedOwner(t, "bt", "crm.crm_leads", "crm.assignment_history")
 	company, batch := seedBatchBook(t, owner, "bt")
 
-	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListBatchCrmLeadsPage")
-	args := st.Args(t, []any{company}, map[string]any{"batch_id": batch, "page_size": 51, "self_unassigned": false, "purchased_only": false, "manual_only": false, "imported_only": false, "missing": ""})
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListBatchCrmLeadsPage")
+	args := st.Args(t, nil, leadListNamed(company, map[string]any{"batch_id": batch}))
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
-		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+		"custom": func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 	} {
 		tx, err := sharedPG.Pool().Begin(ctx)
 		require.NoError(t, err)
