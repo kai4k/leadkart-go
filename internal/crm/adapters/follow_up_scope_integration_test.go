@@ -104,7 +104,7 @@ func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 
 // Follow-ups review I1: ONE request never reads more than the scan budget and one look-ahead step, however many walks it makes. 20 named owners at a page of
 // 200 with a type nothing has (every walk spends its whole share) read 20 x 202 = 4,040 index entries when each walk was its own share of at least a page.
-func TestFollowUps_OneRequestReadsAtMostTheScanBudget(t *testing.T) {
+func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T) {
 	tenantID := seedScopedReminders(t, "fb")
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
 	require.NoError(t, err)
@@ -135,5 +135,40 @@ func TestFollowUps_OneRequestReadsAtMostTheScanBudget(t *testing.T) {
 			require.LessOrEqual(t, reads, int64(pagination.ScanBudget+1), "%s (%s): the request read %d entries; the budget is %d and one look-ahead step", tc.name, dir, reads, pagination.ScanBudget)
 			require.Greater(t, reads, int64(pagination.ScanBudget/2), "%s (%s): the walks spent their shares (%d entries)", tc.name, dir, reads)
 		}
+	}
+}
+
+// The other side (review M2): walks that judge no residual are the exact path, each stopping at its page and its look-ahead row, so 20 owners at a page of 50
+// read at most 20 x 51 = 1,020 entries and the page's own 51 rows by key (past the budget, by design: an exact page is not cut short) and fill the page; at a
+// page of 200, 50 owners (20 hold reminders) read at most 20 x 201 and 201 by key.
+func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testing.T) {
+	tenantID := seedScopedReminders(t, "fe")
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	require.NoError(t, err)
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	repo := adapters.NewReminderRepository(pool, pg.NewTransactor(pool))
+	for _, tc := range []struct {
+		name         string
+		owners, page int
+	}{
+		{"20 owners, a page of 50", 20, 50},
+		{"20 owners, a page of 200", 20, 200},
+		{"50 owners, a page of 200", 50, 200},
+	} {
+		var page pagination.Page[*reminder.Reminder]
+		reads := pgtest.RequestReads(t, pool, "crm.reminders", func() {
+			var err error
+			page, err = repo.ListFollowUps(withTenantCtxFromString(t.Context(), tenantID.String()), tenant.ID(tenantID.String()), reminder.FollowUpFilter{Owners: ownerIDs(t, "fe", tc.owners)},
+				listquery.Sort{Key: "due", Dir: listquery.Asc}, pagination.Cursor{}, tc.page)
+			require.NoError(t, err, tc.name)
+		})
+		require.Len(t, page.Items, tc.page, "%s: a full page", tc.name)
+		walks := min(tc.owners, 20)
+		// plus the page's own rows, read back by primary key (a page and its look-ahead row)
+		require.LessOrEqual(t, reads, int64(walks*(tc.page+1)+tc.page+1), "%s: each walk stopped at its page and its look-ahead row (%d entries)", tc.name, reads)
+		require.Greater(t, reads, int64(tc.page), "%s: and the walks did read (%d entries)", tc.name, reads)
 	}
 }

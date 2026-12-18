@@ -55,3 +55,29 @@ func LeadSegmentStarts() map[string][]pagination.Cursor {
 	}
 	return out
 }
+
+// LeadWalkerKeys is the statement names of the dispatch table (lead_walk_table_pg.go) and LeadSegmentStatements what each sort's segments name, for the test
+// that the two agree and that no entry is filed under another statement's name.
+func LeadWalkerKeys() []string {
+	out := make([]string, 0, len(leadWalkers))
+	for k := range leadWalkers {
+		out = append(out, k)
+	}
+	return out
+}
+
+// LeadSegmentStatement is one segment of a sort: the statement it runs and whether it is the null segment.
+type LeadSegmentStatement struct {
+	Sort, Statement string
+	Nulls           bool
+}
+
+func LeadSegmentStatements() []LeadSegmentStatement {
+	var out []LeadSegmentStatement
+	for sort, ls := range leadSorts {
+		for _, s := range ls.segments {
+			out = append(out, LeadSegmentStatement{Sort: sort, Statement: s.statement, Nulls: s.nulls})
+		}
+	}
+	return out
+}
