@@ -21,12 +21,12 @@ func adminMustHoldNames() map[string]bool {
 		p.Roles.Create, p.Roles.Update, p.Roles.Manage, p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 		p.Users.UpdatePermissions,
 		p.Tenants.Update, p.Tenants.UpdateSettings,
-		p.PlatformMarketplace.Purchase, p.Orders.Payments.Record, p.Orders.WriteOffs.Approve,
+		p.Marketplace.Leads.Purchase, p.Marketplace.Wallet.Read, p.Orders.Payments.Record, p.Orders.WriteOffs.Approve,
 		p.Purchase.Payments.Record, p.Purchase.Bills.AcceptVariance,
 		// visibility and the right to ask (hierarchy round 5)
 		p.Meta.RequestPermissionElevation, p.Users.View, p.Roles.View, p.Tenants.View,
 		p.Crm.Leads.ReadAll, p.Tasks.WorkItems.ReadAll,
-		p.Orders.Payments.Read, p.Orders.Invoices.Read, p.PlatformLeadCredits.Read,
+		p.Orders.Payments.Read, p.Orders.Invoices.Read,
 	} {
 		out[n] = true
 	}
@@ -177,5 +177,18 @@ func TestPersonState(t *testing.T) {
 	got, err := authority.MemberOf(m, []*role.Role{userR}, now, zero)
 	if err != nil || got.IsActive() {
 		t.Errorf("unknown person state: active=%v err=%v, want an inactive member", got.IsActive(), err)
+	}
+}
+
+// TestAdminMustHold_PurchaseAndWallet: the marketplace money names sit in the must-hold set; the
+// retired platform names are gone from it.
+func TestAdminMustHold_PurchaseAndWallet(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	list := adminMustHoldNames()
+	for _, n := range []string{p.Marketplace.Leads.Purchase, p.Marketplace.Wallet.Read} {
+		if !list[n] {
+			t.Errorf("%s must be in the must-hold list", n)
+		}
 	}
 }

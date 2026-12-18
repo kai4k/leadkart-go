@@ -12,7 +12,7 @@
 // Asserts:
 //   - Each step returns the canonical 2xx + DTO shape.
 //   - Marketplace browse OMITS PII (H12).
-//   - Purchase debits the buyer's credit balance.
+//   - Purchase takes one from the buyer's free allowance.
 //   - Outbox accumulates the expected events (per ADR 0059 contract).
 //   - RequirePlatform refuses tenant claims on platform-only routes (C5).
 
@@ -20,6 +20,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"net/http"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
@@ -36,12 +38,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 	platformadapters "github.com/leadkart/leadkart-go/internal/platform/adapters"
 	platformapp "github.com/leadkart/leadkart-go/internal/platform/app"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	platformquery "github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
@@ -58,6 +62,8 @@ type platformE2E struct {
 	Pool   *pgxpool.Pool
 	Issuer *jwt.Issuer
 	id     e2eFixture
+	// accounts is the lead-account store the e2e seeds companies into (the registration subscriber runs in the worker).
+	accounts *platformadapters.LeadAccountRepository
 }
 
 func newPlatformE2E(t *testing.T) platformE2E {
@@ -87,34 +93,52 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
 	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
-	credits := platformadapters.NewLeadCreditRepository(pool, tx)
+	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	reader := platformadapters.NewUnverifiedContactReader(pool, tx)
+	browse := platformadapters.NewBrowseReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
 
 	platformApp := platformapp.Application{
 		Commands: platformapp.Commands{
-			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(contacts, now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
+			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
-			PurchaseLead:            platformcommand.NewPurchaseLeadHandler(tx, leads, credits, tiers, outboxEnq, now, func() string { return ids.NewV7().String() }),
-			TopupLeadCredits:        platformcommand.NewTopupLeadCreditsHandler(tx, credits, now),
+			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
+			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
+			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
+			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
+			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
+			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
+			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
 		},
 		Queries: platformapp.Queries{
-			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader),
-			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(leads),
-			GetLeadCreditBalance:   platformquery.NewGetLeadCreditBalanceHandler(credits),
+			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader, now),
+			GetContactDetail:       platformquery.NewGetContactDetailHandler(reader),
+			ListContactCalls:       platformquery.NewListContactCallsHandler(reader),
+			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
+			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
+			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			ListEntitlements:       platformquery.NewListEntitlementsHandler(platformadapters.NewLeadAccountReader(pool, tx), now),
+			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
+			GetPurchase:            platformquery.NewGetPurchaseHandler(platformadapters.NewPurchaseReader(pool, tx), now),
+			ListPurchases:          platformquery.NewListPurchasesHandler(platformadapters.NewPurchaseReader(pool, tx), now),
+			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
 		},
 	}
 
-	srv := httptest.NewServer(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator))
+	// the replay of X-Command-Id is the public chain's (idempotency middleware): the marketplace e2e tests exercise it
+	idem := idempotency.Middleware(idempotency.NewPostgresStore(pool), time.Now, 0, authn.IdempotencyCallerKeyer(wiring.Issuer), silentLogger())
+	srv := httptest.NewServer(idem(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator)))
 	t.Cleanup(srv.Close)
 
 	return platformE2E{
-		URL:    srv.URL,
-		Pool:   pool,
-		Issuer: wiring.Issuer,
+		URL:      srv.URL,
+		Pool:     pool,
+		accounts: accounts,
+		Issuer:   wiring.Issuer,
 		id: e2eFixture{
 			URL:     srv.URL,
 			Issuer:  wiring.Issuer,
@@ -126,11 +150,20 @@ func newPlatformE2E(t *testing.T) platformE2E {
 }
 
 // mintBuyerToken builds a tenant-scoped JWT with the marketplace
-// Browse + Purchase + LeadCredits.Read permissions. Substitutes for
+// Browse + Purchase + Wallet.Read permissions. Substitutes for
 // the role-permission-grant flow (which would require a Platform
 // admin handler to attach the grants) so the E2E test can exercise
 // the buyer-side surface without setting up admin scaffolding.
 func (f platformE2E) mintBuyerToken(t *testing.T, r registeredTenant) string {
+	t.Helper()
+	return f.mintBuyerTokenWith(t, r,
+		permission.IdentityPermissions.Marketplace.Leads.Browse,
+		permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Marketplace.Wallet.Read)
+}
+
+// mintBuyerTokenWith is mintBuyerToken for a member holding exactly perms.
+func (f platformE2E) mintBuyerTokenWith(t *testing.T, r registeredTenant, perms ...string) string {
 	t.Helper()
 	session, stamp := identitytest.Session(t, f.Pool, r.PersonID, tenant.ID(r.TenantID))
 	tok, err := f.Issuer.Issue(jwt.IssueArgs{
@@ -141,11 +174,7 @@ func (f platformE2E) mintBuyerToken(t *testing.T, r registeredTenant) string {
 		SecurityStamp: stamp,
 		FamilyID:      session,
 		IsPlatform:    false,
-		Permissions: []string{
-			permission.IdentityPermissions.PlatformMarketplace.Browse,
-			permission.IdentityPermissions.PlatformMarketplace.Purchase,
-			permission.IdentityPermissions.PlatformLeadCredits.Read,
-		},
+		Permissions:   perms,
 	})
 	if err != nil {
 		t.Fatalf("mint buyer: %v", err)
@@ -159,10 +188,10 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 	t.Helper()
 	return mintOperatorJWTExact(t, f.id, "", []string{
 		permission.IdentityPermissions.PlatformUnverifiedContacts.Manage,
-		permission.IdentityPermissions.PlatformMarketplace.Browse,
-		permission.IdentityPermissions.PlatformMarketplace.Purchase,
-		permission.IdentityPermissions.PlatformLeadCredits.Topup,
-		permission.IdentityPermissions.PlatformLeadCredits.Read,
+		permission.IdentityPermissions.Marketplace.Leads.Browse,
+		permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.PlatformLeadEntitlements.Manage,
+		permission.IdentityPermissions.Marketplace.Wallet.Read,
 	}, false)
 }
 
@@ -170,6 +199,7 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 // canonical Lead Agent → Buyer flow end-to-end. C2 review-pass.
 func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
 	opToken := f.mintPlatformOperatorToken(t)
 
 	// Register a buying tenant. The login-derived JWT only carries the
@@ -179,16 +209,8 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	// admin scaffolding).
 	buyer := f.id.registerAndLogin(t, "buyer")
 	buyer.AccessToken = f.mintBuyerToken(t, buyer)
-	// Top up the buyer with 10 credits.
-	topupResp := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/lead-credits/topup", opToken,
-		platformports.TopupLeadCreditsRequest{
-			TenantID: buyer.TenantID,
-			Delta:    10,
-			Reason:   "E2E test seed",
-		})
-	if topupResp.status != http.StatusOK {
-		t.Fatalf("topup: status %d body %s", topupResp.status, topupResp.body)
-	}
+	// Give the buyer a free allowance of 10 purchases (what registration and staff do in production).
+	f.seedAllowance(t, buyer.TenantID, 10)
 
 	// Step 1: Lead Agent creates the unverified contact.
 	createResp := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts", opToken,
@@ -222,7 +244,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 
 	// Step 2: Log a verification call (no_answer).
 	callResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/unverified-contacts/"+created.ContactID+"/calls", opToken,
+		"/api/v1/platform/unverified-contacts/"+created.ID+"/calls", opToken,
 		platformports.LogVerificationCallRequest{
 			Outcome: "no_answer",
 			Notes:   "Rang out, will retry",
@@ -233,7 +255,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 
 	// Step 3: Verify the contact → creates PlatformLead.
 	verifyResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/unverified-contacts/"+created.ContactID+"/verify", opToken, nil)
+		"/api/v1/platform/unverified-contacts/"+created.ID+"/verify", opToken, nil)
 	if verifyResp.status != http.StatusCreated {
 		t.Fatalf("verify: status %d body %s", verifyResp.status, verifyResp.body)
 	}
@@ -246,7 +268,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	}
 
 	// Step 4: Buyer browses the marketplace.
-	browseResp := f.id.authedJSON(t, http.MethodGet, "/api/v1/platform/marketplace/leads", buyer.AccessToken, nil)
+	browseResp := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer.AccessToken, nil)
 	if browseResp.status != http.StatusOK {
 		t.Fatalf("browse: status %d body %s", browseResp.status, browseResp.body)
 	}
@@ -264,34 +286,35 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 		t.Fatalf("verified lead not in marketplace browse; items=%+v", browse.Items)
 	}
 
-	// Step 5: Buyer purchases the lead. Price is computed server-side
-	// (ADR 0065 dynamic pricing) — first buyer pays the standard tier base.
+	// Step 5: Buyer requests the purchase; it is a saga, answered 201 with the purchase pending and settled by the worker
+	// (the saga's own e2e tests run that stack; here the request itself is the contract).
 	purchaseResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/marketplace/leads/"+verified.PlatformLeadID+"/purchase", buyer.AccessToken,
-		platformports.PurchaseLeadRequest{})
+		"/api/v1/marketplace/purchases", buyer.AccessToken,
+		platformports.RequestPurchaseBody{LeadID: verified.PlatformLeadID})
 	if purchaseResp.status != http.StatusCreated {
 		t.Fatalf("purchase: status %d body %s", purchaseResp.status, purchaseResp.body)
 	}
-	var purchase platformports.PurchaseLeadResponse
+	var purchase platformports.PurchaseDto
 	if err := json.Unmarshal(purchaseResp.body, &purchase); err != nil {
 		t.Fatalf("decode purchase: %v", err)
 	}
-	if purchase.AmountPaisa != 50000 {
-		t.Errorf("purchase amount: got %d want 50000 (server-computed standard tier base)", purchase.AmountPaisa)
+	if purchase.State != "pending" || purchase.LeadID != verified.PlatformLeadID {
+		t.Errorf("purchase = %+v, want pending on the lead", purchase)
 	}
+	f.waitPurchase(t, buyer, purchase.ID, "confirmed")
 
-	// Step 6: Buyer's balance is now 9 (flat 1 credit per lead per ADR 0059).
+	// Step 6: the buyer's wallet shows one of its ten free purchases used.
 	balResp := f.id.authedJSON(t, http.MethodGet,
-		"/api/v1/platform/lead-credits/balance", buyer.AccessToken, nil)
+		"/api/v1/lead-wallet", buyer.AccessToken, nil)
 	if balResp.status != http.StatusOK {
 		t.Fatalf("balance: status %d body %s", balResp.status, balResp.body)
 	}
-	var bal platformports.LeadCreditBalanceResponse
+	var bal platformports.LeadWalletResponse
 	if err := json.Unmarshal(balResp.body, &bal); err != nil {
 		t.Fatalf("decode bal: %v", err)
 	}
-	if bal.Balance != 9 {
-		t.Errorf("balance: got %d want 9", bal.Balance)
+	if bal.AllowanceUsed != 1 || bal.AllowanceLeft == nil || *bal.AllowanceLeft != 9 {
+		t.Errorf("wallet: used %d left %v, want 1 used and 9 left", bal.AllowanceUsed, bal.AllowanceLeft)
 	}
 
 	// Step 7: multi-buyer (ADR 0065) — one sale does NOT sell the lead out
@@ -300,7 +323,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 	// purchase count reaches the sale limit.
 	buyer2 := f.id.registerAndLogin(t, "buyer2")
 	buyer2.AccessToken = f.mintBuyerToken(t, buyer2)
-	browse2 := f.id.authedJSON(t, http.MethodGet, "/api/v1/platform/marketplace/leads", buyer2.AccessToken, nil)
+	browse2 := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer2.AccessToken, nil)
 	var browse2Resp platformports.BrowseMarketplaceResponse
 	_ = json.Unmarshal(browse2.body, &browse2Resp) // arch-test:ignore-err — best-effort decode; loop below tolerates empty Items slice
 	var stillListed bool
@@ -340,3 +363,24 @@ func TestE2E_Platform_TenantClaim_RefusedByRequirePlatform(t *testing.T) {
 // avoid unused identityports import for now (placeholder for future
 // cross-domain assertions).
 var _ = identityports.RegisterTenantResponse{}
+
+// seedAllowance gives a registered company a lead account on a complimentary entitlement of n free purchases, as the
+// registration subscriber and a staff member's entitlement change do in production.
+func (f platformE2E) seedAllowance(t *testing.T, tenantID string, n int) {
+	t.Helper()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	id := leadaccount.TenantID(tenantID)
+	if _, err := platformcommand.NewInitialiseLeadAccountHandler(f.accounts, func() time.Time { return now }).Handle(t.Context(),
+		platformcommand.InitialiseLeadAccountCommand{TenantID: id, CompanyName: "E2E Pharma", CompanySlug: "e2e-" + tenantID[:8]}); err != nil {
+		t.Fatalf("initialise account: %v", err)
+	}
+	e, err := leadaccount.NewEntitlement(leadaccount.ModeComplimentary, &n, nil, nil, leadaccount.BusinessDay(now))
+	if err != nil {
+		t.Fatalf("entitlement: %v", err)
+	}
+	if err := f.accounts.UpdateByID(t.Context(), id, func(a *leadaccount.LeadAccount) (bool, error) {
+		return true, a.ChangeEntitlement(e, ids.NewV7().String(), "e2e seed", now)
+	}); err != nil {
+		t.Fatalf("change entitlement: %v", err)
+	}
+}

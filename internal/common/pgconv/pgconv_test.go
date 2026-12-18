@@ -125,3 +125,12 @@ func TestPtrIf_KnownZeroIsNotNull(t *testing.T) {
 		t.Fatalf("PtrIf(5, false): want nil, got %d", *got)
 	}
 }
+
+// PgDateAfterAll is +infinity, valid: later than 9999-12-31, so a strict less-than keeps every real date.
+func TestPgDateAfterAll(t *testing.T) {
+	t.Parallel()
+	got := pgconv.PgDateAfterAll()
+	if !got.Valid || got.InfinityModifier.String() != "infinity" {
+		t.Fatalf("PgDateAfterAll() = %+v, want a valid infinity", got)
+	}
+}

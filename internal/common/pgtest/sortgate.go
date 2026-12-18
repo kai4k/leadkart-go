@@ -224,7 +224,7 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			})
 		}
 		if sorts > 0 && sorts == row.WantSorts {
-			for _, f := range readFindings(t, analyzeUnder(t, db, row.Tenant, mode, row.Statement, args), row) {
+			for _, f := range readFindings(t, AnalyzeUnder(t, db, row.Tenant, mode, row.Statement, args), row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
 			}
 		}
@@ -324,9 +324,9 @@ func checkMinRows(t testing.TB, db Beginner, row SortGateRow, args []any) {
 	}
 }
 
-// analyzeUnder runs s in mode under EXPLAIN (ANALYZE) in its own rolled-back transaction of db scoped to tenantID, so the
+// AnalyzeUnder runs s in mode under EXPLAIN (ANALYZE) in its own rolled-back transaction of db scoped to tenantID, so the
 // plan carries the rows each node really read.
-func analyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
+func AnalyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
@@ -335,22 +335,18 @@ func analyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s S
 		return ""
 	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
-	var raw []byte
-	var qerr error
+	analyze := s.Analyze
 	if mode == Generic {
-		var text string
-		text, qerr = s.GenericAnalyze(ctx, tx, args...)
-		raw = []byte(text)
-	} else {
-		qerr = tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+s.SQL, args...).Scan(&raw)
+		analyze = s.GenericAnalyze
 	}
+	text, qerr := analyze(ctx, tx, args...)
 	if rerr := tx.Rollback(ctx); rerr != nil {
 		t.Fatalf("pgtest: analyze: rollback: %v", rerr)
 	}
 	if qerr != nil {
 		t.Fatalf("pgtest: analyze: %v", qerr)
 	}
-	return string(raw)
+	return text
 }
 
 // SortFindings judges an EXPLAIN (ANALYZE, FORMAT JSON) plan against a row that wants a Sort: the scans under each

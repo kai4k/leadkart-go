@@ -96,10 +96,8 @@ info:
     operator signs in on another device (the token carries the operator's own session)
     `401 session_replaced`. While it
     lives it is Admin-equivalent in the target tenant and is refused with `403
-    impersonation_not_allowed` on every `/api/v1/platform/*` route EXCEPT two reads of
-    the scoped tenant's own data, `GET /api/v1/platform/marketplace/leads` and
-    `GET /api/v1/platform/lead-credits/balance` (they are gated by tenant permissions;
-    the marketplace purchase stays refused), on tenant
+    impersonation_not_allowed` on every `/api/v1/platform/*` route (no platform path is open),
+    on the marketplace purchase `POST /api/v1/marketplace/purchases`, on tenant
     registration, tenant suspend / activate,
     `GET /api/v1/search`, and the routes that
     act on "the caller": change password, request email change, sessions, own
@@ -215,7 +213,9 @@ tags:
   - name: email-change-requests
     description: A member's request to change their sign-in email, decided by an admin or LeadKart staff (ADR 0078; no email is sent)
   - name: Platform
-    description: Platform bounded context (ADR 0059) — verification pipeline, marketplace, lead credits
+    description: Platform bounded context (ADR 0059) — verification pipeline, marketplace, lead accounts
+  - name: Marketplace
+    description: Company-side lead marketplace — browse, buy, wallet (tenant plane; design call 3)
   - name: inventory
     description: Product / Batch / StockMovement aggregates per BRD §6.5 (ADR 0061)
   - name: crm
@@ -3719,7 +3719,7 @@ paths:
         strictly outranks the requester (an Administrator may approve any requestable permission
         without holding it, user lifecycle (create, update, deactivate, reactivate, unlock) included, except
         role management and approval, changing a user's permissions, tenant settings, marketplace purchase, recording
-        payments, payment and invoice access, tenant-wide visibility (read-all, users, roles, tenants, lead credits)
+        payments, payment and invoice access, tenant-wide visibility (read-all, users, roles, tenants, lead accounts)
         and the right to request elevation, which the Administrator must hold); or a super user / exempt operator
         acting in ANOTHER tenant (in the platform tenant an operator follows rank like anyone else).
         Never an impersonation session and never the requester. The approved grant ends no later than the
@@ -4087,7 +4087,7 @@ paths:
 
   # ============================================================================
   # Platform bounded context (ADR 0059) — Slice 1
-  # Verification pipeline + marketplace + lead credits.
+  # Verification pipeline + marketplace + lead accounts.
   # ============================================================================
 
   /api/v1/platform/unverified-contacts:
@@ -4096,7 +4096,13 @@ paths:
         - $ref: '#/components/parameters/XCommandId'
       tags: [Platform]
       summary: Create a raw unverified contact
-      description: Lead Agent registers a new prospect for verification.
+      description: |
+        Lead Agent registers a new prospect for verification. A mobile number a live contact (new, in call, busy or verified) or a lead
+        already holds is refused with 409 `contact_duplicate` (`holder_kind`, `holder_id`), and two creates of one number cannot
+        both pass; a rejected contact with the number only adds the `previously_rejected` warning. A number any contact of which
+        carries the do-not-contact mark (a rejected one too) is refused with 409 `do_not_contact`: the mark follows the number
+        until it is lifted. Answers `201` with the contact as `GET .../{id}` answers it plus `warnings` (ADR 0074); when the
+        read after the write fails, `201` with `{id}` alone. A refused field is `422` `validation_failed` with `errors[field] = [code]` (`required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
       requestBody:
         required: true
         content:
@@ -4111,17 +4117,39 @@ paths:
               schema: { $ref: '#/components/schemas/CreateUnverifiedContactResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: '`contact_duplicate`: a live contact or a lead holds this mobile number (`holder_kind`, `holder_id`); `do_not_contact`: the number carries the mark'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
     get:
       tags: [Platform]
+      x-list-key: platform.unverified_contacts
       summary: List unverified contacts (Platform-only)
-      description: Cursor-paginated list of contacts. Optional `status` filter.
+      description: |
+        Requires `platform.unverified_contacts.manage` on a platform token (a company token, an operator inside a company's
+        scope included, is refused). The supply console's queue, oldest first by default. Filters: `state` (repeated, at most
+        25 values), `callback_due` (busy contacts whose callback window began), `state_geo`, `city` (case-insensitive exact),
+        `created_from` / `created_to` (IST dates, inclusive), `q` (2 to 100 characters: a mobile number as people write it, or
+        the start of the name). `sort=callback_at:asc` lists the busy contacts only, the soonest callback first.
       parameters:
-        - name: status
+        - name: sort
           in: query
           required: false
-          schema: { type: string, enum: [new, in_call, verified, rejected, busy] }
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created_at:asc', 'created_at:desc', 'callback_at:asc']
+            default: 'created_at:asc'
+        - { name: state,        in: query, required: false, schema: { type: array, items: { type: string, enum: [new, in_call, verified, rejected, busy] } }, style: form, explode: true }
+        - { name: callback_due, in: query, required: false, schema: { type: boolean } }
+        - { name: state_geo,    in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: city,         in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: created_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: created_to,   in: query, required: false, schema: { type: string, format: date } }
+        - { name: q,            in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
       responses:
@@ -4133,6 +4161,116 @@ paths:
               schema: { $ref: '#/components/schemas/ListUnverifiedContactsResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+
+  /api/v1/platform/unverified-contacts/{id}:
+    get:
+      tags: [Platform]
+      summary: One contact, with everything staff see (Platform-only)
+      description: |
+        The whole form (personal data included), the state, the do-not-contact mark, the other holders of the mobile number
+        (`duplicates`: contacts of any state and leads), the number of calls and the lead it became.
+      parameters:
+        - $ref: '#/components/parameters/PathID'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Platform]
+      summary: Edit a contact still in the queue
+      description: |
+        Replaces the whole form of a `new`, `in_call` or `busy` contact (a verified or rejected one answers 409
+        `contact_not_editable`). A changed mobile number is checked for a duplicate like a create (409 `contact_duplicate`,
+        naming `holder_kind` and `holder_id`). A contact marked do-not-contact keeps its number (409 `do_not_contact`), and a number another contact has marked is refused the same way. `200` answers the contact as `GET` does; `422` `validation_failed` carries `errors[field] = [code]`
+        (codes: `required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUnverifiedContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The edited contact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`contact_not_editable`, `contact_duplicate` (with `holder_kind` and `holder_id`), or `write_conflict` (two edits swapping numbers deadlocked and this one was rolled back: nothing changed, retry)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/platform/unverified-contacts/{id}/do-not-contact:
+    post:
+      tags: [Platform]
+      summary: Mark a contact do-not-contact
+      description: |
+        No call is started, the contact cannot be verified or put on callback (409 `do_not_contact`), and its lead, if it has
+        one, comes off the marketplace (event `platform.contact_do_not_contact_set.v1`; a purchase already made is untouched).
+        The mark belongs to the number: every contact and lead of it obeys (a lead follows by event version). Marking a marked number changes nothing. `200` answers the contact as `GET` does.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DoNotContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The contact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /api/v1/platform/unverified-contacts/{id}/do-not-contact/lift:
+    post:
+      tags: [Platform]
+      summary: Lift a contact's do-not-contact mark
+      description: |
+        Calls may start again. A lead the mark took off the marketplace stays off until staff list it. `200` answers the contact
+        as `GET` does.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/PathID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DoNotContactRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The contact
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactDetailDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
   /api/v1/platform/unverified-contacts/{id}/calls:
@@ -4160,8 +4298,41 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`do_not_contact`: the contact is marked do-not-contact'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
+    get:
+      tags: [Platform]
+      x-list-key: platform.contact_calls
+      summary: A contact's logged calls (Platform-only)
+      description: The calls logged on the contact, newest first by default.
+      parameters:
+        - $ref: '#/components/parameters/PathID'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['logged_at:desc', 'logged_at:asc']
+            default: 'logged_at:desc'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListContactCallsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
 
   /api/v1/platform/unverified-contacts/{id}/verify:
     post:
@@ -4198,6 +4369,9 @@ paths:
     post:
       tags: [Platform]
       summary: Terminally reject an unverified contact
+      description: |
+        Closes a `new`, `in_call` or `busy` contact for good (reason required). A contact marked do-not-contact can be rejected
+        straight from `new` (a rejection contacts nobody) and keeps its mark: the mark stays on the number.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/PathID'
@@ -4215,28 +4389,56 @@ paths:
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
-  /api/v1/platform/marketplace/leads:
+  /api/v1/marketplace/leads:
     get:
-      tags: [Platform]
-      summary: Browse marketplace leads (tenant-facing)
+      tags: [Marketplace]
+      x-list-key: platform.marketplace_leads
+      summary: Browse the leads a company may still buy
       description: |
-        Cursor-paginated list of UNSOLD platform leads. All filters optional.
-        `product_ranges` + `dosage_forms` are CSV (`?product_ranges=Cardiac,Diabetic`)
-        and match ANY-overlap via GIN.
+        Requires `marketplace.leads.browse`. The listed leads with a slot left that the company has not bought, as a company that
+        has not bought them sees them: the name and the pincode masked, never an email, mobile, GSTIN, PAN, street or the full
+        pincode. Each lead carries its `quote` by the company's account (a complimentary account is quoted 0 to pay and the list
+        price beside it, a paid one the list price); the page carries `account_block` once (`null`, or why the company may not buy
+        now: `allowance_exhausted`, `daily_cap_reached`, `entitlement_ended`, `paid_mode_unavailable`). `sort=slots:desc` is the most slots left, and leads with as many slots left by most recently verified first.
+        Filters are repeated params (`state=MH&state=GJ`, at most 25 values): `state`, `district`, `city`, `pincode_prefix`
+        (exactly 3 digits, as many as the masked pincode shows), `business_type`, `medicine_system`, `order_value`,
+        `buy_timeline`, `tier`, `product_ranges` and `dosage_forms` (a lead matches when it has any). `has_drug_licence`,
+        `has_gst`, `gst_verified` and `exclusive` filter when `true`. `price_min` / `price_max` bound the quote's list price in paisa,
+        `verified_within_days` is 7, 30 or 90, `slots_min` a whole number. `q` (2 to 100 characters) is a search of words, each
+        matched by prefix against the words of the lead's city, district, state and product ranges, all of which the card shows
+        (a hyphen or any other mark separates words: "Navi Mumbai" is found by `mumbai`, "Anti-Diabetic" by `diabetic`): it never
+        matches a name, a mobile or a tax number. The `in_crm` flag is not here yet. An operator's `X-Tenant-Id` reads the scoped
+        company's view.
       parameters:
-        - { name: state,            in: query, required: false, schema: { type: string } }
-        - { name: city,             in: query, required: false, schema: { type: string } }
-        - { name: district,         in: query, required: false, schema: { type: string } }
-        - { name: pincode,          in: query, required: false, schema: { type: string } }
-        - { name: business_type,    in: query, required: false, schema: { type: string, enum: [PCD, ThirdParty] } }
-        - { name: medicine_system,  in: query, required: false, schema: { type: string, enum: [Allopathic, Ayurvedic] } }
-        - { name: order_value,      in: query, required: false, schema: { type: string, enum: [Below5000, Upto25000, Upto50000, Above50000] } }
-        - { name: buy_timeline,     in: query, required: false, schema: { type: string, enum: [WithinWeek, Within15Days, WithinMonth] } }
+        - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['last_verified_at:desc', 'price:asc', 'price:desc', 'slots:desc', 'order_value:desc']
+            default: 'last_verified_at:desc'
+        - { name: state,            in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: district,         in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: city,             in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: pincode_prefix,   in: query, required: false, schema: { type: array, items: { type: string, pattern: '^[0-9]{3}$' } }, style: form, explode: true }
+        - { name: business_type,    in: query, required: false, schema: { type: array, items: { type: string, enum: [PCD, ThirdParty] } }, style: form, explode: true }
+        - { name: medicine_system,  in: query, required: false, schema: { type: array, items: { type: string, enum: [Allopathic, Ayurvedic] } }, style: form, explode: true }
+        - { name: order_value,      in: query, required: false, schema: { type: array, items: { type: string, enum: [Below5000, Upto25000, Upto50000, Above50000] } }, style: form, explode: true }
+        - { name: buy_timeline,     in: query, required: false, schema: { type: array, items: { type: string, enum: [WithinWeek, Within15Days, WithinMonth] } }, style: form, explode: true }
+        - { name: tier,             in: query, required: false, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: product_ranges,   in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
+        - { name: dosage_forms,     in: query, required: false, schema: { type: array, items: { type: string, maxLength: 100 } }, style: form, explode: true }
         - { name: has_drug_licence, in: query, required: false, schema: { type: boolean } }
         - { name: has_gst,          in: query, required: false, schema: { type: boolean } }
         - { name: gst_verified,     in: query, required: false, schema: { type: boolean } }
-        - { name: product_ranges,   in: query, required: false, schema: { type: string }, description: 'Comma-separated' }
-        - { name: dosage_forms,     in: query, required: false, schema: { type: string }, description: 'Comma-separated' }
+        - { name: exclusive,        in: query, required: false, schema: { type: boolean } }
+        - { name: price_min,        in: query, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: 'Paisa' }
+        - { name: price_max,        in: query, required: false, schema: { type: integer, format: int64, minimum: 0 }, description: 'Paisa' }
+        - { name: verified_within_days, in: query, required: false, schema: { type: integer, enum: [7, 30, 90] } }
+        - { name: slots_min,        in: query, required: false, schema: { type: integer, minimum: 1 } }
+        - { name: q,                in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
       responses:
@@ -4248,68 +4450,177 @@ paths:
               schema: { $ref: '#/components/schemas/BrowseMarketplaceResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
 
-  /api/v1/platform/marketplace/leads/{id}/purchase:
-    post:
-      tags: [Platform]
-      summary: Purchase a marketplace lead with credits
+  /api/v1/marketplace/leads/{leadId}:
+    get:
+      tags: [Marketplace]
+      summary: One lead in full (company)
       description: |
-        Debits 1 credit from the caller's tenant lead-credit balance + transfers
-        the lead to the tenant's CRM (via the LeadPurchasedV1 event consumed by CRM).
+        Requires `marketplace.leads.browse`. The card, the note staff wrote for buyers (`public_note`), whether the contact's
+        consent is recorded, the verification history as `[{at, outcome}]` (no notes, no staff member), the price build-up and
+        `owned`: true with the company's `purchase` (as the purchase GET answers it, null when the caller may not read it) for
+        a lead the company holds. A lead that is unlisted, or sold out and not the company's, is 404 `lead_not_found`. An
+        operator's `X-Tenant-Id` reads the scoped company's view.
+      parameters:
+        - { name: leadId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceLeadDetailDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/marketplace/purchases:
+    get:
+      tags: [Marketplace]
+      x-list-key: platform.marketplace_purchases
+      summary: My purchases
+      description: |
+        Requires `marketplace.purchases.read`. Every purchase of the company (all members'), a page of `PurchaseDto`. A
+        failed purchase is listed with its `failure_code` and a null `lead` (the lead is released; nothing about it shows).
+        Filters: `state` (`pending`, `confirmed`, `failed`), `pricing_mode` (`complimentary`, `paid`) and `tier` (repeated, at most
+        25 values); `purchased_from` / `purchased_to` (IST dates, inclusive); `q` (2 to 100 characters, words matched by prefix
+        against the lead's city, district, state and product ranges). A `tier` or `q` filter leaves a failed purchase out (it
+        has no lead). An operator's `X-Tenant-Id` reads the scoped company's.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['purchased_at:desc', 'purchased_at:asc']
+            default: 'purchased_at:desc'
+        - { name: state,          in: query, required: false, schema: { type: array, items: { type: string, enum: [pending, confirmed, failed] } }, style: form, explode: true }
+        - { name: pricing_mode,   in: query, required: false, schema: { type: array, items: { type: string, enum: [complimentary, paid] } }, style: form, explode: true }
+        - { name: tier,           in: query, required: false, schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: purchased_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: purchased_to,   in: query, required: false, schema: { type: string, format: date } }
+        - { name: q,              in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListPurchasesResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Marketplace]
+      summary: Request to buy a marketplace lead
+      description: |
+        Requires `marketplace.leads.purchase`. Refuses an operator scope (`tenant_scope_not_supported`)
+        and an impersonation session (`impersonation_not_allowed`). The purchase is a saga (ADR 0086): the
+        request takes a slot on the lead and answers `201` with the purchase `pending`; the company's lead
+        account then charges it (free under the allowance) or declines it, and the lead confirms or fails the
+        purchase. Poll `GET /api/v1/marketplace/purchases/{purchaseId}` for the answer; a confirmed purchase
+        transfers the lead to the company's CRM (LeadPurchasedV1). A decline is final: the account's refusal
+        stands even if staff raise the allowance later. `201` answers the purchase as the GET does when the
+        caller may read it, else `{id}` only. An early refusal (allowance, daily cap, ended entitlement, paid
+        mode, already bought, sold out) answers 409 and writes nothing. The price is computed server-side.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
-        - $ref: '#/components/parameters/PathID'
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PurchaseLeadRequest' }
+            schema: { $ref: '#/components/schemas/RequestPurchaseBody' }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Purchased
+          description: Requested; the purchase is pending
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PurchaseLeadResponse' }
+              schema: { $ref: '#/components/schemas/PurchaseDto' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Lead already sold OR credit-row concurrency conflict
+          description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, already_owned, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/ValidationError' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
-  /api/v1/platform/lead-credits/topup:
-    post:
+  /api/v1/marketplace/purchases/{purchaseId}:
+    get:
+      tags: [Marketplace]
+      summary: Get a lead purchase
+      description: |
+        Requires `marketplace.purchases.read` (the company's purchases) or `marketplace.leads.purchase` (the caller's
+        own purchases only). A purchase that is not the caller's company's, or not the caller's own without the read
+        permission, is 404. `stalled` is true when the purchase has been pending past the saga's stall window. An operator
+        with platform tenant authority reads a company's purchase through `X-Tenant-Id` (reads only, ADR 0039), as it reads
+        the wallet; the purchase request refuses a foreign `X-Tenant-Id` (`tenant_scope_not_supported`).
       parameters:
-        - $ref: '#/components/parameters/XCommandId'
-      tags: [Platform]
-      summary: Top up a tenant's lead-credit balance (Platform-only)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/TopupLeadCreditsRequest' }
+        - name: purchaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
-          description: Topped up
+          description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TopupLeadCreditsResponse' }
+              schema: { $ref: '#/components/schemas/PurchaseDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/ValidationError' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
 
-  /api/v1/platform/lead-credits/balance:
+  /api/v1/marketplace/purchases/{purchaseId}/retry:
+    post:
+      tags: [Marketplace]
+      summary: Try a pending lead purchase again
+      description: |
+        Requires `marketplace.leads.purchase`; reads follow `GET /api/v1/marketplace/purchases/{purchaseId}`. Refuses an
+        operator scope (`tenant_scope_not_supported`) and an impersonation session (`impersonation_not_allowed`).
+        Re-sends the purchase's request by its id, for a purchase that is `stalled` (ADR 0086 section 5). It takes no new
+        slot, restarts the stall clock and is safe to repeat: the company's account answers a purchase once, so nothing is charged twice. On a confirmed purchase whose CRM link is not recorded yet it
+        publishes the purchase to the company's CRM again (the CRM ingests by purchase id, so the lead lands once); once the link is recorded it publishes nothing. Answers
+        the purchase as the GET does. A failed purchase is 409 `not_pending`.
+      parameters:
+        - name: purchaseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/XCommandId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The purchase, as the GET answers it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "The purchase failed (error: not_pending)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/lead-wallet:
     get:
-      tags: [Platform]
-      summary: Get current tenant's lead-credit balance
+      tags: [Marketplace]
+      summary: Get the company's lead wallet and free allowance
+      description: Requires `marketplace.wallet.read`. An operator's `X-Tenant-Id` reads the scoped company's wallet.
       parameters:
         - $ref: '#/components/parameters/XTenantId'
       responses:
@@ -4318,11 +4629,144 @@ paths:
           description: OK
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/LeadCreditBalanceResponse' }
+              schema: { $ref: '#/components/schemas/LeadWalletResponse' }
         '400': { $ref: '#/components/responses/TenantScopeInvalid' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/lead-wallet/entries:
+    get:
+      tags: [Marketplace]
+      x-list-key: platform.lead_wallet_entries
+      summary: The company's allowance statement
+      description: |
+        Requires `marketplace.wallet.read`. The free uses of the allowance and the charges, one line per purchase; a declined
+        request moved nothing and is not a line (so `kind` does not offer it). `lead_id` and `lead` (masked name and city) are
+        null once the company no longer owns the lead. Filters: `kind` (repeated), `at_from` / `at_to` (IST dates, inclusive).
+        An operator's `X-Tenant-Id` reads the scoped company's.
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['at:desc', 'at:asc']
+            default: 'at:desc'
+        - { name: kind,    in: query, required: false, schema: { type: array, items: { type: string, enum: [complimentary_use, charge] } }, style: form, explode: true }
+        - { name: at_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: at_to,   in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListWalletEntriesResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+
+  /api/v1/platform/lead-entitlements:
+    get:
+      tags: [Platform]
+      x-list-key: platform.lead_entitlements
+      summary: List the companies' free-allowance entitlements (staff)
+      description: |
+        Requires `platform.lead_entitlements.manage`. One row per company: the mode, the allowance staff set and what the
+        company has used. Filters: `mode` (repeated), `ended=true` (the end date has passed), `q` (prefix of the company
+        name, 2 to 100 characters). Companies with no end date sort last under `ends_on:asc`.
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['allowance_used:desc', 'ends_on:asc', 'company_name:asc']
+            default: 'allowance_used:desc'
+        - name: mode
+          in: query
+          required: false
+          schema: { type: array, items: { type: string, enum: [paid, complimentary] } }
+          style: form
+          explode: true
+        - name: ended
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, minLength: 2, maxLength: 100 }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListEntitlementsResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/platform/lead-entitlements/{tenantId}:
+    get:
+      tags: [Platform]
+      summary: Get one company's entitlement (staff)
+      description: Requires `platform.lead_entitlements.manage`. 404 `tenant_not_found` when the company has no account.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EntitlementDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Platform]
+      summary: Set one company's entitlement (staff, inside the company's scope)
+      description: |
+        Requires `platform.lead_entitlements.manage`. The company is named in the path and the write runs inside its
+        scope: without one, 400 `tenant_scope_reason_required`. Replaces the whole entitlement; the reason (1 to 500
+        characters) and the operator are kept with it and published as `platform.lead_entitlement_set.v1`. What the
+        allowance already took stays counted. Answers 200 with the entitlement as the GET (ADR 0074), 204 when the
+        caller may not read it. A refusal names its field: 422 `validation_failed` with `errors{<field>: [<rule>]}`
+        for `mode`, `allowance_total`, `ends_on`, `daily_cap`, `reason`. 404 `tenant_not_found`.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XCommandId'
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetEntitlementRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EntitlementDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
 
   /api/v1/inventory/products:
     post:
@@ -15440,10 +15884,18 @@ components:
         buy_timeline:      { type: string, enum: [WithinWeek, Within15Days, WithinMonth] }
 
     CreateUnverifiedContactResponse:
+      allOf:
+        - $ref: '#/components/schemas/ContactDetailDto'
+        - $ref: '#/components/schemas/CreateUnverifiedContactWarnings'
+
+    CreateUnverifiedContactWarnings:
       type: object
-      required: [contact_id]
+      required: [warnings]
       properties:
-        contact_id: { type: string, format: uuid }
+        warnings:
+          type: array
+          items: { type: string, enum: [previously_rejected] }
+          description: "previously_rejected: a contact with this mobile number was rejected before (a warning, never a refusal)"
 
     LogVerificationCallRequest:
       type: object
@@ -15940,7 +16392,7 @@ components:
 
     UnverifiedContactDto:
       type: object
-      required: [id, state, contact_name, mobile_e164, created_at, created_by_membership_id]
+      required: [id, state, contact_name, mobile_e164, created_at, created_by_membership_id, do_not_contact, callback_at, callback_end_at]
       properties:
         id:                        { type: string, format: uuid }
         state:                     { type: string, enum: [new, in_call, verified, rejected, busy] }
@@ -15950,98 +16402,339 @@ components:
         state_geo:                 { type: string }
         created_at:                { type: string, format: date-time }
         created_by_membership_id:  { type: string, format: uuid }
+        do_not_contact:            { type: boolean }
+        callback_at:               { type: string, format: date-time, nullable: true, description: "The busy window's start, null outside it" }
+        callback_end_at:           { type: string, format: date-time, nullable: true }
 
     ListUnverifiedContactsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/UnverifiedContactDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string }
+
+    ContactHolderDto:
+      type: object
+      required: [kind, id, state, at]
+      properties:
+        kind:  { type: string, enum: [contact, lead] }
+        id:    { type: string, format: uuid }
+        state: { type: string, description: "A contact's lifecycle state, or a lead's listing state" }
+        at:    { type: string, format: date-time }
+
+    DoNotContactDto:
+      type: object
+      required: [on, reason, set_at, set_by_membership_id]
+      properties:
+        on:                  { type: boolean }
+        reason:              { type: string }
+        set_at:              { type: string, format: date-time, nullable: true }
+        set_by_membership_id: { type: string, format: uuid, nullable: true }
+
+    DoNotContactRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
+
+    ContactDetailDto:
+      allOf:
+        - $ref: '#/components/schemas/UnverifiedContactDto'
+        - type: object
+          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, calls_count]
+          properties:
+            rejection_reason: { type: string }
+            email:            { type: string }
+            pincode:          { type: string }
+            district:         { type: string }
+            street:           { type: string }
+            has_drug_licence: { type: boolean }
+            has_gst:          { type: boolean }
+            gst_number:       { type: string }
+            has_pan:          { type: boolean }
+            pan_number:       { type: string }
+            business_type:    { type: string }
+            medicine_system:  { type: string }
+            product_ranges:   { type: array, items: { type: string } }
+            dosage_forms:     { type: array, items: { type: string } }
+            order_value:      { type: string }
+            buy_timeline:     { type: string }
+            platform_lead_id: { type: string, format: uuid, nullable: true }
+            verified_at:      { type: string, format: date-time, nullable: true }
+            rejected_at:      { type: string, format: date-time, nullable: true }
+            do_not_contact_mark: { $ref: '#/components/schemas/DoNotContactDto' }
+            duplicates:
+              type: array
+              items: { $ref: '#/components/schemas/ContactHolderDto' }
+            calls_count:      { type: integer }
+
+    CallbackWindowDto:
+      type: object
+      required: [start_at, end_at]
+      properties:
+        start_at: { type: string, format: date-time }
+        end_at:   { type: string, format: date-time }
+
+    VerificationCallDto:
+      type: object
+      required: [id, outcome, notes, callback_window, logged_at, logged_by_membership_id]
+      properties:
+        id:                      { type: string, format: uuid }
+        outcome:                 { type: string, enum: [verified, rejected, busy, no_answer, wrong_number] }
+        notes:                   { type: string }
+        callback_window:         { allOf: [{ $ref: '#/components/schemas/CallbackWindowDto' }], nullable: true }
+        logged_at:               { type: string, format: date-time }
+        logged_by_membership_id: { type: string, format: uuid }
+
+    ListContactCallsResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/VerificationCallDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string }
+
+    QuoteDto:
+      type: object
+      required: [pricing_mode, amount_paisa, list_price_paisa]
+      properties:
+        pricing_mode:     { type: string, enum: [complimentary, paid] }
+        amount_paisa:     { type: integer, format: int64, description: What the company pays; 0 on a complimentary account }
+        list_price_paisa: { type: integer, format: int64 }
 
     MarketplaceLeadDto:
       type: object
+      description: A lead as a company that has not bought it sees it. No email, mobile, GSTIN, PAN, street or full pincode. `in_crm` follows with the CRM numbers.
       required:
         - id
-        - contact_name
+        - masked_name
         - city
         - district
         - state
-        - pincode
-        - has_drug_licence
-        - has_gst
-        - gst_verified
-        - has_pan
+        - pincode_masked
         - business_type
         - medicine_system
         - order_value
         - buy_timeline
-        - verified_at
+        - has_drug_licence
+        - has_gst
+        - gst_verified
+        - tier
+        - quote
+        - buyers
+        - sale_limit
+        - slots_left
+        - exclusive
+        - last_verified_at
+        - verified_via
       properties:
-        id:                { type: string, format: uuid }
-        contact_name:      { type: string }
-        city:              { type: string }
-        district:          { type: string }
-        state:             { type: string }
-        pincode:           { type: string }
-        has_drug_licence:  { type: boolean }
-        has_gst:           { type: boolean }
-        gst_verified:      { type: boolean }
-        has_pan:           { type: boolean }
-        business_type:     { type: string }
-        medicine_system:   { type: string }
-        product_ranges:    { type: array, items: { type: string } }
-        dosage_forms:      { type: array, items: { type: string } }
-        order_value:       { type: string }
-        buy_timeline:      { type: string }
-        verified_at:       { type: string, format: date-time }
+        id:               { type: string, format: uuid }
+        masked_name:      { type: string }
+        city:             { type: string }
+        district:         { type: string }
+        state:            { type: string }
+        pincode_masked:   { type: string, description: 'First three digits and ***' }
+        business_type:    { type: string }
+        medicine_system:  { type: string }
+        product_ranges:   { type: array, items: { type: string } }
+        dosage_forms:     { type: array, items: { type: string } }
+        order_value:      { type: string }
+        buy_timeline:     { type: string }
+        has_drug_licence: { type: boolean }
+        has_gst:          { type: boolean }
+        gst_verified:     { type: boolean }
+        tier:             { type: string }
+        quote:            { $ref: '#/components/schemas/QuoteDto' }
+        buyers:           { type: integer }
+        sale_limit:       { type: integer }
+        slots_left:       { type: integer }
+        exclusive:        { type: boolean }
+        last_verified_at: { type: string, format: date-time }
+        verified_via:     { type: string }
 
     BrowseMarketplaceResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort, account_block]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/MarketplaceLeadDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string }
+        account_block:
+          type: string
+          nullable: true
+          description: Why the company may not buy now (allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable); null when nothing blocks.
 
-    PurchaseLeadRequest:
-      type: object
-      required: [amount_paisa]
-      properties:
-        amount_paisa: { type: integer, format: int64, minimum: 1, description: 'INR paise. Forensic price field. Slice 1 always charges 1 credit per lead.' }
+    MarketplaceLeadDetailDto:
+      description: The card plus what only the detail shows.
+      allOf:
+        - $ref: '#/components/schemas/MarketplaceLeadDto'
+        - type: object
+          required: [public_note, consent_recorded, verification_calls, quote_breakdown, owned, purchase]
+          properties:
+            public_note:      { type: string }
+            consent_recorded: { type: boolean }
+            verification_calls:
+              type: array
+              items:
+                type: object
+                required: [at, outcome]
+                properties:
+                  at:      { type: string, format: date-time }
+                  outcome: { type: string }
+            quote_breakdown:
+              type: object
+              required: [base_paisa, volume_discount_bps, list_price_paisa, pricing_mode, amount_paisa]
+              properties:
+                base_paisa:          { type: integer, format: int64 }
+                volume_discount_bps: { type: integer }
+                list_price_paisa:    { type: integer, format: int64 }
+                pricing_mode:        { type: string }
+                amount_paisa:        { type: integer, format: int64 }
+            owned:    { type: boolean }
+            purchase:
+              nullable: true
+              allOf:
+                - $ref: '#/components/schemas/PurchaseDto'
 
-    PurchaseLeadResponse:
+    RequestPurchaseBody:
       type: object
-      required: [purchase_id, platform_lead_id]
+      required: [lead_id]
       properties:
-        purchase_id:      { type: string, format: uuid, description: 'Correlation ID also carried on LeadPurchasedV1' }
-        platform_lead_id: { type: string, format: uuid }
+        lead_id:                  { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
 
-    TopupLeadCreditsRequest:
+    PurchaseLeadDto:
       type: object
-      required: [tenant_id, delta, reason]
+      required: [masked_name, city, district, state, tier]
+      description: The lead of a purchase as its buyer sees it. The whole object is null once the buyer can no longer see the lead (a failed purchase released it).
       properties:
-        tenant_id: { type: string, format: uuid }
-        delta:     { type: integer, format: int64, minimum: 1 }
-        reason:    { type: string, minLength: 1 }
+        masked_name: { type: string }
+        city:        { type: string }
+        district:    { type: string }
+        state:       { type: string }
+        tier:        { type: string }
 
-    TopupLeadCreditsResponse:
+    PurchaseDto:
       type: object
-      required: [tenant_id, new_balance]
+      required: [id, lead_id, state, pricing_mode, list_price_paisa, amount_paisa, failure_code, purchased_at, confirmed_at, failed_at, buyer_membership_id, crm_lead_id, crm_linked_existing, lead, stalled]
       properties:
-        tenant_id:   { type: string, format: uuid }
-        new_balance: { type: integer, format: int64 }
+        id:                       { type: string, format: uuid, description: 'Also the correlation id carried on the purchase events.' }
+        lead_id:                  { type: string, format: uuid }
+        state:                    { type: string, enum: [pending, confirmed, failed] }
+        pricing_mode:             { type: string, enum: [paid, complimentary], nullable: true, description: Null until the account charged the purchase. }
+        list_price_paisa:         { type: integer, format: int64, description: The price at the moment of the request. }
+        amount_paisa:             { type: integer, format: int64, nullable: true, description: "Null until charged; 0 under a free allowance." }
+        failure_code:             { type: string, nullable: true, description: "Why a failed purchase was refused: the account's code, for example allowance_exhausted." }
+        purchased_at:             { type: string, format: date-time, description: When the purchase was requested. }
+        confirmed_at:             { type: string, format: date-time, nullable: true }
+        failed_at:                { type: string, format: date-time, nullable: true }
+        buyer_membership_id:      { type: string, format: uuid }
+        crm_lead_id:              { type: string, format: uuid, nullable: true, description: Null until the CRM reports the lead landed. }
+        crm_linked_existing:      { type: boolean, description: True when the CRM linked the purchase to a lead the company already had. }
+        lead:                     { allOf: [{ $ref: '#/components/schemas/PurchaseLeadDto' }], nullable: true }
+        stalled:                  { type: boolean, description: Derived on read; true when the purchase has been pending past the stall window (see the lead purchase runbook). }
 
-    LeadCreditBalanceResponse:
+    LeadWalletResponse:
       type: object
-      required: [tenant_id, balance]
+      required: [tenant_id, company_name, mode, allowance_total, allowance_used, allowance_left, ends_on, daily_cap, used_today, balance_paisa, block]
       properties:
-        tenant_id: { type: string, format: uuid }
-        balance:   { type: integer, format: int64 }
+        tenant_id:       { type: string, format: uuid }
+        company_name:    { type: string }
+        mode:            { type: string, enum: [paid, complimentary], description: "A paid company buys from its wallet, which is gated off until a payment gateway exists (paid_mode_unavailable); a complimentary one buys free under the allowance staff set." }
+        allowance_total: { type: integer, nullable: true, description: "Free purchases staff granted; null is unlimited." }
+        allowance_used:  { type: integer }
+        allowance_left:  { type: integer, nullable: true }
+        ends_on:         { type: string, format: date, nullable: true, description: "Last day (inclusive, IST) the entitlement buys." }
+        daily_cap:       { type: integer, nullable: true, description: "Most purchases per IST business day." }
+        used_today:      { type: integer }
+        balance_paisa:   { type: integer, format: int64 }
+        block:           { type: string, nullable: true, enum: [allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable], description: "Why buying is refused today; null when nothing blocks." }
+
+    EntitlementDto:
+      type: object
+      required: [tenant_id, company_name, slug, mode, allowance_total, allowance_used, allowance_left, ends_on, daily_cap, used_today, set_at, set_by_person_id]
+      properties:
+        tenant_id:        { type: string, format: uuid }
+        company_name:     { type: string }
+        slug:             { type: string, description: "The company's slug; staff enter its scope with it." }
+        mode:             { type: string, enum: [paid, complimentary] }
+        allowance_total:  { type: integer, nullable: true, description: "Free purchases staff granted; null is unlimited." }
+        allowance_used:   { type: integer }
+        allowance_left:   { type: integer, nullable: true }
+        ends_on:          { type: string, format: date, nullable: true, description: "Last day (inclusive, IST) the entitlement buys." }
+        daily_cap:        { type: integer, nullable: true }
+        used_today:       { type: integer, description: "Purchases of today, the IST business day." }
+        set_at:           { type: string, format: date-time, nullable: true, description: "When staff last set it; null: never." }
+        set_by_person_id: { type: string, format: uuid, nullable: true }
+
+    ListPurchasesResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/PurchaseDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the server applied." }
+
+    LeadWalletEntryDto:
+      type: object
+      required: [id, kind, purchase_id, lead_id, lead, amount_paisa, list_price_paisa, balance_after_paisa, allowance_used_after, at]
+      properties:
+        id:                   { type: string, format: uuid }
+        kind:                 { type: string, enum: [complimentary_use, charge] }
+        purchase_id:          { type: string, format: uuid }
+        lead_id:              { type: string, format: uuid, nullable: true }
+        lead:
+          type: object
+          nullable: true
+          required: [masked_name, city]
+          properties:
+            masked_name: { type: string }
+            city:        { type: string }
+        amount_paisa:         { type: integer, format: int64, description: What was paid; 0 for a free use }
+        list_price_paisa:     { type: integer, format: int64 }
+        balance_after_paisa:  { type: integer, format: int64 }
+        allowance_used_after: { type: integer }
+        at:                   { type: string, format: date-time }
+
+    ListWalletEntriesResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/LeadWalletEntryDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the server applied." }
+
+    ListEntitlementsResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/EntitlementDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the server applied." }
+
+    SetEntitlementRequest:
+      type: object
+      additionalProperties: false
+      required: [mode, reason]
+      properties:
+        mode:            { type: string, enum: [paid, complimentary] }
+        allowance_total: { type: integer, nullable: true, minimum: 1, maximum: 1000000, description: "Complimentary only; null is unlimited." }
+        ends_on:         { type: string, format: date, nullable: true, description: "Complimentary only; not before today (IST)." }
+        daily_cap:       { type: integer, nullable: true, minimum: 1, maximum: 1000000, description: "Complimentary only." }
+        reason:          { type: string, minLength: 1, maxLength: 500 }
+
     BulkImportSuppliersRequest:
       type: object
       additionalProperties: false

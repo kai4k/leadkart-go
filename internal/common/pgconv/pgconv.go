@@ -108,6 +108,12 @@ func PgDateBeforeAll() pgtype.Date {
 	return pgtype.Date{InfinityModifier: pgtype.NegativeInfinity, Valid: true}
 }
 
+// PgDateAfterAll is the date infinity, after every date (9999-12-31 included): the high sentinel a "no end" bound
+// compares against with a strict less-than.
+func PgDateAfterAll() pgtype.Date {
+	return pgtype.Date{InfinityModifier: pgtype.Infinity, Valid: true}
+}
+
 // UUIDFromPg unwraps a pgtype.UUID; NULL returns uuid.Nil. Callers needing
 // to distinguish NULL from the zero UUID test p.Valid before calling.
 func UUIDFromPg(p pgtype.UUID) uuid.UUID {

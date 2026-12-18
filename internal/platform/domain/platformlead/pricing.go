@@ -27,8 +27,7 @@ const (
 // ComputePurchasePricePaisa returns the price a buyer pays, given the tier
 // base price, how many buyers already hold the lead (priorShareCount), and the
 // buyer's package discount in basis points (0 until the subscription concept
-// exists). The result is always >= 1 paisa (the lead_purchases CHECK + the
-// LeadPurchase ctor both require a positive amount).
+// exists). A zero base is zero: a complimentary lead (amount 0) is allowed.
 func ComputePurchasePricePaisa(tierBasePaisa int64, priorShareCount, packageDiscountBps int) int64 {
 	if tierBasePaisa <= 0 {
 		return 0
@@ -45,8 +44,5 @@ func ComputePurchasePricePaisa(tierBasePaisa int64, priorShareCount, packageDisc
 		totalBps = totalDiscountBpsCap
 	}
 	price := tierBasePaisa * int64(bpsDenominator-totalBps) / int64(bpsDenominator)
-	if price < 1 {
-		price = 1
-	}
 	return price
 }

@@ -100,3 +100,30 @@ func TestRejectUnverifiedContact_FromInCallState(t *testing.T) {
 		t.Errorf("state=%q want rejected", loaded.State())
 	}
 }
+
+// A contact marked do-not-contact while still new can be rejected: a rejection never contacts the person, so the mark does not
+// block it, and the mark stays on the contact.
+func TestRejectUnverifiedContact_ANewContactMarkedDoNotContact(t *testing.T) {
+	t.Parallel()
+
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	agentID := unverifiedcontact.MembershipID(ids.NewV7().String())
+	cID := unverifiedcontact.ID(ids.NewV7().String())
+	c, err := unverifiedcontact.New(cID, sampleForm(t), agentID, nowFunc())
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := contacts.Add(t.Context(), c); err != nil {
+		t.Fatalf("seed add: %v", err)
+	}
+	markNumber(t, contacts, cID, agentID)
+
+	h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
+	if err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: cID, Reason: "wrong number", RejectedBy: agentID}); err != nil {
+		t.Fatalf("handle = %v, want the marked contact rejected", err)
+	}
+	loaded, _ := contacts.GetByID(t.Context(), cID)
+	if loaded.State() != unverifiedcontact.StateRejected || !loaded.DoNotContact().On {
+		t.Errorf("state = %q, mark on = %v; want rejected with the mark kept", loaded.State(), loaded.DoNotContact().On)
+	}
+}

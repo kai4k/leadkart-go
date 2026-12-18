@@ -81,15 +81,15 @@ func TestRequireFreshStamp_ImpersonationToken_NoRoutePatternIsRefused(t *testing
 func TestImpersonationRefused_FailsClosedOnShapesItCannotParse(t *testing.T) {
 	t.Parallel()
 	cases := map[string]bool{
-		"":                            true, // no pattern at all
-		"/api/v1/platform/stats":      true, // method-less pattern: a path
-		"/api/v1/platform/{anything}": true,
-		"GET /api/v1/platform/stats":  true,
-		"/api/v1/users":               false, // method-less, outside the plane, not listed
-		"GET /api/v1/users":           false,
-		"GET /api/v1/auth/sessions":   true,  // pinned list
-		"/api/v1/platform":            false, // the prefix needs its trailing slash
-		"POST /api/v1/platform/marketplace/leads/{id}/purchase": true,
+		"":                                   true, // no pattern at all
+		"/api/v1/platform/stats":             true, // method-less pattern: a path
+		"/api/v1/platform/{anything}":        true,
+		"GET /api/v1/platform/stats":         true,
+		"/api/v1/users":                      false, // method-less, outside the plane, not listed
+		"GET /api/v1/users":                  false,
+		"GET /api/v1/auth/sessions":          true,  // pinned list
+		"/api/v1/platform":                   false, // the prefix needs its trailing slash
+		"POST /api/v1/marketplace/purchases": true,
 	}
 	for pattern, want := range cases {
 		if got := authn.ImpersonationRefused(pattern); got != want {
@@ -98,50 +98,31 @@ func TestImpersonationRefused_FailsClosedOnShapesItCannotParse(t *testing.T) {
 	}
 }
 
-// ----- the two tenant-plane reads under /platform/ (fix round item 5) ---------
+// ----- no platform path is open to a session -----------------------------------
 
-func TestImpersonationRefused_TheTwoTenantPlaneReadsStayOpen(t *testing.T) {
+// TestSessionPolicy_NoOpenPlatformReads: the marketplace reads left /platform (D5), so no
+// /api/v1/platform/ route, read or write, is open to an impersonation token; the purchase
+// is refused by name.
+func TestSessionPolicy_NoOpenPlatformReads(t *testing.T) {
 	t.Parallel()
-	open := []string{
+	for _, pattern := range []string{
 		"GET /api/v1/platform/marketplace/leads",
 		"GET /api/v1/platform/lead-credits/balance",
-	}
-	if got := authn.ImpersonationOpenPlatformReads(); !slicesEqual(got, open) {
-		t.Fatalf("ImpersonationOpenPlatformReads = %v; want exactly %v", got, open)
-	}
-	for _, pattern := range open {
-		if authn.ImpersonationRefused(pattern) {
-			t.Errorf("%s must be open to an impersonation session (a tenant-plane read gated by tenant permissions)", pattern)
-		}
-		v := &sessionStampValidator{fakeStampValidator: fakeStampValidator{fresh: true}, live: true}
-		rec, s := serveOnMux(t, pattern, impersonationClaims(stampPersonID, stampPersonID, "sess-1"), v)
-		if rec.Code != http.StatusOK || !s.called {
-			t.Errorf("%s: status %d called %v; want 200", pattern, rec.Code, s.called)
-		}
-	}
-	// Spending and every other platform route stay refused; the method matters.
-	for _, pattern := range []string{
-		"POST /api/v1/platform/marketplace/leads/{id}/purchase",
 		"POST /api/v1/platform/lead-credits/topup",
-		"POST /api/v1/platform/marketplace/leads", // same path, other method
+		"GET /api/v1/platform/lead-entitlements",
+		"GET /api/v1/platform/catalogue/leads",
 		"GET /api/v1/platform/stats",
+		"POST /api/v1/marketplace/purchases",
 	} {
 		if !authn.ImpersonationRefused(pattern) {
-			t.Errorf("%s must stay refused", pattern)
+			t.Errorf("%s must be refused to an impersonation session", pattern)
 		}
 	}
-}
-
-func slicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	for _, pattern := range []string{"GET /api/v1/marketplace/leads", "GET /api/v1/lead-wallet"} {
+		if authn.ImpersonationRefused(pattern) {
+			t.Errorf("%s is a tenant-plane read and stays open to a support session", pattern)
 		}
 	}
-	return true
 }
 
 // ----- a company that is no longer active (review G2c N1) --------------------

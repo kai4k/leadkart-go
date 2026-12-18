@@ -79,6 +79,9 @@ func (h LogVerificationCallHandler) Handle(
 	var out LogVerificationCallResult
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		err := h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
+			if err := c.RefuseCall(); err != nil {
+				return false, err
+			}
 			// Move to InCall so the log row's "on the phone now"
 			// semantic matches state. StartCall is idempotent.
 			if c.State() == unverifiedcontact.StateNew || c.State() == unverifiedcontact.StateBusy {

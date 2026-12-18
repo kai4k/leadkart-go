@@ -10,11 +10,16 @@ import (
 	"context"
 	"sync"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit/leadcredittest"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact/donotcontacttest"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact/unverifiedcontacttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall/verificationcalltest"
 	"github.com/leadkart/leadkart-go/internal/platform/integrationevents"
@@ -49,13 +54,13 @@ func NewFakePlatformLeadRepository() *FakePlatformLeadRepository {
 	return platformleadtest.NewFakeRepository()
 }
 
-// FakeLeadCreditRepository aliases the canonical
-// [leadcredittest.FakeRepository].
-type FakeLeadCreditRepository = leadcredittest.FakeRepository
+// FakeLeadAccountRepository aliases the canonical
+// [leadaccounttest.FakeRepository].
+type FakeLeadAccountRepository = leadaccounttest.FakeRepository
 
-// NewFakeLeadCreditRepository forwards to the canonical constructor.
-func NewFakeLeadCreditRepository() *FakeLeadCreditRepository {
-	return leadcredittest.NewFakeRepository()
+// NewFakeLeadAccountRepository forwards to the canonical constructor.
+func NewFakeLeadAccountRepository() *FakeLeadAccountRepository {
+	return leadaccounttest.NewFakeRepository()
 }
 
 // ----- FakeUnitOfWork -------------------------------------------------------
@@ -68,7 +73,7 @@ func NewFakeLeadCreditRepository() *FakeLeadCreditRepository {
 //
 // Usage:
 //
-//	credits := platformtest.NewFakeLeadCreditRepository()
+//	accounts := platformtest.NewFakeLeadAccountRepository()
 //	leads   := platformtest.NewFakePlatformLeadRepository()
 //	uow := platformtest.NewFakeUnitOfWork(credits, leads)
 //
@@ -162,10 +167,146 @@ func (f *FakeOutbox) Reset() {
 
 var (
 	_ pg.UnitOfWork     = (*FakeUnitOfWork)(nil)
-	_ TransactionalFake = (*FakeLeadCreditRepository)(nil)
+	_ TransactionalFake = (*FakeLeadAccountRepository)(nil)
 	_ TransactionalFake = (*FakePlatformLeadRepository)(nil)
+	_ TransactionalFake = (*FakeOutbox)(nil)
 	_ TransactionalFake = (*FakeUnverifiedContactRepository)(nil)
 )
 
 // Pins the query import while fakes ship ahead of the read-model adapter.
 var _ = query.UnverifiedContactView{}
+
+// Snapshot makes the outbox transactional: events enqueued in a unit of work that fails are gone, as the outbox row is
+// rolled back with its transaction.
+func (f *FakeOutbox) Snapshot() func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := append([]integrationevents.Event(nil), f.Events...)
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.Events = kept
+	}
+}
+
+// ----- marketplace read model fake -----------------------------------------
+
+// FakeMarketplace is the marketplace browse and lead read models over fixed rows: it answers the rows it holds (at most
+// limit) whatever the sort, filter and cursor, and keeps the last call so a test can see what the port asked for.
+type FakeMarketplace struct {
+	mu       sync.Mutex
+	Leads    []query.MarketplaceLead
+	Details  map[platformlead.ID]query.MarketplaceLeadDetail
+	LastCall FakeBrowseCall
+}
+
+// FakeBrowseCall is what the last browse was asked.
+type FakeBrowseCall struct {
+	Tenant platformlead.TenantID
+	Sort   string
+	Filter query.MarketplaceFilter
+	Cursor string
+	Limit  int
+}
+
+// NewFakeMarketplace returns an empty fake.
+func NewFakeMarketplace() *FakeMarketplace {
+	return &FakeMarketplace{Details: map[platformlead.ID]query.MarketplaceLeadDetail{}}
+}
+
+var (
+	_ query.MarketplaceBrowser    = (*FakeMarketplace)(nil)
+	_ query.MarketplaceLeadGetter = (*FakeMarketplace)(nil)
+)
+
+// BrowseMarketplace answers the rows it holds.
+func (f *FakeMarketplace) BrowseMarketplace(_ context.Context, tenant platformlead.TenantID, sort listquery.Sort, flt query.MarketplaceFilter, cursor pagination.Cursor, limit int) ([]query.MarketplaceLead, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCall = FakeBrowseCall{Tenant: tenant, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
+	return f.Leads[:min(limit, len(f.Leads))], nil
+}
+
+// GetMarketplaceLead answers the detail it holds, or [platformlead.ErrNotFound].
+func (f *FakeMarketplace) GetMarketplaceLead(_ context.Context, _ platformlead.TenantID, id platformlead.ID) (query.MarketplaceLeadDetail, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, ok := f.Details[id]
+	if !ok {
+		return query.MarketplaceLeadDetail{}, platformlead.ErrNotFound
+	}
+	return d, nil
+}
+
+// ----- purchases and statement read model fakes -----------------------------
+
+// FakePurchases is the My purchases read model over fixed records: it answers the records it holds (at most limit)
+// whatever the sort, filter and cursor, and keeps the last call so a test can see what the port asked for.
+type FakePurchases struct {
+	mu       sync.Mutex
+	Records  []query.PurchaseRecord
+	LastCall FakePurchasesCall
+}
+
+// FakePurchasesCall is what the last list was asked.
+type FakePurchasesCall struct {
+	Tenant platformlead.TenantID
+	Only   *unverifiedcontact.MembershipID
+	Sort   string
+	Filter query.PurchaseFilter
+	Cursor string
+	Limit  int
+}
+
+var _ query.PurchaseLister = (*FakePurchases)(nil)
+
+// ListPurchases answers the records it holds.
+func (f *FakePurchases) ListPurchases(_ context.Context, tenant platformlead.TenantID, only *unverifiedcontact.MembershipID, sort listquery.Sort, flt query.PurchaseFilter, cursor pagination.Cursor, limit int) ([]query.PurchaseRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCall = FakePurchasesCall{Tenant: tenant, Only: only, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
+	return f.Records[:min(limit, len(f.Records))], nil
+}
+
+// FakeWalletEntries is the allowance statement read model over fixed entries, like [FakePurchases].
+type FakeWalletEntries struct {
+	mu       sync.Mutex
+	Entries  []query.WalletEntry
+	LastCall FakeWalletEntriesCall
+}
+
+// FakeWalletEntriesCall is what the last statement read was asked.
+type FakeWalletEntriesCall struct {
+	Tenant leadaccount.TenantID
+	Sort   string
+	Filter query.WalletEntryFilter
+	Cursor string
+	Limit  int
+}
+
+var _ query.WalletEntryReader = (*FakeWalletEntries)(nil)
+
+// ListWalletEntries answers the entries it holds.
+func (f *FakeWalletEntries) ListWalletEntries(_ context.Context, tenant leadaccount.TenantID, sort listquery.Sort, flt query.WalletEntryFilter, cursor pagination.Cursor, limit int) ([]query.WalletEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.LastCall = FakeWalletEntriesCall{Tenant: tenant, Sort: sort.String(), Filter: flt, Cursor: cursor.ID, Limit: limit}
+	return f.Entries[:min(limit, len(f.Entries))], nil
+}
+
+// FakeMobileRegistry aliases the canonical in-memory mobile registry.
+type FakeMobileRegistry = unverifiedcontacttest.FakeMobileRegistry
+
+// NewFakeMobileRegistry forwards to the canonical constructor.
+func NewFakeMobileRegistry(contacts *FakeUnverifiedContactRepository) *FakeMobileRegistry {
+	return unverifiedcontacttest.NewFakeMobileRegistry(contacts)
+}
+
+// FakeDoNotContactRepository aliases the canonical in-memory do-not-contact register.
+type FakeDoNotContactRepository = donotcontacttest.FakeRepository
+
+// NewFakeDoNotContactRepository answers the register the fake contacts read their mark from: the contacts and the register
+// are one store of marks, as the adapter's contacts read the register under the number's lock.
+func NewFakeDoNotContactRepository(contacts *FakeUnverifiedContactRepository) *FakeDoNotContactRepository {
+	return contacts.Numbers
+}

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/platform/domain/leadcredit"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
@@ -173,9 +173,12 @@ func TestArch_FromDomainEvent_HandlesAllRegisteredDomainEvents(t *testing.T) {
 		unverifiedcontact.MarkedBusyEvent{},
 		verificationcall.LoggedEvent{},
 		platformlead.VerifiedEvent{},
-		platformlead.PurchasedEvent{},
-		// The credit mapper reads the tenant, so this sample carries a valid one.
-		leadcredit.AdjustedEvent{TenantID: leadcredit.TenantID(uuid.NewString())},
+		platformlead.PurchaseConfirmedEvent{},
+		platformlead.PurchaseRequestedEvent{TenantID: platformlead.TenantID(uuid.NewString())},
+		platformlead.PurchaseFailedEvent{TenantID: platformlead.TenantID(uuid.NewString())},
+		platformlead.ListingChangedEvent{},
+		// The entitlement mapper reads the tenant, so this sample carries a valid one.
+		leadaccount.EntitlementSetEvent{TenantID: leadaccount.TenantID(uuid.NewString())},
 	}
 
 	for _, s := range samples {

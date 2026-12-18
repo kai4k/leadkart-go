@@ -12,7 +12,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
+	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
 )
 
@@ -103,7 +103,7 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	f.requireImpersonationRefused(t, "cancel a request", http.MethodPost, "/api/v1/permission-requests/"+someID+"/cancel", tok, map[string]string{})
 
 	// The platform plane: no sub-impersonation, no listing or ending sessions,
-	// no stats, no person administration, no marketplace spending, no top-ups.
+	// no stats, no person administration, no marketplace spending.
 	f.requireImpersonationRefused(t, "open another session", http.MethodPost, "/api/v1/platform/impersonation/sessions", tok,
 		ports.CreateImpersonationSessionRequest{TargetTenantID: tenantA.TenantID, Reason: "sub-impersonation attempt", DurationMinutes: 30})
 	f.requireImpersonationRefused(t, "list sessions", http.MethodGet, "/api/v1/platform/impersonation/sessions", tok, nil)
@@ -111,21 +111,27 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 	f.requireImpersonationRefused(t, "platform stats", http.MethodGet, "/api/v1/platform/stats", tok, nil)
 	f.requireImpersonationRefused(t, "platform tenants", http.MethodGet, "/api/v1/platform/tenants", tok, nil)
 	f.requireImpersonationRefused(t, "platform persons", http.MethodGet, "/api/v1/platform/persons", tok, nil)
-	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/platform/marketplace/leads/"+someID+"/purchase", tok, map[string]string{})
-	f.requireImpersonationRefused(t, "lead credit top-up", http.MethodPost, "/api/v1/platform/lead-credits/topup", tok, map[string]string{})
-	// The two tenant-plane reads under /platform/ are NOT refused: they read the
+	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/marketplace/purchases", tok, map[string]string{"lead_id": someID})
+	// The two tenant-plane reads (marketplace browse, lead wallet) are NOT refused: they read the
 	// supported tenant's own wallet and catalogue under tenant permissions (ADR 0069).
 	// Observed against Postgres: both answer 200. The wallet is the SUPPORTED
 	// tenant's (the token's tenant), the catalogue is the unfiltered marketplace.
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/lead-credits/balance", tok, nil); r.status != http.StatusOK {
-		t.Errorf("GET lead-credits/balance under a session = %d %s; want 200", r.status, r.body)
-	} else if want := `{"tenant_id":"` + tenantA.TenantID + `","balance":0}`; strings.TrimSpace(string(r.body)) != want {
-		t.Errorf("GET lead-credits/balance under a session = %s; want %s", r.body, want)
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", tok, nil); r.status != http.StatusOK {
+		t.Errorf("GET lead-wallet under a session = %d %s; want 200", r.status, r.body)
+	} else {
+		var w platformports.LeadWalletResponse
+		if err := json.Unmarshal(r.body, &w); err != nil || w.TenantID != tenantA.TenantID || w.Mode != "paid" || w.BalancePaisa != 0 {
+			t.Errorf("GET lead-wallet under a session = %s; want the supported company's paid, empty wallet (%v)", r.body, err)
+		}
 	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/platform/marketplace/leads", tok, nil); r.status != http.StatusOK {
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", tok, nil); r.status != http.StatusOK {
 		t.Errorf("GET marketplace/leads under a session = %d %s; want 200", r.status, r.body)
-	} else if want := `{"items":[],"has_more":false}`; strings.TrimSpace(string(r.body)) != want {
-		t.Errorf("GET marketplace/leads under a session = %s; want %s", r.body, want)
+	} else {
+		// The supported company's own view: nothing to list, and the paid account says why it may not buy.
+		var p platformports.BrowseMarketplaceResponse
+		if err := json.Unmarshal(r.body, &p); err != nil || len(p.Items) != 0 || p.HasMore || p.AccountBlock == nil || *p.AccountBlock != "paid_mode_unavailable" {
+			t.Errorf("GET marketplace/leads under a session = %s; want no leads and paid_mode_unavailable (%v)", r.body, err)
+		}
 	}
 
 	// Tenant-path routes that are platform-anchored.

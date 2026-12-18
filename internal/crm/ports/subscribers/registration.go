@@ -24,8 +24,8 @@ func Handlers(ingest *PurchasedLeadIngestor, callback *CallbackReminderCreator, 
 		}
 	}
 	if ingest != nil {
-		// Replay-safe (review ops I-3): a redelivered purchase finds its lead by the purchase id (unique,
-		// uq_crm_leads_source_purchase) and creates nothing twice.
+		// idempotent by the purchase id (a precheck and a unique index), and a lead that lands late is still the right lead: a
+		// dead letter of the buyer's lead may be replayed at any time
 		handlers = append(handlers, messaging.ReplaySafe(cqrs.NewEventHandler(HandlerIngestLeadPurchased, ingest.Handle)))
 	}
 	if callback != nil {

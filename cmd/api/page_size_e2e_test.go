@@ -38,7 +38,7 @@ func TestE2E_EveryList_RefusesAPageSizeThatIsNotAPositiveInteger(t *testing.T) {
 		{"/api/v1/inventory/batches/" + someID + "/movements", owner.AccessToken},
 		{"/api/v1/company/commerce-settings/history", owner.AccessToken},
 		{"/api/v1/notifications", owner.AccessToken},
-		{"/api/v1/platform/marketplace/leads", owner.AccessToken},
+		{"/api/v1/marketplace/leads", owner.AccessToken},
 	}
 	for _, l := range lists {
 		for _, bad := range []string{"abc", "0", "-5", "2.5"} {

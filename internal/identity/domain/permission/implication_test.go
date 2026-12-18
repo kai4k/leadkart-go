@@ -44,11 +44,11 @@ func TestImpliedByTenantAdmin(t *testing.T) {
 		// never the platform-reserved audit view.
 		{p.Crm.Leads.ReadUnassigned, true}, {p.Tasks.WorkItems.ReadTeam, true},
 		{p.Platform.AuditView, false},
-		{p.PlatformMarketplace.Purchase, true}, {p.PlatformLeadCredits.Read, true},
+		{p.Marketplace.Leads.Purchase, true}, {p.Marketplace.Wallet.Read, true},
 		{p.Meta.TenantAdmin, false},
 		{p.Platform.TenantsView, false}, {p.Platform.UsersManage, false}, {p.Platform.RolesManage, false},
 		{p.Platform.ImpersonationManage, false}, {p.Platform.TenantsOwnership, false},
-		{p.PlatformUnverifiedContacts.Manage, false}, {p.PlatformLeadCredits.Topup, false},
+		{p.PlatformUnverifiedContacts.Manage, false}, {p.PlatformLeadEntitlements.Manage, false},
 		{p.Tenants.Suspend, false}, {p.Tenants.Activate, false},
 		{"not.a.permission", false}, {"", false},
 	}
@@ -123,7 +123,7 @@ func TestIsPlatformReserved(t *testing.T) {
 	p := permission.IdentityPermissions
 	for name, want := range map[string]bool{
 		p.Meta.TenantAdmin: true, p.Platform.TenantsManage: true, p.Tenants.Suspend: true,
-		p.PlatformLeadCredits.Topup: true, p.Platform.ImpersonationManage: true, p.Platform.TenantsOwnership: true,
+		p.PlatformLeadEntitlements.Manage: true, p.Platform.ImpersonationManage: true, p.Platform.TenantsOwnership: true,
 		p.Users.View: false, p.Crm.Leads.Read: false, "not.a.permission": false, "": false,
 	} {
 		if got := permission.IsPlatformReserved(name); got != want {
@@ -203,5 +203,35 @@ func TestPlatformEquivalents_DataCompleteness(t *testing.T) {
 	want := []string{p.Platform.TenantsView, p.Platform.TenantsManage}
 	if got := permission.PlatformEquivalents(p.Home.DataCompleteness.View); !slices.Equal(got, want) {
 		t.Fatalf("PlatformEquivalents(%q) = %v, want %v", p.Home.DataCompleteness.View, got, want)
+	}
+}
+
+func TestPlatformReserved_EntitlementsAndCatalogue(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for _, n := range []string{p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage} {
+		if !permission.IsPlatformReserved(n) {
+			t.Errorf("%s must be platform-reserved", n)
+		}
+	}
+	for _, n := range []string{p.Marketplace.Leads.Browse, p.Marketplace.Leads.Purchase, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read} {
+		if permission.IsPlatformReserved(n) {
+			t.Errorf("%s is a tenant-plane name", n)
+		}
+	}
+}
+
+func TestImpliedByTenantAdmin_MarketplaceNames(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	for _, n := range []string{p.Marketplace.Leads.Browse, p.Marketplace.Leads.Purchase, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read} {
+		if !permission.ImpliedByTenantAdmin(n) {
+			t.Errorf("tenant.admin must imply %s", n)
+		}
+	}
+	for _, n := range []string{p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage} {
+		if permission.ImpliedByTenantAdmin(n) {
+			t.Errorf("tenant.admin must not imply %s", n)
+		}
 	}
 }

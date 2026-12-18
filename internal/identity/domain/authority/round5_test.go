@@ -286,9 +286,9 @@ func TestApprove_AdminMustHoldList(t *testing.T) {
 	mustHold := []string{
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 		p.Users.UpdatePermissions,
-		p.Tenants.Update, p.Tenants.UpdateSettings, p.PlatformMarketplace.Purchase, p.Orders.Payments.Record,
+		p.Tenants.Update, p.Tenants.UpdateSettings, p.Marketplace.Leads.Purchase, p.Marketplace.Wallet.Read, p.Orders.Payments.Record,
 		p.Meta.RequestPermissionElevation, p.Users.View, p.Roles.View, p.Tenants.View,
-		p.Crm.Leads.ReadAll, p.Tasks.WorkItems.ReadAll, p.Orders.Payments.Read, p.Orders.Invoices.Read, p.PlatformLeadCredits.Read,
+		p.Crm.Leads.ReadAll, p.Tasks.WorkItems.ReadAll, p.Orders.Payments.Read, p.Orders.Invoices.Read,
 	}
 	var cases []decision
 	bare := actorOf(t, admin, authority.RankAdmin, p.Crm.Leads.Read)

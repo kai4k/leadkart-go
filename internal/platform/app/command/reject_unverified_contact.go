@@ -42,13 +42,8 @@ func (h RejectUnverifiedContactHandler) Handle(
 ) error {
 	now := h.now()
 	err := h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
-		// Promote from New: reject can fire without a prior call-log
-		// step when the form alone is clearly unusable (e.g. test data).
-		if c.State() == unverifiedcontact.StateNew {
-			if err := c.StartCall(now); err != nil {
-				return false, err
-			}
-		}
+		// A reject needs no call: it fires from New when the form alone is clearly unusable, and a do-not-contact mark does not
+		// block it (it contacts nobody).
 		return true, c.MarkRejected(cmd.Reason, cmd.RejectedBy, now)
 	})
 	if err != nil {

@@ -417,13 +417,21 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   or `/v1/orders/opening-receivables/bulk/retry`).
 - **Tell:** the person who ran the import.
 
-### platform.subscribers.InitialiseLeadCredits
+### platform.subscribers.ChargeAccountOnPurchaseRequested
 
-- **Does:** on `identity.tenant_registered.v1`, creates the company's zero lead-credit balance.
-- **Missed:** the company has no credit row; its balance reads as not found until the first top-up.
-- **Check:** `SELECT tenant_id, balance FROM platform.lead_credits WHERE tenant_id = '<tenant>';`
-- **Remedy:** LeadKart staff's first top-up for the company creates the row; nothing else is needed.
-- **Tell:** nobody, unless the company asked about its balance.
+- **Does:** on `platform.lead_purchase_requested.v1`, charges the company's lead account (allowance or wallet) for the purchase and answers `charged` or `declined`.
+- **Missed:** the purchase stays `pending` and the buyer's slot stays held; nothing is charged.
+- **Check:** `SELECT id, state, requested_at FROM platform.lead_purchases WHERE tenant_id = '<tenant>' AND state = 'pending';`
+- **Remedy:** not replay-safe: the answer is decided by the entitlement as it stands when the handler runs, so a late replay would judge an old request against a changed entitlement. Let the buyer press "Try again" (the same request id, which the ledger answers once), or ask a developer to send the request again.
+- **Tell:** the buyer, if the purchase stays pending.
+
+### platform.subscribers.RenameLeadAccount
+
+- **Does:** on `identity.tenant_profile_updated.v1`, copies the company's new display name onto its lead account.
+- **Missed:** the lead account (and the staff entitlement list) shows the old company name.
+- **Check:** `SELECT tenant_id, company_name FROM platform.lead_accounts WHERE tenant_id = '<tenant>';`
+- **Remedy:** not replay-safe: a late replay could write an older name over a newer one. Read the company's current name from Identity and fix the row by hand, or save the profile again so the event is sent afresh.
+- **Tell:** nobody.
 
 ### tasks.subscribers.ChequeBounced
 

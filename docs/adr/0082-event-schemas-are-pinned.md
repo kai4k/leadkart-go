@@ -39,6 +39,8 @@ Re-issuing every changed payload as `v2` was considered and rejected. Nothing is
 2026-12-18: `orders.receipt_recorded.v1` deleted with its golden lines; its fact is now `orders.receipt_recorded.v2`. A receipt recorded by LeadKart support has one author, the operator person, and no membership (house author-pair rule), so `recorded_by_membership_id` became optional and `recorded_by_operator_person_id` was added, and `by_membership_id` was added (the membership the order's token steps move with: the saga actor, which may differ from the author; the mapper requires it exactly when the receipt has an `order_id`): a required field made optional is breaking, hence the new topic. Nothing is live, no v1 message survives.
 
 
+2026-12-22: `platform.lead_credit_adjusted.v1` deleted with its golden lines; its fact (a top-up) retired with credits, because a company's lead account holds paisa and a staff-set free allowance (marketplace saga plan, Task 3). The new fact is `platform.lead_entitlement_set.v1`.
+
 ## Fitness function
 
 `TestArch_ReleasedEventSchemasAreStable` and `TestArch_EveryEventTopicIsPinned` pin the schemas. The reflection and the diff are held by `TestEventSchema_NestedSlicesPointersAndOmitzero`, `TestEventSchema_RecordRefusesABreakingChange` and `TestEventSchema_AddingAnOptionalFieldIsNotBreaking`. The registry underneath is held by `TestArch_AllRegisteredEventsHaveCanonicalAlias`, `TestArch_EveryRecordEndingInVNRegistered` and `TestArch_TopicNamingConvention` (every topic is `<module>.<fact>.vN`, every record ending in `VN` is registered).

@@ -25,13 +25,27 @@ type Commands struct {
 	LogVerificationCall     command.LogVerificationCallHandler
 	VerifyUnverifiedContact command.VerifyUnverifiedContactHandler
 	RejectUnverifiedContact command.RejectUnverifiedContactHandler
-	PurchaseLead            command.PurchaseLeadHandler
-	TopupLeadCredits        command.TopupLeadCreditsHandler
+	EditUnverifiedContact   command.EditUnverifiedContactHandler
+	SetDoNotContact         command.SetDoNotContactHandler
+	RequestPurchase         command.RequestPurchaseHandler
+	RetryPurchase           command.RetryPurchaseHandler
+	ChargeAccount           command.ChargeAccountHandler
+	ConfirmPurchase         command.ConfirmPurchaseHandler
+	FailPurchase            command.FailPurchaseHandler
+	SetEntitlement          command.SetEntitlementHandler
 }
 
 // Queries aggregates the Platform read-side query handlers.
 type Queries struct {
 	ListUnverifiedContacts query.ListUnverifiedContactsHandler
+	GetContactDetail       query.GetContactDetailHandler
+	ListContactCalls       query.ListContactCallsHandler
 	BrowseMarketplace      query.BrowseMarketplaceHandler
-	GetLeadCreditBalance   query.GetLeadCreditBalanceHandler
+	GetMarketplaceLead     query.GetMarketplaceLeadHandler
+	GetLeadAccount         query.GetLeadAccountHandler
+	ListEntitlements       query.ListEntitlementsHandler
+	GetEntitlement         query.GetEntitlementHandler
+	GetPurchase            query.GetPurchaseHandler
+	ListPurchases          query.ListPurchasesHandler
+	ListWalletEntries      query.ListWalletEntriesHandler
 }

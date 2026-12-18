@@ -2,11 +2,13 @@ package platformlead_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead/platformleadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
@@ -15,17 +17,13 @@ var (
 	contactID  = unverifiedcontact.ID("01900000-0000-7000-8000-000000000010")
 	tenantA    = platformlead.TenantID("01900000-0000-7000-8000-000000000200")
 	tenantB    = platformlead.TenantID("01900000-0000-7000-8000-000000000201")
-	agentID    = unverifiedcontact.MembershipID("01900000-0000-7000-8000-000000000001")
 	memberA    = unverifiedcontact.MembershipID("01900000-0000-7000-8000-000000000301")
+	agentID    = unverifiedcontact.MembershipID("01900000-0000-7000-8000-000000000001")
 	memberB    = unverifiedcontact.MembershipID("01900000-0000-7000-8000-000000000302")
-	purchaseP1 = "01900000-0000-7000-8000-000000000400"
-	purchaseP2 = "01900000-0000-7000-8000-000000000401"
+	purchaseP1 = platformlead.PurchaseID("01900000-0000-7000-8000-000000000400")
+	purchaseP2 = platformlead.PurchaseID("01900000-0000-7000-8000-000000000401")
 	now        = time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 )
-
-// tierLimit is the default sale limit fed to RecordPurchase in unit tests
-// (the real value comes from platform.lead_tiers).
-const tierLimit = 6
 
 func sampleForm(t *testing.T) leadform.Form {
 	t.Helper()
@@ -49,20 +47,27 @@ func sampleForm(t *testing.T) leadform.Form {
 	return f
 }
 
+func newLead(t *testing.T) *platformlead.PlatformLead {
+	t.Helper()
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, platformleadtest.Publish(), now)
+	if err != nil {
+		t.Fatalf("new lead: %v", err)
+	}
+	l.PullEvents()
+	return l
+}
+
 func TestNewFromUnverifiedContact_HappyPath(t *testing.T) {
 	t.Parallel()
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, platformleadtest.Publish(), now)
 	if err != nil {
 		t.Fatalf("unexpected: %v", err)
 	}
-	if l.Tier() != platformlead.TierStandard {
-		t.Errorf("default tier = %q, want standard", l.Tier())
+	if l.Tier() != platformlead.TierStandard || l.SaleLimit() != 6 || l.CurrentPricePaisa() != 50000 {
+		t.Errorf("tier %q limit %d price %d, want standard 6 50000", l.Tier(), l.SaleLimit(), l.CurrentPricePaisa())
 	}
-	if !l.IsAvailable(tierLimit) {
-		t.Error("expected fresh lead to be available")
-	}
-	if l.PurchaseCount() != 0 {
-		t.Errorf("fresh lead PurchaseCount = %d, want 0", l.PurchaseCount())
+	if !l.IsAvailable() || l.PurchaseCount() != 0 || l.ListingState() != platformlead.Listed {
+		t.Errorf("fresh lead: available %v count %d state %q", l.IsAvailable(), l.PurchaseCount(), l.ListingState())
 	}
 	evs := l.PullEvents()
 	if len(evs) != 1 {
@@ -70,6 +75,295 @@ func TestNewFromUnverifiedContact_HappyPath(t *testing.T) {
 	}
 	if _, ok := evs[0].(platformlead.VerifiedEvent); !ok {
 		t.Errorf("expected VerifiedEvent, got %T", evs[0])
+	}
+}
+
+func TestPublish_RefusesWhatIsNotAListing(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(p *platformlead.Publish){
+		"tier":         func(p *platformlead.Publish) { p.Tier = "gold" },
+		"limit":        func(p *platformlead.Publish) { p.SaleLimit = 0 },
+		"price":        func(p *platformlead.Publish) { p.BasePricePaisa = -1 },
+		"verified via": func(p *platformlead.Publish) { p.VerifiedVia = "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := platformleadtest.Publish()
+			mutate(&p)
+			_, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, p, now)
+			if !errors.Is(err, platformlead.ErrInvalid) {
+				t.Errorf("expected ErrInvalid, got %v", err)
+			}
+		})
+	}
+}
+
+func TestRequestPurchase_HoldsASlot(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	if l.PurchaseCount() != 1 {
+		t.Errorf("PurchaseCount = %d, want 1 (a pending purchase holds a slot)", l.PurchaseCount())
+	}
+	p, ok := l.Purchase(purchaseP1)
+	if !ok || p.State() != platformlead.PurchasePending || p.ListPricePaisa() != 50000 || p.AmountPaisa() != nil {
+		t.Fatalf("purchase = %+v", p)
+	}
+	if l.CurrentPricePaisa() != 47500 {
+		t.Errorf("next price = %d, want 47500 (5%% volume discount)", l.CurrentPricePaisa())
+	}
+	if n := len(l.PullNewPurchases()); n != 1 {
+		t.Errorf("new purchases = %d, want 1", n)
+	}
+	evs := l.PullEvents()
+	if len(evs) != 1 {
+		t.Fatalf("events = %d, want 1", len(evs))
+	}
+	if _, ok := evs[0].(platformlead.PurchaseRequestedEvent); !ok {
+		t.Errorf("event = %T, want PurchaseRequestedEvent", evs[0])
+	}
+}
+
+func TestRequestPurchase_RefusesPendingAndOwned(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, now); !errors.Is(err, platformlead.ErrPurchasePending) {
+		t.Errorf("second request while pending: %v, want ErrPurchasePending", err)
+	}
+	if _, err := l.ConfirmPurchase(purchaseP1, "complimentary", 0, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, now); !errors.Is(err, platformlead.ErrAlreadyOwned) {
+		t.Errorf("request after confirm: %v, want ErrAlreadyOwned", err)
+	}
+	if l.PurchaseCount() != 1 {
+		t.Errorf("PurchaseCount = %d, want 1", l.PurchaseCount())
+	}
+}
+
+func TestRequestPurchase_SoldOutCountsPendingSlots(t *testing.T) {
+	t.Parallel()
+	p := platformleadtest.Publish()
+	p.SaleLimit = 1
+	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, p, now)
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); err != nil {
+		t.Fatal(err)
+	}
+	if l.IsAvailable() {
+		t.Error("a lead whose last slot is pending must not be available")
+	}
+	if err := l.RequestPurchase(purchaseP2, tenantB, memberB, now); !errors.Is(err, platformlead.ErrSoldOut) {
+		t.Errorf("request on a sold out lead: %v, want ErrSoldOut", err)
+	}
+}
+
+func TestRequestPurchase_UnlistedIsRefused(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.Unlist("duplicate of another lead", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RequestPurchase(purchaseP1, tenantA, memberA, now); !errors.Is(err, platformlead.ErrUnlisted) {
+		t.Errorf("request on an unlisted lead: %v, want ErrUnlisted", err)
+	}
+}
+
+func TestFailPurchase_ReleasesTheSlot(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	changed, err := l.FailPurchase(purchaseP1, "allowance_exhausted", now)
+	if err != nil || !changed {
+		t.Fatalf("fail: changed=%v err=%v", changed, err)
+	}
+	if l.PurchaseCount() != 0 || l.CurrentPricePaisa() != 50000 {
+		t.Errorf("count %d price %d, want 0 and 50000 (slot and price back)", l.PurchaseCount(), l.CurrentPricePaisa())
+	}
+	// A failed purchase does not block the company's next request.
+	if err := l.RequestPurchase(purchaseP2, tenantA, memberA, now); err != nil {
+		t.Errorf("request after a failed purchase: %v", err)
+	}
+}
+
+func TestConfirmAndFail_RepeatIsANoOpOppositeIsAnError(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
+	if c, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil || !c {
+		t.Fatalf("confirm: %v %v", c, err)
+	}
+	if c, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil || c {
+		t.Errorf("repeat confirm: changed=%v err=%v, want a no-op", c, err)
+	}
+	if _, err := l.FailPurchase(purchaseP1, "late", now); !errors.Is(err, platformlead.ErrPurchaseSettled) {
+		t.Errorf("fail a confirmed purchase: %v, want ErrPurchaseSettled", err)
+	}
+	if c, err := l.FailPurchase(purchaseP2, "x", now); err != nil || !c {
+		t.Fatalf("fail: %v %v", c, err)
+	}
+	if c, err := l.FailPurchase(purchaseP2, "x", now); err != nil || c {
+		t.Errorf("repeat fail: changed=%v err=%v, want a no-op", c, err)
+	}
+	if _, err := l.ConfirmPurchase(purchaseP2, "paid", 100, now); !errors.Is(err, platformlead.ErrPurchaseSettled) {
+		t.Errorf("confirm a failed purchase: %v, want ErrPurchaseSettled", err)
+	}
+	if _, err := l.ConfirmPurchase("01900000-0000-7000-8000-0000000009ff", "paid", 1, now); !errors.Is(err, platformlead.ErrPurchaseNotFound) {
+		t.Errorf("confirm an unknown purchase: %v, want ErrPurchaseNotFound", err)
+	}
+}
+
+func TestChangeTier_RefusesLimitBelowBuyers(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
+	if err := l.ChangeTier(platformlead.TierPremium, 1, 200000, now); !errors.Is(err, platformlead.ErrLimitBelowBuyers) {
+		t.Errorf("limit below the slots held: %v, want ErrLimitBelowBuyers", err)
+	}
+	if err := l.ChangeTier(platformlead.TierPremium, 2, 200000, now); err != nil {
+		t.Errorf("limit equal to the slots held: %v", err)
+	}
+	if l.Tier() != platformlead.TierPremium || l.SaleLimit() != 2 {
+		t.Errorf("tier %q limit %d", l.Tier(), l.SaleLimit())
+	}
+}
+
+func TestUnlistRelist(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.Unlist("  ", now); !errors.Is(err, platformlead.ErrInvalid) {
+		t.Errorf("unlist without a reason: %v, want ErrInvalid", err)
+	}
+	if err := l.Unlist("wrong number", now); err != nil {
+		t.Fatal(err)
+	}
+	if l.IsAvailable() || l.ListingState() != platformlead.Unlisted {
+		t.Error("an unlisted lead must not be available")
+	}
+	l.PullEvents()
+	if err := l.Unlist("again", now); err != nil || len(l.PullEvents()) != 0 {
+		t.Error("unlisting an unlisted lead must change nothing")
+	}
+	l.Relist(now)
+	if !l.IsAvailable() {
+		t.Error("a relisted lead is available again")
+	}
+}
+
+func TestCurrentPrice_FollowsPurchaseCountAndOverride(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	o := int64(80000)
+	if err := l.OverridePrice(&o, now); err != nil {
+		t.Fatal(err)
+	}
+	if l.CurrentPricePaisa() != 80000 {
+		t.Errorf("price = %d, want the override 80000", l.CurrentPricePaisa())
+	}
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	if l.CurrentPricePaisa() != 76000 {
+		t.Errorf("price = %d, want 76000 (override less 5%%)", l.CurrentPricePaisa())
+	}
+	if err := l.OverridePrice(nil, now); err != nil || l.CurrentPricePaisa() != 47500 {
+		t.Errorf("override cleared: price %d err %v, want 47500", l.CurrentPricePaisa(), err)
+	}
+}
+
+func TestSearchTokensAndOrderValueRank(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	got := l.SearchTokens()
+	want := []string{"maharashtra", "pune"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("tokens = %v, want %v", got, want)
+	}
+	if l.OrderValueRank() != 2 {
+		t.Errorf("rank = %d, want 2 (up to 25000)", l.OrderValueRank())
+	}
+}
+
+func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	snap := platformlead.Snapshot{
+		ID: leadID, SourceContactID: contactID, Form: sampleForm(t), Tier: platformlead.TierPriority,
+		Listing: l.Listing(), Purchases: l.Purchases(), VerifiedAt: now, VerifiedByMembershipID: agentID, CreatedAt: now,
+	}
+	got := platformlead.UnmarshalFromDB(snap)
+	if got.Tier() != platformlead.TierPriority || got.PurchaseCount() != 1 || !platformleadtest.HasBuyer(got, tenantA) {
+		t.Errorf("round trip: tier %q count %d", got.Tier(), got.PurchaseCount())
+	}
+}
+
+func TestPullEvents_DrainsAndClears(t *testing.T) {
+	t.Parallel()
+	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, platformleadtest.Publish(), now)
+	if first := l.PullEvents(); len(first) != 1 {
+		t.Fatalf("first PullEvents = %d, want 1", len(first))
+	}
+	if second := l.PullEvents(); second != nil {
+		t.Errorf("second PullEvents = %v, want nil", second)
+	}
+}
+
+func TestComputePurchasePricePaisa_ZeroBaseIsZero(t *testing.T) {
+	t.Parallel()
+	if got := platformlead.ComputePurchasePricePaisa(0, 3, 0); got != 0 {
+		t.Errorf("zero base = %d, want 0", got)
+	}
+}
+
+func TestMaskName(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, in, want string }{
+		{"empty", "", ""},
+		{"blanks only", "   ", ""},
+		{"one word", "Acme", "A***"},
+		{"one trade word", "Pharma", "Pharma"},
+		{"a person", "Ramesh Sharma", "R*** S***"},
+		{"three person words", "Anil Kumar Gupta", "A*** K*** G***"},
+		{"lower case person", "ramesh kumar sharma", "r*** k*** s***"},
+		{"trade words kept", "Ramesh Medical Stores", "R*** Medical Stores"},
+		{"trade words in any case", "RAMESH MEDICAL STORES", "R*** MEDICAL STORES"},
+		{"a trade word first", "Medical Hall Sharma", "Medical Hall S***"},
+		{"a name word between trade words", "Shree Ganesh Pharma", "S*** G*** Pharma"},
+		{"a surname that is a trade word stays readable", "Anil House", "A*** House"},
+		{"not on the list: Sons is a name", "Ramesh & Sons", "R*** & S***"},
+		{"not on the list: Hospital", "City Hospital", "C*** H***"},
+		{"initials", "R K Sharma", "R*** K*** S***"},
+		{"title Dr", "Dr Ramesh Sharma", "D*** R*** S***"},
+		{"title M/s", "M/s Ramesh Medical", "M*** R*** Medical"},
+		{"double and odd spaces", "Ramesh   Sharma\tMedical ", "R*** S*** Medical"},
+		{"trailing punctuation on a trade word", "Ramesh Medical, Pune", "R*** Medical, P***"},
+		{"devanagari", "रमेश शर्मा मेडिकल", "र*** श*** म***"},
+		{"devanagari with a latin trade word", "रमेश Medical Stores", "र*** Medical Stores"},
+		{"a digit word", "24x7 Pharmacy", "2*** Pharmacy"},
+		{"symbols alone", "A - B", "A*** - B***"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := platformlead.MaskName(tc.in); got != tc.want {
+				t.Errorf("MaskName(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMaskPincode(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"411001": "411***", "41100": "***", "": "***", "41100a": "***"} {
+		if got := platformlead.MaskPincode(in); got != want {
+			t.Errorf("MaskPincode(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -88,7 +382,7 @@ func TestNewFromUnverifiedContact_RejectsZeroFields(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := platformlead.NewFromUnverifiedContact(tc.id, tc.contactID, sampleForm(t), tc.agentID, now)
+			_, err := platformlead.NewFromUnverifiedContact(tc.id, tc.contactID, sampleForm(t), tc.agentID, platformleadtest.Publish(), now)
 			if !errors.Is(err, platformlead.ErrInvalid) {
 				t.Errorf("expected ErrInvalid, got %v", err)
 			}
@@ -98,7 +392,7 @@ func TestNewFromUnverifiedContact_RejectsZeroFields(t *testing.T) {
 
 func TestNewFromUnverifiedContact_RejectsZeroNow(t *testing.T) {
 	t.Parallel()
-	_, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, time.Time{})
+	_, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, platformleadtest.Publish(), time.Time{})
 	if !errors.Is(err, platformlead.ErrInvalid) {
 		t.Errorf("expected ErrInvalid, got %v", err)
 	}
@@ -112,226 +406,9 @@ func TestNewFromUnverifiedContact_RejectsEmptyContactName(t *testing.T) {
 		ContactName: "   ", // whitespace-only fails the TrimSpace check
 		MobileE164:  "+919876543210",
 	})
-	_, err := platformlead.NewFromUnverifiedContact(leadID, contactID, emptyForm, agentID, now)
+	_, err := platformlead.NewFromUnverifiedContact(leadID, contactID, emptyForm, agentID, platformleadtest.Publish(), now)
 	if !errors.Is(err, platformlead.ErrInvalid) {
 		t.Errorf("expected ErrInvalid for empty ContactName, got %v", err)
-	}
-}
-
-func TestRecordPurchase_HappyPath(t *testing.T) {
-	t.Parallel()
-	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
-	_ = l.PullEvents()
-	at := now.Add(time.Hour)
-	if err := l.RecordPurchase(purchaseP1, tenantA, memberA, 50000, tierLimit, at); err != nil {
-		t.Fatalf("unexpected: %v", err)
-	}
-	if l.PurchaseCount() != 1 {
-		t.Errorf("PurchaseCount = %d, want 1", l.PurchaseCount())
-	}
-	if !l.HasBuyer(tenantA) {
-		t.Error("expected tenantA to be a buyer")
-	}
-	pending := l.PullPendingPurchases()
-	if len(pending) != 1 {
-		t.Fatalf("expected 1 pending purchase, got %d", len(pending))
-	}
-	if pending[0].TenantID() != tenantA || pending[0].AmountPaisa() != 50000 || pending[0].ID() != purchaseP1 {
-		t.Errorf("pending purchase = %+v", pending[0])
-	}
-	evs := l.PullEvents()
-	if len(evs) != 1 {
-		t.Fatalf("expected 1 event, got %d", len(evs))
-	}
-	pe, ok := evs[0].(platformlead.PurchasedEvent)
-	if !ok {
-		t.Fatalf("expected PurchasedEvent, got %T", evs[0])
-	}
-	if pe.TenantID != tenantA || pe.AmountPaisa != 50000 || pe.PurchaseID != purchaseP1 {
-		t.Errorf("event = %+v", pe)
-	}
-}
-
-func TestRecordPurchase_MultipleBuyers_UntilLimit(t *testing.T) {
-	t.Parallel()
-	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
-	// Limit of 2: two distinct tenants succeed.
-	if err := l.RecordPurchase(purchaseP1, tenantA, memberA, 50000, 2, now.Add(time.Hour)); err != nil {
-		t.Fatalf("buyer A: %v", err)
-	}
-	if err := l.RecordPurchase(purchaseP2, tenantB, memberB, 50000, 2, now.Add(2*time.Hour)); err != nil {
-		t.Fatalf("buyer B: %v", err)
-	}
-	if l.PurchaseCount() != 2 {
-		t.Fatalf("PurchaseCount = %d, want 2", l.PurchaseCount())
-	}
-	if l.IsAvailable(2) {
-		t.Error("lead at limit must not be available")
-	}
-}
-
-func TestRecordPurchase_SoldOut(t *testing.T) {
-	t.Parallel()
-	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
-	// Limit of 1: first buyer succeeds, second is sold out.
-	if err := l.RecordPurchase(purchaseP1, tenantA, memberA, 50000, 1, now.Add(time.Hour)); err != nil {
-		t.Fatalf("buyer A: %v", err)
-	}
-	err := l.RecordPurchase(purchaseP2, tenantB, memberB, 50000, 1, now.Add(2*time.Hour))
-	if !errors.Is(err, platformlead.ErrSoldOut) {
-		t.Errorf("expected ErrSoldOut, got %v", err)
-	}
-}
-
-func TestRecordPurchase_PerLeadSaleLimitOverride(t *testing.T) {
-	t.Parallel()
-	override := 1
-	l := platformlead.UnmarshalFromDB(platformlead.Snapshot{
-		ID: leadID, SourceContactID: contactID, Form: sampleForm(t),
-		Tier: platformlead.TierStandard, SaleLimit: &override,
-		VerifiedAt: now, VerifiedByMembershipID: agentID, CreatedAt: now,
-	})
-	// Per-lead override (1) wins over the tier default (6).
-	if err := l.RecordPurchase(purchaseP1, tenantA, memberA, 50000, 6, now.Add(time.Hour)); err != nil {
-		t.Fatalf("buyer A: %v", err)
-	}
-	err := l.RecordPurchase(purchaseP2, tenantB, memberB, 50000, 6, now.Add(2*time.Hour))
-	if !errors.Is(err, platformlead.ErrSoldOut) {
-		t.Errorf("expected ErrSoldOut under per-lead override, got %v", err)
-	}
-}
-
-func TestRecordPurchase_DoubleBuySameTenant_Rejected(t *testing.T) {
-	t.Parallel()
-	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
-	_ = l.RecordPurchase(purchaseP1, tenantA, memberA, 50000, tierLimit, now.Add(time.Hour)) // arch-test:ignore-err — domain test seed
-	err := l.RecordPurchase(purchaseP2, tenantA, memberA, 75000, tierLimit, now.Add(2*time.Hour))
-	if !errors.Is(err, platformlead.ErrAlreadyPurchased) {
-		t.Errorf("expected ErrAlreadyPurchased on same-tenant re-buy, got %v", err)
-	}
-}
-
-func TestRecordPurchase_RejectsBadInputs(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name         string
-		purchaseID   string
-		tenant       platformlead.TenantID
-		membership   unverifiedcontact.MembershipID
-		amount       int64
-		defaultLimit int
-	}{
-		{"empty purchase id", "", tenantA, memberA, 50000, tierLimit},
-		{"non-uuid purchase id", "nope", tenantA, memberA, 50000, tierLimit},
-		{"empty tenant", purchaseP1, "", memberA, 50000, tierLimit},
-		{"empty membership", purchaseP1, tenantA, "", 50000, tierLimit},
-		{"zero amount", purchaseP1, tenantA, memberA, 0, tierLimit},
-		{"negative amount", purchaseP1, tenantA, memberA, -1, tierLimit},
-		{"zero default limit", purchaseP1, tenantA, memberA, 50000, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
-			err := l.RecordPurchase(tc.purchaseID, tc.tenant, tc.membership, tc.amount, tc.defaultLimit, now.Add(time.Hour))
-			if !errors.Is(err, platformlead.ErrInvalid) {
-				t.Errorf("expected ErrInvalid, got %v", err)
-			}
-		})
-	}
-}
-
-func TestUnmarshalFromDB_RoundTrip(t *testing.T) {
-	t.Parallel()
-	snap := platformlead.Snapshot{
-		ID:                     leadID,
-		SourceContactID:        contactID,
-		Form:                   sampleForm(t),
-		Tier:                   platformlead.TierPriority,
-		BuyerTenantIDs:         []platformlead.TenantID{tenantA},
-		VerifiedAt:             now,
-		VerifiedByMembershipID: agentID,
-		CreatedAt:              now,
-	}
-	l := platformlead.UnmarshalFromDB(snap)
-	if l.Tier() != platformlead.TierPriority {
-		t.Errorf("Tier round-trip = %q", l.Tier())
-	}
-	if l.PurchaseCount() != 1 || !l.HasBuyer(tenantA) {
-		t.Errorf("buyer set round-trip failed: count=%d", l.PurchaseCount())
-	}
-}
-
-// ----- Getter coverage ------------------------------------------------------
-
-func TestGetters_PinAllConstructionTimeValues(t *testing.T) {
-	t.Parallel()
-	form := sampleForm(t)
-	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, form, agentID, now)
-	if err != nil {
-		t.Fatalf("unexpected: %v", err)
-	}
-	if l.ID() != leadID {
-		t.Errorf("ID = %q", l.ID())
-	}
-	if l.SourceContactID() != contactID {
-		t.Errorf("SourceContactID = %q", l.SourceContactID())
-	}
-	if l.Form().ContactName() != form.ContactName() {
-		t.Errorf("Form() round-trip failed")
-	}
-	if l.GstVerified() {
-		t.Error("GstVerified default true, want false (Phase 2 feature)")
-	}
-	if l.VerifiedByMembershipID() != agentID {
-		t.Errorf("VerifiedByMembershipID = %q", l.VerifiedByMembershipID())
-	}
-	if !l.VerifiedAt().Equal(now) {
-		t.Errorf("VerifiedAt = %v", l.VerifiedAt())
-	}
-	if !l.CreatedAt().Equal(now) {
-		t.Errorf("CreatedAt = %v", l.CreatedAt())
-	}
-	// Fresh lead: standard tier, no per-lead override, no buyers.
-	if l.Tier() != platformlead.TierStandard {
-		t.Errorf("Tier = %q, want standard", l.Tier())
-	}
-	if l.SaleLimit() != nil {
-		t.Errorf("SaleLimit = %v, want nil", l.SaleLimit())
-	}
-	if l.PurchaseCount() != 0 {
-		t.Errorf("PurchaseCount = %d, want 0", l.PurchaseCount())
-	}
-}
-
-func TestGetters_GstVerified_RoundTripsFromUnmarshal(t *testing.T) {
-	t.Parallel()
-	snap := platformlead.Snapshot{
-		ID:                     leadID,
-		SourceContactID:        contactID,
-		Form:                   sampleForm(t),
-		GstVerified:            true,
-		Tier:                   platformlead.TierStandard,
-		VerifiedAt:             now,
-		VerifiedByMembershipID: agentID,
-		CreatedAt:              now,
-	}
-	l := platformlead.UnmarshalFromDB(snap)
-	if !l.GstVerified() {
-		t.Error("GstVerified after Unmarshal = false, want true")
-	}
-}
-
-func TestPullEvents_DrainsAndClears(t *testing.T) {
-	t.Parallel()
-	l, _ := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, now)
-	first := l.PullEvents()
-	if len(first) != 1 {
-		t.Fatalf("first PullEvents = %d, want 1", len(first))
-	}
-	second := l.PullEvents()
-	if second != nil {
-		t.Errorf("second PullEvents = %v, want nil", second)
 	}
 }
 
@@ -360,4 +437,142 @@ func TestComputePurchasePricePaisa(t *testing.T) {
 			}
 		})
 	}
+}
+
+func mustDo(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("unexpected: %v", err)
+	}
+}
+
+// A search token is a word of a searchable value, so any word of "Navi Mumbai" or "Anti-Diabetic" finds the lead; the
+// words are cut the way the browse query is cut (SearchWords).
+func TestSearchTokens_AreTheWordsOfEachValue(t *testing.T) {
+	t.Parallel()
+	f, err := leadform.New(leadform.Input{
+		ContactName: "Acme Pharma", MobileE164: "+919876543210", Pincode: "400703", City: "Navi Mumbai", District: "Thane",
+		State: "Maharashtra", BusinessType: leadform.BusinessTypePCD, MedicineSystem: leadform.MedicineSystemAllopathic,
+		OrderValue: leadform.OrderValueUpto25000, BuyTimeline: leadform.BuyTimelineWithin15Days,
+		ProductRanges: []string{"Anti-Diabetic", "Cardiac"},
+	})
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, f, agentID, platformleadtest.Publish(), now)
+	if err != nil {
+		t.Fatalf("new lead: %v", err)
+	}
+	want := []string{"anti", "cardiac", "diabetic", "maharashtra", "mumbai", "navi", "thane"}
+	if got := l.SearchTokens(); !slices.Equal(got, want) {
+		t.Errorf("tokens = %v, want %v", got, want)
+	}
+	if got := platformlead.SearchWords(" Anti-Diabetic, navi  MUMBAI! "); !slices.Equal(got, []string{"anti", "diabetic", "navi", "mumbai"}) {
+		t.Errorf("words = %v", got)
+	}
+}
+
+func TestFollowDoNotContact_AppliesOnlyNewerVersions(t *testing.T) {
+	t.Parallel()
+	t.Run("on unlists; a newer off lists nothing; a stale on after the newer off does nothing", func(t *testing.T) {
+		t.Parallel()
+		l := newLead(t)
+		if applied, err := l.FollowDoNotContact(1, true, now); err != nil || !applied || l.ListingState() != platformlead.Unlisted || !l.DoNotContactOn() {
+			t.Fatalf("on v1: applied %v, state %s, own mark %v, err %v; want applied, unlisted, on", applied, l.ListingState(), l.DoNotContactOn(), err)
+		}
+		l.Relist(now) // a person relists (Task 15 will refuse it while the lead's own mark is on)
+		if applied, err := l.FollowDoNotContact(2, false, now); err != nil || !applied || l.DoNotContactOn() || l.ListingState() != platformlead.Listed {
+			t.Fatalf("off v2: applied %v, state %s, own mark %v, err %v; want applied, still listed, off", applied, l.ListingState(), l.DoNotContactOn(), err)
+		}
+		// the first "on" delivered again, late: version 1 is older than the 2 the lead applied
+		if applied, err := l.FollowDoNotContact(1, true, now); err != nil || applied || l.ListingState() != platformlead.Listed || l.DoNotContactOn() {
+			t.Errorf("stale on v1: applied %v, state %s, own mark %v, err %v; want nothing changed", applied, l.ListingState(), l.DoNotContactOn(), err)
+		}
+	})
+	t.Run("two events out of order end where the newest says", func(t *testing.T) {
+		t.Parallel()
+		l := newLead(t)
+		// off v2 arrives before on v1
+		if _, err := l.FollowDoNotContact(2, false, now); err != nil {
+			t.Fatal(err)
+		}
+		if applied, err := l.FollowDoNotContact(1, true, now); err != nil || applied {
+			t.Fatalf("on v1 after off v2: applied %v, err %v; want ignored", applied, err)
+		}
+		if l.ListingState() != platformlead.Listed || l.DoNotContactOn() {
+			t.Errorf("state %s, own mark %v; want listed and off (the newest change is the off)", l.ListingState(), l.DoNotContactOn())
+		}
+	})
+	t.Run("the same version twice is applied once", func(t *testing.T) {
+		t.Parallel()
+		l := newLead(t)
+		if applied, _ := l.FollowDoNotContact(3, true, now); !applied {
+			t.Fatal("first delivery not applied")
+		}
+		l.PullEvents()
+		if applied, err := l.FollowDoNotContact(3, true, now); err != nil || applied || len(l.PullEvents()) != 0 {
+			t.Errorf("replay: applied %v, err %v; want nothing applied and no event", applied, err)
+		}
+	})
+	t.Run("a lead published at version 4 ignores the changes up to 4", func(t *testing.T) {
+		t.Parallel()
+		pub := platformleadtest.Publish()
+		pub.DoNotContactVersion = 4
+		l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, pub, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if applied, _ := l.FollowDoNotContact(3, true, now); applied || l.ListingState() != platformlead.Listed {
+			t.Errorf("an older on (v3) before the lead existed unlisted it or was applied")
+		}
+		if applied, _ := l.FollowDoNotContact(5, true, now); !applied || l.ListingState() != platformlead.Unlisted {
+			t.Errorf("on v5 = applied %v, state %s; want applied and unlisted", applied, l.ListingState())
+		}
+	})
+}
+
+// The browse leaves the purchases out of the exclusive arm because an open exclusive lead (a limit of one, a count below it)
+// has no non-failed purchase by anyone. That holds only while the count is exactly the lead's purchases that are not failed,
+// after every transition of the purchase saga: a request adds one of each, a confirmation neither, a failure takes both away.
+func TestPurchaseCount_IsTheNonFailedPurchasesAfterEveryTransition(t *testing.T) {
+	t.Parallel()
+	nonFailed := func(l *platformlead.PlatformLead) int {
+		n := 0
+		for _, p := range l.Purchases() {
+			if p.State() != platformlead.PurchaseFailed {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(t *testing.T, l *platformlead.PlatformLead, after string) {
+		t.Helper()
+		if l.PurchaseCount() != nonFailed(l) {
+			t.Errorf("after %s: PurchaseCount %d, non-failed purchases %d", after, l.PurchaseCount(), nonFailed(l))
+		}
+	}
+	l := newLead(t)
+	check(t, l, "listing")
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	check(t, l, "a request")
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
+	check(t, l, "a second request")
+	if _, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a confirmation")
+	if _, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a repeated confirmation")
+	if _, err := l.FailPurchase(purchaseP2, "allowance_exhausted", now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a failure")
+	if _, err := l.FailPurchase(purchaseP2, "allowance_exhausted", now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a repeated failure")
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
+	check(t, l, "a request after a failure")
 }
