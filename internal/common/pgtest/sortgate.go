@@ -61,7 +61,7 @@ type SortGateRow struct {
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
-	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows its scans may read in all, counted by the server (ReadsUnder: index entries and heap tuples, exact, from the transaction's own counters; the older plan-based reading, kept as ScanFindings, summed per-loop rounded averages), once, measured by EXPLAIN (ANALYZE)
+	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows its scans may read in all, counted by the server (ReadsUnder: index entries and heap tuples, exact, from the transaction's own counters, once, measured by EXPLAIN (ANALYZE)
 	// on the row's seed as the rows each scan answered plus the ones its filter and index recheck removed, over its loops. It must be the row's own
 	// `scan_budget` argument (the bound is read from the statement's arguments, never copied), and the walk may read one row more (the look-ahead
 	// row that says the index goes on). A row states it with a seed where a residual filter matches nothing, so the walk spends the whole budget:
@@ -70,6 +70,10 @@ type SortGateRow struct {
 	// ScanAtLeast, when above 0, is the rows the scans must read at least under ScanBudget: the proof that the seed spends the budget, not a table
 	// too small to reach it.
 	ScanAtLeast int
+	// DeadEntries is the index entries a seed left DEAD inside the walk (MVCC bloat of updated rows that no VACUUM has cleared): the server counts them
+	// as read though the walk's step counter, which counts live entries, cannot see them. A row states the exact number its seed made; the budget on
+	// live entries is judged by the statement itself (its own step count), and the server's count may exceed budget and look-ahead by this much and no more.
+	DeadEntries int
 }
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
@@ -434,31 +438,4 @@ func rowsRead(s PlanNode) float64 {
 // not a Bitmap Index Scan (the heap scan above it reports the rows).
 func readsRows(n PlanNode) bool {
 	return strings.HasSuffix(n.NodeType, "Scan") && n.NodeType != "Bitmap Index Scan" && n.NodeType != "Subquery Scan"
-}
-
-// ScanFindings judges an analysed plan against the row's list scan budget ([SortGateRow.ScanBudget]): every scan of the plan, under a Sort or
-// not, counts the rows it read (answered, removed by filter, removed by index recheck, over its loops), and the plan may read at most the
-// budget and the one look-ahead row; with ScanAtLeast it must read that many, so a seed too small to spend the budget proves nothing. The
-// row's `scan_budget` argument must be the budget it states. It is exported so a package's own gate can judge a plan it analysed itself.
-func ScanFindings(t testing.TB, plan string, row SortGateRow) []string {
-	t.Helper()
-	var out []string
-	if row.ScanBudget > 0 {
-		if got, ok := row.Named["scan_budget"]; !ok || fmt.Sprint(got) != fmt.Sprint(row.ScanBudget) {
-			return []string{fmt.Sprintf("ScanBudget %d is not the row's scan_budget argument (%v): the bound is read from the statement's own arguments", row.ScanBudget, got)}
-		}
-	}
-	var read float64
-	ParsePlan(t, plan).Walk(func(n PlanNode) {
-		if readsRows(n) {
-			read += rowsRead(n)
-		}
-	})
-	if row.ScanBudget > 0 && read > float64(row.ScanBudget+1) {
-		out = append(out, fmt.Sprintf("the scans read %.0f rows, over the scan budget of %d and its look-ahead row", read, row.ScanBudget))
-	}
-	if row.ScanAtLeast > 0 && read < float64(row.ScanAtLeast) {
-		out = append(out, fmt.Sprintf("the scans read %.0f rows, under the %d the seed must make them read (a seed too small to spend the budget proves nothing)", read, row.ScanAtLeast))
-	}
-	return out
 }

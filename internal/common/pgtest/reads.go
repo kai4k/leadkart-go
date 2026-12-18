@@ -71,8 +71,8 @@ func ScanReadFindings(reads int64, row SortGateRow) []string {
 			return []string{fmt.Sprintf("ScanBudget %d is not the row's scan_budget argument (%v): the bound is read from the statement's own arguments", row.ScanBudget, got)}
 		}
 	}
-	if row.ScanBudget > 0 && reads > int64(row.ScanBudget)+1 {
-		out = append(out, fmt.Sprintf("the statement read %d rows (index entries and heap tuples, counted by the server), over the scan budget of %d and its look-ahead row", reads, row.ScanBudget))
+	if row.ScanBudget > 0 && reads > int64(row.ScanBudget)+1+int64(row.DeadEntries) {
+		out = append(out, fmt.Sprintf("the statement read %d rows (index entries and heap tuples, counted by the server), over the scan budget of %d, its look-ahead row and the %d dead entries the seed left", reads, row.ScanBudget, row.DeadEntries))
 	}
 	if row.ScanAtLeast > 0 && reads < int64(row.ScanAtLeast) {
 		out = append(out, fmt.Sprintf("the statement read %d rows, under the %d the seed must make it read (a seed too small to spend the budget proves nothing)", reads, row.ScanAtLeast))
