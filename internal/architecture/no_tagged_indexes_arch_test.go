@@ -15,6 +15,10 @@ import (
 // in an index, repeated in one statement, is a hint the planner may stop honouring and a trap for the next statement. What stays is a partial
 // index whose predicate selects rows: a nullable column's IS [NOT] NULL (a sort's null segment, a rare link), a state list, a flag.
 //
+// What the rule does not see (M9): another predicate that holds for every row without saying `IS NOT NULL` over a NOT NULL column: `x >= 0` under a
+// CHECK (x >= 0), `status IN (every value of the enum)`, `IS NOT NULL` on a generated column that is never null (`number_key`, which the migrations
+// do not declare NOT NULL). A reviewer reads those; the gate holds the tag that was found twice.
+//
 // The schema is read from the migrations' Up halves in order: CREATE TABLE columns, ADD COLUMN, SET / DROP NOT NULL, DROP COLUMN.
 var (
 	createTableRe = regexp.MustCompile(`(?is)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w.]+)\s*\(`)
