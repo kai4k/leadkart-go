@@ -326,6 +326,7 @@ func requireGenericPlansReadByKey(t *testing.T, tenantID string, rows []pgtest.S
 	probes := factProbes(t)
 	for _, row := range rows {
 		t.Run(row.Name+" (generic)", func(t *testing.T) {
+			t.Parallel()
 			plan := row.Statement.PlanBoth(t, ordersPool(t), tenantID, row.Statement.Args(t, row.Positional, row.Named)...)["generic"]
 			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
 				require.NotEqual(t, "Seq Scan", n.NodeType, "the generic plan scans %s:\n%s", n.Relation, plan)
