@@ -105,3 +105,14 @@ func Opens(t *testing.T, next string, b pagination.Binding) pagination.Cursor {
 	require.NoError(t, err, "the list does not open the cursor it issued itself")
 	return c
 }
+
+// OpensFor is [Opens] for a list whose port decodes with [pagination.DecodeFor] (a sorted list, or one keyed by a number or a text): the issued cursor
+// opens under the list's binding, the sort it names and the value kind its port expects, so a mint that carries another kind of value, or another sort,
+// fails here and not in production.
+func OpensFor(t *testing.T, next string, b pagination.Binding, key string, kind pagination.ValueKind) pagination.Cursor {
+	t.Helper()
+	require.NotEmpty(t, next, "the page has no next_cursor: the handler, over more rows than a page, issued none")
+	c, err := pagination.DecodeFor(next, b, key, kind)
+	require.NoError(t, err, "the list does not open the cursor it issued itself, under sort %q and its value kind", key)
+	return c
+}
