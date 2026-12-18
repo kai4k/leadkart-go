@@ -72,6 +72,7 @@ var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 var recordKinds = map[string]string{
 	"lead":                           TargetLead,
 	"lead_batch":                     TargetLeadBatch,
+	"reminder":                       TargetLead,
 	"work_item":                      TargetWorkItem,
 	"order":                          TargetOrder,
 	"approval_request":               TargetApprovalRequest,

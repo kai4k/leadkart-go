@@ -23,6 +23,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -134,14 +135,14 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id re
 	if rem.TenantID() != tenantID {
 		return reminder.ErrNotFound
 	}
-	persist, err := fn(rem)
+	cp := *rem // fn works on a copy: a (false, nil) or an error leaves the stored reminder as it was, as the adapter's rolled-back transaction does
+	persist, err := fn(&cp)
 	if err != nil {
 		return err
 	}
 	if persist {
-		r.EmittedEventsByReminder[id] = append(r.EmittedEventsByReminder[id], rem.PullEvents()...)
-	} else {
-		_ = rem.PullEvents()
+		r.EmittedEventsByReminder[id] = append(r.EmittedEventsByReminder[id], cp.PullEvents()...)
+		*rem = cp
 	}
 	return nil
 }
@@ -159,12 +160,6 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id remin
 	return rem, nil
 }
 
-// matchesCustody is the list's "mine" part: the reminders that remind Mine, or whose custody
-// projection names them. An empty Mine matches everything.
-func matchesCustody(rem *reminder.Reminder, filter reminder.PendingFilter) bool {
-	return filter.Mine == "" || rem.AssignedToMembershipID() == filter.Mine || rem.ResponsibleMembershipID() == filter.Mine
-}
-
 // ListPagePending returns the pending reminders matching filter, sorted
 // by (due_at ASC, id ASC) — same sort tuple as the adapter's keyset
 // index. PageSize is honored but cursor pagination is simplified (no
@@ -180,9 +175,6 @@ func (r *FakeRepository) ListPagePending(_ context.Context, tenantID tenant.ID, 
 			continue
 		}
 		if filter.AssigneeMembershipID != "" && rem.AssignedToMembershipID() != filter.AssigneeMembershipID {
-			continue
-		}
-		if !matchesCustody(rem, filter) {
 			continue
 		}
 		if filter.LeadAssigneeIn != nil && !slices.Contains(filter.LeadAssigneeIn, r.leadAssignee(rem)) {
@@ -230,4 +222,58 @@ func (r *FakeRepository) GetPendingMatureForLead(_ context.Context, tenantID ten
 		return rem, nil
 	}
 	return nil, reminder.ErrNotFound
+}
+
+// ListFollowUps returns the pending reminders matching filter in due order (either way), after the cursor's
+// (due time, id) as the adapter's keyset does.
+func (r *FakeRepository) ListFollowUps(_ context.Context, tenantID tenant.ID, f reminder.FollowUpFilter, sort listquery.Sort, cursor pagination.Cursor, pageSize int) (pagination.Page[*reminder.Reminder], error) {
+	var out []*reminder.Reminder
+	for _, rem := range r.ByID {
+		if rem.TenantID() == tenantID && r.followUpMatches(rem, f) {
+			out = append(out, rem)
+		}
+	}
+	slices.SortFunc(out, func(a, b *reminder.Reminder) int {
+		c := a.DueAt().Compare(b.DueAt())
+		if c == 0 {
+			c = cmp.Compare(a.ID(), b.ID())
+		}
+		if sort.Desc() {
+			return -c
+		}
+		return c
+	})
+	if cursor.ID != "" {
+		out = slices.DeleteFunc(out, func(rem *reminder.Reminder) bool { // the cursor's row and everything before it
+			c := rem.DueAt().Compare(cursor.SortValue)
+			if c == 0 {
+				c = cmp.Compare(rem.ID().String(), cursor.ID)
+			}
+			if sort.Desc() {
+				c = -c
+			}
+			return c <= 0
+		})
+	}
+	hasMore := pageSize > 0 && len(out) > pageSize
+	if hasMore {
+		out = out[:pageSize]
+	}
+	return pagination.Page[*reminder.Reminder]{Items: out, HasMore: hasMore}, nil
+}
+
+// followUpMatches is the worklist's filter over one reminder: pending, and every narrowing that is set.
+func (r *FakeRepository) followUpMatches(rem *reminder.Reminder, f reminder.FollowUpFilter) bool {
+	switch {
+	case rem.State() != reminder.StatePending,
+		f.Owners != nil && !slices.Contains(f.Owners, rem.AssignedToMembershipID()),
+		f.Mine != "" && rem.AssignedToMembershipID() != f.Mine && rem.ResponsibleMembershipID() != f.Mine,
+		f.LeadScope != nil && !slices.Contains(f.LeadScope, r.leadAssignee(rem)),
+		f.Types != nil && !slices.Contains(f.Types, rem.Type().String()),
+		f.LeadIDs != nil && !slices.Contains(f.LeadIDs, rem.LeadID().String()),
+		f.DueFrom != nil && rem.DueAt().Before(*f.DueFrom),
+		f.DueTo != nil && !rem.DueAt().Before(*f.DueTo):
+		return false
+	}
+	return true
 }

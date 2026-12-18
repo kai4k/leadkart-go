@@ -11,6 +11,7 @@ import (
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
 	notificationssubscribers "github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
 // wireNotifications wires the Notifications subscribers:
@@ -63,6 +64,12 @@ func wireNotifications(deps hostDeps) moduleWiring {
 	signedInElsewhere := bridges.NewSignedInElsewhere(tx)
 	handlers = append(handlers, notificationssubscribers.SignedInElsewhereHandlers(
 		notificationssubscribers.NewSignedInElsewhereSubscriber(notificationsCreate, signedInElsewhere, logger))...)
+	// Follow-ups (Task 7): a due reminder tells the member who must act (the responsible, else the assignee) while
+	// they are Active; a conversion tells the lead's owner and their direct manager, never the converter.
+	activeMembers := bridges.NewActiveMembers(tx)
+	handlers = append(handlers, notificationssubscribers.CrmFollowUpHandlers(
+		notificationssubscribers.NewReminderDueSubscriber(notificationsCreate, activeMembers, bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, logger),
+		notificationssubscribers.NewLeadConvertedSubscriber(notificationsCreate, bridges.NewLeadConvertedRecipients(tx, reminderTree), logger))...)
 	// Staff two-step sign-in: a second-factor reset and a recovery code used tell the person.
 	handlers = append(handlers, notificationssubscribers.MfaNoticesHandlers(
 		notificationssubscribers.NewMfaNoticesSubscriber(notificationsCreate, logger))...)

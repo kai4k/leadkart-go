@@ -42,7 +42,7 @@ func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
 		t.Helper()
 		id := workitem.ID(uuid.NewString())
 		w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
-			ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+			ID: id, TenantID: tid, Type: workitem.TypeFollowUp, Title: "Callback",
 			AssignedToMembershipID: assignee, AssignedByMembershipID: assignee, CreatedByMembershipID: assignee,
 			DueAt: now.Add(time.Hour), Now: now, LeadID: leadID,
 			Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},

@@ -54,7 +54,7 @@ func (r *FakeRepository) Add(_ context.Context, n *notification.Notification) er
 				existing.SourceEntityID() != n.SourceEntityID() {
 				continue
 			}
-			if existing.CreatedAt().After(newWindow) {
+			if !notification.RepeatsAfterTheWindow(n.SourceEntityType(), n.Category()) || existing.CreatedAt().After(newWindow) {
 				return notification.ErrDuplicateInDedupWindow
 			}
 		}

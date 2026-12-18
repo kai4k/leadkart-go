@@ -14,7 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
-	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query/querytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder/remindertest"
@@ -64,7 +64,7 @@ func TestListLeads_AssigneeStatusLeft(t *testing.T) {
 		perms []string
 		query string
 		want  int
-		in    []string // AssigneeIn forwarded
+		in    []string // owner set forwarded
 	}{
 		{"team lead: only the leavers of the team", []string{p.Read, p.ReadTeam}, "?assignee_status=left", 200, []string{leaverInTeam}},
 		{"all scope: every leaver of the company", []string{p.Read, p.ReadAll}, "?assignee_status=left", 200, []string{leaverElsewhere, leaverInTeam}},
@@ -93,12 +93,18 @@ func TestListLeads_AssigneeStatusLeft(t *testing.T) {
 			if tc.want != 200 {
 				return
 			}
-			got := slices.Clone(repo.last.AssigneeIn)
+			if len(tc.in) == 0 {
+				if repo.calls != 0 {
+					t.Fatalf("nobody to list, yet the repository was read: %+v", repo.last.Owner)
+				}
+				return
+			}
+			got := ownerSet(repo.last.Owner)
 			slices.Sort(got)
 			want := slices.Clone(tc.in)
 			slices.Sort(want)
-			if got == nil || !slices.Equal(got, want) {
-				t.Fatalf("AssigneeIn = %v, want %v", got, want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("owner set = %v, want %v", got, want)
 			}
 		})
 	}
@@ -138,7 +144,7 @@ func TestHandleListReminders_ResponsibleMeIncludesTheLeaversTheCallerStandsFor(t
 	// projection when a member leaves, so nothing is discovered at read time. freshLeaver's custody
 	// has not been written (the event is in flight), so the manager sees it after the refresh.
 	a := app.Application{
-		Queries:  app.Queries{ListPendingReminders: cmdquery.NewListPendingRemindersHandler(reminders)},
+		Queries:  app.Queries{ListFollowUps: querytest.FollowUps(reminders, pinnedFollowUpNow, nil)},
 		LeadTeam: directoryTeam{active: map[string]bool{self: true, myLeaver: false, freshLeaver: false}, under: map[string][]string{self: {myLeaver, freshLeaver}}},
 	}
 	for query, want := range map[string]int{
@@ -223,3 +229,6 @@ func TestHandleHandoverSummary(t *testing.T) {
 		})
 	}
 }
+
+// pinnedFollowUpNow is the instant the follow-ups worklist tests read the due buckets at.
+var pinnedFollowUpNow = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)

@@ -338,6 +338,56 @@ func FromDomainEvent(d any) (Event, error) {
 			Reason: e.Reason, BatchID: e.BatchID, OccurredAtUTC: e.At.UTC(),
 		}, nil
 
+	case reminder.RescheduledEvent:
+		reminderID, err := parseUUID("reminder_id", e.ReminderID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		by, err := parseUUID("by", e.By)
+		if err != nil {
+			return nil, err
+		}
+		return CrmReminderRescheduledV1{
+			ReminderID: reminderID, TenantIDClaim: tenantID, LeadID: leadID,
+			FromDueAt: e.FromDueAt.UTC(), ToDueAt: e.ToDueAt.UTC(), By: by, OccurredAtUTC: e.At.UTC(),
+		}, nil
+
+	case reminder.DueEvent:
+		reminderID, err := parseUUID("reminder_id", e.ReminderID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		assignedTo, err := parseUUID("assigned_to", e.AssignedTo)
+		if err != nil {
+			return nil, err
+		}
+		var responsible uuid.UUID
+		if e.Responsible != "" {
+			if responsible, err = parseUUID("responsible", e.Responsible); err != nil {
+				return nil, err
+			}
+		}
+		return CrmReminderDueV1{
+			ReminderID: reminderID, TenantIDClaim: tenantID, LeadID: leadID, AssignedTo: assignedTo, Responsible: responsible,
+			Type: e.Type.String(), DueAt: e.DueAt.UTC(), OccurredAtUTC: e.At.UTC(),
+		}, nil
+
 	default:
 		// Programmer error per reviewer H5 — a domain event has no
 		// integration counterpart wired. Fail-loud: tests recover the

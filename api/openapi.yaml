@@ -5058,113 +5058,137 @@ paths:
         '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
-      summary: List CRM leads (cursor-paginated, filterable)
+      x-list-key: crm.leads
+      summary: List CRM leads (cursor-paginated, filterable, sortable)
       description: |
-        Returns a cursor-paginated page of CRM leads in the caller's tenant.
+        Returns a cursor-paginated page of CRM leads in the caller's tenant, in the order `sort` names
+        (the shared list grammar, ADR 0089). Repeatable filters (`stage`, `temperature`, `source`, `city`,
+        `district`, `state`, `pincode`, `business_type`, `medicine_system`) OR their values within one
+        parameter; different parameters AND. `product_range` and `dosage_form` (also repeatable) are the
+        exception: they match leads holding ALL the values named, never any of them. `name`, `phone` and `gstin` are
+        search boxes: at most one of them per request (400 `invalid_filter`). `name` is a case-insensitive
+        prefix of the contact name; `phone` takes the digits typed: ten digits are an exact match on the
+        number, fewer a prefix of it; `gstin` is the full 15 characters. Date params are `YYYY-MM-DD`
+        civil dates on the company's business day, inclusive at both ends.
 
-        Filters (all optional): stage, temperature, assignee, city, pincode,
-        business_type, medicine_system, name (pg_trgm partial match),
-        product_range (repeatable — AND semantics on text[] GIN), dosage_form
-        (repeatable).
+        `follow_up` buckets the lead's next pending reminder: `overdue` (due before today), `today`,
+        `week` (today through six days on) and `none` (no pending reminder). `not_contacted_since` keeps
+        the leads last contacted before that date, and those never contacted.
 
-        Lead scope (ADR 0075), by permission: callers with neither `crm.leads.read_team`
-        nor `crm.leads.read_all` see only leads assigned to themselves; `crm.leads.read_team`
-        adds everyone under the caller in the reporting hierarchy; `crm.leads.read_all`
-        (or `tenant.admin`, operator reach) sees the full tenant set. `?assignee=` outside
-        the caller's scope is 403 `forbidden`. A lead outside it is 404 on the detail.
-        The team includes members who have left and everyone under them (ADR 0076 H4).
-        `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5), which
-        the holder may assign (within the assignment target rule).
+        Owner: `owner` (repeatable member id, or `none` for the unassigned pool) and `team` (a member:
+        the leads of everyone under them, the member included) are a union, narrowed by the caller's
+        lead scope (ADR 0075): an owner outside the scope is an empty page, never 403. Nothing asked is
+        the caller's own scope. The old `assignee` and `unassigned` params are gone: sending either is 400
+        `invalid_filter`. `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5).
+
+        Sorts: `created`, `last_contacted`, `next_follow_up`, `name` and `temperature`; a nullable sort
+        (`last_contacted`, `next_follow_up`) puts leads with no value in one block (never-contacted
+        first on `last_contacted:asc`, last on `:desc`; no reminder last on `next_follow_up:asc`). The
+        pool, manual, missing and handover views offer `created:desc` only (400 `sort_not_offered`
+        otherwise). A cursor belongs to the sort that issued it (400 `invalid_cursor` otherwise).
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc', 'created:asc', 'last_contacted:desc', 'last_contacted:asc', 'next_follow_up:asc', 'name:asc', 'name:desc', 'temperature:desc']
+            default: 'created:desc'
+          x-view-sorts:
+            unassigned: ['created:desc']
+            manual: ['created:desc']
+            missing: ['created:desc']
+            handover: ['created:desc']
         - name: stage
           in: query
-          required: false
-          schema: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
+          schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
         - name: temperature
           in: query
-          required: false
-          schema: { type: string, enum: [hot, warm, cold, dead] }
-        - name: assignee
+          schema: { type: array, items: { type: string, enum: [hot, warm, cold, dead] } }
+        - name: source
           in: query
-          required: false
+          description: "Where the lead came from (LB-2). `purchased`: minted from a marketplace purchase; `imported`: by a workbook import; `manual`: entered by hand."
+          schema: { type: array, items: { type: string, enum: [purchased, manual, imported] } }
+        - name: city
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: district
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: state
+          in: query
+          description: A GST state code (`GstStateCode`).
+          schema: { type: array, items: { type: string } }
+        - name: pincode
+          in: query
+          schema: { type: array, items: { type: string, pattern: '^[1-9][0-9]{5}$' } }
+        - name: business_type
+          in: query
+          schema: { type: array, items: { type: string, enum: [PCD, ThirdParty] } }
+        - name: medicine_system
+          in: query
+          schema: { type: array, items: { type: string, enum: [Allopathic, Ayurvedic] } }
+        - name: product_range
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: dosage_form
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: name
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: phone
+          in: query
+          schema: { type: string }
+        - name: gstin
+          in: query
+          schema: { type: string, minLength: 15, maxLength: 15 }
+        - { name: created_from, in: query, schema: { type: string, format: date } }
+        - { name: created_to, in: query, schema: { type: string, format: date } }
+        - { name: converted_from, in: query, schema: { type: string, format: date } }
+        - { name: converted_to, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_from, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_to, in: query, schema: { type: string, format: date } }
+        - { name: not_contacted_since, in: query, schema: { type: string, format: date } }
+        - name: follow_up
+          in: query
+          schema: { type: string, enum: [overdue, today, week, none] }
+        - { name: has_phone, in: query, schema: { type: boolean } }
+        - { name: has_gst, in: query, schema: { type: boolean } }
+        - { name: has_drug_licence, in: query, schema: { type: boolean } }
+        - name: owner
+          in: query
+          description: A member id, or `none` for the unassigned pool; repeatable.
+          schema: { type: array, items: { type: string } }
+        - name: team
+          in: query
+          description: A member id; the leads of that member and everyone under them.
           schema: { type: string, format: uuid }
         - name: assignee_status
           in: query
-          required: false
           schema: { type: string, enum: [left] }
           description: |
             `left` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
-            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
-        - name: unassigned
-          in: query
-          required: false
-          schema: { type: boolean }
-          description: |
-            `true` lists only leads with no assignee (the pool, LB-1), filtered in SQL before the
-            keyset page is cut, newest first. A caller without `crm.leads.read_unassigned` (or an
-            all-scope read) gets an empty page, never another member's leads. Cannot be combined
-            with `assignee` or `assignee_status` (400 `invalid_filter`); a value that is not a
-            boolean is 400 `invalid_filter`. `false` is no filter.
+            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400
+            `invalid_assignee_status`. Not with `owner=none`.
         - name: handover
           in: query
-          required: false
           schema: { type: string, format: uuid }
           description: |
             The id of a handover (a leaver's `UserDto.handover.id`) or of a bulk call (its
             `batch_id`): lists the leads that batch moved, "the book X left", wherever they sit
             now, within the caller's scope (ADR 0077). Combines with the other filters; not with
-            `unassigned` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
-        - name: source
-          in: query
-          required: false
-          schema: { type: string, enum: [purchased, manual, imported] }
-          description: |
-            Where the lead came from (LB-2): `purchased` leads were minted from a marketplace
-            purchase, `imported` ones by a workbook import, `manual` ones were entered by hand.
-            Any other value is 400 `invalid_source`.
+            `owner=none` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
         - name: missing
           in: query
-          required: false
           schema: { type: string, enum: [phone, pincode, address, state_code, owner] }
           description: |
             Keeps the customers (leads at stage `converted`) missing this field (a gap
             `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
-        - name: city
-          in: query
-          required: false
-          schema: { type: string }
-        - name: pincode
-          in: query
-          required: false
-          schema: { type: string }
-        - name: business_type
-          in: query
-          required: false
-          schema: { type: string, enum: [PCD, ThirdParty] }
-        - name: medicine_system
-          in: query
-          required: false
-          schema: { type: string, enum: [Allopathic, Ayurvedic] }
-        - name: name
-          in: query
-          required: false
-          schema: { type: string }
-          description: 'pg_trgm partial-match on contact_name'
-        - name: product_range
-          in: query
-          required: false
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
-        - name: dosage_form
-          in: query
-          required: false
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -5173,7 +5197,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListLeadsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -5611,7 +5635,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first; `invalid_callback_window` — one of the two callback times alone, or the end not after the start", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/{leadId}/convert:
     post:
@@ -5718,7 +5742,7 @@ paths:
         - name: type
           in: query
           required: false
-          schema: { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+          schema: { type: string, enum: [manual, follow_up, custom] }
         - name: priority
           in: query
           required: false
@@ -9230,7 +9254,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409':
+          description: "`lead_terminal` — the lead is lost: a lost lead takes no reminder (a converted lead does); or `tenant_not_active` — the company is suspended"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
           description: "`invalid_due_at` — due_at missing or invalid; `notes_too_long` — notes over 2000 characters (it used to be reported as `invalid_due_at`); `notes_invalid_characters` — the notes hold the NUL character (U+0000)"
           content:
@@ -9336,28 +9364,58 @@ paths:
   /api/v1/crm/reminders:
     get:
       tags: [crm]
-      summary: List pending reminders (cursor-paginated)
+      x-list-key: crm.follow_ups
+      summary: The follow-ups worklist (pending reminders, cursor-paginated, filterable, sortable)
       description: |
-        Returns a cursor-paginated page of pending reminders in the
-        caller's tenant, sorted by `due_at` ASC (overdue first,
-        upcoming after). Filters: `type`, `assignee`, `lead_id`.
+        Returns a cursor-paginated page of pending reminders in the caller's tenant, in the order `sort`
+        names (default `due:asc`: overdue first), each row naming its lead (`lead_name`, `lead_phone_e164`,
+        `lead_city`). `due` buckets on the company's business day: `overdue` is before now, `today` from now
+        to the end of the day, `upcoming` after it; `due_from` / `due_to` are inclusive civil dates on that
+        day. `owner` (repeatable) and `team` name the member a reminder reminds (the reminder's
+        `assigned_to`), `owner=none` is refused `invalid_filter`; `phone` and `name` find the lead (one at a
+        time) and answer `422 search_too_broad` when they name more than 500 leads. `assignee` is gone:
+        `400 invalid_filter`.
 
-        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds
-        the reminders on leads in the caller's lead scope, whoever each reminds. The
-        reminder's own assignee (`assignee`) only narrows the list further; naming a
-        member outside the scope is not an error, it just finds nothing. The route
+        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds the reminders on leads
+        in the caller's lead scope, whoever each reminds; every filter only narrows it further. The route
         honours `X-Tenant-Id` (reads only), so it can also answer the scope errors below.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['due:asc', 'due:desc']
+            default: 'due:asc'
+        - name: due
+          in: query
+          required: false
+          schema: { type: string, enum: [overdue, today, upcoming] }
+        - { name: due_from, in: query, schema: { type: string, format: date } }
+        - { name: due_to, in: query, schema: { type: string, format: date } }
         - name: type
           in: query
           required: false
-          schema: { type: string, enum: [callback, mature_lead, manual] }
-        - name: assignee
+          schema: { type: array, items: { type: string, enum: [callback, mature_lead, manual] } }
+        - name: owner
           in: query
-          required: false
+          description: A member id; repeatable. The member a reminder reminds.
+          schema: { type: array, items: { type: string, format: uuid } }
+        - name: team
+          in: query
+          description: A member id; the reminders of that member and everyone under them.
           schema: { type: string, format: uuid }
+        - name: phone
+          in: query
+          description: The lead's number, whole or its first 4 to 9 digits, as typed.
+          schema: { type: string }
+        - name: name
+          in: query
+          description: The lead's name starts with this.
+          schema: { type: string, minLength: 1, maxLength: 200 }
         - name: responsible
           in: query
           required: false
@@ -9379,7 +9437,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListRemindersResponse' }
-        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '422': { description: "`search_too_broad`: the `name` or `phone` search names more than 500 leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -9447,6 +9506,51 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
           description: "`reason_required` — reason missing; `reason_too_long` — over 1000 characters (it used to be reported as `reason_required`); `reason_invalid_characters` — the reason holds the NUL character (U+0000)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/crm/reminders/{reminderId}/reschedule:
+    post:
+      tags: [crm]
+      summary: Move a pending reminder to a later time
+      description: |
+        Moves a PENDING reminder to `due_at` (which must be after now) and, when `notes` is present, replaces
+        its note; an absent `notes` keeps it. The reminder's due notice re-arms: it notifies again at the new
+        time. Rescheduling to the time it already has changes nothing and raises nothing. A sent or cancelled
+        reminder answers 409 `reminder_not_pending`. Emits `crm.reminder_rescheduled.v1`.
+        The answer (ADR 0074) is the reminder as its row in `GET /crm/reminders` (the lead's name, phone and
+        city included; there is no single-reminder GET).
+        A caller without `crm.leads.read_all` (and without operator reach) reaches only a reminder whose lead
+        is theirs to see; any other reminder answers 404 `reminder_not_found`, before any 409 or 422.
+      parameters:
+        - { $ref: '#/components/parameters/ReminderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RescheduleReminderRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The reminder, as a row of `GET /crm/reminders` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReminderDto' }
+        '204': { description: "The write committed but the caller may not read the reminder (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`reminder_not_pending` — the reminder is sent or cancelled"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`due_in_past` — `due_at` is not after now; `invalid_due_at` — `due_at` missing; `notes_too_long`, `notes_invalid_characters` — the note"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -12266,6 +12370,11 @@ components:
         scope, ADR 0076), or the follow-up read failed after the commit (logged; the client refetches
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
+    ListQueryRefused:
+      description: "A list query the shared grammar refused (ADR 0089, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`, `too_many_values` (more than 25 values of one repeated filter), `invalid_<field>_from`, `invalid_<field>_to` and `invalid_<field>_range` (a date range that is unreadable or ends before it starts), `invalid_<field>_min`, `invalid_<field>_max` (an amount range), `phone_query_too_short`, `search_query_too_short` and `search_query_too_long`. The body is an ErrorResponse."
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     BadRequest:
       description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 0089, list sort and filter, §1)."
       content:
@@ -12475,6 +12584,10 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    ListSort:
+      type: string
+      description: "A list sort as `key` or `key:dir` (`asc` | `desc`); the keys a list offers are the enum on its `sort` parameter."
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
     # ===== Errors ======================================================
     StatusCounts:
       type: object
@@ -13280,7 +13393,7 @@ components:
     PreferencesRequest:
       type: object
       description: The PUT body, a full replace (every key required).
-      required: [palette, mode, dock, auto_hide_dock, density, transparency]
+      required: [palette, mode, dock, auto_hide_dock, density, transparency, shortcuts]
       properties:
         palette:        { type: string, enum: [iris, ocean, coral, emerald] }
         mode:           { type: string, enum: [light, dark, auto] }
@@ -13288,6 +13401,7 @@ components:
         auto_hide_dock: { type: boolean }
         density:        { type: string, enum: [comfortable, compact] }
         transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
+        shortcuts:      { type: boolean, description: 'Single-key shortcuts on or off; on by default.' }
 
     PreferencesDto:
       description: |
@@ -14681,6 +14795,8 @@ components:
       description: |
         A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
+        last_contacted_at:           { type: string, format: date-time, description: "The latest logged call; absent when never contacted." }
+        next_follow_up_at:           { type: string, format: date-time, description: "The earliest pending reminder; absent when none." }
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
         source:                      { type: string, enum: [purchased, manual, imported], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), `imported` when a workbook import created it (import_id is set), else `manual` (LB-2)' }
@@ -14788,13 +14904,14 @@ components:
 
     ListLeadsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/CrmLeadDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the page is in, as `key:dir`; its cursor belongs to it." }
 
     AssignLeadRequest:
       type: object
@@ -14996,6 +15113,8 @@ components:
           type: string
           enum: [connected, no_answer, busy, wrong_number, not_interested, interested, callback_requested, converted, other]
         notes: { type: string }
+        callback_window_start_at: { type: string, format: date-time, description: "The window the contact asked to be called back in (RFC 3339). Both or neither; the end after the start, else 422 `invalid_callback_window`. A window makes the lead's one callback reminder, due at the start." }
+        callback_window_end_at: { type: string, format: date-time }
 
     LogCallResponse:
       type: object
@@ -15023,17 +15142,21 @@ components:
         cancelled_at:                  { type: string, format: date-time }
         cancelled_by_membership_id:    { type: string, format: uuid }
         cancel_reason:                 { type: string }
+        lead_name:                     { type: string, description: 'The lead the reminder belongs to; named by the follow-ups list and a reschedule' }
+        lead_phone_e164:               { type: string }
+        lead_city:                     { type: string }
         created_at:                    { type: string, format: date-time }
 
     ListRemindersResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/ReminderDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: "The order the page is in, as the request's sort" }
 
     CreateReminderRequest:
       type: object
@@ -15054,6 +15177,13 @@ components:
       required: [reason]
       properties:
         reason: { type: string }
+
+    RescheduleReminderRequest:
+      type: object
+      required: [due_at]
+      properties:
+        due_at: { type: string, format: date-time, description: "The new time; must be after now" }
+        notes:  { type: string, description: "Replaces the reminder's note when present; absent keeps it" }
 
     VerifyUnverifiedContactResponse:
       type: object
@@ -15588,7 +15718,7 @@ components:
       properties:
         id:                        { type: string, format: uuid }
         tenant_id:                 { type: string, format: uuid }
-        type:                      { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+        type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
         state:                     { type: string, enum: [pending, in_progress, completed, overdue, cancelled] }
         title:                     { type: string }
@@ -15621,7 +15751,7 @@ components:
       type: object
       required: [type, title, assigned_to_membership_id, due_at]
       properties:
-        type:                      { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+        type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
         title:                     { type: string, minLength: 1, maxLength: 200 }
         description:               { type: string }

@@ -180,3 +180,56 @@ func TestWiring_TheInvoiceReceivableIsRegistered(t *testing.T) {
 		}
 	}
 }
+
+func TestWiring_TheDueReminderNoticesAreRegistered(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_notifications.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "notificationssubscribers" {
+				calls[sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{"NewReminderDueSubscriber", "NewLeadConvertedSubscriber", "CrmFollowUpHandlers"} {
+		if calls[want] != 1 {
+			t.Errorf("cmd/worker calls %s %d times, want once", want, calls[want])
+		}
+	}
+}
+
+// Plan W3 lists 3 review I7: the due-reminder scan is scheduled once (a periodic job has no runtime list, so the
+// composition root is read: each name used once). Without it no reminder_due notice is ever raised. Its worker and the
+// lead projection handlers are checked at runtime in wire_router_test.go.
+func TestWiring_TheDueScanIsScheduled(t *testing.T) {
+	t.Parallel()
+	f, err := parser.ParseFile(token.NewFileSet(), "wire_crm.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uses := map[string]int{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if pkg, ok := sel.X.(*ast.Ident); ok && (pkg.Name == "crmjobs" || pkg.Name == "crmsubscribers") {
+				uses[pkg.Name+"."+sel.Sel.Name]++
+			}
+		}
+		return true
+	})
+	for _, want := range []string{
+		"crmjobs.ReminderDueScanJob", "crmjobs.ReminderDueScanInterval", // the periodic job (no runtime list of them): the handlers and the worker are read at runtime in wire_router_test.go
+	} {
+		if uses[want] != 1 {
+			t.Errorf("cmd/worker wire_crm.go uses %s %d times, want once", want, uses[want])
+		}
+	}
+}

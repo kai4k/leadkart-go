@@ -297,3 +297,13 @@ func buildPage[T any](t testing.TB, items []T, size int, cursorFn func(T) pagina
 	}
 	return page
 }
+
+// A text key holding the NUL character is a tampered cursor: Postgres refuses it (SQLSTATE 22021), so the decode
+// refuses it first, as an invalid cursor (a 400), never a 500 from the read.
+func TestDecodeFor_RefusesATextKeyWithNUL(t *testing.T) {
+	t.Parallel()
+	token := rawToken(`{"v":2,"k":"name:asc","t":"ab\u0000cd","i":"` + cursorID + `"}`)
+	if _, err := pagination.DecodeFor(token, "name:asc", pagination.ValueText); !errors.Is(err, pagination.ErrInvalidCursor) {
+		t.Fatalf("a NUL in the text key: %v, want ErrInvalidCursor", err)
+	}
+}

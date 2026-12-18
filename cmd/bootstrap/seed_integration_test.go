@@ -686,7 +686,7 @@ func startTestDBWithDSN(t *testing.T, ctx context.Context) (*sql.DB, string) {
 		t.Fatalf("dsn: %v", err)
 	}
 
-	gooseDB, err := goose.OpenDBWithDriver("pgx", dsn)
+	gooseDB, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}

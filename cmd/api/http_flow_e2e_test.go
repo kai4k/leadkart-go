@@ -12,6 +12,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -295,7 +296,7 @@ func startWiredPostgresForHTTP(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("dsn: %v", err)
 	}
 
-	gooseDB, err := goose.OpenDBWithDriver("pgx", ownerDSN)
+	gooseDB, err := sql.Open("pgx", ownerDSN)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}

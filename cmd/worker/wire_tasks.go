@@ -16,19 +16,15 @@ import (
 )
 
 // wireTasks wires Tasks' subscribers and its overdue scan. Writes ride the shared common.outbox; the
-// single Watermill Forwarder relays them. Tasks consumes CRM's call_logged + lead_converted events
-// for follow-up auto-creation and source auto-completion; handover is Tasks' part of the leaver
+// single Watermill Forwarder relays them. Tasks no longer makes lead follow-ups (CRM reminders own them, D3); it consumes CRM's lead_assigned
+// event to move a lead's open work items and the Orders cheque events; handover is Tasks' part of the leaver
 // hand-over, built by the hand-over wiring.
 func wireTasks(deps hostDeps, workers *river.Workers, handover *taskssubscribers.MemberHandoverSubscriber) (moduleWiring, error) {
 	pool, tx, logger := deps.Pool, deps.Tx, deps.Log
 	tasksRepo := tasksadapters.NewWorkItemRepository(pool, tx)
 	newWorkItemID := func() workitem.ID { return workitem.ID(ids.NewV7().String()) }
-	tasksAutoCreateFromCallLog := taskscommand.NewAutoCreateFromCallLogHandler(tasksRepo, time.Now, newWorkItemID)
-	tasksAutoCreateFollowUp := taskscommand.NewAutoCreateFollowUpHandler(tasksRepo, time.Now, newWorkItemID)
 	tasksAutoComplete := taskscommand.NewAutoCompleteBySourceHandler(tasksRepo, time.Now)
 	tasksMarkOverdue := taskscommand.NewMarkOverdueHandler(tasksRepo, time.Now)
-	tasksCallLoggedSub := taskssubscribers.NewCallLoggedSubscriber(tasksAutoCreateFromCallLog, tasksAutoComplete)
-	tasksLeadConvertedSub := taskssubscribers.NewLeadConvertedSubscriber(tasksAutoCreateFollowUp, time.Now)
 	// ADR 0076 W7: a reassigned lead's open tasks move with it (crm.lead_assigned.v1).
 	tasksLeadAssignedSub := taskssubscribers.NewLeadAssignedSubscriber(taskscommand.NewMoveLeadWorkItemsHandler(tasksRepo, tasksadapters.NewLeadOwnershipPG(pool, tx), time.Now), logger)
 	// A Section 138 bounce asks the member who recorded it for the demand notice; a served notice
@@ -39,7 +35,7 @@ func wireTasks(deps hostDeps, workers *river.Workers, handover *taskssubscribers
 	if err := river.AddWorkerSafely(workers, tasksjobs.NewOverdueScanWorker(tasksRepo, tasksMarkOverdue, logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register tasks overdue scan worker: %w", err)
 	}
-	handlers := taskssubscribers.Handlers(tasksCallLoggedSub, tasksLeadConvertedSub, tasksLeadAssignedSub, handover)
+	handlers := taskssubscribers.Handlers(tasksLeadAssignedSub, handover)
 	handlers = append(handlers, taskssubscribers.ChequeHandlers(tasksChequeSub)...)
 	return moduleWiring{
 		handlers: handlers,

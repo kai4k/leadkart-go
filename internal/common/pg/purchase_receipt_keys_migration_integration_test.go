@@ -21,7 +21,7 @@ const purchaseDocumentStatesMigration = 20261212090005
 // the old primary key and drops the column, and Up again is clean.
 func TestMigration_PurchaseDocumentStates_ReceiptKeys(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

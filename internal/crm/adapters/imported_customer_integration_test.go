@@ -137,8 +137,8 @@ func TestListLeads_MissingFilter(t *testing.T) {
 	require.Equal(t, []string{"With Phone"}, list(crmlead.ListFilter{Missing: crmlead.FieldPincode}), "a prospect is no customer")
 	require.Equal(t, []string{"With Phone"}, list(crmlead.ListFilter{Missing: crmlead.FieldAddress}))
 	require.Equal(t, []string{"With Phone"}, list(crmlead.ListFilter{Missing: crmlead.FieldStateCode}))
-	require.ElementsMatch(t, []string{"No Phone", "With Phone"}, list(crmlead.ListFilter{Source: crmlead.SourceImported}))
-	require.Equal(t, []string{"Prospect"}, list(crmlead.ListFilter{Source: crmlead.SourceManual}))
+	require.ElementsMatch(t, []string{"No Phone", "With Phone"}, list(crmlead.ListFilter{Sources: []crmlead.Source{crmlead.SourceImported}}))
+	require.Equal(t, []string{"Prospect"}, list(crmlead.ListFilter{Sources: []crmlead.Source{crmlead.SourceManual}}))
 }
 
 // ?missing= and ?source=imported read the customers (converted leads) through their own partial index,
@@ -164,7 +164,7 @@ func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *test
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('cu0')::uuid`).Scan(&tenantID))
 
-	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListCustomerCrmLeadsPage")
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCustomerCrmLeadsPage")
 	customers := []string{"idx_crm_leads_tenant_customers_created"}
 	for _, tc := range []struct {
 		named map[string]any
@@ -172,13 +172,12 @@ func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *test
 	}{
 		// a lead without a phone is an imported customer: the (tenant, phone) index finds them by
 		// "phone_e164 IS NULL" just as narrowly, and sorts that slice
-		{map[string]any{"missing": crmlead.FieldPhone, "imported_only": false}, [][]string{customers, {"idx_crm_leads_tenant_phone"}}},
-		{map[string]any{"missing": crmlead.FieldPincode, "imported_only": false}, [][]string{customers}},
-		{map[string]any{"missing": "", "imported_only": true}, [][]string{customers}},
+		{map[string]any{"missing": crmlead.FieldPhone}, [][]string{customers, {"idx_crm_leads_tenant_phone"}}},
+		{map[string]any{"missing": crmlead.FieldPincode}, [][]string{customers}},
+		{map[string]any{"source_set": true, "want_imported": true}, [][]string{customers}},
 	} {
-		named := tc.named
-		named["page_size"], named["self_unassigned"], named["purchased_only"] = 51, false, false
-		args := st.Args(t, []any{tenantID}, named)
+		named := leadListNamed(tenantID, tc.named)
+		args := st.Args(t, nil, named)
 		for mode, plan := range map[string]func(pgx.Tx) (string, error){
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },

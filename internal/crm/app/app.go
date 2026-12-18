@@ -68,6 +68,7 @@ type Commands struct {
 	CreateReminder        command.CreateReminderHandler
 	MarkReminderSent      command.MarkReminderSentHandler
 	CancelReminder        command.CancelReminderHandler
+	RescheduleReminder    command.RescheduleReminderHandler
 	// ImportCustomers is the customers kind of the workbook importer (D5); nil until the composition root wires it,
 	// and an unwired CRM serves no such route.
 	ImportCustomers *command.ImportCustomersHandler
@@ -76,9 +77,11 @@ type Commands struct {
 // Queries aggregates all CRM query handlers. Read-side only — no state
 // mutation.
 type Queries struct {
-	GetLead              query.GetLeadHandler
-	ListLeads            query.ListLeadsHandler
-	ListPendingReminders query.ListPendingRemindersHandler
+	GetLead       query.GetLeadHandler
+	ListLeads     query.ListLeadsHandler
+	ListFollowUps query.ListFollowUpsHandler
+	// GetFollowUp is one reminder as its worklist row: the answer of a write to a reminder.
+	GetFollowUp query.GetFollowUpHandler
 	// ListAssignmentHistory and ListCallLogs are the audit reads of one lead (ADR 0076 section 5.3).
 	ListAssignmentHistory query.ListAssignmentHistoryHandler
 	ListCallLogs          query.ListCallLogsHandler

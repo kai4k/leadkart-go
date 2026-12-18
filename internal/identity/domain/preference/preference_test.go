@@ -13,14 +13,14 @@ var now = time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 
 func valid() preference.Raw {
 	auto := true
-	return preference.Raw{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: &auto, Density: "compact", Transparency: "reduced"}
+	return preference.Raw{Palette: "ocean", Mode: "dark", Dock: "side", AutoHideDock: &auto, Density: "compact", Transparency: "reduced", Shortcuts: &auto}
 }
 
 func TestDefaults_AreTheWebDefaults(t *testing.T) {
 	t.Parallel()
 	d := preference.Defaults()
 	require.Equal(t, preference.Values{
-		Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass",
+		Palette: "iris", Mode: "light", Dock: "bottom", AutoHideDock: false, Density: "comfortable", Transparency: "glass", Shortcuts: true,
 	}, d)
 }
 
@@ -61,6 +61,7 @@ func TestNewValues_RefusesUnknownAndMissingNamingEachField(t *testing.T) {
 		{"unknown transparency", func(r *preference.Raw) { r.Transparency = "frosted" }, map[string][]string{"transparency": {"not_in_list"}}},
 		{"missing palette", func(r *preference.Raw) { r.Palette = "" }, map[string][]string{"palette": {"required"}}},
 		{"missing auto_hide_dock", func(r *preference.Raw) { r.AutoHideDock = nil }, map[string][]string{"auto_hide_dock": {"required"}}},
+		{"missing shortcuts", func(r *preference.Raw) { r.Shortcuts = nil }, map[string][]string{"shortcuts": {"required"}}},
 		{"two at once", func(r *preference.Raw) { r.Mode = "x"; r.Dock = "y" }, map[string][]string{"mode": {"not_in_list"}, "dock": {"not_in_list"}}},
 	}
 	for _, tc := range tests {

@@ -2,6 +2,7 @@ package subscribers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -81,6 +82,9 @@ func (h *CallbackReminderCreator) Handle(ctx context.Context, evt *integrationev
 		DueAt:           evt.CallbackWindowStartAt,
 		Notes:           callbackReminderNotes(evt),
 	})
+	if errors.Is(err, command.ErrLeadTerminal) {
+		return nil // the lead was lost after the call: its follow-ups ended for good, nothing to create, nothing to retry
+	}
 	if err != nil {
 		// retry — command-side failure (DB hiccup, lock contention).
 		// The partial-unique-index guard makes the retry safe.

@@ -148,6 +148,12 @@ columns of the Check query below).
     cancelled after the goods left, the company records the return (credit note) and nothing is replayed. If it is
     still `dispatched`, replay it once the cause is fixed: a redelivery to an order already delivered or later is a
     no-op that writes nothing, so it moves only an order still dispatched. Tell the company's order manager.
+  - `crm.subscribers.ReminderLeadOwner` (sets the lead's owner on that lead's pending reminders for the follow-ups
+    worklist; check
+    `SELECT r.id, r.lead_owner_membership_id, l.assignee_membership_id FROM crm.reminders r JOIN crm.crm_leads l ON l.tenant_id = r.tenant_id AND l.id = r.lead_id WHERE r.tenant_id = '<tenant>' AND r.lead_id = '<lead_id>' AND r.state = 'pending';`):
+    a dead-lettered `lead_assigned` leaves that lead's reminders hidden from the owner (they read as the old owner's)
+    until the handler runs again; nothing else repairs the column before the lead's next owner change. The handler is
+    replay-safe (it writes the lead's current owner, so a late or repeated delivery writes the same value): replay it.
   - `orders.subscribers.CancelCompensation` (a cancelled order's invoice is still owed in the books; check
     `SELECT id FROM orders.credit_notes WHERE tenant_id = '<tenant>' AND invoice_id = '<invoice_id>';` and
     `SELECT 1 FROM orders.order_cancel_settlements WHERE tenant_id = '<tenant>' AND order_id = '<order_id>';`): replay
@@ -366,6 +372,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** none needed: the daily purchase scan raises it again.
 - **Tell:** nobody.
 
+### notifications.subscribers.ReminderDue
+
+- **Does:** on `crm.reminder_due.v1`, tells the member a lead follow-up is due (the stand-in while the reminder is held for one), once per reminder and due time.
+- **Missed:** one notice; the reminder still shows in Follow-ups as due.
+- **Check:** `SELECT state, due_at, due_notified_at FROM crm.reminders WHERE tenant_id = '<tenant>' AND id = '<reminder_id>';`
+- **Remedy:** none needed: the follow-up stays on the worklist.
+- **Tell:** nobody.
+
 ### notifications.subscribers.WorkItemOverdue
 
 - **Does:** on `tasks.work_item_overdue.v1`, tells the assignee their task is overdue.
@@ -410,15 +424,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Check:** `SELECT tenant_id, balance FROM platform.lead_credits WHERE tenant_id = '<tenant>';`
 - **Remedy:** LeadKart staff's first top-up for the company creates the row; nothing else is needed.
 - **Tell:** nobody, unless the company asked about its balance.
-
-### tasks.subscribers.CallLogged
-
-- **Does:** on `crm.call_logged.v1`, creates the callback work item for the rep (and closes an open one for the same
-  call).
-- **Missed:** the rep's task list lacks the callback.
-- **Check:** `SELECT id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_entity_id = '<call_log_id>';`
-- **Remedy:** the rep adds the callback task in Tasks.
-- **Tell:** the rep.
 
 ### tasks.subscribers.ChequeBounced
 
@@ -471,14 +476,6 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   (an assignee other than the lead's owner: not moved).
 - **Remedy:** a manager reassigns the lead's open tasks to the lead's current owner in Tasks.
 - **Tell:** both reps.
-
-### tasks.subscribers.LeadConverted
-
-- **Does:** on `crm.lead_converted.v1`, creates the 90-day follow-up for the converting rep.
-- **Missed:** no 90-day follow-up.
-- **Check:** `SELECT id FROM tasks.work_items WHERE tenant_id = '<tenant>' AND source_entity_id = '<lead_id>';`
-- **Remedy:** the rep adds the follow-up task 90 days after the conversion.
-- **Tell:** the rep.
 
 ### tasks.subscribers.MemberHandover
 

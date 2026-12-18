@@ -114,7 +114,7 @@ func TestNewAutoCreated_RequiresSource(t *testing.T) {
 	p := workitem.AutoCreateParams{
 		ID:                     workitem.ID(newID(t)),
 		TenantID:               tenant.ID(newID(t)),
-		Type:                   workitem.TypeCallbackReminder,
+		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		Title:                  "Callback: Pharma Y",
 		AssignedToMembershipID: newID(t),
@@ -134,7 +134,7 @@ func TestNewAutoCreated_Valid(t *testing.T) {
 	p := workitem.AutoCreateParams{
 		ID:                     workitem.ID(newID(t)),
 		TenantID:               tenant.ID(newID(t)),
-		Type:                   workitem.TypeCallbackReminder,
+		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		Title:                  "Callback: Pharma Y",
 		AssignedToMembershipID: newID(t),
@@ -160,7 +160,7 @@ func TestNewAutoCreated_CarriesTheLeadLink(t *testing.T) {
 	t.Parallel()
 	lead := newID(t)
 	p := workitem.AutoCreateParams{
-		ID: workitem.ID(newID(t)), TenantID: tenant.ID(newID(t)), Type: workitem.TypeCallbackReminder,
+		ID: workitem.ID(newID(t)), TenantID: tenant.ID(newID(t)), Type: workitem.TypeFollowUp,
 		Title: "Callback", AssignedToMembershipID: newID(t), AssignedByMembershipID: newID(t),
 		CreatedByMembershipID: newID(t), DueAt: fixedNow.Add(time.Hour), Now: fixedNow,
 		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: newID(t)},
@@ -481,7 +481,7 @@ func TestSource_ValidateMixed(t *testing.T) {
 	p := workitem.AutoCreateParams{
 		ID:                     workitem.ID(newID(t)),
 		TenantID:               tenant.ID(newID(t)),
-		Type:                   workitem.TypeCallbackReminder,
+		Type:                   workitem.TypeFollowUp,
 		Priority:               workitem.PriorityHigh,
 		Title:                  "X",
 		AssignedToMembershipID: newID(t),
