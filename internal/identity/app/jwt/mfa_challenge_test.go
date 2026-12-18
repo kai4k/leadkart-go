@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -142,7 +143,7 @@ func TestMfaChallenge_CarriesNoReadableDigestOfTheKnownBrowser(t *testing.T) {
 	payload := string(payloadBytes(t, tok))
 	for name, secret := range map[string]string{
 		"the device id": base64.RawURLEncoding.EncodeToString(id[:]), "the digest": base64.RawURLEncoding.EncodeToString(digest[:]),
-		"the digest in hex": fmt.Sprintf("%x", digest[:]),
+		"the digest in hex": hex.EncodeToString(digest[:]),
 	} {
 		if strings.Contains(payload, secret) {
 			t.Fatalf("the challenge's payload carries %s", name)
