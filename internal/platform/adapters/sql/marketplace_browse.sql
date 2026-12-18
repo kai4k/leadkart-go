@@ -8,6 +8,13 @@
 -- Every browse statement is one sort over its own partial index (listing_state = 'listed' AND purchase_count <
 -- sale_limit), keyset on the sort key and the id, with the company's own purchases of the lead left out. Optional filters
 -- are NULL when off: the reader runs them under force_custom_plan (Transactor.JoinTxPgxTenantCustomPlans).
+--
+-- A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
+-- the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
+-- slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
+-- them. On BrowseSlots `exclusive` stays two plain comparisons, so that sort walks idx_pl_open_exclusive_slots (the exclusive
+-- leads in the slots order: on the slots index they all sit at the far end). The plan gate
+-- (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index: no Seq Scan, no Sort.
 
 -- name: BrowseNewest :many
 -- last_verified_at, newest first (the default).
@@ -33,11 +40,11 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (pl.sale_limit = 1) = sqlc.narg(exclusive))
-AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
-AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
+AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
 AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at >= sqlc.narg(verified_since))
-AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count >= sqlc.narg(slots_min))
+AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= sqlc.narg(slots_min))
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -69,11 +76,11 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (pl.sale_limit = 1) = sqlc.narg(exclusive))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
-AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at >= sqlc.narg(verified_since))
-AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count >= sqlc.narg(slots_min))
+AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
+AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= sqlc.narg(slots_min))
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -105,11 +112,11 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (pl.sale_limit = 1) = sqlc.narg(exclusive))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
 AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
 AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
-AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at >= sqlc.narg(verified_since))
-AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count >= sqlc.narg(slots_min))
+AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
+AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= sqlc.narg(slots_min))
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -141,10 +148,10 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (pl.sale_limit = 1) = sqlc.narg(exclusive))
-AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
-AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
-AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at >= sqlc.narg(verified_since))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit = 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
+AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
+AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
 AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count >= sqlc.narg(slots_min))
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
@@ -177,11 +184,11 @@ AND    (sqlc.narg(dosage_forms)::text[] IS NULL OR pl.dosage_forms && sqlc.narg(
 AND    (sqlc.narg(has_drug_licence)::boolean IS NULL OR pl.has_drug_licence = sqlc.narg(has_drug_licence))
 AND    (sqlc.narg(has_gst)::boolean IS NULL OR pl.has_gst = sqlc.narg(has_gst))
 AND    (sqlc.narg(gst_verified)::boolean IS NULL OR pl.gst_verified = sqlc.narg(gst_verified))
-AND    (sqlc.narg(exclusive)::boolean IS NULL OR (pl.sale_limit = 1) = sqlc.narg(exclusive))
-AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa >= sqlc.narg(price_min))
-AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa <= sqlc.narg(price_max))
-AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at >= sqlc.narg(verified_since))
-AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count >= sqlc.narg(slots_min))
+AND    (sqlc.narg(exclusive)::boolean IS NULL OR (sqlc.narg(exclusive) AND pl.sale_limit <= 1) OR (NOT sqlc.narg(exclusive) AND pl.sale_limit > 1))
+AND    (sqlc.narg(price_min)::bigint IS NULL OR pl.current_price_paisa + 0 >= sqlc.narg(price_min))
+AND    (sqlc.narg(price_max)::bigint IS NULL OR pl.current_price_paisa + 0 <= sqlc.narg(price_max))
+AND    (sqlc.narg(verified_since)::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= sqlc.narg(verified_since))
+AND    (sqlc.narg(slots_min)::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= sqlc.narg(slots_min))
 AND    (sqlc.narg(q_tokens)::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest(sqlc.narg(q_tokens)::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))

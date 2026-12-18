@@ -186,7 +186,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 `
@@ -230,6 +230,7 @@ func (q *Queries) GetUnverifiedContactByID(ctx context.Context, id pgtype.UUID) 
 		&i.DncReason,
 		&i.DncSetAt,
 		&i.DncSetBy,
+		&i.ContactNameKey,
 	)
 	return i, err
 }
@@ -451,7 +452,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
@@ -460,7 +461,8 @@ AND    ($5::text IS NULL OR lower(city) = $5::text)
 AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
 AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
 AND    ($8::text IS NULL OR mobile_e164 = $8::text)
-AND    ($9::text IS NULL OR lower(contact_name) LIKE $9::text || '%')
+AND    ($9::text IS NULL
+        OR (contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)))
 AND    state = 'busy' AND busy_callback_at IS NOT NULL
 AND    (busy_callback_at, id) > ($10::timestamptz, $11::uuid)
 ORDER  BY busy_callback_at ASC, id ASC
@@ -541,6 +543,7 @@ func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsBy
 			&i.DncReason,
 			&i.DncSetAt,
 			&i.DncSetBy,
+			&i.ContactNameKey,
 		); err != nil {
 			return nil, err
 		}
@@ -562,7 +565,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
@@ -571,7 +574,8 @@ AND    ($5::text IS NULL OR lower(city) = $5::text)
 AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
 AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
 AND    ($8::text IS NULL OR mobile_e164 = $8::text)
-AND    ($9::text IS NULL OR lower(contact_name) LIKE $9::text || '%')
+AND    ($9::text IS NULL
+        OR (contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)))
 AND    (created_at, id) < ($10::timestamptz, $11::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  $12
@@ -651,6 +655,7 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 			&i.DncReason,
 			&i.DncSetAt,
 			&i.DncSetBy,
+			&i.ContactNameKey,
 		); err != nil {
 			return nil, err
 		}
@@ -673,7 +678,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
@@ -682,7 +687,8 @@ AND    ($5::text IS NULL OR lower(city) = $5::text)
 AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
 AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
 AND    ($8::text IS NULL OR mobile_e164 = $8::text)
-AND    ($9::text IS NULL OR lower(contact_name) LIKE $9::text || '%')
+AND    ($9::text IS NULL
+        OR (contact_name_key >= lower($9::text) AND contact_name_key < lower($9::text) || chr(1114111)))
 AND    (created_at, id) > ($10::timestamptz, $11::uuid)
 ORDER  BY created_at ASC, id ASC
 LIMIT  $12
@@ -706,7 +712,8 @@ type ListContactsOldestParams struct {
 // The supply console's list of contacts. One statement per offered sort, each bound by a keyset (the first page included) and
 // walking an index (idx_uvc_created for both created_at sorts, idx_uvc_callback for callback_at, which lists the busy
 // contacts); the optional filters are arms folded by a custom plan. A q that reads as a mobile number is an equality on it, any
-// other q is a lower-cased name prefix (the reader escapes LIKE's wildcards).
+// other q is a name prefix: a range over contact_name_key (the stored, lower-cased name, byte order), served by idx_uvc_name_key, so a
+// name that matches nothing reads no row.
 // created_at, oldest first (the default: the queue is worked from its oldest).
 func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldestParams) ([]PlatformUnverifiedContact, error) {
 	rows, err := q.db.Query(ctx, listContactsOldest,
@@ -766,6 +773,7 @@ func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldest
 			&i.DncReason,
 			&i.DncSetAt,
 			&i.DncSetBy,
+			&i.ContactNameKey,
 		); err != nil {
 			return nil, err
 		}

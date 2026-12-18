@@ -53,7 +53,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  id = $1;
 
@@ -61,7 +61,8 @@ WHERE  id = $1;
 -- The supply console's list of contacts. One statement per offered sort, each bound by a keyset (the first page included) and
 -- walking an index (idx_uvc_created for both created_at sorts, idx_uvc_callback for callback_at, which lists the busy
 -- contacts); the optional filters are arms folded by a custom plan. A q that reads as a mobile number is an equality on it, any
--- other q is a lower-cased name prefix (the reader escapes LIKE's wildcards).
+-- other q is a name prefix: a range over contact_name_key (the stored, lower-cased name, byte order), served by idx_uvc_name_key, so a
+-- name that matches nothing reads no row.
 
 -- name: ListContactsOldest :many
 -- created_at, oldest first (the default: the queue is worked from its oldest).
@@ -74,7 +75,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
@@ -83,7 +84,8 @@ AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
 AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
 AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
 AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
-AND    (sqlc.narg(q_name)::text IS NULL OR lower(contact_name) LIKE sqlc.narg(q_name)::text || '%')
+AND    (sqlc.narg(q_name)::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg(q_name)::text) AND contact_name_key < lower(sqlc.narg(q_name)::text) || chr(1114111)))
 AND    (created_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY created_at ASC, id ASC
 LIMIT  sqlc.arg(page_size);
@@ -99,7 +101,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
@@ -108,7 +110,8 @@ AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
 AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
 AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
 AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
-AND    (sqlc.narg(q_name)::text IS NULL OR lower(contact_name) LIKE sqlc.narg(q_name)::text || '%')
+AND    (sqlc.narg(q_name)::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg(q_name)::text) AND contact_name_key < lower(sqlc.narg(q_name)::text) || chr(1114111)))
 AND    (created_at, id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg(page_size);
@@ -124,7 +127,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
@@ -133,7 +136,8 @@ AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
 AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
 AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
 AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
-AND    (sqlc.narg(q_name)::text IS NULL OR lower(contact_name) LIKE sqlc.narg(q_name)::text || '%')
+AND    (sqlc.narg(q_name)::text IS NULL
+        OR (contact_name_key >= lower(sqlc.narg(q_name)::text) AND contact_name_key < lower(sqlc.narg(q_name)::text) || chr(1114111)))
 AND    state = 'busy' AND busy_callback_at IS NOT NULL
 AND    (busy_callback_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
 ORDER  BY busy_callback_at ASC, id ASC

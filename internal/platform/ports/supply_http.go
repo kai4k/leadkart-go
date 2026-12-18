@@ -136,14 +136,9 @@ func parseContactFilter(q url.Values) (query.ContactFilter, error) {
 	case ok:
 		f.QMobile = n.String()
 	default:
-		f.QName = likeEscape(strings.ToLower(raw))
+		f.QName = strings.ToLower(raw)
 	}
 	return f, nil
-}
-
-// likeEscape makes a string literal in a LIKE pattern.
-func likeEscape(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func contactDtoOf(v query.UnverifiedContactView) UnverifiedContactDto {

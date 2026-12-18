@@ -35,11 +35,11 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR (pl.sale_limit = 1) = $16)
-AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
-AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
+AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
+AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
 AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count >= $20)
+AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -110,6 +110,13 @@ type BrowseNewestRow struct {
 // Every browse statement is one sort over its own partial index (listing_state = 'listed' AND purchase_count <
 // sale_limit), keyset on the sort key and the id, with the company's own purchases of the lead left out. Optional filters
 // are NULL when off: the reader runs them under force_custom_plan (Transactor.JoinTxPgxTenantCustomPlans).
+//
+// A filter on a column other than the statement's sort key is a residual test of the walk of that sort's index and must never become
+// the index scan itself (the planner would then Sort every row in range, not one page). So the price, the verification time, the
+// slots left and the sale limit (`exclusive`) carry `+ 0` (or an interval of nothing) on every statement but the one that sorts by
+// them. On BrowseSlots `exclusive` stays two plain comparisons, so that sort walks idx_pl_open_exclusive_slots (the exclusive
+// leads in the slots order: on the slots index they all sit at the far end). The plan gate
+// (browse_reader_explain_integration_test.go) holds every filter, alone, under every sort to its sort index: no Seq Scan, no Sort.
 // last_verified_at, newest first (the default).
 func (q *Queries) BrowseNewest(ctx context.Context, arg BrowseNewestParams) ([]BrowseNewestRow, error) {
 	rows, err := q.db.Query(ctx, browseNewest,
@@ -202,11 +209,11 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR (pl.sale_limit = 1) = $16)
-AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
-AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
-AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count >= $20)
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
+AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
+AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
+AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
+AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -361,11 +368,11 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR (pl.sale_limit = 1) = $16)
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
-AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count >= $20)
+AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
+AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -518,11 +525,11 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR (pl.sale_limit = 1) = $16)
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit <= 1) OR (NOT $16 AND pl.sale_limit > 1))
 AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
 AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
-AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
-AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count >= $20)
+AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
+AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count + 0 >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok
                        WHERE NOT EXISTS (SELECT 1 FROM unnest(pl.search_tokens) t WHERE t LIKE tok || '%')))
@@ -675,10 +682,10 @@ AND    ($12::text[] IS NULL OR pl.dosage_forms && $12::text[])
 AND    ($13::boolean IS NULL OR pl.has_drug_licence = $13)
 AND    ($14::boolean IS NULL OR pl.has_gst = $14)
 AND    ($15::boolean IS NULL OR pl.gst_verified = $15)
-AND    ($16::boolean IS NULL OR (pl.sale_limit = 1) = $16)
-AND    ($17::bigint IS NULL OR pl.current_price_paisa >= $17)
-AND    ($18::bigint IS NULL OR pl.current_price_paisa <= $18)
-AND    ($19::timestamptz IS NULL OR pl.last_verified_at >= $19)
+AND    ($16::boolean IS NULL OR ($16 AND pl.sale_limit = 1) OR (NOT $16 AND pl.sale_limit > 1))
+AND    ($17::bigint IS NULL OR pl.current_price_paisa + 0 >= $17)
+AND    ($18::bigint IS NULL OR pl.current_price_paisa + 0 <= $18)
+AND    ($19::timestamptz IS NULL OR pl.last_verified_at + interval '0 seconds' >= $19)
 AND    ($20::int IS NULL OR pl.sale_limit - pl.purchase_count >= $20)
 AND    ($21::text[] IS NULL
         OR NOT EXISTS (SELECT 1 FROM unnest($21::text[]) tok

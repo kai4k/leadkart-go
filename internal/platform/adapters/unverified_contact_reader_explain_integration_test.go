@@ -68,6 +68,12 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 		{"unfiltered", nil},
 		{"state", map[string]any{"state": "new"}},
 		{"callback_due", map[string]any{"callback_due": true}},
+		{"state_geo", map[string]any{"state_geo": "Goa"}},
+		{"city", map[string]any{"city": "panaji"}},
+		{"created range", map[string]any{"from_at": time.Date(2025, 1, 3, 0, 0, 0, 0, time.UTC), "to_at": time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC)}},
+		{"q mobile", map[string]any{"q_mobile": "+918800000007"}},
+		{"q name", map[string]any{"q_name": "anil ph"}},
+		{"q name that matches nothing", map[string]any{"q_name": "zzz"}},
 	}
 	var rows []pgtest.SortGateRow
 	for _, c := range cases {
@@ -88,6 +94,12 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 				want = []string{"idx_uvc_state_created_keyset"}
 			case f.name == "callback_due" && c.index == "idx_uvc_created": // the due callbacks are few: read from the callback index, sorted
 				want, sorts, bound = []string{"idx_uvc_callback"}, 1, "the busy contacts whose callback window began: a callback worklist, a small part of the queue, never the table"
+			case f.name == "state_geo" && c.index == "idx_uvc_created": // one state: its own index, in order
+				want = []string{"idx_uvc_state_geo_created"}
+			case f.name == "q mobile" && c.index == "idx_uvc_created":
+				want, sorts, bound = []string{"idx_uvc_mobile"}, 1, "the contacts that ever held one mobile number: the live one and the rejected ones before it, a handful"
+			case f.name == "q name that matches nothing" && c.index == "idx_uvc_created":
+				want, sorts, bound = []string{"idx_uvc_name_key"}, 1, "the contacts whose name starts with a prefix the planner finds nearly empty: a name that matches nothing reads no row (a prefix it finds common walks idx_uvc_created)"
 			}
 			rows = append(rows, pgtest.SortGateRow{
 				Name: c.stmt + "/" + f.name, Statement: pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt),
@@ -295,8 +307,11 @@ func seedHandledContacts(t *testing.T, n int) {
 	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
 	if _, err := owner.Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
 			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
-		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END, 'Old Contact', '+9188' || lpad(g::text, 8, '0'), '411001',
-		       'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
+		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END,
+		       (ARRAY['Anil','Rakesh','Meera','Sunita','Vikram'])[1 + g % 5] || ' ' || (ARRAY['Pharma','Traders','Medicos'])[1 + g % 3],
+		       '+9188' || lpad(g::text, 8, '0'), '411001',
+		       (ARRAY['Pune','Panaji','Surat','Kochi','Amritsar','Delhi'])[1 + g % 6], 'Pune',
+		       (ARRAY['Maharashtra','Goa','Gujarat','Kerala','Punjab','Delhi'])[1 + g % 6], true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
 		       timestamptz '2025-01-01' + (g || ' minutes')::interval, gen_random_uuid()
 		FROM generate_series(1, $1::int) g`, n); err != nil {
 		t.Fatalf("seed the handled contacts: %v", err)

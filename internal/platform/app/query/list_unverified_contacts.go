@@ -21,7 +21,7 @@ const (
 
 // ContactFilter narrows the list of contacts; the zero value is no filter. From and To are instants, [From, To): the caller turns
 // the dates of the request into the IST business days they name. QMobile is a mobile number in E.164 form and QName a
-// lower-cased name prefix (LIKE-escaped); at most one is set. NowAt is the instant "callback due" is judged at (the handler sets it).
+// lower-cased name prefix; at most one is set. NowAt is the instant "callback due" is judged at (the handler sets it).
 type ContactFilter struct {
 	States      []string
 	CallbackDue bool

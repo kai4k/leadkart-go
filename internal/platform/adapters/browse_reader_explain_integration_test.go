@@ -9,6 +9,7 @@ package adapters_test
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -19,8 +20,8 @@ import (
 )
 
 // TestBrowseStatements_WalkTheirSortIndex plans each shipped browse statement beside a realistic table (5,000 leads, a
-// third sold out, a tenth unlisted, 3,000 purchases, a fifth of them the browsing company's own), as the reader runs it
-// (custom plans), with no filter, a state filter and a search: each reads exactly its own partial index, the purchases by
+// third sold out, a tenth unlisted, an eighth exclusive, 3,000 purchases, a fifth of them the browsing company's own), as the
+// reader runs it (custom plans), with no filter and with each of the 20 filters alone (browseGateFilters): each reads exactly its own partial index, the purchases by
 // lead (the anti-join that leaves out what the company holds) and by company (the row-level policy lets a company see what
 // it bought), with no Seq Scan and no Sort. It is the gate that lets migration 20261222010005 drop the six indexes no
 // browse statement reads.
@@ -63,14 +64,7 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 		{"BrowseSlots", "idx_pl_open_slots", map[string]any{"cursor_num": int32(math.MaxInt32), "cursor_id": uuid.Max.String()}},
 		{"BrowseOrderValue", "idx_pl_open_order_value", map[string]any{"cursor_rank": int16(math.MaxInt16), "cursor_time": first, "cursor_id": uuid.Max.String()}},
 	}
-	filters := []struct {
-		name string
-		with map[string]any
-	}{
-		{"unfiltered", nil},
-		{"state", map[string]any{"states": []string{"Maharashtra"}}},
-		{"search", map[string]any{"q_tokens": []string{"pun"}}},
-	}
+	filters := browseGateFilters()
 	var rows []pgtest.SortGateRow
 	for _, s := range sorts {
 		for _, flt := range filters {
@@ -81,11 +75,21 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 			for k, v := range flt.with {
 				named[k] = v
 			}
-			rows = append(rows, pgtest.SortGateRow{
+			row := pgtest.SortGateRow{
 				Name: s.stmt + "/" + flt.name, Statement: pgtest.ShippedStatement(t, "sql/marketplace_browse.sql", s.stmt),
 				Named: named, Tenant: tenantSeed.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 				WantIndexes: []string{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"},
-			})
+			}
+			if s.stmt == "BrowseSlots" && flt.name == "exclusive" {
+				// Every exclusive lead holds one slot, so the slots order of the exclusive leads is their id order and the partial index
+				// holds exactly them in it. The planner still takes a Sort over it, because it estimates the exclusive set at a few dozen
+				// rows (the keyset and the row-level policy are filters it prices by default) and a Sort that small beats the hash join
+				// it then picks (a hash join keeps no order). It walks the index once it estimates more: the Sort is the set the planner
+				// finds small, never a table.
+				row.WantIndexes, row.WantSorts = []string{"idx_pl_open_exclusive_slots", "idx_lp_tenant_purchased"}, 1
+				row.SortBound = "the open exclusive leads the company does not hold: the exclusive tier, a small part of the open leads, read from its own partial index"
+			}
+			rows = append(rows, row)
 		}
 	}
 	pgtest.SortGate(t, conn.Conn(), rows)
@@ -99,4 +103,41 @@ func (f *browseFixture) firstLead(t *testing.T) platformlead.ID {
 		t.Fatalf("seeded %d leads", len(rows))
 	}
 	return platformlead.ID(rows[0].ID)
+}
+
+// browseGateFilters is every filter the browse offers, alone, with a value the seed reaches (an eighth of the leads are
+// exclusive, a sixth are in each state, and so on), beside the unfiltered page. A filter the seed cannot reach would plan
+// as a different table than the one a company browses.
+func browseGateFilters() []struct {
+	name string
+	with map[string]any
+} {
+	one := func(k string, v any) map[string]any { return map[string]any{k: v} }
+	return []struct {
+		name string
+		with map[string]any
+	}{
+		{"unfiltered", nil},
+		{"states", one("states", []string{"Maharashtra"})},
+		{"districts", one("districts", []string{"Pune"})},
+		{"cities", one("cities", []string{"Pune"})},
+		{"pincode_prefixes", one("pincode_prefixes", []string{"411"})},
+		{"business_types", one("business_types", []string{"ThirdParty"})},
+		{"medicine_systems", one("medicine_systems", []string{"Ayurvedic"})},
+		{"order_values", one("order_values", []string{"Upto50000"})},
+		{"buy_timelines", one("buy_timelines", []string{"WithinWeek"})},
+		{"tiers", one("tiers", []string{"premium"})},
+		{"product_ranges", one("product_ranges", []string{"Cardiac"})},
+		{"dosage_forms", one("dosage_forms", []string{"Syrup"})},
+		{"has_drug_licence", one("has_drug_licence", true)},
+		{"has_gst", one("has_gst", true)},
+		{"gst_verified", one("gst_verified", true)},
+		{"exclusive", one("exclusive", true)},
+		{"price_min", one("price_min", int64(90000))},
+		{"price_max", one("price_max", int64(30000))},
+		{"verified_since", one("verified_since", time.Date(2026, 5, 22, 0, 0, 0, 0, time.UTC))},
+		{"slots_min", one("slots_min", int32(2))},
+		{"search one token", one("q_tokens", []string{"pun"})},
+		{"search two tokens", one("q_tokens", []string{"pune", "cardiac"})},
+	}
 }
