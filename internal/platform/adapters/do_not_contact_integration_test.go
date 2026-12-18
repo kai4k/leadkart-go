@@ -58,7 +58,8 @@ func TestDoNotContact_TheMarkOfARejectedContactReachesItsLiveTwin(t *testing.T) 
 	if err != nil || !detail.DoNotContact || detail.DoNotContactMark.Reason != "asked us to stop" || detail.DoNotContactMark.SetByID != agent.String() {
 		t.Errorf("Y's detail = %+v, %v; want the number's mark", detail, err)
 	}
-	list, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+	listScan, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+	list := listScan.Rows
 	if err != nil || len(list) != 2 || !list[0].DoNotContact || !list[1].DoNotContact {
 		t.Errorf("the list of the number = %+v, %v; want both contacts shown marked", list, err)
 	}

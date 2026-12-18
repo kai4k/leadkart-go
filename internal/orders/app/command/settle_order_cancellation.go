@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -116,16 +117,23 @@ func NewSettleOrderCancellationHandler(uow pg.UnitOfWork, money MoneyLocker, dep
 	return SettleOrderCancellationHandler{uow: uow, money: money, deps: deps, clock: newBusinessClock(deps.Terms, now)}
 }
 
-// Handle settles the cancel. A command without its company, order or member, or with a money choice outside the set or
-// a refund instruction that does not go with it, is order.ErrInvalid (a malformed event); an order that is not there is
+// Handle settles the cancel. A command without its company or order, an order that is not cancelled, or one whose stored cancel request has a
+// member that is no uuid, a money choice outside the set or a refund instruction that does not go with it, is order.ErrInvalid; an order that is not there is
 // order.ErrNotFound. A failed settlement is a recorded outcome and returns nil (ADR 0086 §2); only an infrastructure
 // fault returns an error.
 func (h SettleOrderCancellationHandler) Handle(ctx context.Context, cmd SettleOrderCancellationCommand) error {
-	if err := checkSettleInput(cmd); err != nil {
-		return fmt.Errorf("orders settle_order_cancellation: %w", err)
+	if cmd.TenantID == "" || cmd.OrderID == "" {
+		return fmt.Errorf("orders settle_order_cancellation: %w: the company and the order are required", order.ErrInvalid)
 	}
 	o, err := h.deps.Orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
+		return fmt.Errorf("orders settle_order_cancellation: %w", err)
+	}
+	cmd, err = cmd.fromTheOrder(o)
+	if err != nil {
+		return fmt.Errorf("orders settle_order_cancellation: %w", err)
+	}
+	if err := checkSettleInput(cmd); err != nil { // the order's stored request, the one source the settlement reads, is what is judged
 		return fmt.Errorf("orders settle_order_cancellation: %w", err)
 	}
 	day, offset, err := h.clock.businessDay(ctx, cmd.TenantID)
@@ -466,7 +474,7 @@ func (s settling) transfer(ctx context.Context, amount int64) error {
 	}
 	in, err := receipt.NewTransfer(receipt.TransferInput{ID: s.deps.NewReceiptID(), TenantID: s.cmd.TenantID, NumberSeq: seq,
 		CustomerLeadID: s.o.CustomerLeadID().String(), FromOrderID: s.o.ID().String(),
-		OrderNumber: documentnumber.Format(documentnumber.KindSalesOrder, s.o.NumberSeq()), AmountPaise: amount, ReceivedOn: s.day, By: s.cmd.By,
+		OrderNumber: documentnumber.Format(documentnumber.KindSalesOrder, s.o.NumberSeq()), AmountPaise: amount, ReceivedOn: s.day, By: authorship.Member(s.cmd.By, s.cmd.author().OperatorPersonID), OperatorPersonID: s.cmd.OperatorPersonID,
 		Now: s.now})
 	if err != nil {
 		return err
@@ -494,4 +502,18 @@ func (d SettleOrderCancellationDeps) complete() bool {
 		}
 	}
 	return d.NewPaymentID != nil && d.NewReceiptID != nil && d.NewRefundID != nil && d.Notes.Now != nil && d.Notes.NewCreditNoteID != nil
+}
+
+// fromTheOrder is the command as the order's own cancel says it: the money choice, the refund instruction, where it was
+// cancelled from and by whom are business facts the order keeps with the cancel, so the settlement of the event and the
+// settlement of a retry read the same request (the event may carry it too, but is not the source). An order that is not
+// cancelled is no settlement's.
+func (c SettleOrderCancellationCommand) fromTheOrder(o *order.Order) (SettleOrderCancellationCommand, error) {
+	req, ok := o.CancelRequest()
+	if !ok {
+		return c, fmt.Errorf("%w: the order is not cancelled", order.ErrInvalid)
+	}
+	c.PriorState, c.Reason, c.Money, c.Refund, c.By, c.OperatorPersonID = req.PriorState, o.CancellationReason(), o.CancelMoney(), req.Refund,
+		req.By, req.OperatorPersonID
+	return c, nil
 }

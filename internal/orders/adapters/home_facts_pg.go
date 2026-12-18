@@ -293,7 +293,7 @@ const noticeWindowDays = 30
 // statement counts a payment's whole days from the first instant of the business day `from` falls in, and a
 // receipt's from that day's date; receipts are read by their date over the business days [from, to) begins and
 // ends on (the Home asks whole days). The receipts arm sums each day inside the arm, so under a generic plan the
-// company's walk of idx_orders_receipts_tenant_received feeds that grouping in order (no Sort), which keeps it off
+// company's walk of idx_orders_receipts_tenant_date feeds that grouping in order (no Sort), which keeps it off
 // the customer index (gated in both plan modes, fix round review M1); the read is planned as any other.
 func (h *HomeFacts) CollectedByDay(ctx context.Context, tenantID tenancy.ID, r homefacts.LeadRestriction, from, to time.Time, offsetMinutes int) ([]homefacts.DayAmount, error) {
 	first := expiry.BusinessDay(from, offsetMinutes)

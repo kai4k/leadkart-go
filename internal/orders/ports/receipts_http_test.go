@@ -107,7 +107,7 @@ func approvedOrderApp(t *testing.T) (app.Application, tenant.ID, order.ID) {
 	now := testNow
 	a := app.Application{Leads: knownLeadSource{}, LeadTeam: noTeam{},
 		Commands: app.Commands{
-			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now,
+			RecordPayment: command.NewRecordPaymentHandler(inlineUoW{}, refusingMoney{}, orders, paymenttest.NewFakeRepository(), noOrderMoney{}, now, terms330{},
 				func() payment.ID { return payment.ID(uuid.NewString()) }),
 			RecordReceipt: command.NewRecordReceiptHandler(inlineUoW{}, refusingMoney{}, orders, receipttest.NewFakeRepository(),
 				creditapplicationtest.NewFakeRepository(), noBalances{}, documentnumbertest.NewFakeAllocator(), terms330{}, now,
@@ -343,3 +343,15 @@ func TestOrdersHTTP_MalformedIDsAnswerInvalidID(t *testing.T) {
 }
 
 func textOnly(_ string, err error) error { return err }
+
+// AC3b item 3: a receipt recorded by LeadKart support says so and names no membership (support recorded it: the receipt holds no membership author at all);
+// a member's names theirs.
+func TestReceiptToDto_CreatedBySupport(t *testing.T) {
+	t.Parallel()
+	member := receiptToDto(query.ReceiptView{CreatedByMembershipID: "m-1"})
+	require.False(t, member.CreatedBySupport)
+	require.Equal(t, "m-1", member.CreatedByMembershipID)
+	staff := receiptToDto(query.ReceiptView{CreatedByOperatorPersonID: "p-1"})
+	require.True(t, staff.CreatedBySupport)
+	require.Empty(t, staff.CreatedByMembershipID)
+}

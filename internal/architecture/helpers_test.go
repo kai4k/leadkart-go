@@ -106,15 +106,10 @@ func walkGoFiles(t *testing.T, root string, includeTests bool, fn func(path stri
 			t.Errorf("read %s: %v", path, rerr)
 			return nil
 		}
-		head := src
-		if len(head) > 4096 {
-			head = head[:4096]
-		}
-		if strings.Contains(string(head), "Code generated") &&
-			strings.Contains(string(head), "DO NOT EDIT") {
+		if isGeneratedSource(src) {
 			return nil
 		}
-		if !includeTests && strings.Contains(string(head), "//go:build integration") {
+		if !includeTests && strings.Contains(string(src[:min(len(src), 4096)]), "//go:build integration") {
 			return nil
 		}
 		fn(path, src)
@@ -306,4 +301,25 @@ func pathToSlash(p string) string { return filepath.ToSlash(p) }
 func hasArchTestDirective(lineText, directive string) bool {
 	return strings.Contains(lineText, "// arch-test:"+directive) ||
 		strings.Contains(lineText, "//arch-test:"+directive)
+}
+
+// generatedMarker is Go's canonical generated-file line (https://go.dev/s/generatedcode): a whole line, nothing before or after.
+var generatedMarker = regexp.MustCompile(`^(//|--) Code generated .* DO NOT EDIT\.$`)
+
+// isGeneratedSource reports whether src is a generated file by Go's rule: a line that is exactly the marker, before the
+// package clause or, in a SQL file (which has none), among its leading comments: the first line that is not blank or a comment ends the header. A hand-written file that quotes the words is not.
+func isGeneratedSource(src []byte) bool {
+	for line := range strings.SplitSeq(string(src), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if generatedMarker.MatchString(line) {
+			return true
+		}
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+		if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "--") && !strings.HasPrefix(t, "/*") && !strings.HasPrefix(t, "*") {
+			return false // the first line of code (a SQL file has no package clause): the header is over
+		}
+	}
+	return false
 }

@@ -44,6 +44,7 @@ const MaxBodyBytes = 1 << 20 // 1 MiB
 const (
 	errCodeInvalidCommandID = "idempotency.invalid_command_id"
 	errCodeKeyReuse         = "idempotency.key_reuse"
+	errCodeInProgress       = "idempotency.in_progress"
 )
 
 // CallerKeyer extracts the caller-scope identifier for idempotency
@@ -105,6 +106,11 @@ func replayableMethod(m string) bool {
 // `ttl` is the per-record retention; 0 means [DefaultTTL].
 // `keyer` extracts the per-caller scope; nil → [DefaultCallerKeyer].
 //
+// In-flight claim: two requests at once under one command id never both run. The claim is kept in this process's memory
+// (flights.go), so it holds for ONE api instance, which is how production runs; before a second instance serves the same
+// callers the claim must move to the store (a row or advisory lock keyed by caller and id), or two instances can still run
+// one command twice. Look at this again before scaling out.
+//
 // `log` is required: a failed store write does not change the answer the caller
 // gets, but it means the command cannot be replayed, so it is logged at ERROR.
 func Middleware(store Store, now func() time.Time, ttl time.Duration, keyer CallerKeyer, log *slog.Logger) func(http.Handler) http.Handler {
@@ -120,7 +126,13 @@ type OversizeAnswer func(w http.ResponseWriter, r *http.Request) bool
 // MiddlewareWithOversize is [Middleware] whose 413 for an oversized body is written by oversize
 // when it answers for the request; nil, or a false answer, is the generic 413
 // idempotency.invalid_command_id.
-func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration, keyer CallerKeyer, log *slog.Logger, oversize OversizeAnswer) func(http.Handler) http.Handler {
+func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration, keyer CallerKeyer, log *slog.Logger, oversize OversizeAnswer,
+	opts ...Option) func(http.Handler) http.Handler {
+	cfg := settings{inFlightWait: DefaultInFlightWait}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	running := newFlights()
 	if store == nil {
 		panic("idempotency: Middleware store required")
 	}
@@ -194,26 +206,16 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			bodyHash := sha256.Sum256(body)
 
-			// Check cache.
-			rec, err := store.Get(r.Context(), callerID, key, bodyHash)
-			switch {
-			case errors.Is(err, ErrBodyMismatch):
-				writeJSONError(w, http.StatusUnprocessableEntity, errCodeKeyReuse,
-					"X-Command-Id was previously used with a different request body")
-				return
-			case err != nil:
-				writeJSONError(w, http.StatusInternalServerError, errCodeInvalidCommandID,
-					"idempotency lookup failed")
+			// Claim the command id: a request that finds it running waits for that one (never two answers for one id), then
+			// reads what it stored; the claim is held until the answer is stored.
+			fk := flightKey{caller: callerID, key: key}
+			flt, ok := running.acquire(w, r, fk, bodyHash, cfg.inFlightWait)
+			if !ok {
 				return
 			}
-			if rec.Key != uuid.Nil {
-				// Cached match — replay verbatim.
-				for k, v := range rec.ResponseHeaders {
-					w.Header().Set(k, v)
-				}
-				w.Header().Set(ReplayHeader, "true")
-				w.WriteHeader(rec.ResponseStatus)
-				_, _ = w.Write(rec.ResponseBody)
+			defer running.release(fk, flt)
+
+			if replayStored(w, r, store, callerID, key, bodyHash) {
 				return
 			}
 
@@ -312,4 +314,29 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 		Error:   code,
 		Message: message,
 	})
+}
+
+// replayStored answers from the stored answer of this command id when there is one (true), and answers itself when the id
+// was used with another body or the lookup failed (true). False: first execution.
+func replayStored(w http.ResponseWriter, r *http.Request, store Store, callerID string, key uuid.UUID, bodyHash [32]byte) bool {
+	rec, err := store.Get(r.Context(), callerID, key, bodyHash)
+	switch {
+	case errors.Is(err, ErrBodyMismatch):
+		writeJSONError(w, http.StatusUnprocessableEntity, errCodeKeyReuse,
+			"X-Command-Id was previously used with a different request body")
+		return true
+	case err != nil:
+		writeJSONError(w, http.StatusInternalServerError, errCodeInvalidCommandID, "idempotency lookup failed")
+		return true
+	case rec.Key == uuid.Nil:
+		return false
+	}
+	// Cached match — replay verbatim.
+	for k, v := range rec.ResponseHeaders {
+		w.Header().Set(k, v)
+	}
+	w.Header().Set(ReplayHeader, "true")
+	w.WriteHeader(rec.ResponseStatus)
+	_, _ = w.Write(rec.ResponseBody)
+	return true
 }

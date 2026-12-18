@@ -198,3 +198,86 @@ func TestRefundableOf(t *testing.T) {
 		require.Equal(t, [2]int64{tc.credit, tc.net}, [2]int64{credit, net}, name)
 	}
 }
+
+// What a cancel offers is one rule the cancel command and the order read share: money on the order offers keeping it as
+// an advance or paying it back; nothing on it offers nothing; a cheque still in hand, or an invoice whose receivable has
+// not opened, blocks the cancel's money whatever is on it, and every choice the offer lists passes CheckMoneyChoice.
+func TestOfferCancelMoney(t *testing.T) {
+	t.Parallel()
+	both := []order.MoneyChoice{order.MoneyKeepAsAdvance, order.MoneyRefund}
+	for _, c := range []struct {
+		name    string
+		facts   order.MoneyFacts
+		cheques int
+		freed   int64
+		choices []order.MoneyChoice
+		blocker order.CancelBlocker
+	}{
+		{"nothing on it", order.MoneyFacts{State: order.StateConfirmed}, 0, 0, nil, ""},
+		{"earmarked token", order.MoneyFacts{State: order.StateConfirmed, EarmarkedPaise: 5_000}, 0, 5_000, both, ""},
+		{"cheque in hand", order.MoneyFacts{State: order.StateConfirmed, EarmarkedPaise: 5_000}, 1, 5_000, nil, order.BlockedByCheques},
+		{"receivable not open", order.MoneyFacts{State: order.StateInvoiced, Invoiced: true, EarmarkedPaise: 5_000}, 0, 5_000, nil, order.BlockedByOpening},
+		{"cheque first", order.MoneyFacts{State: order.StateInvoiced, Invoiced: true}, 2, 0, nil, order.BlockedByCheques},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := order.OfferCancelMoney(c.facts, c.cheques)
+			require.Equal(t, c.freed, got.FreedPaise)
+			require.Equal(t, c.choices, got.Choices)
+			require.Equal(t, c.blocker, got.Blocker)
+			for _, m := range got.Choices {
+				var refund *order.RefundInstruction
+				if m == order.MoneyRefund {
+					refund = refundOn("2026-12-16")
+				}
+				require.NoError(t, order.CheckMoneyChoice(got.FreedPaise, m, refund))
+			}
+		})
+	}
+}
+
+// AC3b B: the cancel keeps its whole request on the order, in the same change as the cancel: the money choice, the refund
+// instruction, where it was cancelled from and by whom (the author pair). The settlement and a retry read it from there.
+func TestOrder_CancelKeepsItsRequest(t *testing.T) {
+	t.Parallel()
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	actor := membership.ID(ids.NewV7().String())
+	person := ids.NewV7().String()
+	at := fixedNow().Add(time.Hour)
+	refund := refundOn("2026-05-26")
+	require.NoError(t, o.Cancel("customer changed mind", order.MoneyRefund, refund, actor, person, at))
+
+	req, ok := o.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, order.CancelRequest{PriorState: order.StateQuotationApproved, Refund: refund, By: actor, OperatorPersonID: person, RequestedAt: at}, req)
+
+	plain, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	_, ok = plain.CancelRequest()
+	require.False(t, ok, "an order that is not cancelled has no request")
+}
+
+// A retry asks the settlement again: the same request, from the order, with the clock restarted; an order that is not
+// cancelled has nothing to send.
+func TestOrder_ResendCancellation(t *testing.T) {
+	t.Parallel()
+	o, err := order.New(sampleNewInput(t))
+	require.NoError(t, err)
+	require.ErrorIs(t, o.ResendCancellation(fixedNow()), order.ErrNotCancelled)
+	o.PullEvents()
+
+	actor := membership.ID(ids.NewV7().String())
+	at := fixedNow().Add(time.Hour)
+	require.NoError(t, o.Cancel("customer changed mind", order.MoneyRefund, refundOn("2026-05-26"), actor, "", at))
+	first := o.PullEvents()[0].(order.CancelledEvent)
+
+	later := at.Add(10 * time.Minute)
+	require.NoError(t, o.ResendCancellation(later))
+	again := o.PullEvents()
+	require.Len(t, again, 1)
+	require.Equal(t, first, again[0], "the same request, as it was")
+	req, _ := o.CancelRequest()
+	require.Equal(t, later, req.RequestedAt, "the stall clock restarts")
+	require.Equal(t, at, *o.CancelledAt(), "the cancel's own moment never moves")
+}

@@ -13,14 +13,16 @@ import (
 )
 
 type fakeContacts struct {
-	rows  []query.UnverifiedContactView
-	calls []query.ContactCall
-	seen  query.ContactFilter
+	rows   []query.UnverifiedContactView
+	resume *query.ContactResume  // where the read stopped at its scan budget, if it did
+	keys   []query.ContactResume // the walk's keys of the rows, when the double answers them
+	calls  []query.ContactCall
+	seen   query.ContactFilter
 }
 
-func (f *fakeContacts) ListContacts(_ context.Context, _ listquery.Sort, flt query.ContactFilter, _ pagination.Cursor, limit int) ([]query.UnverifiedContactView, error) {
+func (f *fakeContacts) ListContacts(_ context.Context, _ listquery.Sort, flt query.ContactFilter, _ pagination.Cursor, limit int) (query.ContactScan, error) {
 	f.seen = flt
-	return f.rows[:min(limit, len(f.rows))], nil
+	return query.ContactScan{Rows: f.rows[:min(limit, len(f.rows))], Resume: f.resume, Keys: f.keys}, nil
 }
 
 func (f *fakeContacts) GetContact(_ context.Context, id unverifiedcontact.ID) (query.ContactDetail, error) {
@@ -113,5 +115,62 @@ func TestListContactCalls_CursorStandsOnLoggedAt(t *testing.T) {
 	c, err := pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(calls[1].LoggedAt) {
 		t.Errorf("cursor = %v, %v; want the second call's time", c.SortValue, err)
+	}
+}
+
+// A read that spent its scan budget before the page filled answers the short, even empty, page with more=true and a cursor on the last
+// key it scanned (not on a returned row); a read that filled the page ignores the resume key and stands on the page's last row.
+func TestListContacts_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
+	t.Parallel()
+	byCreated := listquery.Sort{Key: query.SortContactCreatedAt, Dir: listquery.Asc}
+	scanned := query.ContactResume{At: contactNow.Add(time.Hour), ID: "01900000-0000-7000-8000-0000000000aa"}
+	for name, c := range map[string]struct {
+		rows      int
+		resume    *query.ContactResume
+		wantItems int
+		wantMore  bool
+		wantAt    time.Time
+		wantID    string
+	}{
+		"an empty page":              {0, &scanned, 0, true, scanned.At, scanned.ID},
+		"a short page":               {1, &scanned, 1, true, scanned.At, scanned.ID},
+		"the end of the list":        {1, nil, 1, false, time.Time{}, ""},
+		"a full page ignores resume": {3, &scanned, 2, true, contactRows(3)[1].CreatedAt, contactRows(3)[1].ID},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := query.NewListUnverifiedContactsHandler(&fakeContacts{rows: contactRows(c.rows), resume: c.resume}, func() time.Time { return contactNow })
+			page, err := h.Handle(t.Context(), query.ListUnverifiedContactsQuery{Sort: byCreated, PageSize: 2})
+			if err != nil || len(page.Items) != c.wantItems || page.HasMore != c.wantMore {
+				t.Fatalf("page = %d items, more=%v, err=%v; want %d, more=%v", len(page.Items), page.HasMore, err, c.wantItems, c.wantMore)
+			}
+			if !c.wantMore {
+				return
+			}
+			cur, err := pagination.DecodeFor(page.NextCursor, byCreated.String(), pagination.ValueTime)
+			if err != nil || !cur.SortValue.Equal(c.wantAt) || cur.ID != c.wantID {
+				t.Errorf("cursor = %v %q, %v; want %v %q", cur.SortValue, cur.ID, err, c.wantAt, c.wantID)
+			}
+		})
+	}
+}
+
+// A row's cursor is the key the walk answered for it, not the key of the row as read afterwards: the callback of the last row was cleared
+// between the walk and the read, and the row alone would put its cursor on its creation time.
+func TestListContacts_CursorStandsOnTheWalkKeyNotTheReReadRow(t *testing.T) {
+	t.Parallel()
+	rows := contactRows(3)
+	walked := rows[1].CreatedAt.Add(24 * time.Hour)
+	keys := []query.ContactResume{{At: rows[0].CreatedAt, ID: rows[0].ID}, {At: walked, ID: rows[1].ID}, {At: walked.Add(time.Hour), ID: rows[2].ID}}
+	rows[1].CallbackAt = nil // cleared since the walk
+	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
+	h := query.NewListUnverifiedContactsHandler(&fakeContacts{rows: rows, keys: keys}, func() time.Time { return contactNow })
+	page, err := h.Handle(t.Context(), query.ListUnverifiedContactsQuery{Sort: byCallback, PageSize: 2})
+	if err != nil || !page.HasMore {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	cur, err := pagination.DecodeFor(page.NextCursor, byCallback.String(), pagination.ValueTime)
+	if err != nil || !cur.SortValue.Equal(walked) || cur.ID != rows[1].ID {
+		t.Errorf("cursor = %v %q, %v; want the walk's key %v %q", cur.SortValue, cur.ID, err, walked, rows[1].ID)
 	}
 }

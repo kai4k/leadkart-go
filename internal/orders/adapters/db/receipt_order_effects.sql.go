@@ -12,10 +12,13 @@ import (
 )
 
 const getReceiptOrderEffect = `-- name: GetReceiptOrderEffect :one
-SELECT tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id
-FROM   orders.receipt_order_effects
-WHERE  tenant_id  = $1
-AND    receipt_id = $2
+SELECT e.tenant_id, e.receipt_id, e.order_id, e.status, e.reason, e.order_state, e.occurred_at, e.created_by_membership_id,
+       d.dismissed_at, d.created_by_membership_id AS dismissed_by_membership_id, d.operator_person_id AS dismissed_by_operator_person_id,
+       d.reason AS dismissed_reason
+FROM   orders.receipt_order_effects e
+LEFT   JOIN orders.receipt_effect_dismissals d ON d.tenant_id = e.tenant_id AND d.receipt_id = e.receipt_id
+WHERE  e.tenant_id  = $1
+AND    e.receipt_id = $2
 `
 
 type GetReceiptOrderEffectParams struct {
@@ -23,10 +26,25 @@ type GetReceiptOrderEffectParams struct {
 	ReceiptID pgtype.UUID
 }
 
-// One outcome by its key (the primary key).
-func (q *Queries) GetReceiptOrderEffect(ctx context.Context, arg GetReceiptOrderEffectParams) (OrdersReceiptOrderEffect, error) {
+type GetReceiptOrderEffectRow struct {
+	TenantID                    pgtype.UUID
+	ReceiptID                   pgtype.UUID
+	OrderID                     pgtype.UUID
+	Status                      string
+	Reason                      string
+	OrderState                  string
+	OccurredAt                  pgtype.Timestamptz
+	CreatedByMembershipID       pgtype.UUID
+	DismissedAt                 pgtype.Timestamptz
+	DismissedByMembershipID     pgtype.UUID
+	DismissedByOperatorPersonID pgtype.UUID
+	DismissedReason             *string
+}
+
+// One outcome by its key (the primary key), with its dismissal when it has one (a probe of the dismissals' primary key).
+func (q *Queries) GetReceiptOrderEffect(ctx context.Context, arg GetReceiptOrderEffectParams) (GetReceiptOrderEffectRow, error) {
 	row := q.db.QueryRow(ctx, getReceiptOrderEffect, arg.TenantID, arg.ReceiptID)
-	var i OrdersReceiptOrderEffect
+	var i GetReceiptOrderEffectRow
 	err := row.Scan(
 		&i.TenantID,
 		&i.ReceiptID,
@@ -36,8 +54,40 @@ func (q *Queries) GetReceiptOrderEffect(ctx context.Context, arg GetReceiptOrder
 		&i.OrderState,
 		&i.OccurredAt,
 		&i.CreatedByMembershipID,
+		&i.DismissedAt,
+		&i.DismissedByMembershipID,
+		&i.DismissedByOperatorPersonID,
+		&i.DismissedReason,
 	)
 	return i, err
+}
+
+const insertReceiptEffectDismissal = `-- name: InsertReceiptEffectDismissal :exec
+INSERT INTO orders.receipt_effect_dismissals (tenant_id, receipt_id, dismissed_at, created_by_membership_id, operator_person_id, reason)
+VALUES ($1, $2, $3, $4,
+        $5, $6)
+`
+
+type InsertReceiptEffectDismissalParams struct {
+	TenantID              pgtype.UUID
+	ReceiptID             pgtype.UUID
+	DismissedAt           pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	Reason                string
+}
+
+// The dismissal of a failed outcome, once (the primary key); never changed or deleted.
+func (q *Queries) InsertReceiptEffectDismissal(ctx context.Context, arg InsertReceiptEffectDismissalParams) error {
+	_, err := q.db.Exec(ctx, insertReceiptEffectDismissal,
+		arg.TenantID,
+		arg.ReceiptID,
+		arg.DismissedAt,
+		arg.CreatedByMembershipID,
+		arg.OperatorPersonID,
+		arg.Reason,
+	)
+	return err
 }
 
 const insertReceiptOrderEffect = `-- name: InsertReceiptOrderEffect :exec
@@ -81,6 +131,7 @@ JOIN   orders.receipts r ON r.tenant_id = e.tenant_id AND r.id = e.receipt_id
 WHERE  e.tenant_id = $1
 AND    e.order_id  = $2
 AND    e.status    = 'failed'
+AND    NOT EXISTS (SELECT 1 FROM orders.receipt_effect_dismissals d WHERE d.tenant_id = e.tenant_id AND d.receipt_id = e.receipt_id)
 ORDER  BY e.occurred_at, e.receipt_id
 `
 
@@ -97,9 +148,10 @@ type ListFailedReceiptEffectsByOrderRow struct {
 	OccurredAt pgtype.Timestamptz
 }
 
-// The failed outcomes of the order's receipt cancels (the order read's receipt_effects), oldest first, through
+// The failed, undismissed outcomes of the order's receipt cancels (the order read's receipt_effects), oldest first, through
 // idx_orders_receipt_order_effects_order, each with its receipt's number (a probe of the receipts' primary key). An order
 // has a handful at most.
+// a dismissed notice is no longer shown here (the receipt's own history still shows it)
 func (q *Queries) ListFailedReceiptEffectsByOrder(ctx context.Context, arg ListFailedReceiptEffectsByOrderParams) ([]ListFailedReceiptEffectsByOrderRow, error) {
 	rows, err := q.db.Query(ctx, listFailedReceiptEffectsByOrder, arg.TenantID, arg.OrderID)
 	if err != nil {

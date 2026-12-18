@@ -27,6 +27,8 @@ type CustomerCredit struct {
 	Date           time.Time
 	IssuedAt       time.Time
 	AvailablePaise int64
+	// Settling is true for an invoice credit of a cancelled order with no settlement yet: it cannot be a source (409 order_settling).
+	Settling bool
 }
 
 // CustomerCredits is what stands to the customer's credit: each credit, oldest date first, and their sum, the credit to

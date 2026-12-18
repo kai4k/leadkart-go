@@ -40,6 +40,7 @@ type ContactDetail struct {
 	RejectedAt       *time.Time
 	DoNotContactMark ContactDNC
 	Duplicates       []unverifiedcontact.Holder
+	DuplicatesMore   bool // the number has holders past the MaxContactDuplicates listed
 	CallsCount       int
 }
 
@@ -125,3 +126,7 @@ var (
 	ContactCallSortNewest = listquery.Sort{Key: SortCallLoggedAt, Dir: listquery.Desc}
 	ContactCallSortOldest = listquery.Sort{Key: SortCallLoggedAt, Dir: listquery.Asc}
 )
+
+// MaxContactDuplicates is how many other holders of a contact's number the detail lists (the oldest); past it DuplicatesMore is set. A number
+// held hundreds of times (a mistyped number across an import) must not make one record read as long as the import.
+const MaxContactDuplicates = 50

@@ -13,7 +13,6 @@ import (
 var (
 	ListPageParams        = listPageParams
 	ReceivablesPageParams = receivablesPageParams
-	ReceiptsPageParams    = receiptsPageParams
 )
 
 // PipelineQueueStates are the states the Home's queues read, for the test that holds them to HomeQueues' literal.

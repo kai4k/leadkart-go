@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -198,7 +199,6 @@ func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 		{"a receipt to bill by its number", "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPage", page(map[string]any{"number_seq": 4240}), reads{"goods_receipts_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
 		{"bills", "sql/bills.sql", "ListBillsPage", page(nil), reads{"idx_purchase_bills_tenant_created": {byTenant, keyset}}, walk},
 		{"a bill by its number", "sql/bills.sql", "ListBillsPage", page(map[string]any{"number_seq": 4240}), reads{"bills_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
-		{"payments", "sql/payments.sql", "ListSupplierPaymentsPage", page(nil), reads{"idx_purchase_payments_tenant_created": {byTenant, keyset}}, walk},
 		{"debit notes", "sql/payments.sql", "ListDebitNotesPage", page(nil), reads{"idx_purchase_dn_tenant_created": {byTenant, keyset}}, walk},
 		{"a debit note by its number", "sql/payments.sql", "ListDebitNotesPage", page(map[string]any{"number_seq": 4240}), reads{"debit_notes_tenant_id_number_seq_key": {byTenant, byNumber}}, bounded},
 		{"challans", "sql/jobwork.sql", "ListJobworkChallansPage", page(map[string]any{"open_only": false}), reads{"idx_purchase_jw_tenant_created": {byTenant, keyset}}, walk},
@@ -318,7 +318,7 @@ type listCase struct {
 
 // requirePage holds a plan to its case: the indexes read (exactly), each read's bound, no sequential scan,
 // and the sorts its shape allows.
-func requirePage(t *testing.T, tc listCase, plan string) {
+func requirePage(t testing.TB, tc listCase, plan string) {
 	t.Helper()
 	want := make([]string, 0, len(tc.reads))
 	for index := range tc.reads {
@@ -379,7 +379,7 @@ func mergeArgs(base, extra map[string]any) map[string]any {
 var namesItsSupplier = []string{
 	"ListPurchaseOrdersPage", "ListPurchaseOrdersPageOfSuppliers", "ListAwaitingOrdersPage", "ListAwaitingOrdersPageOfSuppliers",
 	"ListGoodsReceiptsPage", "ListGoodsReceiptsPageOfSuppliers", "ListGoodsReceiptsToBillPage", "ListGoodsReceiptsToBillPageOfSuppliers",
-	"ListBillsPage", "ListBillsPageOfSuppliers", "ListSupplierPaymentsPage", "ListSupplierPaymentsPageOfSuppliers",
+	"ListBillsPage", "ListBillsPageOfSuppliers",
 	"ListDebitNotesPage", "ListDebitNotesPageOfSuppliers", "ListJobworkChallansPage", "ListJobworkChallansPageOfSuppliers",
 	"ListPayablesPage", "ListPayablesPageOfSupplier", "Itc04Sent", "Itc04ReceivedRows", "LastPurchasesOfItems",
 }
@@ -479,11 +479,11 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 			return err
 		},
 		"payments": func(ctx context.Context) error {
-			_, err := adapters.PaymentReader{Reader: base}.ListPage(ctx, tid, "", page)
+			_, err := adapters.PaymentReader{Reader: base}.ListPage(ctx, tid, query.PaymentFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
 			return err
 		},
 		"payments of a supplier": func(ctx context.Context) error {
-			_, err := adapters.PaymentReader{Reader: base}.ListPage(ctx, tid, uuid.NewString(), page)
+			_, err := adapters.PaymentReader{Reader: base}.ListPage(ctx, tid, query.PaymentFilter{SupplierID: uuid.NewString()}, listquery.Sort{Key: "amount", Dir: listquery.Asc}, pagination.Cursor{}, 51)
 			return err
 		},
 		"payables of a supplier": func(ctx context.Context) error {
@@ -860,7 +860,6 @@ const (
 	poKey  = "purchase_orders_pkey"
 	grnKey = "goods_receipts_pkey"
 	billKy = "bills_pkey"
-	payKey = "supplier_payments_pkey"
 	dnKey  = "debit_notes_pkey"
 	jwKey  = "jobwork_challans_pkey"
 )
@@ -909,7 +908,6 @@ func supplierSeekCases(tid string, today time.Time, name, id string) []listCase 
 		listCase{"receipts of the " + name, "sql/goods_receipts.sql", "ListGoodsReceiptsPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_grn_tenant_supplier_created", grnKey, bySup, keyset), seek},
 		listCase{"receipts to bill of the " + name, "sql/goods_receipts.sql", "ListGoodsReceiptsToBillPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_grn_supplier_received_to_bill", grnKey, bySup, keyset), seek},
 		listCase{"bills of the " + name, "sql/bills.sql", "ListBillsPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_bills_tenant_supplier_created", billKy, bySup, keyset), seek},
-		listCase{"payments of the " + name, "sql/payments.sql", "ListSupplierPaymentsPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_payments_tenant_supplier_created", payKey, bySup, keyset), seek},
 		listCase{"debit notes of the " + name, "sql/payments.sql", "ListDebitNotesPageOfSuppliers", page(map[string]any{"supplier_ids": ids}), seeks("idx_purchase_dn_tenant_supplier_created", dnKey, bySup, keyset), seek},
 		listCase{"challans of the " + name, "sql/jobwork.sql", "ListJobworkChallansPageOfSuppliers", page(map[string]any{"open_only": false, "supplier_ids": ids}), seeks("idx_purchase_jw_tenant_worker_created", jwKey, byWorker, keyset), seek},
 		listCase{"open challans of the " + name, "sql/jobwork.sql", "ListJobworkChallansPageOfSuppliers", page(map[string]any{"open_only": true, "supplier_ids": ids}), seeks("idx_purchase_jw_worker_open_created", jwKey, byWorker, keyset), seek},

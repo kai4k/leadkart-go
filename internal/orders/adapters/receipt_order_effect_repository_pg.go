@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
@@ -88,7 +89,8 @@ func (r *ReceiptOrderEffectRepository) GetByID(ctx context.Context, tenantID ten
 		out = receipteffect.UnmarshalFromDB(receipteffect.Snapshot{ReceiptID: receiptID, TenantID: tenantID,
 			OrderID: pgconv.UUIDFromPg(row.OrderID).String(), Status: receipteffect.Status(row.Status), Reason: receipteffect.Reason(row.Reason),
 			OrderState: order.State(row.OrderState), OccurredAt: pgconv.TimeFromPg(row.OccurredAt),
-			By: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String())})
+			By:        membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+			Dismissal: dismissalFromRow(tenantID, receiptID, row)})
 		return nil
 	})
 	return out, err
@@ -117,4 +119,58 @@ func (r *ReceiptOrderEffectRepository) ListFailedByOrder(ctx context.Context, te
 		return nil
 	})
 	return out, err
+}
+
+// pkReceiptEffectDismissals is the key that gives a failed notice one dismissal.
+const pkReceiptEffectDismissals = "receipt_effect_dismissals_pkey"
+
+// ReceiptEffectDismissalRepository is the pgx/sqlc-backed [receipteffect.DismissalWriter].
+type ReceiptEffectDismissalRepository struct{ q *db.Queries }
+
+// NewReceiptEffectDismissalRepository wires the repository.
+func NewReceiptEffectDismissalRepository(pool *pgxpool.Pool) *ReceiptEffectDismissalRepository {
+	return &ReceiptEffectDismissalRepository{q: db.New(pool)}
+}
+
+var _ receipteffect.DismissalWriter = (*ReceiptEffectDismissalRepository)(nil)
+
+// Add satisfies [receipteffect.DismissalWriter]: one insert of the dismissal, in the transaction on ctx; the failed outcome is not
+// touched. A second dismissal of the receipt is [receipteffect.ErrAlreadyDismissed].
+func (r *ReceiptEffectDismissalRepository) Add(ctx context.Context, d receipteffect.Dismissal) error {
+	tid, rid, err := tenantAndID(d.TenantID(), d.ReceiptID().String())
+	if err != nil {
+		return err
+	}
+	by, err := optionalUUID("dismissed by membership id", d.By().MembershipID.String())
+	if err != nil {
+		return err
+	}
+	person, err := optionalUUID("dismissed by operator person id", d.By().OperatorPersonID)
+	if err != nil {
+		return err
+	}
+	tx, ok := pg.TxFromContext(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	if err := r.q.WithTx(tx).InsertReceiptEffectDismissal(ctx, db.InsertReceiptEffectDismissalParams{TenantID: tid, ReceiptID: rid,
+		DismissedAt: pgconv.PgRequiredTimestamp(d.At()), CreatedByMembershipID: by, OperatorPersonID: person, Reason: d.Reason()}); err != nil {
+		if isUniqueViolation(err, pkReceiptEffectDismissals) {
+			return fmt.Errorf("receipt order effect repo: dismiss: %w: %w", receipteffect.ErrAlreadyDismissed, err)
+		}
+		return fmt.Errorf("receipt order effect repo: dismiss: %w", err)
+	}
+	return nil
+}
+
+// dismissalFromRow is the dismissal the joined row carries, nil when the notice was not dismissed.
+func dismissalFromRow(tenantID tenant.ID, receiptID receipteffect.ID, row db.GetReceiptOrderEffectRow) *receipteffect.Dismissal {
+	if !row.DismissedAt.Valid {
+		return nil
+	}
+	d := receipteffect.UnmarshalDismissal(receipteffect.DismissalSnapshot{ReceiptID: receiptID, TenantID: tenantID,
+		At: pgconv.TimeFromPg(row.DismissedAt), Reason: strFromPtr(row.DismissedReason),
+		By: creditapplication.Author{MembershipID: membership.ID(optionalID(row.DismissedByMembershipID)),
+			OperatorPersonID: optionalID(row.DismissedByOperatorPersonID)}})
+	return &d
 }

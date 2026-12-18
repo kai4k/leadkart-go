@@ -60,28 +60,16 @@ func (r *settleRig) stepOf(t *testing.T) command.SettleOrderCancellationCommand 
 	return command.SettleOrderCancellationCommand{}
 }
 
-// The settlement's command is the order's cancelled event: an event without its member, with a money choice outside the
-// set, or a refund instruction that does not go with the choice (or names no method that pays back, or a reference a
-// payment cannot hold) is order.ErrInvalid (a malformed event, never retried); an order that is not there
-// order.ErrNotFound. Nothing is written.
+// An event without its company or its order is order.ErrInvalid (a malformed event, never retried); an order that is not there
+// order.ErrNotFound. Nothing is written. (The money facts are judged on the order's stored request: see
+// TestSettleOrderCancellation_ChecksTheOrdersStoredRequestNotTheEvents.)
 func TestSettleOrderCancellation_RefusesAMalformedEvent(t *testing.T) {
 	t.Parallel()
 	r := newSettleRig(t)
 	good := command.SettleOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID, PriorState: order.StateTokenPaid, Reason: "x", By: r.by}
-	refund := &order.RefundInstruction{Method: string(payment.MethodNEFT), RefundedOn: day("2026-06-01")}
 	for name, mutate := range map[string]func(*command.SettleOrderCancellationCommand){
-		"no member":                   func(c *command.SettleOrderCancellationCommand) { c.By = "" },
-		"a choice outside the set":    func(c *command.SettleOrderCancellationCommand) { c.Money = "give_away" },
-		"a refund without its choice": func(c *command.SettleOrderCancellationCommand) { c.Refund = refund },
-		"a refund without its instruction": func(c *command.SettleOrderCancellationCommand) {
-			c.Money = order.MoneyRefund
-		},
-		"a refund by order transfer": func(c *command.SettleOrderCancellationCommand) {
-			c.Money, c.Refund = order.MoneyRefund, &order.RefundInstruction{Method: string(payment.MethodOrderTransfer), RefundedOn: refund.RefundedOn}
-		},
-		"a refund reference the payments cannot hold": func(c *command.SettleOrderCancellationCommand) {
-			c.Money, c.Refund = order.MoneyRefund, &order.RefundInstruction{Method: refund.Method, Reference: "UTR\x00", RefundedOn: refund.RefundedOn}
-		},
+		"no company": func(c *command.SettleOrderCancellationCommand) { c.TenantID = "" },
+		"no order":   func(c *command.SettleOrderCancellationCommand) { c.OrderID = "" },
 	} {
 		cmd := good
 		mutate(&cmd)
@@ -118,4 +106,53 @@ func TestSettleOrderCancellation_OperatorsCancelIsAuthoredByTheOperator(t *testi
 
 	require.NoError(t, r.settler().Handle(t.Context(), step), "redelivered")
 	require.Equal(t, 1, r.settlements.Len())
+}
+
+// AC3b B: "Try again" of a stalled cancellation sends the settlement's request again from the order: the same request, the
+// stall clock restarted. Once the settlement is recorded, or the order is not cancelled, nothing is pending.
+func TestResendOrderCancellation(t *testing.T) {
+	t.Parallel()
+	r := newSettleRig(t)
+	resend := command.NewResendOrderCancellationHandler(r.orders, r.settlements, now)
+
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID}), command.ErrNothingPending,
+		"not cancelled: nothing is pending")
+
+	r.heldToken(t, 30_000)
+	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyKeepAsAdvance, nil)))
+	first := r.stepOf(t)
+	r.orders.DrainedEvents = nil
+
+	require.NoError(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID}))
+	require.Len(t, r.orders.DrainedEvents, 1, "the request is sent again")
+	require.Equal(t, first, r.stepOf(t), "as it was: the same cancel, from the order")
+
+	require.NoError(t, r.settler().Handle(t.Context(), first))
+	r.orders.DrainedEvents = nil
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID}), command.ErrNothingPending,
+		"settled: nothing is pending")
+	require.Empty(t, r.orders.DrainedEvents)
+
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendOrderCancellationCommand{TenantID: r.tid, OrderID: order.ID(uuid.NewString())}), order.ErrNotFound)
+}
+
+// AC3b fix wave m1: the settlement is judged on the order's stored cancel request, the one source it reads (fromTheOrder): an
+// event that carries other, even malformed, money facts than the order does not change what is settled or refuse it, and an
+// order that was never cancelled is order.ErrInvalid whatever the event says.
+func TestSettleOrderCancellation_ChecksTheOrdersStoredRequestNotTheEvents(t *testing.T) {
+	t.Parallel()
+	r := newSettleRig(t)
+	token := r.heldToken(t, 30_000)
+	require.ErrorIs(t, r.settler().Handle(t.Context(), command.SettleOrderCancellationCommand{TenantID: r.tid, OrderID: r.orderID, PriorState: order.StateTokenPaid, Reason: "x",
+		Money: order.MoneyKeepAsAdvance, By: r.by}), order.ErrInvalid, "never cancelled")
+
+	require.NoError(t, r.cancelOrderHandler().Handle(t.Context(), r.cancelOrderCmd(order.MoneyKeepAsAdvance, nil)))
+	step := r.stepOf(t)
+	step.Money, step.Refund = "give_away", &order.RefundInstruction{Method: string(payment.MethodOrderTransfer), RefundedOn: day("2026-06-01")} // a stale or malformed event
+	require.NoError(t, r.settler().Handle(t.Context(), step))
+	s, err := r.settlements.GetByID(t.Context(), r.tid, cancelsettlement.ID(r.orderID))
+	require.NoError(t, err)
+	require.Equal(t, cancelsettlement.Settled, s.Outcome())
+	require.EqualValues(t, 30_000, s.KeptPaise(), "what the order's own cancel chose")
+	require.Equal(t, receipt.EarmarkReleased, r.receipt(t, token).Earmark())
 }

@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -54,7 +55,9 @@ type ReceiptRowView struct {
 	ReceivedOn     time.Time
 	// OrderID is the order the receipt is earmarked to ("" for none); Earmark none | pending | held | applied |
 	// released; EarmarkReason why a released one was released.
-	OrderID       string
+	OrderID string
+	// OrderNumber is the number of the order the receipt is earmarked to (SO-0042), "" for none.
+	OrderNumber   string
 	Earmark       string
 	EarmarkReason string
 	CancelledAt   *time.Time
@@ -65,6 +68,9 @@ type ReceiptRowView struct {
 type ReceiptRow struct {
 	ReceiptRowView
 	CreatedAt time.Time
+	// PendingSince is when the receipt's request to its order was last sent: created_at, or a retry's moment (the stall clock
+	// of a pending receipt, or of a cancel's word to the order).
+	PendingSince time.Time
 	// OrderInvoicedAt is the order's invoiced_at for a receipt held as its token, nil otherwise.
 	OrderInvoicedAt *time.Time
 	// OrderEffectPending is true for a cancelled receipt whose order still names it as its token with no outcome
@@ -76,11 +82,11 @@ type ReceiptRow struct {
 func (r *ReceiptRow) stall(now time.Time) {
 	switch {
 	case r.CancelledAt != nil:
-		r.Stalled = messaging.SagaStalled(r.OrderEffectPending, *r.CancelledAt, now)
+		r.Stalled = stalled(StallReceiptCancel, r.OrderEffectPending, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkPending):
-		r.Stalled = messaging.SagaStalled(true, r.CreatedAt, now)
+		r.Stalled = stalled(StallTokenPending, true, r.PendingSince, now)
 	case r.Earmark == string(receipt.EarmarkHeld) && r.OrderInvoicedAt != nil:
-		r.Stalled = messaging.SagaStalled(true, *r.OrderInvoicedAt, now)
+		r.Stalled = stalled(StallTokenHeld, true, receipt.HeldSince(*r.OrderInvoicedAt, r.PendingSince), now)
 	}
 }
 
@@ -88,26 +94,49 @@ func (r *ReceiptRow) stall(now time.Time) {
 type ReceiptFilter struct {
 	CustomerLeadID string
 	OrderID        string
+	// Statuses are the derived statuses to list (cancelled, pending, held, applied, unapplied, partly_applied), Methods the
+	// payment methods; none is every one.
+	Statuses []string
+	Methods  []string
+	// ReceivedFrom and ReceivedTo are the inclusive ends of the received-on range, civil dates at UTC midnight; nil is open.
+	ReceivedFrom, ReceivedTo *time.Time
+	// Search is a typed search, nil for none.
+	Search *ReceiptSearch
 	// RestrictToLeads limits the list to the customers in LeadIDs (possibly none); the handler sets it from the
 	// caller's lead scope.
 	RestrictToLeads bool
 	LeadIDs         []string
 }
 
+// ReceiptSearch is the search a typed `q` becomes: a prefix of the receipt's number as printed (upper-cased) and of its
+// reference (lower-cased), or one of the customers whose name matched it (already inside the caller's lead scope).
+type ReceiptSearch struct {
+	NumberPrefix, ReferencePrefix string
+	LeadIDs                       []string
+}
+
 // ReceiptListReader is the receipts list's read, declared with its consumer.
 type ReceiptListReader interface {
-	// ListReceiptsPage returns receipts newest first, by (created_at, id) before cursor, at most limit.
-	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, cursor pagination.Cursor, limit int) ([]ReceiptRow, error)
+	// ListReceiptsPage returns receipts in the sort's order, after the cursor (a cursor issued for that sort), at most limit.
+	ListReceiptsPage(ctx context.Context, tenantID tenant.ID, f ReceiptFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]ReceiptRow, error)
 }
 
 // ListReceiptsPageQuery is the cursor-paginated receipts list.
 type ListReceiptsPageQuery struct {
-	TenantID       tenant.ID
+	TenantID tenant.ID
+	// Sort is the applied sort and Cursor the one issued for it.
+	Sort           listquery.Sort
 	Cursor         pagination.Cursor
 	PageSize       int
 	CustomerLeadID string
 	OrderID        string
-	Scope          leadscope.Scope
+	Statuses       []string
+	Methods        []string
+	// ReceivedFrom and ReceivedTo are the inclusive ends of the received-on range; nil is open.
+	ReceivedFrom, ReceivedTo *time.Time
+	// Search is the typed q ("" for none): a prefix of the number or reference, or of a customer's name.
+	Search string
+	Scope  leadscope.Scope
 }
 
 // ListReceiptsPageHandler returns a keyset page of receipts, newest first, in the caller's lead scope.
@@ -142,16 +171,23 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, 0, started)
 		return pagination.Page[ReceiptRowView]{Items: []ReceiptRowView{}}, nil
 	}
+	filter := ReceiptFilter{CustomerLeadID: q.CustomerLeadID, OrderID: q.OrderID, Statuses: q.Statuses, Methods: q.Methods,
+		ReceivedFrom: q.ReceivedFrom, ReceivedTo: q.ReceivedTo, RestrictToLeads: restricted, LeadIDs: leadIDs}
+	if q.Search != "" {
+		// the customers whose name starts with the text, inside the caller's scope, beside the number and reference prefixes
+		matches, _, err := h.customers.leadFilter(ctx, q.TenantID, q.Search, q.Scope, h.leads, MaxReceiptSearchCustomers)
+		if err != nil {
+			return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
+		}
+		filter.Search = &ReceiptSearch{NumberPrefix: strings.ToUpper(q.Search), ReferencePrefix: strings.ToLower(q.Search), LeadIDs: matches}
+	}
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.rows.ListReceiptsPage(ctx, q.TenantID, ReceiptFilter{CustomerLeadID: q.CustomerLeadID, OrderID: q.OrderID,
-		RestrictToLeads: restricted, LeadIDs: leadIDs}, q.Cursor, size+1)
+	rows, err := h.rows.ListReceiptsPage(ctx, q.TenantID, filter, q.Sort, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, len(leadIDs), started)
-	page, err := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor {
-		return pagination.Cursor{SortValue: r.CreatedAt, ID: r.ID}
-	})
+	page, err := pagination.BuildPage(rows, size, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r) })
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
@@ -167,6 +203,18 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 	return pagination.Page[ReceiptRowView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }
 
+// receiptCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
+// amount) beside its id.
+func receiptCursor(sort listquery.Sort, r ReceiptRow) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
+	if sort.Key == "amount" {
+		c.Num = &r.AmountPaise
+	} else {
+		c.SortValue = r.ReceivedOn
+	}
+	return c
+}
+
 func fillReceiptCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ReceiptRowView) error {
 	return fill(ctx, c, tid, rows,
 		func(v *ReceiptRowView) string { return v.CustomerLeadID },
@@ -179,6 +227,17 @@ type OrderEffectView struct {
 	Status     string
 	Reason     string
 	OrderState string
+	// Dismissal is the person's word on a failed notice (who, when, why), nil while it stands.
+	Dismissal *EffectDismissalView
+}
+
+// EffectDismissalView is a failed notice dismissed: when, why, and who (a member, or LeadKart support: the person is never
+// named to the company).
+type EffectDismissalView struct {
+	At             time.Time
+	Reason         string
+	MembershipID   string
+	OperatorPerson string
 }
 
 // AdvanceRefundView is one advance refund of a receipt, or the reversal of one (no number; ReversesID names the refund it
@@ -205,11 +264,14 @@ type ReceiptView struct {
 	CancelledByMembershipID     string
 	CancelledByOperatorPersonID string
 	CreatedByMembershipID       string
+	CreatedByOperatorPersonID   string
 	CreatedAt                   time.Time
 	OrderEffect                 *OrderEffectView
 	FromOrderID                 string
 	FromOrderNumber             string
-	Refunds                     []AdvanceRefundView
+	// Cancel is what cancelling the receipt offers now: its refusal, the choices for its order and their money.
+	Cancel  ReceiptCancelView
+	Refunds []AdvanceRefundView
 }
 
 // ReceiptLoader loads one receipt.
@@ -237,6 +299,7 @@ type GetReceiptQuery struct {
 // GetReceiptHandler reads one receipt.
 type GetReceiptHandler struct {
 	receipts  ReceiptLoader
+	cancel    ReceiptCancelOfferHandler
 	refunds   AdvanceRefundLister
 	effects   ReceiptEffectLoader
 	orders    OrderLoader
@@ -247,12 +310,13 @@ type GetReceiptHandler struct {
 
 // NewGetReceiptHandler wires the handler. Every reader is required.
 func NewGetReceiptHandler(receipts ReceiptLoader, refunds AdvanceRefundLister, effects ReceiptEffectLoader, orders OrderLoader, leads LeadSource,
+	cancel ReceiptCancelOfferHandler,
 	opts ...Option) GetReceiptHandler {
 	if receipts == nil || refunds == nil || effects == nil || orders == nil || leads == nil {
 		panic("query: NewGetReceiptHandler needs the receipts, the refunds, the effects, the orders and the leads")
 	}
 	st := newSettings(opts)
-	return GetReceiptHandler{receipts: receipts, refunds: refunds, effects: effects, orders: orders, leads: leads, customers: customerNames{st.customers},
+	return GetReceiptHandler{receipts: receipts, cancel: cancel, refunds: refunds, effects: effects, orders: orders, leads: leads, customers: customerNames{st.customers},
 		now: st.now}
 }
 
@@ -264,13 +328,16 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 	}
 	v := ReceiptView{ReceiptRowView: receiptRowOf(r), Notes: r.Notes(), CancelReason: r.CancelReason(),
 		CancelledByMembershipID: r.CancelledBy().MembershipID.String(), CancelledByOperatorPersonID: r.CancelledBy().OperatorPersonID,
-		CreatedByMembershipID: r.CreatedBy().String(), CreatedAt: r.CreatedAt(), FromOrderID: r.FromOrderID()}
-	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt()}
+		CreatedByMembershipID: r.CreatedBy().MembershipID.String(), CreatedByOperatorPersonID: r.CreatedBy().OperatorPersonID, CreatedAt: r.CreatedAt(),
+		FromOrderID: r.FromOrderID()}
+	row := ReceiptRow{ReceiptRowView: v.ReceiptRowView, CreatedAt: r.CreatedAt(), PendingSince: requestSentAt(r)}
+	var o *order.Order
 	if r.OrderID() != "" {
-		o, err := h.orders.GetByID(ctx, q.TenantID, order.ID(r.OrderID()))
-		if err != nil {
+		var err error
+		if o, err = h.orders.GetByID(ctx, q.TenantID, order.ID(r.OrderID())); err != nil {
 			return ReceiptView{}, fmt.Errorf("orders get_receipt: the receipt's order: %w", err)
 		}
+		v.OrderNumber = documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq())
 		if r.Earmark() == receipt.EarmarkHeld {
 			row.OrderInvoicedAt = o.InvoicedAt()
 		}
@@ -291,6 +358,9 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 			return ReceiptView{}, fmt.Errorf("orders get_receipt: the transfer's order: %w", err)
 		}
 		v.FromOrderNumber = documentnumber.Format(documentnumber.KindSalesOrder, from.NumberSeq())
+	}
+	if v.Cancel, err = h.cancel.Handle(ctx, ReceiptCancelOfferQuery{TenantID: q.TenantID, Receipt: r, Order: o}); err != nil {
+		return ReceiptView{}, err
 	}
 	if v.Refunds, err = h.refundsOf(ctx, q.TenantID, r.ID()); err != nil {
 		return ReceiptView{}, err
@@ -338,7 +408,11 @@ func (h GetReceiptHandler) orderEffect(ctx context.Context, tid tenant.ID, r *re
 	e, err := h.effects.GetByID(ctx, tid, receipteffect.ID(r.ID()))
 	switch {
 	case err == nil:
-		return OrderEffectView{Status: string(e.Status()), Reason: string(e.Reason()), OrderState: e.OrderState().String()}, true, nil
+		v := OrderEffectView{Status: string(e.Status()), Reason: string(e.Reason()), OrderState: e.OrderState().String()}
+		if d := e.Dismissal(); d != nil {
+			v.Dismissal = &EffectDismissalView{At: d.At(), Reason: d.Reason(), MembershipID: d.By().MembershipID.String(), OperatorPerson: d.By().OperatorPersonID}
+		}
+		return v, true, nil
 	case !errors.Is(err, receipteffect.ErrNotFound):
 		return OrderEffectView{}, false, fmt.Errorf("orders get_receipt: the order effect: %w", err)
 	}
@@ -414,3 +488,32 @@ func (h OrderReceiptEffectsHandler) Handle(ctx context.Context, q OrderReceiptEf
 	}
 	return rows, nil
 }
+
+// requestSentAt is when r's request to its order was last sent: its cancel's word for a cancelled receipt (the cancel's moment,
+// or a retry's), else its token request (recorded, or a retry's). The stall clock of every wait on the order.
+func requestSentAt(r *receipt.Receipt) time.Time {
+	if req, ok := r.CancelRequest(); ok {
+		return req.RequestedAt
+	}
+	if at := r.CancelledAt(); at != nil {
+		return *at // a cancel kept no request (written outside the domain): the cancel's own moment
+	}
+	return r.PendingSince()
+}
+
+// MaxReceiptSearchCustomers is the most customers a receipts name search may match: the list reads them as a merge walk, a seek per customer
+// and step (adapters.ScopeWalkMaxCustomers is this value), so more is search_too_broad.
+const MaxReceiptSearchCustomers = 200
+
+// MaxReceiptSearchKeys is the most receipts a typed text may match by their number or their reference (each counted apart): the
+// receipts list reads them by key and sorts them, so a text that starts more of them than this is
+// [ErrReceiptSearchTooBroad] (400 search_too_broad), never a sort of a company's receipts.
+const MaxReceiptSearchKeys = 1000
+
+// MaxReceiptSearchScan is the most index rows of a key range (the number's, the reference's) a search reads: the scope, customer, order, status, method and
+// date filters apply to those rows, outside that read, so a rare filter over a long prefix never walks the prefix. A range that fills it may hold more
+// matches than were read: the search is [ErrReceiptSearchTooBroad] (400 search_too_broad), never a partial answer.
+const MaxReceiptSearchScan = 5000
+
+// ErrReceiptSearchTooBroad — the typed text starts the number or the reference of more receipts than a list reads: type more of it.
+var ErrReceiptSearchTooBroad = errors.New("orders query: the search matches too many receipts")

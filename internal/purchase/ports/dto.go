@@ -458,6 +458,9 @@ type PayableRowDto struct {
 	TotalPaise       int64  `json:"total_paise"`
 	OutstandingPaise int64  `json:"outstanding_paise"`
 	DaysPastDue      int    `json:"days_past_due"`
+	// SupplierCreditPaise is the supplier's credit still to apply (payments on account, opening credits, debit notes with no
+	// bill): when above 0 a bill of theirs could be settled from it. The job-work summary's due bills do not read it (0).
+	SupplierCreditPaise int64 `json:"supplier_credit_paise"`
 }
 
 // BucketDto is a count of open bills and what they owe.
@@ -535,6 +538,9 @@ type PaymentDto struct {
 	CancelledAt    *time.Time `json:"cancelled_at"`
 	CancelReason   string     `json:"cancel_reason"`
 	CreatedAt      time.Time  `json:"created_at"`
+	// CreatedBySupport is whether LeadKart support recorded the payment inside the company's operator scope (the person is
+	// never named, as CreditApplicationDto.created_by_support).
+	CreatedBySupport bool `json:"created_by_support"`
 }
 
 // PaymentRowDto is one line of the payment list.
@@ -887,4 +893,13 @@ type SupplierCreditDto struct {
 type SupplierCreditsDto struct {
 	CreditToApplyPaise int64               `json:"credit_to_apply_paise"`
 	Credits            []SupplierCreditDto `json:"credits"`
+}
+
+// SortedListResponse is a list that answers the sort it applied (ADR 0089): the keyset envelope beside `sort`.
+type SortedListResponse[T any] struct { // arch-test:bare-any-generic — a JSON envelope; T is only marshalled.
+	Items      []T    `json:"items"`
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor,omitempty"`
+	// Sort is the sort the list applied ("date:desc"), the default when none was asked.
+	Sort string `json:"sort"`
 }

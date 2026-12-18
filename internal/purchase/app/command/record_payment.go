@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/authorship"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -109,8 +110,8 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 		}
 		applied = batch.TotalPaise()
 	}
-	in := payment.NewInput{ID: id, TenantID: cmd.TenantID, Actor: cmd.Actor, SupplierID: cmd.SupplierID, AmountPaise: cmd.AmountPaise,
-		Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, Now: now}
+	in := payment.NewInput{ID: id, TenantID: cmd.TenantID, Actor: authorship.Member(cmd.Actor, cmd.Author.OperatorPersonID), SupplierID: cmd.SupplierID, AmountPaise: cmd.AmountPaise,
+		Method: cmd.Method, Reference: cmd.Reference, PaidOn: cmd.PaidOn, AppliedPaise: applied, OperatorPersonID: cmd.Author.OperatorPersonID, Now: now}
 	if err := payment.CheckNew(in); err != nil {
 		return RecordPaymentResult{}, err
 	}

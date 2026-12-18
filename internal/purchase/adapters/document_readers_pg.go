@@ -270,7 +270,10 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review,
 				TotalPaise: x.TotalPaise, OutstandingPaise: x.OutstandingPaise, DaysPastDue: int(x.DaysPastDue)})
 		}
-		return qerr
+		if qerr != nil {
+			return qerr
+		}
+		return fillSupplierCredit(ctx, q, tid, rows)
 	})
 	if err != nil {
 		return pagination.Page[query.PayableRow]{}, err
@@ -326,38 +329,6 @@ var (
 	_ query.PaymentReader = PaymentReader{}
 	_ command.CashLedger  = PaymentReader{}
 )
-
-// ListPage lists supplier payments, newest first.
-func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p query.Page) (pagination.Page[query.PaymentRow], error) {
-	sid, err := optUUID(supplierID)
-	if err != nil {
-		return pagination.Page[query.PaymentRow]{}, err
-	}
-	return readKeyset(ctx, r.Reader, tenantID, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.PaymentRow, error) {
-		rows, qerr := paymentRows(ctx, q, sid, tid, at, id, limit(p))
-		out := make([]query.PaymentRow, 0, len(rows))
-		for _, x := range rows {
-			out = append(out, query.PaymentRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				AmountPaise: x.AmountPaise, Method: x.Method, Reference: x.Reference, PaidOn: pgconv.TimeFromPgDate(x.PaidOn),
-				OnAccountPaise: x.OnAccountPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt), CancelledAt: pgconv.TimePtrFromPg(x.CancelledAt)})
-		}
-		return out, qerr
-	}, func(x query.PaymentRow) pagination.Cursor { return pagination.Cursor{SortValue: x.CreatedAt, ID: x.ID} })
-}
-
-// paymentRows reads one page of payments: the company's, or one supplier's walked a seek at a time
-// (ListSupplierPaymentsPageOfSuppliers).
-func paymentRows(ctx context.Context, q *db.Queries, supplier pgtype.UUID,
-	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListSupplierPaymentsPageRow, error) {
-	if !supplier.Valid {
-		return q.ListSupplierPaymentsPage(ctx, db.ListSupplierPaymentsPageParams{TenantID: tid, CursorCreatedAt: at, CursorID: id, RowLimit: n})
-	}
-	got, err := q.ListSupplierPaymentsPageOfSuppliers(ctx, db.ListSupplierPaymentsPageOfSuppliersParams{SupplierIds: []pgtype.UUID{supplier}, TenantID: tid,
-		CursorCreatedAt: at, CursorID: id, RowLimit: n})
-	return convertRows(got, func(x db.ListSupplierPaymentsPageOfSuppliersRow) db.ListSupplierPaymentsPageRow {
-		return db.ListSupplierPaymentsPageRow(x)
-	}), err
-}
 
 // CashPaidOn answers the cash already paid to one supplier on a day.
 func (r PaymentReader) CashPaidOn(ctx context.Context, tenantID tenant.ID, supplierID string, day time.Time) (int64, error) {
@@ -454,4 +425,37 @@ func (r StatementReader) Statement(ctx context.Context, tenantID tenant.ID, supp
 	}, func(x query.LedgerRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: x.CreatedAt, ID: x.DocID}
 	})
+}
+
+// fillSupplierCredit sets each payables row's SupplierCreditPaise: one aggregate read for the page's distinct suppliers
+// (purchase.supplier_on_account_paise each), never one per row. No rows read nothing.
+func fillSupplierCredit(ctx context.Context, q *db.Queries, tenant pgtype.UUID, rows []query.PayableRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(rows))
+	suppliers := make([]pgtype.UUID, 0, len(rows))
+	for _, r := range rows {
+		if seen[r.SupplierID] {
+			continue
+		}
+		seen[r.SupplierID] = true
+		u, err := optUUID(r.SupplierID)
+		if err != nil {
+			return err
+		}
+		suppliers = append(suppliers, u)
+	}
+	got, err := q.ListSupplierCreditToApplyOfSuppliers(ctx, db.ListSupplierCreditToApplyOfSuppliersParams{TenantID: tenant, SupplierIds: suppliers})
+	if err != nil {
+		return fmt.Errorf("purchase payables: suppliers' credit: %w", err)
+	}
+	credit := make(map[string]int64, len(got))
+	for _, c := range got {
+		credit[idStr(c.SupplierID)] = c.CreditToApplyPaise
+	}
+	for i := range rows {
+		rows[i].SupplierCreditPaise = credit[rows[i].SupplierID]
+	}
+	return nil
 }

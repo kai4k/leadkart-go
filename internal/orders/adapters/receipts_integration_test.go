@@ -19,13 +19,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
@@ -89,7 +93,14 @@ func receiptSnapshot(r *receipt.Receipt) receipt.Snapshot {
 		AmountPaise: r.AmountPaise(), Method: r.Method(), FromOrderID: r.FromOrderID(), Reference: r.Reference(), ReceivedOn: r.ReceivedOn(),
 		Notes: r.Notes(), OnAccountPaise: r.OnAccountPaise(), RefundedPaise: r.RefundedPaise(), OrderID: r.OrderID(), Earmark: r.Earmark(),
 		EarmarkReason: r.EarmarkReason(), Version: r.Version(), CreatedAt: r.CreatedAt(), CreatedBy: r.CreatedBy(), CancelledAt: r.CancelledAt(),
-		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy()}
+		CancelReason: r.CancelReason(), CancelledBy: r.CancelledBy(), CancelRequest: cancelRequestOf(r)}
+}
+
+func cancelRequestOf(r *receipt.Receipt) *receipt.CancelRequest {
+	if req, ok := r.CancelRequest(); ok {
+		return &req
+	}
+	return nil
 }
 
 func (b moneyBooks) requireStoredReceipt(want *receipt.Receipt) {
@@ -170,7 +181,7 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 		b.requireStoredReceipt(tr)
 	}
 
-	recorded := ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid)
+	recorded := ordersOutboxOf[integrationevents.ReceiptRecordedV2](t, b.tid)
 	require.Len(t, recorded, 4, "one receipt_recorded per receipt stored")
 	require.Equal(t, plain.Number(), recorded[0].Number)
 	require.Equal(t, b.actor.String(), recorded[0].RecordedByMembershipID)
@@ -409,4 +420,70 @@ func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T)
 	require.ErrorIs(t, err, adapters.ErrMoneyLockNotHeld)
 	require.False(t, ran)
 	require.Less(t, time.Since(start), 10*time.Second, "the refusal waited for the row another transaction holds")
+}
+
+// AC3b item 3: the operator person who recorded a receipt inside the company's operator scope round trips; a member's
+// receipt has none.
+func TestReceiptRepo_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	byStaff := b.newReceipt(lead, func(in *receipt.NewInput) { in.By, in.OperatorPersonID = "", uuid.NewString() })
+	byMember := b.newReceipt(lead, nil)
+	b.addReceipt(byStaff)
+	b.addReceipt(byMember)
+	b.requireStoredReceipt(byStaff)
+	b.requireStoredReceipt(byMember)
+	require.NotEmpty(t, byStaff.CreatedBy().OperatorPersonID)
+	require.Empty(t, byStaff.CreatedBy().MembershipID, "support recorded it: no membership author")
+	require.Empty(t, byMember.CreatedBy().OperatorPersonID)
+}
+
+// AC3b item 4: the receipts list names the order each receipt is earmarked to, in the one statement that reads the page
+// (no read per row); a receipt for no order has no number.
+func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	token := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	plain := b.newReceipt(lead, nil)
+	b.addReceipt(token)
+	b.addReceipt(plain)
+	rows, err := adapters.NewReceiptReader(b.pool, b.tx).ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
+	require.NoError(t, err)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.ID] = r.OrderNumber
+	}
+	require.Equal(t, map[string]string{token.ID().String(): documentnumber.Format(documentnumber.KindSalesOrder, o.NumberSeq()), plain.ID().String(): ""}, got)
+}
+
+// AC3b item 15: every status a list can filter by is read from the stored state of the receipt, so a receipt in each state
+// answers to its own status and to no other (cancelled beats the rest; pending and held are a token's two states).
+func TestReceiptList_EveryStatusMapsFromItsStoredState(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o := b.newOrder(lead)
+	pending := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	held := b.newReceipt(lead, func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	applied := b.newReceipt(lead, func(in *receipt.NewInput) { in.AppliedPaise = in.AmountPaise })
+	unapplied := b.newReceipt(lead, nil)
+	partly := b.newReceipt(lead, func(in *receipt.NewInput) { in.AppliedPaise = 4_000 })
+	cancelled := b.newReceipt(lead, nil)
+	for _, r := range []*receipt.Receipt{pending, held, applied, unapplied, partly, cancelled} {
+		b.addReceipt(r)
+	}
+	b.updateReceipt(held, func(x *receipt.Receipt) error {
+		require.True(t, x.HoldEarmark(nowUTC()))
+		return nil
+	})
+	b.updateReceipt(cancelled, func(x *receipt.Receipt) error {
+		return x.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, receipt.ForOrder{}, nowUTC())
+	})
+	reader := adapters.NewReceiptReader(b.pool, b.tx)
+	for status, want := range map[string]*receipt.Receipt{"pending": pending, "held": held, "applied": applied, "unapplied": unapplied, "partly_applied": partly, "cancelled": cancelled} {
+		rows, err := reader.ListReceiptsPage(b.ctx, b.tid, query.ReceiptFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
+		require.NoError(t, err, status)
+		require.Len(t, rows, 1, status)
+		require.Equal(t, want.ID().String(), rows[0].ID, status)
+	}
 }

@@ -268,7 +268,7 @@ func handleGetCustomerCredits(log *slog.Logger, a app.Application) http.Handler 
 		out := CustomerCreditsDto{CreditToApplyPaise: v.CreditToApplyPaise, Credits: make([]CustomerCreditDto, 0, len(v.Credits))}
 		for _, c := range v.Credits {
 			out.Credits = append(out.Credits, CustomerCreditDto{SourceKind: string(c.SourceKind), SourceID: c.SourceID, Number: c.Number,
-				Date: c.Date.Format(dateLayout), AvailablePaise: c.AvailablePaise})
+				Date: c.Date.Format(dateLayout), AvailablePaise: c.AvailablePaise, Settling: c.Settling})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})

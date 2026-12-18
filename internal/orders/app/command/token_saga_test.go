@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect/receipteffecttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/tokenanswer/tokenanswertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
@@ -607,4 +610,98 @@ func TestTokenSaga_HeldAfterTheCancelAppliesNothingToTheInvoice(t *testing.T) {
 	require.Equal(t, receipt.EarmarkHeld, r.receipt(t, id).Earmark(), "held, for the settlement to release")
 	require.Zero(t, r.apps.Batches, "nothing applied to the cancelled order's invoice")
 	require.EqualValues(t, 100_000, r.outstanding(t, inv))
+}
+
+// AC3b B: "Try again" of a token the order has not answered sends the receipt's request again, as the person trying again
+// (the actor the order moves with), under the customer's money lock. A receipt the order already answered (held, released)
+// or one that is no token has nothing pending.
+func TestResendTokenReceipt(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	resend := r.resendHandler()
+	id := r.record(t, 30_000)
+	r.receipts.Events = nil
+
+	actor := membership.ID(uuid.NewString())
+	require.NoError(t, resend.Handle(t.Context(), command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: actor}))
+	require.Len(t, r.receipts.Events, 1)
+	sent := r.receipts.Events[0].(receipt.Recorded)
+	require.Equal(t, id, sent.ReceiptID)
+	require.Equal(t, r.orderID.String(), sent.OrderID)
+	require.Equal(t, actor, sent.Actor)
+
+	r.accept(t, id)
+	r.hold(t, id)
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: actor}), command.ErrNothingPending,
+		"held: the order answered")
+
+	plain, err := r.recordHandler().Handle(t.Context(), command.RecordReceiptCommand{TenantID: r.tid, By: r.by, Author: r.author, CustomerLeadID: r.lead,
+		AmountPaise: 100, Method: string(payment.MethodUPI), ReceivedOn: day("2026-05-31")})
+	require.NoError(t, err)
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: plain.ReceiptID, By: actor}), command.ErrNothingPending)
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: receipt.ID(uuid.NewString()), By: actor}), receipt.ErrNotFound)
+}
+
+// AC3b B: dismissing a failed notice records who, when and why and leaves the outcome as it was; a receipt with no failed
+// step, or one already dismissed, has nothing to dismiss.
+func TestDismissReceiptEffect(t *testing.T) {
+	t.Parallel()
+	r := newCancelRig(t)
+	dismiss := command.NewDismissReceiptEffectHandler(fakeUoW{}, r.effects, receipteffecttest.NewFakeDismissals(r.effects), now)
+	failed, err := receipteffect.New(receipteffect.NewInput{TenantID: r.tid, ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
+		Status: receipteffect.Failed, Reason: receipteffect.ReasonOrderMovedOn, OrderState: order.StateInvoiced, By: r.by, At: now()})
+	require.NoError(t, err)
+	require.NoError(t, r.effects.Add(t.Context(), failed))
+	cmd := command.DismissReceiptEffectCommand{TenantID: r.tid, ReceiptID: receipt.ID(failed.ReceiptID()), Author: creditapplication.Author{MembershipID: r.by},
+		Reason: "The order was invoiced by hand."}
+
+	require.NoError(t, dismiss.Handle(t.Context(), cmd))
+	got, err := r.effects.GetByID(t.Context(), r.tid, failed.ReceiptID())
+	require.NoError(t, err)
+	require.Equal(t, receipteffect.Failed, got.Status(), "the failed row stays")
+	require.NotNil(t, got.Dismissal())
+	require.Equal(t, cmd.Author, got.Dismissal().By())
+	require.Equal(t, cmd.Reason, got.Dismissal().Reason())
+	require.Equal(t, now().UTC().Truncate(time.Microsecond), got.Dismissal().At())
+
+	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), command.ErrNothingPending, "dismissed already")
+	cmd.ReceiptID = receipt.ID(uuid.NewString())
+	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), command.ErrNothingPending, "no step recorded")
+	other, err := receipteffect.New(receipteffect.NewInput{TenantID: r.tid, ReceiptID: receipteffect.ID(uuid.NewString()), OrderID: uuid.NewString(),
+		Status: receipteffect.Failed, Reason: receipteffect.ReasonMoneyChanged, OrderState: order.StateInvoiced, By: r.by, At: now()})
+	require.NoError(t, err)
+	require.NoError(t, r.effects.Add(t.Context(), other))
+	cmd.ReceiptID, cmd.Reason = receipt.ID(other.ReceiptID()), "short"
+	require.ErrorIs(t, dismiss.Handle(t.Context(), cmd), receipteffect.ErrInvalid)
+}
+
+func (r *tokenRig) resendHandler() command.ResendTokenReceiptHandler {
+	return command.NewResendTokenReceiptHandler(fakeUoW{}, r.money, r.receipts, command.NewOpenInvoiceReceivableHandler(fakeUoW{}, r.money, r.ledger, r.tokens()), now)
+}
+
+// AC3b fix wave I2: a token held by an order that is invoiced waits for the invoice's money step (the receivable, then the
+// application). "Try again" of it runs that step again, under the customer's money lock, so the receivable opens and the
+// held amount is applied once; a held token whose order is not invoiced has nothing waiting, and once applied nothing is
+// pending either.
+func TestResendTokenReceipt_HeldAtTheInvoiceRunsTheInvoiceStep(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	resend := r.resendHandler()
+	cmd := func(id receipt.ID) command.ResendTokenReceiptCommand {
+		return command.ResendTokenReceiptCommand{TenantID: r.tid, ReceiptID: id, By: membership.ID(uuid.NewString())}
+	}
+	id := r.record(t, 30_000)
+	r.accept(t, id)
+	r.hold(t, id)
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd(id)), command.ErrNothingPending, "held, the order not invoiced: the invoice has not asked for it")
+
+	inv := r.issue(t, invoice.Issuer{MembershipID: r.by}) // its money step (the event) never ran
+	require.Equal(t, receipt.EarmarkHeld, r.receipt(t, id).Earmark())
+	require.NoError(t, resend.Handle(t.Context(), cmd(id)))
+	require.Equal(t, receipt.EarmarkApplied, r.receipt(t, id).Earmark(), "the invoice's step ran again")
+	require.EqualValues(t, 70_000, r.outstanding(t, inv), "the receivable opened and the token was applied to it")
+	require.Equal(t, int64(30_000), r.onlyApplication(t).AmountPaise())
+
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd(id)), command.ErrNothingPending, "applied: nothing waits")
+	require.Len(t, r.apps.Rows, 1, "applied once")
 }

@@ -213,7 +213,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads)
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads, MaxCustomerMatches)
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
@@ -288,7 +288,7 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads)
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads, MaxCustomerMatches)
 	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}

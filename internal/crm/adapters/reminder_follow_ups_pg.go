@@ -29,6 +29,10 @@ var _ query.FollowUpLister = (*ReminderRepository)(nil)
 // owner lags the lead): the third round ends the read, the page may be short, and it still carries the next cursor.
 const maxScopeRounds = 3
 
+// MaxLeadSeeks is the most leads a follow-ups search reads one seek each (each on the lead's own range of the lead index): past it the search
+// is one read over all the leads, the owners named a residual of it, never multiplied by the leads.
+const MaxLeadSeeks = 20
+
 // unitKind is which seek a unit of the read is: every pending reminder of the company (no owner named, no scope), the
 // reminders one member is assigned (a named owner), the reminders whose lead one member owns, or those whose lead
 // nobody owns.
@@ -39,18 +43,51 @@ const (
 	assigneeUnit
 	leadOwnerUnit
 	poolUnit
+	// leadsUnit is the one read of a search that found more than [MaxLeadSeeks] leads (lead_id = ANY): the named owners are a residual of it.
+	leadsUnit
 )
 
-// followUpUnit is one seek of a follow-ups read: its kind and the member it names.
+// followUpUnit is one seek of a follow-ups read: its kind, the member it names and the one lead it reads (a search that found
+// several leads is one unit per lead, each a seek on the lead's own index).
 type followUpUnit struct {
 	kind   unitKind
 	member pgtype.UUID // the assignee (assigneeUnit) or the lead's owner (leadOwnerUnit)
+	lead   pgtype.UUID // invalid = every lead
 }
 
 // followUpUnits splits a read into its seeks, each served by one index: a named owner (the team filter) is one unit
 // per owner; else a scope names one unit per member whose leads it holds and one for the pool if it holds that; no
-// scope and no owner is one company-wide unit. A scope of nobody has no unit.
+// scope and no owner is one company-wide unit. A scope of nobody has no unit. A search that found leads is split too, so no
+// statement orders what a list of values leaves unordered: one unit per lead (the leads are the caller's own already, and the
+// page's leads are judged again on themselves, so the scope's units add nothing there), or one read over all of them past
+// [MaxLeadSeeks]. "Mine" splits each unit into its two arms when read (see [mineArms]).
 func followUpUnits(f reminder.FollowUpFilter) []followUpUnit {
+	units := scopeUnits(f)
+	if len(units) == 0 {
+		return nil
+	}
+	if len(uniqueStrings(f.LeadIDs)) > MaxLeadSeeks {
+		return []followUpUnit{{kind: leadsUnit}}
+	}
+	if len(f.LeadIDs) > 0 && len(f.Owners) == 0 {
+		units = []followUpUnit{{kind: companyUnit}}
+	}
+	if len(f.LeadIDs) == 0 {
+		return units
+	}
+	leads := uniqueStrings(f.LeadIDs)
+	out := make([]followUpUnit, 0, len(units)*len(leads))
+	for _, u := range units {
+		for _, l := range leads {
+			u.lead = uuidParamOpt(l)
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// scopeUnits is the seek of each owner, scope member or pool the read names, before the filters that split further.
+func scopeUnits(f reminder.FollowUpFilter) []followUpUnit {
 	var units []followUpUnit
 	switch {
 	case len(f.Owners) > 0:
@@ -90,9 +127,11 @@ type followUpArgs struct {
 	Owner          pgtype.UUID // invalid = off
 	MineAssigned   pgtype.UUID // "my reminders", the arm of the ones assigned to the member (invalid = off)
 	MineHeld       pgtype.UUID // "my reminders", the arm of the ones held for the member (invalid = off)
+	Lead           pgtype.UUID // the one lead read; invalid = every lead
 	LeadOwner      pgtype.UUID // the owned-leads statements: the member whose leads they read
 	Types          []string
-	LeadIds        []pgtype.UUID //nolint:revive // the name of the sqlc Params field (follow_up_args_gen.go copies by name)
+	SeekLeads      []pgtype.UUID // the leads of a leadsUnit
+	Owners         []pgtype.UUID // the owners named, any of them, a residual of a leadsUnit; nil = off
 	DueFrom, DueTo pgtype.Timestamptz
 	CursorTime     pgtype.Timestamptz
 	CursorID       pgtype.UUID
@@ -101,11 +140,15 @@ type followUpArgs struct {
 
 func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) followUpArgs {
 	a := followUpArgs{
-		TenantID: tid, LeadIds: uuidArrayOpt(f.LeadIDs),
-		DueFrom: pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
+		TenantID: tid,
+		DueFrom:  pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
 	}
 	if f.Types != nil {
 		a.Types = f.Types
+	}
+	a.Owners = uuidArrayOpt(f.Owners)
+	if len(f.LeadIDs) > 0 {
+		a.SeekLeads = uuidArrayOpt(uniqueStrings(f.LeadIDs))
 	}
 	return a
 }
@@ -227,6 +270,7 @@ func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit,
 		for _, arm := range mineArms(mine) {
 			a := base
 			arm(&a)
+			a.Lead = u.lead
 			switch u.kind {
 			case assigneeUnit:
 				a.Owner = u.member
@@ -253,6 +297,7 @@ func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit,
 			}
 			return c
 		})
+		all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder assigned to the member and held for them is read by both arms
 	}
 	all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder both assigned to and held for the member is read by both arms
 	more := len(all) >= int(base.PageSize)                                                // counted once the arms' shared reminders are one: the page and its look-ahead row
@@ -301,6 +346,10 @@ func listFollowUpsBy(ctx context.Context, q *db.Queries, sort listquery.Sort, ki
 		return q.ListPoolFollowUpsByDueAsc(ctx, a.forListPoolFollowUpsByDueAsc())
 	case kind == poolUnit && key == "due:desc":
 		return q.ListPoolFollowUpsByDueDesc(ctx, a.forListPoolFollowUpsByDueDesc())
+	case kind == leadsUnit && key == "due:asc":
+		return q.ListLeadsFollowUpsByDueAsc(ctx, a.forListLeadsFollowUpsByDueAsc())
+	case kind == leadsUnit && key == "due:desc":
+		return q.ListLeadsFollowUpsByDueDesc(ctx, a.forListLeadsFollowUpsByDueDesc())
 	case key == "due:asc":
 		return q.ListFollowUpsByDueAsc(ctx, a.forListFollowUpsByDueAsc())
 	case key == "due:desc":

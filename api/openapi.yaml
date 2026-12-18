@@ -4134,6 +4134,20 @@ paths:
         25 values), `callback_due` (busy contacts whose callback window began), `state_geo`, `city` (case-insensitive exact),
         `created_from` / `created_to` (IST dates, inclusive), `q` (2 to 100 characters: a mobile number as people write it, or
         the start of the name). `sort=callback_at:asc` lists the busy contacts only, the soonest callback first.
+
+        What `q` is decides the sorts offered (any other is 400 `sort_not_offered`): no `q` offers `created_at:asc`, `created_at:desc`
+        and `callback_at:asc`; a name offers `contact_name:asc` only, which is its default (a search is answered in name order, walked
+        on the name's prefix range, so a rare or absent name reads little); a mobile number lists the number's holders (a number's
+        closed twins are not capped) and offers `created_at:asc` and `created_at:desc`.
+        `sort=callback_at:asc` keys its cursor on the callback time, which a call changes: a contact whose callback is rescheduled
+        between two pages of one walk may be listed twice or missed, so the client reads the queue again from the first page after
+        it logs a call.
+
+        LIST SCAN BUDGET. One request walks at most 1,000 index rows in all (the walk reads one more to know the index goes on; a
+        request that names several states splits the budget between them), whatever the filters keep, so a page may be short, even
+        empty, with `has_more: true`: `next_cursor` then stands on the last row the read scanned, and the client asks for the next
+        page until `has_more` is false (an empty page with `has_more: true` is not the end of the list). The cursor is opaque and
+        belongs to the sort that issued it (400 `invalid_cursor` otherwise).
       parameters:
         - name: sort
           in: query
@@ -4141,8 +4155,16 @@ paths:
           schema:
             allOf:
               - $ref: '#/components/schemas/ListSort'
-              - enum: ['created_at:asc', 'created_at:desc', 'callback_at:asc']
+              - enum: ['created_at:asc', 'created_at:desc', 'callback_at:asc', 'contact_name:asc']
+            description: |
+              The listed default is that of the browse and number views; a name search (view `name`) defaults to `contact_name:asc`, the only
+              sort that view offers (the response's `view` says which one answered). A sort the view does not offer is 400
+              `sort_not_offered`; so is `callback_at:asc` with a `state` filter that leaves out `busy` (the queue lists the busy contacts).
             default: 'created_at:asc'
+          x-view-sorts:
+            browse: ['created_at:asc', 'created_at:desc', 'callback_at:asc']
+            name: ['contact_name:asc']
+            number: ['created_at:asc', 'created_at:desc']
         - { name: state,        in: query, required: false, schema: { type: array, items: { type: string, enum: [new, in_call, verified, rejected, busy] } }, style: form, explode: true }
         - { name: callback_due, in: query, required: false, schema: { type: boolean } }
         - { name: state_geo,    in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
@@ -5530,6 +5552,10 @@ paths:
         first on `last_contacted:asc`, last on `:desc`; no reminder last on `next_follow_up:asc`). The
         pool, manual, missing and handover views offer `created:desc` only (400 `sort_not_offered`
         otherwise). A cursor belongs to the sort that issued it (400 `invalid_cursor` otherwise).
+
+        A `name` search under any sort but `name:asc` and `name:desc` is read through the name index and ordered by the
+        sort: one that starts more than 500 of the caller's own leads (their scope, with every other filter applied) is
+        400 `search_too_broad` (the list query refusal): type more of the name. The name sorts walk the name index in order and have no cap.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -8226,20 +8252,51 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [orders]
-      summary: The receipts, newest first (cursor-paginated)
+      summary: The receipts, in the sort asked (cursor-paginated)
       description: |
-        Apply credit plan 2 T13. Newest first by `(created_at, id)`; keyset. Filters (optional): `customer_lead_id`,
-        `order_id` (the receipts earmarked to an order, its token's included); a filter that is no UUID is 400
-        `invalid_id` (the credit-applications list's rule). Follows the caller's orders lead scope (ADR 0075): a receipt
-        of a customer outside it is never listed. `stalled` is true while a receipt waits past the saga's stall time
-        (pending for its order's answer, held while its order is invoiced, cancelled while its order's step is on its
-        way); pending is never timed out.
+        Apply credit plan 2 T13; sort, filters and search by ADR 0089 (list sort and filter, list key `orders.receipts`).
+        `sort`: `date:desc` (the default: the receipt's `received_on`, newest first), `date:asc`, `amount:desc`, `amount:asc`;
+        the tiebreak is the id in the sort's direction; the list answers the sort it applied as `sort`. A cursor is for the sort
+        it was issued for (400 `invalid_cursor` otherwise). Filters (all optional): `status` (repeated, at most 25: `cancelled`
+        kept with its number, its money no longer counts; `pending` and `held` a token receipt its order has not taken or
+        has taken; `applied` nothing left on account, set against bills, applied to the order's invoice or paid back; `unapplied`
+        all of it still on account; `partly_applied` some used and some left), `method` (repeated: `upi`, `neft`, `rtgs`,
+        `imps`, `cash`, `card_offline`, `order_transfer`), `received_from` and `received_to` (`YYYY-MM-DD`, inclusive, on
+        `received_on`), `customer_lead_id`, `order_id` (the receipts earmarked to an order, its token's included; no UUID is 400
+        `invalid_id`), and `q`, a search of 2 to 100 characters read as the start of the receipt's number as printed
+        (`RCT-0042`, any case), the start of its reference (any case) and the start of a customer's name; a name that matches
+        more than 500 customers is 400 `customer_query_too_broad`. A number or reference prefix that starts more than 1000 of the receipts the caller may see and asked for (their scope, customer, order, status, method and dates applied) is 400 `search_too_broad`. A refused query is 400 with the code of the shared grammar
+        (`invalid_sort`, `too_many_values`, `invalid_filter`, `invalid_received_from`, `invalid_received_to`,
+        `invalid_received_range`, `search_query_too_short`, `search_query_too_long`, `invalid_cursor`, `invalid_page_size`).
+        Follows the caller's orders lead scope (ADR 0075): a receipt of a customer outside it is never listed, whatever the
+        filters. `stalled` is true while a receipt waits past the saga's stall time (pending for its order's answer, held
+        while its order is invoiced, cancelled while its order's step is on its way); pending is never timed out.
         Gate `orders.payments.read`.
+      x-list-key: orders.receipts
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['date:desc', 'date:asc', 'amount:desc', 'amount:asc']
+            default: 'date:desc'
+        - name: status
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [cancelled, pending, held, applied, unapplied, partly_applied] } }
+        - name: method
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [upi, neft, rtgs, imps, cash, card_offline, order_transfer] } }
+        - { name: received_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: received_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: order_id, in: query, required: false, schema: { type: string, format: uuid } }
       responses:
@@ -8249,7 +8306,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListReceiptsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -8337,6 +8394,111 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ChequesInHandProblem' }
         '422': { description: "`validation_failed` (`errors.order`, `errors.money`, `errors.refund`, `errors[\"refund.method\"]`, `errors[\"refund.refunded_on\"]`: `before_money`, `date_in_future`, `required`), `validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}/retry:
+    post:
+      tags: [orders]
+      summary: Try again a token receipt that did not finish its way
+      description: |
+        ADR 0086 section 5. A token receipt (a receipt for an order) waits for its order's answer, then, held, for its order's
+        invoice to apply it; a receipt that waited past the stall time reads `stalled: true`. This asks again for the step it
+        waits for and restarts the stall clock. A receipt the order has not answered (`earmark: pending`) sends its request to
+        the order again, as it was: the order answers a receipt it already decided from its ledger, so the token is accepted
+        or refused once. A held receipt whose order is invoiced runs the invoice's money step again (the receivable is
+        recomputed, the held amount applied once). The caller's membership is the actor the order's steps then move with.
+        404 `receipt_not_found` (not there, or outside the caller's lead scope); 409 `not_pending` when nothing waits (held
+        before the order is invoiced, applied, released, cancelled, or no token). Answers 200 the receipt as its GET to a
+        holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`, that of recording the receipt.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}/cancellations/retry:
+    post:
+      tags: [orders]
+      summary: Try again a receipt cancel the order has not answered
+      description: |
+        ADR 0086 section 5. A cancelled receipt of an order waits for its order's step; one that waited past the stall time reads
+        `stalled: true`. This sends the cancel's own word to the order again (the person's choice, what they were shown, the refund
+        instruction and the actor, kept with the cancel) and restarts the stall clock: the order's step is written once per
+        receipt, so a late first answer and this one apply once. 404 `receipt_not_found` (not there, or outside the caller's lead
+        scope); 409 `not_pending` when nothing waits (not cancelled, no order, the order's step recorded, or the order no longer
+        names the receipt). Answers 200 the receipt as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate
+        `orders.payments.record`, that of cancelling the receipt.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/receipts/{receiptId}/effect-dismissals:
+    post:
+      tags: [orders]
+      summary: Dismiss the failed notice of a receipt cancel's order step
+      description: |
+        A receipt cancel's order step that failed (`order_effect.status = failed`: the order moved on, or its money changed)
+        is a notice the person acts on by hand. Once they have, they dismiss it with a reason of 10 to 500 characters. The
+        dismissal records who (the member, or LeadKart support), when and why; the failed outcome is never changed or
+        deleted. The order's `receipt_effects` stops listing it; the receipt's `order_effect.dismissal` keeps it. 404
+        `receipt_not_found` (not there, or outside the caller's lead scope); 409 `not_pending` when the receipt has no failed
+        step or it was dismissed already; 422 `validation_failed` with `errors.reason = [invalid]`. Answers 200 the receipt
+        as its GET to a holder of `orders.payments.read` who sees it, else 204. Gate `orders.payments.record`, that of
+        cancelling a receipt.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { name: receiptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DismissOrderEffectRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The receipt, as `GET /orders/receipts/{receiptId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { description: "`invalid_id` — a `receiptId` that is no UUID; a body that is not JSON", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` — `errors.reason = [invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/orders/receipts/{receiptId}/refunds:
@@ -9383,6 +9545,70 @@ paths:
         '500': { $ref: '#/components/responses/InternalServerError' }
         '422': { description: "`reason_too_long` — over 1000 characters; `reason_invalid_characters` — the reason holds the NUL character (U+0000); otherwise `validation_failed`, with the field: `errors.money` = `required` (money is on the order and no choice was made) or `invalid`; `errors.refund` = `required` (refund without its instruction) or `not_allowed` (an instruction without `money: refund`); `errors[\"refund.method\"]` = `invalid` (not a payment method, or `order_transfer`); `errors[\"refund.refunded_on\"]` = `required`, `date_in_future` (after the company's business day) or `before_money` (before the newest money it pays back came in); `errors[\"refund.reference\"]` = `too_long` (over 100 characters once trimmed) or `invalid_characters` (holds the NUL character)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/orders/orders/{orderId}/cancellations/retry:
+    post:
+      tags: [orders]
+      summary: Try again the settlement of a cancelled order
+      description: |
+        ADR 0086 section 5. A cancelled order's settlement (its money, its cancellation note, its released receipts) runs by
+        event; an order whose `cancellation.settlement` stays `pending` past the stall time reads `cancellation.stalled`.
+        This sends the settlement's request again from the order itself (the cancel keeps its money choice, its refund
+        instruction, where it was cancelled from and by whom) and restarts the stall clock; the settlement is idempotent by
+        order, so a late first answer and this one settle once. 404 `order_not_found` (not there, or outside the caller's lead
+        scope); 409 `not_pending` when the order is not cancelled or its settlement is recorded. Answers 200 the order as its
+        GET, else 204. Gate `orders.manage`, that of cancelling the order.
+      x-required-permissions: [orders.orders.manage]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/orders/{orderId}/stock-releases/retry:
+    post:
+      tags: [orders]
+      summary: Try again the release of the stock of an order sent back to quotation
+      description: |
+        ADR 0086 section 5. An order that went back to quotation from confirmed or packed asks Inventory to release its stock;
+        one that waits for the answer past the stall time reads `stock_release.stalled`. This asks Inventory again under the
+        same release request, with the facts of the first ask (the state the order was in, the reservation it voids, when and by
+        whom it went back), and restarts the stall clock; Inventory decides each release request once, so a late first answer
+        and this one release the stock once. 404 `order_not_found` (not there, or outside the caller's lead scope); 409
+        `not_pending` when no release waits. Answers 200 the order as its GET, else 204. Gate `orders.manage`, that of the
+        action that sent the order back.
+      x-required-permissions: [orders.orders.manage]
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The order, as `GET /orders/orders/{orderId}` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`not_pending`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/orders/{orderId}/complete:
     post:
       tags: [orders]
@@ -10163,7 +10389,7 @@ paths:
         to the end of the day, `upcoming` after it; `due_from` / `due_to` are inclusive civil dates on that
         day. `owner` (repeatable) and `team` name the member a reminder reminds (the reminder's
         `assigned_to`), `owner=none` is refused `invalid_filter`; `phone` and `name` find the lead (one at a
-        time) and answer `422 search_too_broad` when they name more than 500 leads. `assignee` is gone:
+        time) and answer `400 search_too_broad` (the list query refusal) when they name more than 500 leads. `assignee` is gone:
         `400 invalid_filter`.
 
         A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds the reminders on leads
@@ -10228,7 +10454,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListRemindersResponse' }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
-        '422': { description: "`search_too_broad`: the `name` or `phone` search names more than 500 leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -11995,8 +12220,36 @@ paths:
     get:
       tags: [purchase]
       summary: List supplier payments
-      description: Newest first (keyset). A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
+      description: |
+        On the shared list grammar (ADR 0089): `sort` (default `date:desc`, the payment's `paid_on`, newest first, then id;
+        `date:asc`, `amount:desc`, `amount:asc`), the answer's `sort` the one applied, a `cursor` of one sort refused for
+        another (`invalid_cursor`). Filters, all combining: `status` (repeatable: `cancelled`, `applied` = nothing left on
+        account, `unapplied` = all of it on account, `partly_applied`), `method` (repeatable), `paid_from` / `paid_to`
+        (inclusive), `supplier_id`, and `q` (2 to 100 characters, starts-with, any case) over the payment's number
+        (`PAY-0042`), its reference and the names of the suppliers: a name matching more than 50 suppliers is 400
+        `search_too_broad`. A number or reference prefix that starts more than 1000 of the payments the read asks for (its supplier, status, method and dates applied) is the same 400. A cancelled payment stays listed, with its `cancelled_at`. Gate `purchase.payments.read`.
+      x-list-key: purchase.supplier_payments
+      x-required-permissions: [purchase.payments.read]
       parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['date:desc', 'date:asc', 'amount:desc', 'amount:asc']
+            default: 'date:desc'
+        - name: status
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [cancelled, applied, unapplied, partly_applied] } }
+        - name: method
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [neft, rtgs, upi, cheque, cash] } }
+        - { name: paid_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: paid_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 2, maxLength: 100 } }
         - name: supplier_id
           in: query
           required: false
@@ -12006,7 +12259,7 @@ paths:
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200': { description: A page of payments, content: { application/json: { schema: { $ref: '#/components/schemas/PurchasePaymentPage' } } } }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -13160,11 +13413,6 @@ components:
         scope, ADR 0076), or the follow-up read failed after the commit (logged; the client refetches
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
-    ListQueryRefused:
-      description: "A list query the shared grammar refused (ADR 0089, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`, `too_many_values` (more than 25 values of one repeated filter), `invalid_<field>_from`, `invalid_<field>_to` and `invalid_<field>_range` (a date range that is unreadable or ends before it starts), `invalid_<field>_min`, `invalid_<field>_max` (an amount range), `phone_query_too_short`, `search_query_too_short` and `search_query_too_long`. The body is an ErrorResponse."
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/ErrorResponse' }
     BadRequest:
       description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 0089, list sort and filter, §1)."
       content:
@@ -13305,6 +13553,21 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ListQueryRefused:
+      description: |
+        A list query the shared grammar refused (ADR 0089, list sort and filter); `error` is the code, `detail` the
+        sentence. `invalid_sort`: a `sort` value the list does not offer, or `sort` sent more than once (`detail`
+        lists the offered values, comma-separated, in the list's order). `sort_not_offered`: an offered sort the
+        view or filter excludes (its `x-view-sorts`; `detail` names the view). `too_many_values`: more than 25
+        distinct values of one repeated filter. `invalid_filter`: a filter value the list does not take
+        (`owner=none` beside another owner or a team included). `invalid_<f>_from`, `invalid_<f>_to`,
+        `invalid_<f>_range`: a date range that is not `YYYY-MM-DD` or ends before it starts. `invalid_<f>_min`,
+        `invalid_<f>_max`, `invalid_<f>_range`: an amount range that is not whole non-negative paise or whose max
+        is below its min. `phone_query_too_short` (fewer than 4 digits), `search_query_too_short`,
+        `search_query_too_long`; `invalid_cursor`, `invalid_page_size`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     TooManyRequests:
       description: |
         Rate limit exceeded; `Retry-After` carries the whole seconds to wait (rounded up).
@@ -13374,10 +13637,6 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
-    ListSort:
-      type: string
-      description: "A list sort as `key` or `key:dir` (`asc` | `desc`); the keys a list offers are the enum on its `sort` parameter."
-      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
     # ===== Errors ======================================================
     StatusCounts:
       type: object
@@ -13416,6 +13675,16 @@ components:
         amount_paise: { type: integer, format: int64, minimum: 1 }
         status:       { type: string, enum: [in_hand, deposited], description: "In hand, or deposited and not cleared yet." }
 
+    ListSort:
+      type: string
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
+      description: |
+        A list's sort (ADR 0089, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
+        first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
+        offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
+        `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it
+        applied as `sort`. Filters are repeated parameters (`stage=new&stage=won`, at most 25 values); date ranges
+        `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive); amount ranges `<f>_min` and `<f>_max` (paise).
     ErrorResponse:
       type: object
       description: |
@@ -16161,14 +16430,29 @@ components:
 
     ListUnverifiedContactsResponse:
       type: object
-      required: [items, has_more, sort]
+      required: [items, has_more, sort, view]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/UnverifiedContactDto' }
-        has_more:    { type: boolean }
-        next_cursor: { type: string }
+        has_more:
+          type: boolean
+          description: |
+            True when the list goes on after this page. A page may be short, even empty, with `has_more: true`: the read stopped at
+            its scan budget (1,000 index rows) before the page filled, and `next_cursor` stands on the last row it scanned. An empty
+            page with `has_more: true` is not the end: ask for the next page until `has_more` is false.
+        next_cursor:
+          type: string
+          description: |
+            Opaque. Present when `has_more` is true: the key after which the next page resumes (the last row scanned, which may be
+            beyond the last item returned). A cursor from another sort is 400 `invalid_cursor`.
         sort:        { type: string }
+        view:
+          type: string
+          enum: [browse, name, number]
+          description: |
+            What the request's `q` made the list: browse (none), name (a name search) or number (a mobile number's holders). It
+            decides the sorts offered (`x-view-sorts`), so a client need not parse the number to know them.
 
     ContactHolderDto:
       type: object
@@ -16198,7 +16482,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/UnverifiedContactDto'
         - type: object
-          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, calls_count]
+          required: [rejection_reason, email, pincode, district, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline, platform_lead_id, verified_at, rejected_at, do_not_contact_mark, duplicates, duplicates_more, calls_count]
           properties:
             rejection_reason: { type: string }
             email:            { type: string }
@@ -16223,6 +16507,8 @@ components:
             duplicates:
               type: array
               items: { $ref: '#/components/schemas/ContactHolderDto' }
+              description: The other holders of the number, oldest first, at most 50.
+            duplicates_more: { type: boolean, description: "True when the number has more holders than the 50 listed." }
             calls_count:      { type: integer }
 
     CallbackWindowDto:
@@ -17814,6 +18100,9 @@ components:
         cancellation:
           $ref: '#/components/schemas/CancellationDto'
           description: "A cancelled order's money and its settlement: on the single read and the order write answers to a caller holding `orders.payments.read`; absent before the cancel."
+        held_money:
+          $ref: '#/components/schemas/HeldMoneyDto'
+          description: "The money the order holds that a cancel decides, and the choices the cancel accepts for it now (AC3b): on the single read and the order write answers to a caller holding `orders.payments.read`; absent when nothing is held, or the order cannot be cancelled (cancelled, completed, dispatching). The web shows `choices` and computes none."
         stock_release:
           type: object
           description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
@@ -18067,6 +18356,7 @@ components:
         reference: { type: string }
         received_on: { type: string, format: date }
         order_id: { type: string, format: uuid, description: 'The order the receipt is earmarked to (its token); absent for none.' }
+        order_number: { type: string, example: 'SO-0042', description: 'The number of that order, read with the page (never one read per row); absent with `order_id`.' }
         earmark: { type: string, enum: [none, pending, held, applied, released], description: '`pending`: the order has not answered; `held`: the order took it as its token (whole, no credit); `applied`: set against the order''s invoice; `released`: the customer''s credit again.' }
         earmark_reason: { type: string, enum: [order_cancelled, token_already_recorded, order_not_awaiting_token, receipt_cancelled], description: 'Why a released receipt was released.' }
         cancelled_at: { type: string, format: date-time }
@@ -18074,11 +18364,12 @@ components:
 
     ListReceiptsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/ReceiptRowDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: 'The sort the list applied (ADR 0089), `date:desc` when none was asked.' }
 
     CreditApplicationDto:
       type: object
@@ -18123,13 +18414,14 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [source_kind, source_id, number, date, available_paise]
+            required: [source_kind, source_id, number, date, available_paise, settling]
             properties:
               source_kind: { type: string, enum: [receipt, opening, invoice] }
               source_id: { type: string, format: uuid }
               number: { type: string, description: 'A receipt''s `RCT-0001`, an invoice''s number, an opening''s own number (maybe empty).' }
               date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+              settling: { type: boolean, description: 'An invoice credit of a cancelled order with no settlement yet: frozen, it cannot be a source (applying it is 409 `order_settling`). False for a receipt or an opening, and again once the order is settled.' }
 
     ImportCreditPreviewDto:
       type: object
@@ -18207,6 +18499,24 @@ components:
         status: { type: string, enum: [pending, applied, failed] }
         reason: { type: string, enum: [order_moved_on, money_changed], description: 'Failed only.' }
         order_state: { type: string, description: "Applied or failed: the order's state the step left it in." }
+        dismissal:
+          description: "A failed step's notice a person dismissed (`POST /orders/receipts/{receiptId}/effect-dismissals`): the order read stops listing it, this history keeps it. Absent while it stands."
+          $ref: '#/components/schemas/EffectDismissalDto'
+
+    EffectDismissalDto:
+      type: object
+      required: [dismissed_at, reason, dismissed_by_support]
+      properties:
+        dismissed_at: { type: string, format: date-time }
+        reason: { type: string, minLength: 10, maxLength: 500 }
+        dismissed_by_membership_id: { type: string, format: uuid, description: 'The member who dismissed it; absent when LeadKart support did (`dismissed_by_support`).' }
+        dismissed_by_support: { type: boolean, description: 'Dismissed by LeadKart support inside the company''s operator scope (the person is never named).' }
+
+    DismissOrderEffectRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500, description: 'Why the notice is dismissed; 10 to 500 characters once trimmed (422 `errors.reason = [invalid]`).' }
 
     AdvanceRefundDto:
       type: object
@@ -18226,13 +18536,14 @@ components:
       allOf:
         - $ref: '#/components/schemas/ReceiptRowDto'
         - type: object
-          required: [notes, cancelled_by_support, created_by_membership_id, created_at, order_effect, refunds]
+          required: [notes, cancelled_by_support, created_by_support, created_at, order_effect, refunds, cancel]
           properties:
             notes: { type: string }
             cancel_reason: { type: string }
             cancelled_by_membership_id: { type: string, format: uuid, description: 'The member who cancelled it; absent when LeadKart support did (`cancelled_by_support`) or it is not cancelled.' }
             cancelled_by_support: { type: boolean, description: 'Cancelled by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
-            created_by_membership_id: { type: string, format: uuid }
+            created_by_membership_id: { type: string, format: uuid, description: 'The member who recorded it; absent when LeadKart support did (`created_by_support`).' }
+            created_by_support: { type: boolean, description: 'Recorded by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
             created_at: { type: string, format: date-time }
             order_effect:
               description: "The outcome of a cancelled token receipt's order step; null when none (not cancelled, or its cancel left the order nothing to do)."
@@ -18242,6 +18553,16 @@ components:
             from_order_id: { type: string, format: uuid, description: 'An `order_transfer`: the cancelled order the money came from.' }
             from_order_number: { type: string, example: 'SO-0042' }
             refunds: { type: array, items: { $ref: '#/components/schemas/AdvanceRefundDto' }, description: 'Its advance refunds and their reversals, oldest first.' }
+            cancel: { $ref: '#/components/schemas/ReceiptCancelDto' }
+
+    ReceiptCancelDto:
+      type: object
+      required: [order_choices]
+      description: "What cancelling the receipt offers now (AC3b), from the rules `POST /orders/receipts/{id}/cancellations` runs; the web shows it and computes none. `refusal` is the code the cancel would answer when it cannot be cancelled: `already_cancelled`, `receipt_token_pending`, `receipt_refunded`, `order_transfer_not_returned`, `order_settling` (an invoice its credit was applied to belongs to a cancelled order not yet settled); absent when it may be. `order_choices` are the `order` values it accepts (none for a receipt that keeps no order waiting; `cancel_order` is left out while a cheque allocated to the order is in hand). `money`, when `cancel_order` is offered or blocked, is the money cancelling the order frees besides this receipt, with the `money` values for it (`receipts` always empty)."
+      properties:
+        refusal: { type: string, enum: [already_cancelled, receipt_token_pending, receipt_refunded, order_transfer_not_returned, order_settling] }
+        order_choices: { type: array, items: { type: string, enum: [back_to_quotation, keep, cancel_order] } }
+        money: { $ref: '#/components/schemas/HeldMoneyDto' }
 
     CancelReceiptRequest:
       type: object
@@ -18278,6 +18599,24 @@ components:
         applied_on: { type: string, format: date, description: 'Omitted: the business day.' }
         applications: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/ApplicationLineDto' } }
 
+    HeldMoneyDto:
+      type: object
+      required: [amount_paise, receipts, choices]
+      description: "The money an order holds that a cancel decides. `amount_paise` is what the cancel frees (token receipts still earmarked, the order's net payments, or an invoice's overpaid credit, by the order's state); `receipts` the receipts earmarked to the order; `choices` the `money` values `POST /orders/{id}/cancellations` accepts now (`keep_as_advance`, `refund`), from the rule the cancel runs; empty with `blocked_by` while the cancel's money cannot be decided: `cheques_in_hand` (a cheque allocated to the order is in hand or deposited: 409 `order_has_cheques_in_hand`) or `receivable_opening` (the invoice's receivable has not opened: 409 `receivable_opening`)."
+      properties:
+        amount_paise: { type: integer, format: int64, minimum: 0 }
+        receipts:
+          type: array
+          items:
+            type: object
+            required: [id, number, amount_paise]
+            properties:
+              id: { type: string, format: uuid }
+              number: { type: string }
+              amount_paise: { type: integer, format: int64, minimum: 0 }
+        choices: { type: array, items: { type: string, enum: [keep_as_advance, refund] } }
+        blocked_by: { type: string, enum: [cheques_in_hand, receivable_opening] }
+
     CancellationDto:
       type: object
       required: [money, settlement, kept_paise, refunded_paise, stalled]
@@ -18301,7 +18640,7 @@ components:
         amount_paise:       { type: integer, format: int64, minimum: 1 }
         external_reference: { type: string }
         notes:              { type: string }
-        received_at:        { type: string, format: date-time }
+        paid_on:            { type: string, format: date, description: 'The day the refund was paid (YYYY-MM-DD, the company''s business day); absent is today. Not after today (422 `paid_on`: `date_in_future`), not before the newest money it pays back came in (422 `paid_on`: `before_money`); not a date is 400 `invalid_date`. The refund takes the day only: the request has no `received_at`. The payment answers it as `received_at` (now when the day is the company''s business day today, else that business day''s start in the company''s offset).' }
 
     RecordPaymentResponse:
       type: object
@@ -18356,7 +18695,7 @@ components:
     ReceivableDto:
       type: object
       description: 'One invoice''s receivable (`document_kind: invoice`, `invoice_id` and `order_id` set) or one opening receivable''s (`document_kind: opening`, `opening_receivable_id` set; `invoice_number` is the old books'' bill number, empty for a ledger difference).'
-      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, applied_in_paise, applied_out_paise, customer_credit_to_apply_paise, in_cheques_paise, last_reminded_at]
+      required: [document_kind, document_id, invoice_id, order_id, opening_receivable_id, customer_lead_id, customer_name, invoice_number, issued_at, due_on, status, days_past_due, bucket, billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise, applied_in_paise, applied_out_paise, customer_credit_to_apply_paise, settling, in_cheques_paise, last_reminded_at]
       properties:
         document_kind:       { type: string, enum: [invoice, opening] }
         document_id:         { type: string, format: uuid, description: 'The invoice''s or the opening receivable''s id; the list''s keyset.' }
@@ -18381,6 +18720,7 @@ components:
         applied_in_paise: { type: integer, format: int64, minimum: 0, description: 'The customer credit applied to the bill (receipts, opening credits, an overpaid invoice), net of reversals; already in `outstanding_paise`. Renamed from `credit_applied_paise` (apply credit plan 2 T13).' }
         applied_out_paise:   { type: integer, format: int64, minimum: 0, description: 'The bill''s own credit (an overpaid invoice, an opening credit) applied to other bills, net of reversals; already in `outstanding_paise`.' }
         customer_credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'What stands to the customer''s credit and is not applied to any bill yet (receipts on account, not cancelled and not kept for an order, and receivables below zero); the same on each of the customer''s bills. Not in `outstanding_paise`: a credit covers a bill only once it is applied.' }
+        settling: { type: boolean, description: 'An invoice whose order is cancelled and has no settlement yet: frozen, neither a target nor a source of credit (applying to or from it, or reversing an application of it, is 409 `order_settling`); from the same predicate as the write. False for an opening, and again once the order is settled.' }
         in_cheques_paise:    { type: integer, format: int64, description: 'Allocated by cheques still in hand or deposited; NOT subtracted from outstanding.' }
         last_reminded_at:    { type: [string, 'null'], format: date-time }
 
@@ -19488,7 +19828,7 @@ components:
     PurchasePayableRow:
       type: object
       description: 'An open bill (`kind: bill`) or an open opening payable (`kind: opening_bill`, what was owed at the cut-over: `number` empty, the old books'' number in `invoice_no`, empty for a bill imported without one, `review` ok). An advance paid is never listed.'
-      required: [kind, id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due]
+      required: [kind, id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, days_past_due, supplier_credit_paise]
       properties:
         kind: { type: string, enum: [bill, opening_bill] }
         id: { type: string, format: uuid }
@@ -19502,6 +19842,7 @@ components:
         total_paise: { type: integer, format: int64 }
         outstanding_paise: { type: integer, format: int64 }
         days_past_due: { type: integer, description: Negative until the due date; red means overdue only }
+        supplier_credit_paise: { type: integer, format: int64, minimum: 0, description: 'The supplier''s credit still to apply (the sum of `GET /purchase/suppliers/{id}/credits`: payments on account, opening credits, debit notes with no bill), read for the page''s suppliers in one query; above 0, a bill of theirs could be settled from it. 0 in the job-work summary''s due bills, which do not read it.' }
 
     PurchasePayablePage:
       type: object
@@ -19577,13 +19918,14 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [source_kind, source_id, number, date, available_paise]
+            required: [source_kind, source_id, number, date, available_paise, settling]
             properties:
               source_kind: { type: string, enum: [payment, opening, debit_note] }
               source_id: { type: string, format: uuid }
               number: { type: string, description: '`PAY-0001` or `DN-0001` in the company series; an opening payable''s own number (maybe empty).' }
               date: { type: string, format: date, description: 'A payment''s `paid_on`, an opening payable''s bill date, a debit note''s business day.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
+              settling: { type: boolean, description: 'An invoice credit of a cancelled order with no settlement yet: frozen, it cannot be a source (applying it is 409 `order_settling`). False for a receipt or an opening, and again once the order is settled.' }
 
     PurchaseApplicationLine:
       type: object
@@ -19620,7 +19962,7 @@ components:
 
     PurchasePayment:
       type: object
-      required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, applied_paise, cancelled_at, cancel_reason, created_at]
+      required: [id, number, supplier_id, supplier_name, amount_paise, method, reference, paid_on, on_account_paise, applied_paise, cancelled_at, cancel_reason, created_at, created_by_support]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: PAY-0004 }
@@ -19635,10 +19977,11 @@ components:
         cancelled_at: { type: [string, 'null'], format: date-time, description: 'Set when the payment was cancelled (kept with its number, its money no longer counted); null while it stands.' }
         cancel_reason: { type: string, description: 'Why it was cancelled; empty while it stands.' }
         created_at: { type: string, format: date-time }
+        created_by_support: { type: boolean, description: 'Recorded by LeadKart support inside the company''s operator scope (the person is never named); false otherwise.' }
 
     PurchasePaymentPage:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
@@ -19659,6 +20002,7 @@ components:
               cancelled_at: { type: [string, 'null'], format: date-time, description: 'Set when the payment was cancelled: it stays listed with its number, its money no longer counted; null while it stands.' }
         has_more: { type: boolean }
         next_cursor: { type: string }
+        sort: { $ref: '#/components/schemas/ListSort' }
 
     PurchaseDebitNoteLine:
       type: object

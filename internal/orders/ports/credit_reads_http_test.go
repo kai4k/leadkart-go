@@ -163,7 +163,7 @@ func TestOrdersHTTP_GetCustomerCredits(t *testing.T) {
 	require.Len(t, credits, 2)
 	first, second := credits[0].(map[string]any), credits[1].(map[string]any)
 	require.Equal(t, map[string]any{"source_kind": "opening", "source_id": first["source_id"], "number": "OA-1", "date": "2026-04-01",
-		"available_paise": float64(250)}, first, "oldest date first")
+		"available_paise": float64(250), "settling": false}, first, "oldest date first")
 	require.Equal(t, map[string]any{"source_kind": "receipt", "source_id": rows.row.SourceID, "number": "RCT-0007", "date": "2026-06-02",
-		"available_paise": float64(400)}, second)
+		"available_paise": float64(400), "settling": false}, second)
 }

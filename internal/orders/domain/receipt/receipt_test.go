@@ -75,7 +75,7 @@ func TestReceipt_NewKeepsTheRestOnAccount(t *testing.T) {
 	require.False(t, r.IsCancelled())
 	evs := r.PullEvents()
 	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0007", CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 10000, OnAccountPaise: 4000, By: in.By, At: now}}, evs)
+		AmountPaise: 10000, OnAccountPaise: 4000, By: creditapplication.Author{MembershipID: in.By}, At: now}}, evs)
 	require.Empty(t, r.PullEvents(), "drained")
 
 	for name, mutate := range map[string]func(*receipt.NewInput){
@@ -398,7 +398,7 @@ func TestReceipt_NewTransfer(t *testing.T) {
 	require.EqualValues(t, 5000, r.OnAccountPaise())
 	require.Equal(t, "RCT-0012", r.Number())
 	require.Equal(t, []receipt.Event{receipt.Recorded{ReceiptID: in.ID, TenantID: in.TenantID, Number: "RCT-0012", CustomerLeadID: in.CustomerLeadID,
-		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: in.By, At: now}}, r.PullEvents())
+		AmountPaise: 5000, OnAccountPaise: 5000, FromOrderID: in.FromOrderID, By: creditapplication.Author{MembershipID: in.By}, At: now}}, r.PullEvents())
 
 	for name, mutate := range map[string]func(*receipt.TransferInput){
 		"no source order": func(in *receipt.TransferInput) { in.FromOrderID = "" },
@@ -573,4 +573,140 @@ func TestNew_RefusalsNameTheirField(t *testing.T) {
 		require.True(t, ok, "%s: %v", field, err)
 		require.Equal(t, field, fe.Field)
 	}
+}
+
+// What cancelling a receipt offers now is one rule the cancel command and the receipt read share: the receipt's own
+// refusal, first met, and the choices for its order (the spec's table, F10).
+func TestReceipt_OfferCancel(t *testing.T) {
+	t.Parallel()
+	by, at := member(), now
+
+	plain := mustNew(t, nil)
+	require.Equal(t, receipt.CancelOffer{}, plain.OfferCancel(nil, 0), "a receipt of no order cancels with no choice")
+
+	pending := token(t)
+	require.ErrorIs(t, pending.OfferCancel(nil, 0).Refusal, receipt.ErrEarmarkPending)
+
+	refunded := mustNew(t, nil)
+	require.NoError(t, refunded.Refund(1, now))
+	require.ErrorIs(t, refunded.OfferCancel(nil, 0).Refusal, receipt.ErrRefunded)
+
+	gone := mustNew(t, nil)
+	require.NoError(t, gone.Cancel("x", by, actor, receipt.ForOrder{}, at))
+	require.ErrorIs(t, gone.OfferCancel(nil, 0).Refusal, receipt.ErrAlreadyCancelled)
+
+	transfer, err := receipt.NewTransfer(receipt.TransferInput{ID: receipt.ID(newID()), TenantID: tenant.ID(newID()), NumberSeq: 12,
+		CustomerLeadID: newID(), FromOrderID: newID(), OrderNumber: "SO-0042", AmountPaise: 5000, ReceivedOn: now, By: membership.ID(newID()), Now: now})
+	require.NoError(t, err)
+	require.ErrorIs(t, transfer.OfferCancel(nil, 0).Refusal, receipt.ErrTransferNotReturned)
+	require.NoError(t, transfer.OfferCancel(nil, 2000).Refusal)
+
+	// a held token whose order is gone from the read (nil) offers no choice; the offer and the cancel's check agree
+	require.Empty(t, held(t).OfferCancel(nil, 0).OrderChoices)
+}
+
+// AC3b A: a receipt has exactly one author, the member or the operator person; support's has no membership anywhere it is
+// read, its event included (the session membership an operator's write moves with is never the author).
+func TestReceipt_HasExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
+	person := newID()
+	r := mustNew(t, func(in *receipt.NewInput) { in.By, in.OperatorPersonID = "", person })
+	require.Equal(t, creditapplication.Author{OperatorPersonID: person}, r.CreatedBy())
+	ev := r.PullEvents()[0].(receipt.Recorded)
+	require.Equal(t, creditapplication.Author{OperatorPersonID: person}, ev.By)
+
+	m := mustNew(t, nil)
+	require.Empty(t, m.CreatedBy().OperatorPersonID)
+	require.NotEmpty(t, m.CreatedBy().MembershipID)
+
+	for name, mutate := range map[string]func(*receipt.NewInput){
+		"both":    func(in *receipt.NewInput) { in.OperatorPersonID = person },
+		"neither": func(in *receipt.NewInput) { in.By = "" },
+	} {
+		in := input()
+		mutate(&in)
+		_, err := receipt.New(in)
+		require.ErrorIs(t, err, receipt.ErrInvalid, name)
+	}
+}
+
+// AC3b B: "Try again" of a token that waits for its order's answer sends the receipt's request again: the same Recorded,
+// by the person trying again (the actor the order's steps move with), the stall clock restarted. Only a pending receipt
+// is waiting.
+func TestReceipt_ResendToken(t *testing.T) {
+	t.Parallel()
+	r := token(t)
+	first := r.PullEvents()[0].(receipt.Recorded)
+	require.Equal(t, creditapplication.Author{MembershipID: first.Actor}, first.By, "a member's own membership is the actor")
+	require.Equal(t, now, r.PendingSince())
+
+	actor := membership.ID(newID())
+	later := now.Add(10 * time.Minute)
+	require.NoError(t, r.ResendToken(actor, later))
+	again := r.PullEvents()
+	require.Len(t, again, 1)
+	second := again[0].(receipt.Recorded)
+	first.Actor = actor
+	require.Equal(t, first, second, "the same request: the same receipt, its author unchanged, the actor the one trying again")
+	require.Equal(t, later, r.PendingSince(), "the stall clock restarts")
+	require.Equal(t, now, r.CreatedAt())
+
+	require.True(t, r.HoldEarmark(later))
+	require.ErrorIs(t, r.ResendToken(actor, later), receipt.ErrNotPending, "held: nothing is waiting")
+	require.ErrorIs(t, mustNew(t, nil).ResendToken(actor, later), receipt.ErrNotPending, "no order: no token")
+}
+
+// AC3b fix wave I2: a held token whose order is invoiced waits for the invoice's money step; "Try again" of it restarts the stall
+// clock (the later of the invoice and the last request), sends no event (the step is run by the command), and only a held
+// receipt of an order has such a step.
+func TestReceipt_RestartApplication(t *testing.T) {
+	t.Parallel()
+	r := token(t)
+	invoicedAt := now.Add(time.Hour)
+	require.ErrorIs(t, r.RestartApplication(invoicedAt), receipt.ErrNotPending, "pending: the order has not answered")
+	require.True(t, r.HoldEarmark(now.Add(time.Minute)))
+	r.PullEvents()
+
+	later := invoicedAt.Add(10 * time.Minute)
+	require.Equal(t, invoicedAt, receipt.HeldSince(invoicedAt, r.PendingSince()), "never retried: the invoice")
+	require.NoError(t, r.RestartApplication(later))
+	require.Equal(t, later, receipt.HeldSince(invoicedAt, r.PendingSince()), "the retry restarts the clock")
+	events := r.PullEvents()
+	require.Len(t, events, 1, "an intra-module fact: the retry")
+	require.IsType(t, receipt.TokenApplicationRetried{}, events[0])
+	require.ErrorIs(t, r.RestartApplication(time.Time{}), receipt.ErrInvalid)
+	require.ErrorIs(t, mustNew(t, nil).RestartApplication(later), receipt.ErrNotPending, "no order: no token")
+}
+
+// AC3b part 3: "Try again" of a receipt cancel the order has not answered sends the cancel's own word to the order again: the
+// same [receipt.Cancelled] (the choice, its money, the refund instruction, the actor), the stall clock restarted at the
+// retry. Only a cancelled receipt of an order has such a step.
+func TestReceipt_ResendCancel(t *testing.T) {
+	t.Parallel()
+	person := creditapplication.Author{OperatorPersonID: newID()}
+	session := membership.ID(newID())
+	refund := &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}
+	word := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, Refund: refund, MoneySeenPaise: 5000, OrderStateSeen: order.StateConfirmed}
+
+	r := held(t)
+	require.NoError(t, r.Cancel("token entered by mistake", person, session, word, now))
+	evs := r.PullEvents()
+	first := evs[len(evs)-1].(receipt.Cancelled)
+	req, ok := r.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, receipt.CancelRequest{Actor: session, ForOrder: word, RequestedAt: now}, req)
+
+	later := now.Add(20 * time.Minute)
+	require.NoError(t, r.ResendCancel(later))
+	again := r.PullEvents()
+	require.Len(t, again, 1)
+	require.Equal(t, first, again[0], "the same word to the order, from what the cancel kept")
+	req, _ = r.CancelRequest()
+	require.Equal(t, later, req.RequestedAt, "the stall clock restarts")
+	require.Equal(t, now, *r.CancelledAt(), "the cancel's own moment stays")
+
+	require.ErrorIs(t, token(t).ResendCancel(later), receipt.ErrNotPending, "not cancelled")
+	plain := mustNew(t, nil)
+	require.NoError(t, plain.Cancel("entered twice", person, session, receipt.ForOrder{}, now))
+	require.ErrorIs(t, plain.ResendCancel(later), receipt.ErrNotPending, "a receipt of no order has no step")
 }

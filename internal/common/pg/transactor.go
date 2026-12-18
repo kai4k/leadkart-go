@@ -72,7 +72,17 @@ func (t *Transactor) WithinTxPgx(
 	scope TxScope,
 	fn func(ctx context.Context, tx pgx.Tx) error,
 ) error {
-	tx, err := t.pool.BeginTx(ctx, pgx.TxOptions{})
+	return t.withinTxPgxOpts(ctx, scope, pgx.TxOptions{}, fn)
+}
+
+// withinTxPgxOpts is [Transactor.WithinTxPgx] with the transaction's options (isolation, access mode).
+func (t *Transactor) withinTxPgxOpts(
+	ctx context.Context,
+	scope TxScope,
+	opts pgx.TxOptions,
+	fn func(ctx context.Context, tx pgx.Tx) error,
+) error {
+	tx, err := t.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("pg: begin tx: %w", err)
 	}
@@ -295,4 +305,16 @@ func (t *Transactor) JoinTxPgxTenantSnapshot(
 		return t.JoinTxPgxTenantCustomPlans(ctx, tenantID, fn)
 	}
 	return t.withinTenantTxOpts(ctx, tenantID, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, SetTenantAndCustomPlansOnTx, fn)
+}
+
+// JoinTxPgxPlatformSnapshot is [Transactor.JoinTxPgxPlatform] for a LIST PAGE read in several statements (a walk of keys, then the rows of
+// the page): without a caller's transaction it opens a platform-scoped REPEATABLE READ, read-only one, so every statement of the page sees one
+// snapshot (at READ COMMITTED a row changed between the walk and the read of its page was shown as it no longer matched). Like the tenant
+// twin it cannot fail with a serialization error: a read-only transaction takes no write locks. Joining a caller's transaction runs on it
+// as [Transactor.JoinTxPgxPlatform] does.
+func (t *Transactor) JoinTxPgxPlatformSnapshot(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if _, ok := TxFromContext(ctx); ok {
+		return t.JoinTxPgxPlatform(ctx, fn)
+	}
+	return t.withinTxPgxOpts(ctx, TxScopePlatform, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
 }

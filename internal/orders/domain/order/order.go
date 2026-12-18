@@ -115,6 +115,8 @@ type Order struct {
 	cancellationReason string
 	// cancelMoney is what the cancel did with the money on the order: the person's choice, "" when none was on it.
 	cancelMoney MoneyChoice
+	// cancelRequest is the cancel's whole request to the settlement (see [CancelRequest]); zero until cancelled.
+	cancelRequest CancelRequest
 
 	createdAt             time.Time
 	createdByMembershipID membership.ID
@@ -141,6 +143,8 @@ type Order struct {
 	reservationRequestID    string
 	stockReleaseRequestID   string
 	stockReleaseRequestedAt *time.Time
+	// stockReleaseAsk is what the first ask of the release said (set with it, cleared with it): a Try again sends it as it was.
+	stockReleaseAsk StockReleaseAsk
 
 	events []Event
 }
@@ -294,7 +298,9 @@ type Snapshot struct {
 	CancelledAt         *time.Time
 	CancellationReason  string
 	// CancelMoney is the cancel's money choice, "" when none (not cancelled, or no money on the order).
-	CancelMoney           MoneyChoice
+	CancelMoney MoneyChoice
+	// CancelRequest is the cancel's request, zero when not cancelled.
+	CancelRequest         CancelRequest
 	CreatedAt             time.Time
 	CreatedByMembershipID membership.ID
 	SellerMembershipID    membership.ID
@@ -310,6 +316,8 @@ type Snapshot struct {
 	ReservationRequestID    string
 	StockReleaseRequestID   string
 	StockReleaseRequestedAt *time.Time
+	// StockReleaseAsk is what the first ask of the release said, zero when none waits.
+	StockReleaseAsk StockReleaseAsk
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating. Adapter only.
@@ -336,6 +344,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		cancelledAt:           s.CancelledAt,
 		cancellationReason:    s.CancellationReason,
 		cancelMoney:           s.CancelMoney,
+		cancelRequest:         s.CancelRequest,
 		createdAt:             s.CreatedAt,
 		createdByMembershipID: s.CreatedByMembershipID,
 		sellerMembershipID:    s.SellerMembershipID,
@@ -349,6 +358,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		reservationRequestID:    s.ReservationRequestID,
 		stockReleaseRequestID:   s.StockReleaseRequestID,
 		stockReleaseRequestedAt: s.StockReleaseRequestedAt,
+		stockReleaseAsk:         s.StockReleaseAsk,
 	}
 }
 
@@ -505,7 +515,7 @@ func (o *Order) StockReleased(requestID string) bool {
 	if requestID == "" || o.stockReleaseRequestID != requestID {
 		return false
 	}
-	o.stockReleaseRequestID, o.stockReleaseRequestedAt = "", nil
+	o.stockReleaseRequestID, o.stockReleaseRequestedAt, o.stockReleaseAsk = "", nil, StockReleaseAsk{}
 	return true
 }
 
@@ -672,22 +682,12 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 	if err != nil {
 		return err
 	}
-	priorState := o.state
+	o.cancelRequest = CancelRequest{PriorState: o.state, Refund: refund, By: actor, OperatorPersonID: operatorPersonID, RequestedAt: now}
 	o.state = StateCancelled
 	o.cancellationReason = reason
 	o.cancelledAt = &now
 	o.cancelMoney = money
-	o.recordEvent(CancelledEvent{
-		OrderID:                     o.id,
-		TenantID:                    o.tenantID,
-		PriorState:                  priorState,
-		Reason:                      reason,
-		Money:                       money,
-		Refund:                      refund,
-		CancelledAt:                 now,
-		CancelledByMembership:       actor,
-		CancelledByOperatorPersonID: operatorPersonID,
-	})
+	o.recordEvent(o.cancelledEvent())
 	return nil
 }
 
@@ -768,8 +768,11 @@ func (o *Order) recordEvent(e Event) { o.events = append(o.events, e) }
 // CheckCancel is the order's own refusal of a cancel, known before anything else is read: a dispatching order is
 // [ErrDispatchInProgress] (the dispatch must settle first), a complete one [ErrInvalidTransition]; any other state may
 // be cancelled (a cancelled one again is [Order.Cancel]'s no-op). It changes nothing.
-func (o *Order) CheckCancel() error {
-	switch o.state {
+func (o *Order) CheckCancel() error { return o.state.CheckCancel() }
+
+// CheckCancel is the refusal of a cancel from state s (see [Order.CheckCancel]), for a reader that has the state only.
+func (s State) CheckCancel() error {
+	switch s {
 	case StateDispatching:
 		return ErrDispatchInProgress
 	case StateComplete:

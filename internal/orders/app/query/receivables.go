@@ -58,8 +58,11 @@ type ReceivableView struct {
 	AppliedInPaise             int64
 	AppliedOutPaise            int64
 	CustomerCreditToApplyPaise int64
-	InChequesPaise             int64
-	LastRemindedAt             *time.Time
+	// Settling is true for an invoice whose order is cancelled and has no settlement yet: frozen, neither a target nor a
+	// source of credit (the writes answer 409 order_settling).
+	Settling       bool
+	InChequesPaise int64
+	LastRemindedAt *time.Time
 
 	Status      receivable.Status
 	DaysPastDue int
@@ -197,7 +200,7 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		return pagination.Page[ReceivableView]{Items: []ReceivableView{}}, nil
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads)
+	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads, MaxCustomerMatches)
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}

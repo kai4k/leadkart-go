@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -49,7 +50,7 @@ func TestListReaders_PlanCustom(t *testing.T) {
 			return err
 		},
 		"receipts": func(ctx context.Context) error {
-			_, err := adapters.NewReceiptReader(pool, tr).ListReceiptsPage(ctx, tid, query.ReceiptFilter{}, pagination.Cursor{}, 51)
+			_, err := adapters.NewReceiptReader(pool, tr).ListReceiptsPage(ctx, tid, query.ReceiptFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 51)
 			return err
 		},
 	}

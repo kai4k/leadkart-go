@@ -42,6 +42,7 @@ type recordingLeadsRepo struct {
 	calls int
 	last  crmlead.ListFilter
 	sort  listquery.Sort
+	err   error // what ListSorted answers, when set
 }
 
 func (r *recordingLeadsRepo) Add(context.Context, *crmlead.CrmLead) error { panic("unused") }
@@ -71,7 +72,7 @@ func (r *recordingLeadsRepo) ListSorted(_ context.Context, _ tenant.ID, f crmlea
 	defer r.mu.Unlock()
 	r.calls++
 	r.last, r.sort = f, s
-	return pagination.Page[crmlead.Listed]{}, nil
+	return pagination.Page[crmlead.Listed]{}, r.err
 }
 
 func silentLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -236,4 +237,17 @@ func ownerSet(o crmlead.OwnerFilter) []string {
 		out = append(out, "")
 	}
 	return out
+}
+
+// A name search that starts more of the caller's leads than a read can order is a 400 search_too_broad (type more of the name), the
+// answer of every search of the lists (receipts, payments, follow-ups); never a 500.
+func TestHandleListLeads_NameSearchTooBroadIs400(t *testing.T) {
+	t.Parallel()
+	repo := &recordingLeadsRepo{err: crmlead.ErrNameSearchTooBroad}
+	rec := httptest.NewRecorder()
+	handleListLeads(silentLog(), newH8App(repo)).ServeHTTP(rec, httptest.NewRequestWithContext(
+		h8Ctx(t.Context(), h8Claims(uuid.NewString(), true)), http.MethodGet, "/api/v1/crm/leads?name=an&sort=created:desc", nil))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error":"search_too_broad"`) {
+		t.Fatalf("%d %s, want 400 search_too_broad", rec.Code, rec.Body.String())
+	}
 }

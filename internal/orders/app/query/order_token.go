@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -54,6 +53,8 @@ type StalledReceiptView struct {
 type OrderTokenResult struct {
 	Token           *OrderTokenView
 	StalledReceipts []StalledReceiptView
+	// Earmarked is every receipt earmarked to the order (pending or held), oldest id first: what a cancel would release.
+	Earmarked []HeldReceiptView
 }
 
 // TokenReceiptReadModel loads a receipt or a handful, and lists the receipts still earmarked to an order (pending or held).
@@ -111,6 +112,7 @@ func (h OrderTokenHandler) Handle(ctx context.Context, q OrderTokenQuery) (Order
 	earmarked := make(map[receipt.ID]*receipt.Receipt, len(rows))
 	for _, r := range rows {
 		earmarked[r.ID()] = r
+		out.Earmarked = append(out.Earmarked, HeldReceiptView{ID: r.ID().String(), Number: r.Number(), AmountPaise: r.AmountPaise()})
 		if since, stalled := receiptStall(o, r, now); stalled {
 			out.StalledReceipts = append(out.StalledReceipts, StalledReceiptView{ReceiptID: r.ID().String(), Number: r.Number(),
 				Earmark: string(r.Earmark()), Since: since})
@@ -131,13 +133,15 @@ func (h OrderTokenHandler) Handle(ctx context.Context, q OrderTokenQuery) (Order
 }
 
 // receiptStall is whether the earmarked receipt r has waited past the stall time, and since when: pending since it was
-// recorded, or held since the order was invoiced (its application waits). Held before the invoice is no wait.
+// recorded (or last asked again), or held since the order was invoiced or the application was last asked for again (its
+// application waits). Held before the invoice is no wait.
 func receiptStall(o OrderView, r *receipt.Receipt, now time.Time) (time.Time, bool) {
 	switch {
 	case r.Earmark() == receipt.EarmarkPending:
-		return r.CreatedAt(), messaging.SagaStalled(true, r.CreatedAt(), now)
+		return r.PendingSince(), stalled(StallTokenPending, true, r.PendingSince(), now)
 	case r.Earmark() == receipt.EarmarkHeld && o.InvoiceID != "" && o.InvoicedAt != nil:
-		return *o.InvoicedAt, messaging.SagaStalled(true, *o.InvoicedAt, now)
+		since := receipt.HeldSince(*o.InvoicedAt, r.PendingSince())
+		return since, stalled(StallTokenHeld, true, since, now)
 	}
 	return time.Time{}, false
 }

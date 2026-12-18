@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -19,14 +21,16 @@ import (
 // (RecordReceipt) and a full payment is a cheque's clearance: payment.New refuses both here (payment.ErrInvalid).
 // Append-only — no order transition.
 type RecordPaymentCommand struct {
-	TenantID             tenant.ID
-	OrderID              order.ID
-	Kind                 string
-	Method               string
-	AmountPaise          int64
-	ExternalReference    string
-	Notes                string
-	ReceivedAt           time.Time
+	TenantID          tenant.ID
+	OrderID           order.ID
+	Kind              string
+	Method            string
+	AmountPaise       int64
+	ExternalReference string
+	Notes             string
+	// PaidOn is the civil day the refund was paid (a date; zero = now). It is stored as the payment's received_at: now when the day is the
+	// company's business day today, else that business day's start in the company's offset.
+	PaidOn               time.Time
 	RecordedByMembership membership.ID
 }
 
@@ -44,6 +48,7 @@ type RecordPaymentHandler struct {
 	payments     payment.Repository
 	onOrder      OrderMoneyReader
 	now          func() time.Time
+	clock        businessClock
 	newPaymentID func() payment.ID
 }
 
@@ -51,14 +56,14 @@ type RecordPaymentHandler struct {
 // tenant, and whose is it (an order's customer never changes, so the read takes no lock); onOrder reads, under the
 // money lock, what a refund is capped at.
 func NewRecordPaymentHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, payments payment.Repository, onOrder OrderMoneyReader,
-	now func() time.Time, newPaymentID func() payment.ID) RecordPaymentHandler {
-	if uow == nil || money == nil || onOrder == nil {
-		panic("command: NewRecordPaymentHandler needs the unit of work, the money lock and the order money")
+	now func() time.Time, terms InvoiceTermsReader, newPaymentID func() payment.ID) RecordPaymentHandler {
+	if uow == nil || money == nil || onOrder == nil || terms == nil {
+		panic("command: NewRecordPaymentHandler needs the unit of work, the money lock, the order money and the terms")
 	}
 	if now == nil {
 		panic("NewRecordPaymentHandler requires a clock")
 	}
-	return RecordPaymentHandler{uow: uow, money: money, orders: orders, payments: payments, onOrder: onOrder, now: now, newPaymentID: newPaymentID}
+	return RecordPaymentHandler{uow: uow, money: money, orders: orders, payments: payments, onOrder: onOrder, now: now, clock: newBusinessClock(terms, now), newPaymentID: newPaymentID}
 }
 
 // Handle records the payment, returning [payment.ErrAlreadyExistsForExternalReference]
@@ -77,9 +82,21 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 	if err != nil {
 		return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
 	}
-	received := cmd.ReceivedAt
-	if received.IsZero() {
-		received = h.now().UTC()
+	received := h.now().UTC()
+	var offset int
+	if !cmd.PaidOn.IsZero() {
+		// the refund's day: not after the company's business day (the rule of a receipt cancel's refund day)
+		today, off, err := h.clock.businessDay(ctx, cmd.TenantID)
+		if err != nil {
+			return RecordPaymentResult{}, fmt.Errorf("orders record_payment: %w", err)
+		}
+		if fieldcheck.CalendarDate(cmd.PaidOn).After(today) {
+			return RecordPaymentResult{}, &FieldError{Field: "paid_on", Reason: "date_in_future", Err: ErrFutureDate}
+		}
+		offset = off
+		if day := fieldcheck.CalendarDate(cmd.PaidOn); day.Before(today) {
+			received = expiry.DayStart(day, off) // the day's start where the company is, never 00:00 UTC (the day before, west of UTC)
+		}
 	}
 	p, err := payment.New(payment.NewInput{
 		ID:                   h.newPaymentID(),
@@ -102,7 +119,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 			return fmt.Errorf("lock the customer's money: %w", err)
 		}
 		if p.Kind() == payment.KindRefund {
-			if err := h.withinRefundCap(ctx, cmd.TenantID, cmd.OrderID, p.AmountPaise()); err != nil {
+			if err := h.withinRefundCap(ctx, cmd.TenantID, cmd.OrderID, p.AmountPaise(), cmd.PaidOn, offset); err != nil {
 				return err
 			}
 		}
@@ -116,7 +133,7 @@ func (h RecordPaymentHandler) Handle(ctx context.Context, cmd RecordPaymentComma
 // withinRefundCap refuses a refund of amount on the order past what it may pay back ([refundCap]), read under the
 // customer's money lock the caller holds, so a refund and an application of one credit queue and the second sees the
 // first.
-func (h RecordPaymentHandler) withinRefundCap(ctx context.Context, tid tenant.ID, orderID order.ID, amount int64) error {
+func (h RecordPaymentHandler) withinRefundCap(ctx context.Context, tid tenant.ID, orderID order.ID, amount int64, paidOn time.Time, offset int) error {
 	facts, err := h.onOrder.GetOrderMoneyFacts(ctx, tid, orderID.String(), "")
 	if err != nil {
 		return fmt.Errorf("read the money on the order: %w", err)
@@ -127,6 +144,10 @@ func (h RecordPaymentHandler) withinRefundCap(ctx context.Context, tid tenant.ID
 	}
 	if amount > limit {
 		return fmt.Errorf("%w: %d paise may be refunded on the order, %d asked", creditapplication.ErrExceedsCredit, limit, amount)
+	}
+	// a refund is never dated before the newest of the money it pays back came in (the rule of a receipt cancel's refund)
+	if !paidOn.IsZero() && fieldcheck.CalendarDate(paidOn).Before(newestMoneyOn(facts, offset)) {
+		return &FieldError{Field: "paid_on", Reason: "before_money", Err: ErrRefundBeforeMoney}
 	}
 	return nil
 }

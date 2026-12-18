@@ -14,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -70,12 +72,76 @@ func TestCancelledPayment_StaysInTheListMarkedCancelled(t *testing.T) {
 		})
 	}))
 
-	page, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, "", query.Page{PageSize: 50})
+	rows, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
 	require.NoError(t, err)
-	require.Len(t, page.Items, 2)
-	require.Equal(t, cancelled.String(), page.Items[0].ID)
-	require.NotNil(t, page.Items[0].CancelledAt)
-	require.True(t, at.Equal(*page.Items[0].CancelledAt), "cancelled at %s, read %s", at, page.Items[0].CancelledAt)
-	require.Equal(t, standing.String(), page.Items[1].ID)
-	require.Nil(t, page.Items[1].CancelledAt)
+	require.Len(t, rows, 2)
+	byID := map[string]query.PaymentRow{}
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	gone, kept := byID[cancelled.String()], byID[standing.String()]
+	require.NotNil(t, gone.CancelledAt, "a cancelled payment stays listed")
+	require.True(t, at.Equal(*gone.CancelledAt), "cancelled at %s, read %s", at, gone.CancelledAt)
+	require.Equal(t, standing.String(), kept.ID)
+	require.Nil(t, kept.CancelledAt)
+}
+
+// AC3b item 3: the operator person who recorded a payment inside the company's operator scope round trips, and a member's
+// payment has none.
+func TestPayment_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
+	b := newOpeningBooks(t)
+	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
+	paidOn := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	operator := ids.NewV7().String()
+	record := func(seq int64, person string) *payment.Payment {
+		actor := b.actor
+		if person != "" {
+			actor = "" // one author: the operator person, never the session membership
+		}
+		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: actor,
+			OperatorPersonID: person, SupplierID: b.supplier.String(), AmountPaise: 700000, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
+		require.NoError(t, err)
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
+		return p
+	}
+	staff, member := record(1, operator), record(2, "")
+	for want, p := range map[string]*payment.Payment{operator: staff, "": member} {
+		got, err := payments.GetByID(t.Context(), b.tid, p.ID())
+		require.NoError(t, err)
+		require.Equal(t, want, got.CreatedBy().OperatorPersonID)
+		if want != "" {
+			require.Empty(t, got.CreatedBy().MembershipID, "support recorded it: no membership author")
+		}
+	}
+	_, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: 3, Actor: "",
+		OperatorPersonID: "not-a-uuid", SupplierID: b.supplier.String(), AmountPaise: 1, Method: payment.MethodCash, PaidOn: paidOn, Now: creditNow()})
+	require.ErrorIs(t, err, payment.ErrInvalid)
+}
+
+// AC3b item 15: every status a list can filter by is read from the stored state of the payment, so a payment in each state
+// answers to its own status and to no other (cancelled beats the rest).
+func TestPaymentList_EveryStatusMapsFromItsStoredState(t *testing.T) {
+	b := newOpeningBooks(t)
+	ctx := t.Context()
+	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
+	record := func(seq, applied int64) *payment.Payment {
+		p, err := payment.New(payment.NewInput{ID: payment.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+			SupplierID: b.supplier.String(), AmountPaise: 10_000, Method: payment.MethodNEFT, PaidOn: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+			AppliedPaise: applied, Now: creditNow()})
+		require.NoError(t, err)
+		require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error { return payments.Add(ctx, p) }))
+		return p
+	}
+	applied, unapplied, partly, cancelled := record(1, 10_000), record(2, 0), record(3, 4_000), record(4, 0)
+	require.NoError(t, b.underMoneyLock(b.supplier, func(ctx context.Context) error {
+		return payments.UpdateByID(ctx, b.tid, cancelled.ID(), func(p *payment.Payment) (bool, error) {
+			return true, p.Cancel("keyed twice", creditapplication.Author{MembershipID: b.actor}, creditNow())
+		})
+	}))
+	for status, want := range map[string]*payment.Payment{"applied": applied, "unapplied": unapplied, "partly_applied": partly, "cancelled": cancelled} {
+		rows, err := adapters.PaymentReader{Reader: b.reader}.ListPage(ctx, b.tid, query.PaymentFilter{Statuses: []string{status}}, listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 50)
+		require.NoError(t, err, status)
+		require.Len(t, rows, 1, status)
+		require.Equal(t, want.ID().String(), rows[0].ID, status)
+	}
 }

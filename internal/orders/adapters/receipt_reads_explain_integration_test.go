@@ -10,6 +10,8 @@ package adapters_test
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,18 +27,21 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
-// Task 13: the receipts list (ListReceiptsPage) reads each filter shape through its own index. Five companies of 6,000
-// receipts each over 800 customers (a third earmarked to an order of the company, every earmark beside its order in the state
-// production reaches it in, one in fifty of the others cancelled), with 6,000 orders each and the recorded order steps of
-// the receipt cancels, beside a tail of 5,000 small companies, so one company, one customer or one order is a small part of each
-// table, as in production. The reader plans custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]; the mode is pinned by
-// TestListReaders_PlanCustom): a custom plan folds the neutral arms, so the company's list (the first page and a later
-// one) walks idx_orders_receipts_tenant_created, a customer's _customer_created and an order's _order, each in order with
-// the keyset in its Index Cond and no sort; a rep's scope (several customers) reads _customer_created and sorts what it
-// returns, bounded by the scope's rows (no index orders several customers' rows by date); a rep on one customer's or one
-// order's page reads that customer's or order's index, the scope a filter. The two facts a row carries
-// are a probe each of a primary key (the order's, the effect's), never a scan. Under a generic plan (the arms cannot
-// fold) no shape scans the receipts and the facts are still probes. Never a Seq Scan.
+// Task 13, fix wave I3 (ADR 0089 sections 6 and 7): the receipts list reads each filter shape through its own index, and a Sort
+// sees only what a LIMIT bounded. Five companies beside a tail of 5,000 small ones, the first holding half of 30,000 receipts
+// (15,000), a big customer (3,000 more), a medium one (600 more) and a tail of small customers of 37; a third of the others
+// hold a token earmarked to an order of the company, in every state production reaches it in, and about three in a hundred are
+// cancelled, in company 0 too. The reader plans custom ([pg.Transactor.JoinTxPgxTenantCustomPlans]; the mode is pinned by
+// TestListReaders_PlanCustom), so the neutral arms fold:
+//   - the company's list (the first page and a later one) and an order's walk the sort's own index with the keyset in the Index
+//     Cond and no Sort; every status asked a rare one (cancelled, pending, held) reads the rare index, in the same order;
+//   - a customer's, a rep's scope's (one walk per customer under its own LIMIT) read the customer index of the sort and sort only
+//     what those LIMITs cut, however big the customer;
+//   - a typed text reads the number and reference key indexes (at most key_limit of each, probed back by key) and its customers'
+//     walks, and sorts only what those LIMITs cut.
+//
+// The facts a row carries are a probe each of a primary key (the order's, the effect's), never a scan. Never a Seq Scan, and the
+// gate proves each Sort's input is under a Limit.
 func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	const seed = "rcl"
 	ctx := t.Context()
@@ -50,61 +55,77 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	sharedPG.GiveBack(t, effectRows, receiptRows, orderRows, tail.Rows("orders.receipts"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
-		// order g of company g % 5. One in three is the order the receipt g is earmarked to, in the state that receipt's
-		// earmark is reached in (the earmark below, by (g / 15) % 5): pending, the order has not answered (quotation_approved,
-		// no token); held, the order took it as its token (token_paid); applied, its invoice's money step applied it
-		// (invoiced); released order_cancelled, the order was cancelled with it (cancelled, keeping its ref); released
-		// receipt_cancelled, the receipt was cancelled with an order choice: the order went back (quotation_approved) or had
-		// moved on (invoiced, the step failed), its ref dropped either way. The others never had a receipt for them:
+		// order g of company 0 when g is even, else of one of the other four. One in twelve is the order the receipt g is earmarked
+		// to, in the state that receipt's earmark is reached in (the earmark below, by (g / 12) % 5): pending, the order has not
+		// answered (quotation_approved, no token); held, the order took it as its token (token_paid); applied, its invoice's money
+		// step applied it (invoiced); released order_cancelled, the order was cancelled with it (cancelled, keeping its ref);
+		// released receipt_cancelled, the receipt was cancelled with an order choice: the order went back (quotation_approved) or
+		// had moved on (invoiced, the step failed), its ref dropped either way. The others never had a receipt for them:
 		// quotation_approved, or invoiced with a cleared cheque's line as their token.
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise,
 		        grand_total_paise, number_seq, invoice_id, invoiced_at, created_at, created_by_membership_id, seller_membership_id, company_state_code,
-		        place_of_supply, round_off_rule, token_receipt_id, token_payment_id)
-		   SELECT md5($1::text || 'o' || g)::uuid, md5($1::text || (g % 5))::uuid, gen_random_uuid(), md5($1::text || 'c' || (g % 800))::uuid,
+		        place_of_supply, round_off_rule, token_receipt_id, token_payment_id, cancelled_at, cancel_prior_state, cancelled_by_membership_id, cancel_requested_at)
+		   SELECT md5($1::text || 'o' || g)::uuid, md5($1::text || (CASE WHEN g % 2 = 0 THEN 0 ELSE 1 + (g / 2) % 4 END))::uuid, gen_random_uuid(), md5($1::text || 'c' || (g % 800))::uuid,
 		          x.state, '[]'::jsonb, 1000, 0, 1000, g + 1,
 		          CASE WHEN x.state = 'invoiced' THEN md5($1::text || 'inv' || g)::uuid END,
 		          CASE WHEN x.state = 'invoiced' THEN now() - interval '1 day' END,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(), gen_random_uuid(), '29', '29', false,
-		          CASE WHEN g % 3 = 0 AND (g / 15) % 5 IN (1, 2, 3) THEN md5($1::text || 'r' || g)::uuid END,
-		          CASE WHEN g % 3 <> 0 AND g % 2 = 0 THEN gen_random_uuid() END
+		          CASE WHEN g % 12 = 0 AND (g / 12) % 5 IN (1, 2, 3) THEN md5($1::text || 'r' || g)::uuid END,
+		          CASE WHEN g % 12 <> 0 AND g % 2 = 0 THEN gen_random_uuid() END,
+		          CASE WHEN x.state = 'cancelled' THEN now() END, CASE WHEN x.state = 'cancelled' THEN 'quotation_approved' END,
+		          CASE WHEN x.state = 'cancelled' THEN gen_random_uuid() END, CASE WHEN x.state = 'cancelled' THEN now() END
 		   FROM generate_series(0, 29999) g
 		   CROSS JOIN LATERAL (SELECT CASE
-		          WHEN g % 3 <> 0 THEN CASE WHEN g % 2 = 0 THEN 'invoiced' ELSE 'quotation_approved' END
-		          WHEN (g / 15) % 5 = 4 THEN CASE WHEN (g / 75) % 2 = 0 THEN 'quotation_approved' ELSE 'invoiced' END
-		          ELSE (ARRAY['quotation_approved', 'token_paid', 'invoiced', 'cancelled'])[1 + (g / 15) % 5] END AS state) x`,
-		// receipt g of company g % 5 and customer g % 800 of it; one in three earmarked to the order g, pending, held,
-		// applied (nothing left on account), released with the order's cancel or released with its own cancel by turns; one
-		// in fifty of the others cancelled
+		          WHEN g % 12 <> 0 THEN CASE WHEN g % 2 = 0 THEN 'invoiced' ELSE 'quotation_approved' END
+		          WHEN (g / 12) % 5 = 4 THEN CASE WHEN (g / 60) % 2 = 0 THEN 'quotation_approved' ELSE 'invoiced' END
+		          ELSE (ARRAY['quotation_approved', 'token_paid', 'invoiced', 'cancelled'])[1 + (g / 12) % 5] END AS state) x`,
+		// receipt g of company 0 (g even) or another and customer g % 800 of it (an even customer is company 0's); one in twelve
+		// earmarked to the order g, pending, held, applied (nothing left on account), released with the order's cancel or released
+		// with its own cancel by turns; one in a hundred of the others cancelled
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, order_id,
-		        earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id)
-		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (g % 5))::uuid, g + 1, md5($1::text || 'c' || (g % 800))::uuid, 100, 'upi',
-		          current_date - (g % 300), CASE WHEN x.earmark = 'applied' THEN 0 ELSE 100 END,
-		          CASE WHEN g % 3 = 0 THEN md5($1::text || 'o' || g)::uuid END,
+		        earmark, earmark_reason, created_at, created_by_membership_id, cancelled_at, cancel_reason, cancelled_by_membership_id, reference)
+		   SELECT md5($1::text || 'r' || g)::uuid, md5($1::text || (CASE WHEN g % 2 = 0 THEN 0 ELSE 1 + (g / 2) % 4 END))::uuid, g + 1, md5($1::text || 'c' || (g % 800))::uuid, 100 + (g * 37) % 5000,
+		          (ARRAY['upi', 'neft', 'cash', 'imps'])[1 + g % 4],
+		          current_date - (g % 300), CASE WHEN x.earmark = 'applied' THEN 0 ELSE 100 + (g * 37) % 5000 END,
+		          CASE WHEN g % 12 = 0 THEN md5($1::text || 'o' || g)::uuid END,
 		          x.earmark, x.reason,
 		          now() - (g || ' minutes')::interval, gen_random_uuid(),
 		          CASE WHEN x.cancelled THEN now() END, CASE WHEN x.cancelled THEN 'entered twice' ELSE '' END,
-		          CASE WHEN x.cancelled THEN gen_random_uuid() END
+		          CASE WHEN x.cancelled THEN gen_random_uuid() END,
+		          CASE WHEN g % 7 = 0 THEN 'UTR-' || g ELSE '' END
 		   FROM generate_series(0, 29999) g
 		   CROSS JOIN LATERAL (SELECT
-		          CASE WHEN g % 3 <> 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'applied', 'released', 'released'])[1 + (g / 15) % 5] END AS earmark,
-		          CASE WHEN g % 3 <> 0 THEN '' ELSE (ARRAY['', '', '', 'order_cancelled', 'receipt_cancelled'])[1 + (g / 15) % 5] END AS reason,
-		          (g % 3 <> 0 AND g % 50 = 1) OR (g % 3 = 0 AND (g / 15) % 5 = 4) AS cancelled) x`,
-		// one large customer (customer 55 of company 0, outside the rep's scope, which already holds its 37): 3,000 more, sixty pages of
-		// the list, so the customer's page is cut from many rows, the case its index orders for. Without them a customer
-		// held less than a page and the planner, estimating a handful of rows, sometimes chose a bitmap scan and a sort of
-		// them (a third of the runs).
+		          CASE WHEN g % 12 <> 0 THEN 'none' ELSE (ARRAY['pending', 'held', 'applied', 'released', 'released'])[1 + (g / 12) % 5] END AS earmark,
+		          CASE WHEN g % 12 <> 0 THEN '' ELSE (ARRAY['', '', '', 'order_cancelled', 'receipt_cancelled'])[1 + (g / 12) % 5] END AS reason,
+		          (g % 12 <> 0 AND g % 100 = 2) OR (g % 12 = 0 AND (g / 12) % 5 = 4) AS cancelled) x`,
+		// one big customer (customer 56 of company 0) with 3,000 more receipts, sixty pages of the list, and one medium customer
+		// (md5(seed || 'cmed')) with 600 more, twelve pages, both outside the rep's scope: a customer's page is cut from many rows,
+		// the case a per-customer walk is for (a planner that estimated a handful of rows sorted them all)
 		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
 		        earmark_reason, created_at, created_by_membership_id)
-		   SELECT md5($1::text || 'big' || g)::uuid, md5($1::text || 0)::uuid, 30001 + g, md5($1::text || 'c' || 55)::uuid, 100, 'upi',
+		   SELECT md5($1::text || 'big' || g)::uuid, md5($1::text || 0)::uuid, 30001 + g, md5($1::text || 'c' || 56)::uuid, 100 + (g * 53) % 5000, 'upi',
 		          current_date - (g % 300), 100, 'none', '', now() - ((30000 + g) || ' minutes')::interval, gen_random_uuid()
-		   FROM generate_series(0, 2999) g`,
+		   FROM generate_series(0, 2999) g
+		 UNION ALL
+		   SELECT md5($1::text || 'med' || g)::uuid, md5($1::text || 0)::uuid, 33001 + g, md5($1::text || 'cmed')::uuid, 100 + (g * 53) % 5000, 'upi',
+		          current_date - (g % 300), 100, 'none', '', now() - ((33000 + g) || ' minutes')::interval, gen_random_uuid()
+		   FROM generate_series(0, 599) g`,
+		// forty of the big customer's extra receipts are cancelled (the cancelled shape of a big customer reads some)
+		`UPDATE orders.receipts SET on_account_paise = amount_paise, cancelled_at = now(), cancel_reason = 'entered twice', cancelled_by_membership_id = gen_random_uuid()
+		   WHERE id IN (SELECT md5($1::text || 'big' || g)::uuid FROM generate_series(0, 2999) g WHERE g % 75 = 0)`,
+		// a rep with 2,000 customers (ADR 0089 section 7, the scope past adapters.ScopeWalkMaxCustomers): two receipts each, spread over the dates
+		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
+		        earmark_reason, created_at, created_by_membership_id)
+		   SELECT md5($1::text || 'sc' || g)::uuid, md5($1::text || 0)::uuid, 40001 + g, md5($1::text || 'sc' || (g % 2000))::uuid, 100 + (g * 41) % 5000, 'upi',
+		          current_date - (g % 300), 100 + (g * 41) % 5000, 'none', '', now() - ((40000 + g) || ' minutes')::interval, gen_random_uuid()
+		   FROM generate_series(0, 3999) g`,
 		// the recorded order step of every receipt cancelled with an order choice: applied (the order went back), or failed
 		// order_moved_on (the order was invoiced meanwhile)
 		`INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)
-		   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'r' || g)::uuid, md5($1::text || 'o' || g)::uuid,
-		          CASE WHEN (g / 75) % 2 = 0 THEN 'applied' ELSE 'failed' END, CASE WHEN (g / 75) % 2 = 0 THEN '' ELSE 'order_moved_on' END,
-		          CASE WHEN (g / 75) % 2 = 0 THEN 'quotation_approved' ELSE 'invoiced' END, now(), gen_random_uuid()
-		   FROM generate_series(0, 29999) g WHERE g % 3 = 0 AND (g / 15) % 5 = 4`,
+		   SELECT md5($1::text || (CASE WHEN g % 2 = 0 THEN 0 ELSE 1 + (g / 2) % 4 END))::uuid, md5($1::text || 'r' || g)::uuid, md5($1::text || 'o' || g)::uuid,
+		          CASE WHEN (g / 60) % 2 = 0 THEN 'applied' ELSE 'failed' END, CASE WHEN (g / 60) % 2 = 0 THEN '' ELSE 'order_moved_on' END,
+		          CASE WHEN (g / 60) % 2 = 0 THEN 'quotation_approved' ELSE 'invoiced' END, now(), gen_random_uuid()
+		   FROM generate_series(0, 29999) g WHERE g % 12 = 0 AND (g / 12) % 5 = 4`,
 		`ANALYZE orders.orders`,
 		`ANALYZE orders.receipts`,
 		`ANALYZE orders.receipt_order_effects`,
@@ -119,63 +140,154 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	pgtest.SeedTail(t, owner, tail, "orders.receipts") // and analysed
 
 	tid := tenant.ID(pgtest.Company(seed, 0))
-	var customer, bigCustomer, orderID string
-	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'c' || 5)::uuid::text, md5($1::text || 'c' || 55)::uuid::text, md5($1::text || 'o' || 15)::uuid::text`, seed).
-		Scan(&customer, &bigCustomer, &orderID))
-	rows, err := owner.Query(ctx, `SELECT md5($1::text || 'c' || (5 + 5 * k))::uuid::text FROM generate_series(0, 9) k`, seed)
+	// the gate's company holds enough for ADR 0089 section 7, the cancelled ones inside it
+	var inCompany, cancelledInCompany, rare int
+	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE cancelled_at IS NOT NULL), count(*) FILTER (WHERE status IN ('cancelled', 'pending', 'held'))
+		FROM orders.receipts WHERE tenant_id = $1`, tid.String()).Scan(&inCompany, &cancelledInCompany, &rare))
+	require.GreaterOrEqual(t, inCompany, 10_000, "the gated company holds at least 10,000 receipts")
+	require.Greater(t, cancelledInCompany, 50, "the gated company holds cancelled receipts for the cancelled shape to read")
+	require.Less(t, rare*10, inCompany, "cancelled, pending and held are rare in the gated company")
+	var customer, mediumCustomer, bigCustomer, orderID string
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'c' || 6)::uuid::text, md5($1::text || 'cmed')::uuid::text, md5($1::text || 'c' || 56)::uuid::text, md5($1::text || 'o' || 60)::uuid::text`, seed).
+		Scan(&customer, &mediumCustomer, &bigCustomer, &orderID))
+	rows, err := owner.Query(ctx, `SELECT md5($1::text || 'c' || (6 + 2 * k))::uuid::text FROM generate_series(0, 9) k`, seed)
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	later := pagination.Cursor{SortValue: time.Now().Add(-1000 * time.Minute), ID: uuid.NewString()}
+	rows2, err := owner.Query(ctx, `SELECT md5($1::text || 'sc' || k)::uuid::text FROM generate_series(0, 1999) k`, seed)
+	require.NoError(t, err)
+	bigScope, err := pgx.CollectRows(rows2, pgx.RowTo[string]) // a rep's 2,000 customers: read in chunks of the most one statement walks
+	require.NoError(t, err)
+	atThreshold := bigScope[:adapters.ScopeWalkMaxCustomers] // the most a rep's scope walked customer by customer
+	byNumber, byReference := "rct-3901", "UTR-3920"          // one receipt of the seeded company each: its number, its reference
+	inScope := "rct-3207"                                    // receipt 3206 of the seeded company: customer 3206 % 800 = 6, the first of the rep's scope
+	names := []string{customer, scope[1]}                    // the customers whose name matched the typed text
+	day := time.Now().UTC().Truncate(24 * time.Hour)
 
-	const keyset = "ROW(created_at, id) < ROW("
 	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
-	for _, c := range []struct {
-		name   string
-		filter query.ReceiptFilter
-		cursor pagination.Cursor
-		index  string
-		sorts  bool
+	base := func(desc bool, set map[string]any) map[string]any {
+		out := map[string]any{"tenant_id": tid.String(), "restrict_leads": false, "lead_ids": []string{}, "methods": []string{}, "statuses": []string{},
+			"search_lead_ids": nil, "number_prefix": "", "reference_prefix": "", "key_limit": query.MaxReceiptSearchKeys, "scan_cap": query.MaxReceiptSearchScan, "exact_only": false, "row_limit": 51,
+			"cursor_date": pagination.FirstPageTime(desc), "cursor_num": pagination.FirstPageNum(desc), "cursor_id": uuid.Max.String()}
+		if !desc {
+			out["cursor_id"] = uuid.Nil.String()
+		}
+		maps.Copy(out, set)
+		return out
+	}
+	for _, s := range []struct {
+		name, suffix, index, rare, customerIndex, orderIndex string
+		desc                                                 bool
+		later                                                map[string]any
 	}{
-		{"the company's list as it opens", query.ReceiptFilter{}, pagination.Cursor{}, "tenant_created", false},
-		{"a later page", query.ReceiptFilter{}, later, "tenant_created", false},
-		{"one customer", query.ReceiptFilter{CustomerLeadID: bigCustomer}, pagination.Cursor{}, "customer_created", false},
-		{"one order", query.ReceiptFilter{OrderID: orderID}, pagination.Cursor{}, "order", false},
-		{"a rep's scope", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, pagination.Cursor{}, "customer_created", true},
-		// a rep on one customer's page and on one order's: the scope narrows what the customer's or the order's index returns
-		{"a rep on one customer", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope, CustomerLeadID: customer}, pagination.Cursor{}, "customer_created", false},
-		{"a rep on one order", query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope, OrderID: orderID}, pagination.Cursor{}, "order", false},
+		{"date:desc", "ByDateDesc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", true,
+			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
+		{"date:asc", "ByDateAsc", "idx_orders_receipts_tenant_date", "idx_orders_receipts_rare_date", "idx_orders_receipts_customer_date", "idx_orders_receipts_order_date", false,
+			map[string]any{"cursor_date": day.AddDate(0, 0, -100), "cursor_id": uuid.NewString()}},
+		{"amount:desc", "ByAmountDesc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", true,
+			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
+		{"amount:asc", "ByAmountAsc", "idx_orders_receipts_tenant_amount", "idx_orders_receipts_rare_amount", "idx_orders_receipts_customer_amount", "idx_orders_receipts_order_amount", false,
+			map[string]any{"cursor_num": 2_500, "cursor_id": uuid.NewString()}},
 	} {
-		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			params, err := adapters.ReceiptsPageParams(tid, c.filter, c.cursor, 51)
-			require.NoError(t, err)
-			plan := listPlan(t, tid, "sql/receipts.sql", "ListReceiptsPage", params)
-			requireIndexWalk(t, plan, "idx_orders_receipts_"+c.index, keyset, c.sorts, probes...)
-			requireFactProbes(t, plan, "custom "+c.name)
-
-			st := pgtest.ShippedStatement(t, "sql/receipts.sql", "ListReceiptsPage")
-			generic := st.PlanBoth(t, ordersPool(t), tid.String(), st.Args(t, nil, receiptsGenericArgs(tid, c.filter, params.CursorCreatedAt.Time))...)["generic"]
-			pgtest.ParsePlan(t, generic).Walk(func(n pgtest.PlanNode) {
-				require.NotEqual(t, "Seq Scan", n.NodeType, "generic %s scans %s:\n%s", c.name, n.Relation, generic)
-			})
-			requireFactProbes(t, generic, "generic "+c.name)
+		const onePage, walks = "one page of each customer's walk", "one page of each of the scope's walks"
+		var rows []pgtest.SortGateRow
+		op := ">"
+		if s.desc {
+			op = "<"
+		}
+		keyset := "ROW(received_on, id) " + op // the walk's keyset in the Index Cond: the read stops at the page
+		if strings.Contains(s.name, "amount") {
+			keyset = "ROW(amount_paise, id) " + op
+		}
+		// every row is gated under the custom plans its reader runs (and, below, a generic plan that never scans the table), its walk's keyset in the Index Cond, and the order and the receipt's effect
+		// read only by probes of their unique keys
+		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) *pgtest.SortGateRow {
+			row := pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", statement), Named: args, Tenant: tid.String(),
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1,
+				PlanChecks: []func(testing.TB, pgtest.PlanMode, string){factProbes(t)}}
+			if indexes[0] != "idx_orders_receipts_tenant_number" { // a typed text starts at its prefix, not at a keyset
+				row.WantIndexCond = map[string]string{indexes[0]: keyset}
+			}
+			if sorts > 0 {
+				row.SortRows = pgtest.SortRowsCeiling
+			}
+			rows = append(rows, row)
+			return &rows[len(rows)-1]
+		}
+		// merged: the Sort merges the page-bounded walks of `parties` customers, at most the code's cap of them
+		merged := func(r *pgtest.SortGateRow, parties, most int) {
+			if parties > 1 {
+				r.SortRows, r.Merged = 0, &pgtest.MergedWalks{Parties: parties, MaxParties: most}
+			}
+		}
+		// a typed text: two key arms (number, reference) under the scan cap and the matched customers' walks
+		search := func(r *pgtest.SortGateRow, parties int) {
+			r.SortRows = 0
+			r.Search = &pgtest.CappedSearch{Arms: 2, ScanCap: query.MaxReceiptSearchScan, KeyLimit: query.MaxReceiptSearchKeys, Parties: parties, MaxParties: query.MaxReceiptSearchCustomers}
+		}
+		company, ofCustomers, ofOrder, matching := "ListReceipts"+s.suffix, "ListReceiptsOfCustomers"+s.suffix, "ListReceiptsOfOrder"+s.suffix, "ListReceiptsMatching"+s.suffix
+		// the company's list and an order's: one walk of the sort's index, no Sort
+		add(company, "the company's list as it opens", base(s.desc, nil), []string{s.index}, 0, "")
+		add(company, "a later page", base(s.desc, s.later), []string{s.index}, 0, "")
+		add(company, "cancelled ones", base(s.desc, map[string]any{"statuses": []string{"cancelled"}}), []string{s.rare}, 0, "")
+		add(company, "pending and held", base(s.desc, map[string]any{"statuses": []string{"pending", "held"}}), []string{s.rare}, 0, "")
+		add(company, "cancelled and applied", base(s.desc, map[string]any{"statuses": []string{"cancelled", "applied"}}), []string{s.index}, 0, "")
+		add(company, "unapplied and partly applied", base(s.desc, map[string]any{"statuses": []string{"unapplied", "partly_applied"}}), []string{s.index}, 0, "")
+		add(company, "one method", base(s.desc, map[string]any{"methods": []string{"cash"}}), []string{s.index}, 0, "")
+		add(company, "half the year's receipts", base(s.desc, map[string]any{"received_from": day.AddDate(0, 0, -150), "received_to": day}), []string{s.index}, 0, "")
+		add(ofOrder, "one order", base(s.desc, map[string]any{"order_id": orderID}), []string{s.orderIndex, "receipts_pkey"}, 1, "one page of the order's walk")
+		// a customer's, and a rep's scope: one walk of the customer index per customer, merged by one Sort of what the LIMITs cut
+		for _, c := range []struct {
+			name string
+			ids  []string
+			set  map[string]any
+		}{
+			{"a small customer", []string{customer}, nil},
+			{"a medium customer", []string{mediumCustomer}, nil},
+			{"the big customer", []string{bigCustomer}, nil},
+			{"the big customer's later page", []string{bigCustomer}, s.later},
+			{"the big customer's cancelled ones", []string{bigCustomer}, map[string]any{"statuses": []string{"cancelled"}}},
+			{"a rep's scope", scope, nil},
+			{"a rep's scope and the big customer", append(slices.Clone(scope), bigCustomer), nil},
+			{"a rep's scope, one method, half the year", scope, map[string]any{"methods": []string{"cash"}, "received_from": day.AddDate(0, 0, -150), "received_to": day}},
+		} {
+			merged(add(ofCustomers, c.name, base(s.desc, mergeArgs(c.set, map[string]any{"lead_ids": c.ids})), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)"), len(c.ids), adapters.ScopeWalkMaxCustomers)
+		}
+		// a rep's scope is always walked customer by customer, at most ScopeWalkMaxCustomers a statement (TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds)
+		merged(add(ofCustomers, "a rep's scope at the threshold", base(s.desc, map[string]any{"lead_ids": atThreshold}), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)"), len(atThreshold), adapters.ScopeWalkMaxCustomers)
+		// a typed text: the number and reference key reads (at most key_limit each, probed back by key) and its customers' walks
+		textIndexes := []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "receipts_pkey", s.customerIndex}
+		const textBound = "at most scan_cap index rows of each key range (key_limit kept) and one page of each matched customer's walk"
+		text := func(q string, set map[string]any) map[string]any {
+			return base(s.desc, mergeArgs(set, map[string]any{"number_prefix": strings.ToUpper(q), "reference_prefix": strings.ToLower(q)}))
+		}
+		search(add(matching, "a number", text(byNumber, nil), textIndexes, 1, textBound), 0)
+		search(add(matching, "a reference", text(byReference, nil), textIndexes, 1, textBound), 0)
+		search(add(matching, "customers by name", text("sharma", map[string]any{"search_lead_ids": names}), textIndexes, 2, textBound), len(names))
+		search(add(matching, "customers by name, the big one among them", text("sharma", map[string]any{"search_lead_ids": append(slices.Clone(names), bigCustomer)}), textIndexes, 2, textBound), len(names)+1)
+		search(add(matching, "customers by name, at the most customers a name may match (query.MaxReceiptSearchCustomers)", text("sharma", map[string]any{"search_lead_ids": atThreshold}), textIndexes, 1, textBound), len(atThreshold))
+		search(add(matching, "a number within a rep's scope", text(inScope, map[string]any{"restrict_leads": true, "lead_ids": scope}), textIndexes, 1, textBound), 0)
+		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
+			pgtest.SortGate(t, ordersPool(t), rows)
+			requireGenericPlansReadByKey(t, tid.String(), rows)
 		})
 	}
 
 	// Task 13 review M2: the order read's failed receipt effects (ListFailedReceiptEffectsByOrder, on every order read and
 	// write answer for a payments.read holder) read the order's effects through idx_orders_receipt_order_effects_order and
-	// each one's receipt number by a probe of the receipts' primary key, under custom and generic plans; never a Seq Scan.
+	// each one's receipt number by a probe of the receipts' primary key and its dismissal (a notice dismissed is left out) by a probe
+	// of the dismissals' primary key, under custom and generic plans; never a Seq Scan.
 	t.Run("an order's failed receipt effects", func(t *testing.T) { // arch-test:serial — shares one seeded company
 		var failedOn string
-		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'o' || 135)::uuid::text`, seed).Scan(&failedOn))
+		require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'o' || 108)::uuid::text`, seed).Scan(&failedOn))
 		var failed int
 		require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FROM orders.receipt_order_effects WHERE tenant_id = $1 AND order_id = $2 AND status = 'failed'`,
 			tid.String(), failedOn).Scan(&failed))
-		require.Equal(t, 1, failed, "the seed's order 135 has a failed effect")
+		require.Equal(t, 1, failed, "the seed's order 108 has a failed effect")
 		st := pgtest.ShippedStatement(t, "sql/receipt_order_effects.sql", "ListFailedReceiptEffectsByOrder")
 		receipts := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipts", "id")
 		for mode, plan := range st.PlanBoth(t, ordersPool(t), tid.String(), st.Args(t, nil, map[string]any{"tenant_id": tid.String(), "order_id": failedOn})...) {
-			require.Equal(t, []string{"idx_orders_receipt_order_effects_order", "receipts_pkey"}, pgtest.IndexNames(plan), "%s:\n%s", mode, plan)
+			require.Equal(t, []string{"idx_orders_receipt_order_effects_order", "receipt_effect_dismissals_pkey", "receipts_pkey"}, pgtest.IndexNames(plan), "%s:\n%s", mode, plan)
 			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
 				require.NotEqual(t, "Seq Scan", n.NodeType, "%s scans %s:\n%s", mode, n.Relation, plan)
 			})
@@ -184,23 +296,42 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	})
 }
 
-// receiptsGenericArgs are the statement's values as literals for a generic plan: a filter left out binds NULL.
-func receiptsGenericArgs(tid tenant.ID, f query.ReceiptFilter, cursorAt time.Time) map[string]any {
-	args := map[string]any{"tenant_id": tid.String(), "restrict_leads": f.RestrictToLeads, "lead_ids": append([]string{}, f.LeadIDs...),
-		"cursor_created_at": cursorAt, "cursor_id": uuid.Max.String(), "row_limit": 51}
-	if f.CustomerLeadID != "" {
-		args["customer_lead_id"] = f.CustomerLeadID
+// mergeArgs is set with more laid over it (a nil set is none).
+func mergeArgs(set, more map[string]any) map[string]any {
+	out := maps.Clone(set)
+	if out == nil {
+		out = map[string]any{}
 	}
-	if f.OrderID != "" {
-		args["order_id"] = f.OrderID
-	}
-	return args
+	maps.Copy(out, more)
+	return out
 }
 
-// requireFactProbes requires every read of a row's two facts to be a probe of a unique key: the order (its primary
-// key) and the receipt's order effect (its primary key).
-func requireFactProbes(t *testing.T, plan, what string) {
+// factProbes requires every read of a row's two facts to be a probe of a unique key: the order (its primary key) and the receipt's
+// order effect (its primary key), under each plan the row is gated by.
+func factProbes(t *testing.T) func(testing.TB, pgtest.PlanMode, string) {
 	t.Helper()
-	pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what+": the order")
-	pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipt_order_effects", "receipt_id").RequireProbes(t, plan, what+": the order effect")
+	orders := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id")
+	effects := pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipt_order_effects", "receipt_id")
+	return func(t testing.TB, mode pgtest.PlanMode, plan string) {
+		t.Helper()
+		orders.RequireProbes(t, plan, string(mode)+": the order")
+		effects.RequireProbes(t, plan, string(mode)+": the order effect")
+	}
+}
+
+// requireGenericPlansReadByKey plans each row's statement generically too (a cached plan a reader that did not force custom plans would
+// settle on): it never scans a table, and reads the order and the receipt's effect by probes of their unique keys.
+func requireGenericPlansReadByKey(t *testing.T, tenantID string, rows []pgtest.SortGateRow) {
+	t.Helper()
+	probes := factProbes(t)
+	for _, row := range rows {
+		t.Run(row.Name+" (generic)", func(t *testing.T) {
+			t.Parallel()
+			plan := row.Statement.PlanBoth(t, ordersPool(t), tenantID, row.Statement.Args(t, row.Positional, row.Named)...)["generic"]
+			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+				require.NotEqual(t, "Seq Scan", n.NodeType, "the generic plan scans %s:\n%s", n.Relation, plan)
+			})
+			probes(t, pgtest.Generic, plan)
+		})
+	}
 }

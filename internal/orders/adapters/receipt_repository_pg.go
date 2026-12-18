@@ -82,7 +82,10 @@ func (r *ReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID, id 
 		if qerr != nil {
 			return fmt.Errorf("orders repo: get receipt: %w", qerr)
 		}
-		out = receiptFromRow(row.OrdersReceipt)
+		out, qerr = receiptFromRow(row.OrdersReceipt)
+		if qerr != nil {
+			return qerr
+		}
 		return nil
 	})
 	return out, err
@@ -121,7 +124,10 @@ func (r *ReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 	if err != nil {
 		return fmt.Errorf("orders repo: lock receipt: %w", err)
 	}
-	rc := receiptFromRow(row.OrdersReceipt)
+	rc, err := receiptFromRow(row.OrdersReceipt)
+	if err != nil {
+		return err
+	}
 	changed, err := mutator(rc)
 	if err != nil || !changed {
 		return err
@@ -166,7 +172,11 @@ func (r *ReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, id
 		}
 		out = make([]*receipt.Receipt, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, receiptFromRow(row.OrdersReceipt))
+			rc, rerr := receiptFromRow(row.OrdersReceipt)
+			if rerr != nil {
+				return rerr
+			}
+			out = append(out, rc)
 		}
 		return nil
 	})
@@ -222,6 +232,10 @@ func isUniqueViolation(err error, constraint string) bool {
 }
 
 func insertReceiptParams(rc *receipt.Receipt) (db.InsertReceiptParams, error) {
+	cancelJSON, cancelAt, err := marshalCancelRequest(rc)
+	if err != nil {
+		return db.InsertReceiptParams{}, err
+	}
 	tid, rid, err := tenantAndID(rc.TenantID(), rc.ID().String())
 	if err != nil {
 		return db.InsertReceiptParams{}, err
@@ -231,7 +245,7 @@ func insertReceiptParams(rc *receipt.Receipt) (db.InsertReceiptParams, error) {
 		Reference: rc.Reference(), ReceivedOn: pgconv.PgDate(rc.ReceivedOn()), Notes: rc.Notes(), OnAccountPaise: rc.OnAccountPaise(),
 		RefundedPaise: rc.RefundedPaise(), Earmark: string(rc.Earmark()), EarmarkReason: string(rc.EarmarkReason()), Version: rc.Version(),
 		CreatedAt: pgconv.PgRequiredTimestamp(rc.CreatedAt()), CancelledAt: pgconv.PgTimestampPtr(rc.CancelledAt()),
-		CancelReason: rc.CancelReason(),
+		CancelReason: rc.CancelReason(), CancelOrderRequest: cancelJSON, CancelRequestedAt: pgconv.PgTimestampPtr(cancelAt),
 	}
 	for _, f := range [...]struct {
 		what, v  string
@@ -239,7 +253,8 @@ func insertReceiptParams(rc *receipt.Receipt) (db.InsertReceiptParams, error) {
 		optional bool
 	}{
 		{"customer lead id", rc.CustomerLeadID(), &p.CustomerLeadID, false},
-		{"created by", rc.CreatedBy().String(), &p.CreatedByMembershipID, false},
+		{"created by", rc.CreatedBy().MembershipID.String(), &p.CreatedByMembershipID, true},
+		{"created by operator person id", rc.CreatedBy().OperatorPersonID, &p.OperatorPersonID, true},
 		{"from order id", rc.FromOrderID(), &p.FromOrderID, true},
 		{"order id", rc.OrderID(), &p.OrderID, true},
 		{"cancelled by membership id", rc.CancelledBy().MembershipID.String(), &p.CancelledByMembershipID, true},
@@ -253,6 +268,10 @@ func insertReceiptParams(rc *receipt.Receipt) (db.InsertReceiptParams, error) {
 }
 
 func updateReceiptParams(rc *receipt.Receipt, tid, rid pgtype.UUID, priorVersion int64) (db.UpdateReceiptParams, error) {
+	cancelJSON, cancelAt, err := marshalCancelRequest(rc)
+	if err != nil {
+		return db.UpdateReceiptParams{}, err
+	}
 	by := rc.CancelledBy()
 	byMember, err := optionalUUID("cancelled by membership id", by.MembershipID.String())
 	if err != nil {
@@ -266,7 +285,8 @@ func updateReceiptParams(rc *receipt.Receipt, tid, rid pgtype.UUID, priorVersion
 		TenantID: tid, ID: rid, PriorVersion: priorVersion, OnAccountPaise: rc.OnAccountPaise(), RefundedPaise: rc.RefundedPaise(),
 		Earmark: string(rc.Earmark()), EarmarkReason: string(rc.EarmarkReason()), Version: rc.Version(),
 		CancelledAt: pgconv.PgTimestampPtr(rc.CancelledAt()), CancelReason: rc.CancelReason(),
-		CancelledByMembershipID: byMember, CancelledByOperatorPersonID: byPerson,
+		CancelledByMembershipID: byMember, CancelledByOperatorPersonID: byPerson, TokenRequestedAt: pgconv.PgTimestampPtr(rc.TokenRequestedAt()),
+		CancelOrderRequest: cancelJSON, CancelRequestedAt: pgconv.PgTimestampPtr(cancelAt),
 	}, nil
 }
 
@@ -279,18 +299,23 @@ func parseIDField(what, v string, optional bool) (pgtype.UUID, error) {
 }
 
 // receiptFromRow rehydrates a receipt.
-func receiptFromRow(row db.OrdersReceipt) *receipt.Receipt {
-	return receipt.UnmarshalFromDB(receipt.Snapshot{
+func receiptFromRow(row db.OrdersReceipt) (*receipt.Receipt, error) {
+	cancelRequest, err := unmarshalCancelRequest(row.CancelOrderRequest, pgconv.TimePtrFromPg(row.CancelRequestedAt))
+	if err != nil {
+		return nil, err
+	}
+	return receipt.UnmarshalFromDB(receipt.Snapshot{CancelRequest: cancelRequest,
 		ID: receipt.ID(optionalID(row.ID)), TenantID: tenant.ID(optionalID(row.TenantID)), NumberSeq: row.NumberSeq,
 		CustomerLeadID: optionalID(row.CustomerLeadID), AmountPaise: row.AmountPaise, Method: payment.Method(row.Method),
 		FromOrderID: optionalID(row.FromOrderID), Reference: row.Reference, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Notes: row.Notes,
 		OnAccountPaise: row.OnAccountPaise, RefundedPaise: row.RefundedPaise, OrderID: optionalID(row.OrderID),
 		Earmark: receipt.Earmark(row.Earmark), EarmarkReason: receipt.ReleaseReason(row.EarmarkReason), Version: row.Version,
-		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(optionalID(row.CreatedByMembershipID)),
-		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
+		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
+		TokenRequestedAt: pgconv.TimePtrFromPg(row.TokenRequestedAt),
+		CancelledAt:      pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
 		CancelledBy: creditapplication.Author{MembershipID: membership.ID(optionalID(row.CancelledByMembershipID)),
 			OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
-	})
+	}), nil
 }
 
 // drainReceiptEvents writes the receipt's events to the outbox in the transaction that persisted it.

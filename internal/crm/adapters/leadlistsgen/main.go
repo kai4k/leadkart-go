@@ -13,8 +13,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/listsqlgen"
 )
 
-const filter = `
-  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+// filterHead, nameArm and filterTail are the one filter block in three parts: the name prefix is the arm only the name sorts and the
+// views carry (see sorts: every other sort reads the matches of a name search through the name sorts, in the adapter).
+const filterHead = `
+  AND  (sqlc.narg('stages')::text[] IS NULL
+        OR (cardinality(sqlc.narg('stages')::text[]) = 1 AND stage = (sqlc.narg('stages')::text[])[1])
+        OR (cardinality(sqlc.narg('stages')::text[]) > 1 AND stage = ANY(sqlc.narg('stages')::text[])))
   AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
   AND  ((sqlc.arg('source_set')::bool AND sqlc.arg('want_imported')::bool AND NOT sqlc.arg('want_purchased')::bool AND NOT sqlc.arg('want_manual')::bool
          AND sqlc.arg('owner_restricted')::bool AND NOT sqlc.arg('owner_pool')::bool)
@@ -22,7 +26,9 @@ const filter = `
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -30,9 +36,13 @@ const filter = `
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
+`
+
+const nameArm = `  AND  (sqlc.narg('name_prefix')::text IS NULL
         OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
-  AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
+`
+
+const filterTail = `  AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
   AND  (sqlc.narg('gstin')::text IS NULL OR gstin_key = sqlc.narg('gstin')::text)
@@ -67,6 +77,11 @@ const filter = `
        END
 `
 
+const filter = filterHead + nameArm + filterTail
+
+// filterWithoutName is the filter of the sorts that carry no name prefix (every sort but the name sorts).
+const filterWithoutName = filterHead + filterTail
+
 const columns = `id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
        contact_name, phone_e164, city, district, pincode,
@@ -86,14 +101,14 @@ const columns = `id, tenant_id, source_purchase_id, source_platform_lead_id,
 // sorts is the table of offered sorts (the key part of a statement name, direction, order columns, and the
 // nullable first column whose null rows are their own segment). The first is the default.
 var sorts = []listsqlgen.Sort{
-	{Key: "Created", Desc: true, Order: []string{"created_at", "id"}},
-	{Key: "Created", Order: []string{"created_at", "id"}},
-	{Key: "LastContacted", Desc: true, Order: []string{"last_contacted_at", "id"}, Nullable: "last_contacted_at"},
-	{Key: "LastContacted", Order: []string{"last_contacted_at", "id"}, Nullable: "last_contacted_at"},
-	{Key: "NextFollowUp", Order: []string{"next_follow_up_at", "id"}, Nullable: "next_follow_up_at"},
+	{Key: "Created", Desc: true, Order: []string{"created_at", "id"}, Filter: filterWithoutName},
+	{Key: "Created", Order: []string{"created_at", "id"}, Filter: filterWithoutName},
+	{Key: "LastContacted", Desc: true, Order: []string{"last_contacted_at", "id"}, Nullable: "last_contacted_at", Filter: filterWithoutName},
+	{Key: "LastContacted", Order: []string{"last_contacted_at", "id"}, Nullable: "last_contacted_at", Filter: filterWithoutName},
+	{Key: "NextFollowUp", Order: []string{"next_follow_up_at", "id"}, Nullable: "next_follow_up_at", Filter: filterWithoutName},
 	{Key: "Name", Order: []string{"contact_name_key", "id"}},
 	{Key: "Name", Desc: true, Order: []string{"contact_name_key", "id"}},
-	{Key: "Temperature", Desc: true, Order: []string{"temperature_rank", "created_at", "id"}},
+	{Key: "Temperature", Desc: true, Order: []string{"temperature_rank", "created_at", "id"}, Filter: filterWithoutName},
 }
 
 // batchStatement is the one view whose ordinary statement fails its plan gate (TestBatchLeadsRead_UsesTheBatchIndex...):
@@ -118,15 +133,27 @@ var customerStatement = listsqlgen.Statement{
 	Order: []string{"created_at", "id"}, Desc: true,
 }
 
+// nameSearchStatement reads the leads a name search matches, in no order, the first page_size of them: the adapter asks for
+// crmlead.MaxNameSearch+1, refuses a search that fills them, and orders the rest by the sort the client asked (pageNamed). The
+// prefix is a mandatory range of the name index, so the read is a walk of that index (or the owner's own name index) under its
+// LIMIT and sorts nothing: the plan gate holds it (TestLeadSorts_PlansReadTheirIndex, "filter name prefix").
+var nameSearchStatement = listsqlgen.Statement{
+	Name:   "ListCrmLeadsByNamePrefix",
+	Doc:    "The leads a name search matches, in no order, at most page_size (the adapter orders them by the sort asked and refuses a search that fills the page).",
+	Where:  []string{`contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)`},
+	Filter: filterWithoutName, Unordered: true,
+}
+
 // importedMemberStatement is one member's imported leads, newest first (created:desc), as a walk of idx_crm_leads_tenant_imported_assignee_created:
 // every step a LIMIT 1 seek after the previous row, at most a page of steps. Through the ordinary statement the planner priced the
 // member's range from table-wide statistics and, by the seed's stats and sample, either walked the index or read the member's rows and
 // sorted them (a flip TestImportedLeadsRead_ASmallBookWalksUnderAPage met under -shuffle). The walk reads a page, never the book.
 var importedMemberStatement = listsqlgen.Statement{
-	Name:  "ListImportedMemberCrmLeadsPage",
-	Doc:   "One member's imported leads (source imported, the owner arm naming the member), newest first, as a LIMIT 1 seek walk, unordered (pageUnit sorts the page).",
-	Seek:  "imported_assignee_membership_id = sqlc.narg('owner_member')::uuid",
-	Order: []string{"created_at", "id"}, Desc: true,
+	Name:   "ListImportedMemberCrmLeadsPage",
+	Doc:    "One member's imported leads (source imported, the owner arm naming the member), newest first, as a LIMIT 1 seek walk, unordered (pageUnit sorts the page).",
+	Seek:   "imported_assignee_membership_id = sqlc.narg('owner_member')::uuid",
+	Filter: filterWithoutName,
+	Order:  []string{"created_at", "id"}, Desc: true,
 }
 
 var spec = listsqlgen.Spec{
@@ -147,7 +174,7 @@ member's own index range, never the company.`,
 		"temperature_rank":  "sqlc.arg('cursor_num')::bigint",
 		"id":                "sqlc.arg('cursor_id')::uuid",
 	},
-	Statements: append(listsqlgen.Statements("ListCrmLeadsBy", sorts), batchStatement, customerStatement, importedMemberStatement),
+	Statements: append(listsqlgen.Statements("ListCrmLeadsBy", sorts), batchStatement, customerStatement, nameSearchStatement, importedMemberStatement),
 	Go:         listsqlgen.GoMapping{Package: "adapters", DBPath: "github.com/leadkart/leadkart-go/internal/crm/adapters/db", Args: "leadListArgs"},
 }
 

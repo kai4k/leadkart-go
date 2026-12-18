@@ -92,7 +92,7 @@ type CancelReceiptCommand struct {
 
 // CancelReceiptHandler cancels a receipt in ONE tenant transaction under the customer's money lock (P, the lock rules
 // R1-R5 of [MoneyLocker]); it never locks the order. The receipt and its order are read without a lock first: what the
-// person may choose for the order is decided on them ([orderChoices]), before P. Under P, for cancel_order, the money on
+// person may choose for the order is decided on them ([receipt.OrderChoicesFor]), before P. Under P, for cancel_order, the money on
 // the order besides this receipt is measured ([order.FreedMoney]) and the money choice checked against it, and a cheque
 // still in hand for the order refuses. Then, under the receipt's row lock, the choice is decided again on the receipt as
 // it stands (its earmark may have moved), every live application from it gives its amount back and is reversed (their
@@ -130,7 +130,7 @@ func NewCancelReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 //     day ([FieldError] refund.refunded_on date_in_future, [ErrFutureDate]) and its reference ([FieldError]
 //     refund.reference too_long, invalid_characters);
 //  2. from the unlocked reads: a refund reference another payment has ([checkRefundReference]), receipt.ErrNotFound, receipt.ErrAlreadyCancelled, receipt.ErrEarmarkPending (409
-//     receipt_token_pending), then the choice against the receipt's earmark and its order's state ([orderChoices]:
+//     receipt_token_pending), then the choice against the receipt's earmark and its order's state ([receipt.OrderChoicesFor]:
 //     [FieldError] order required or not_allowed, [ErrOrderChoiceNotAllowed]);
 //  3. under P: an order_transfer receipt no cheque of its order returned since the settlement undoes
 //     (receipt.ErrTransferNotReturned, 409 order_transfer_not_returned); then, for cancel_order: a cheque for the order in hand or deposited (*order.ChequesInHandError, 409
@@ -314,40 +314,11 @@ func (h CancelReceiptHandler) rereadOrder(ctx context.Context, cmd CancelReceipt
 	return o, nil
 }
 
-// orderChoices is what the person may choose for the order of receipt r (o: its order, nil for none), the spec's table
-// (F10): a held token whose order still takes it as its token offers back_to_quotation and cancel_order on a token_paid
-// order, and keep too on a confirmed or packed one; any other receipt offers none (a receipt of no order, released, or
-// applied, or a held token whose order is past packed: its cancel releases it). earmarked says whether the receipt still
-// names its order as its token (held or applied): a choice there is refused as the order's state (409), elsewhere as
-// the field (422).
-func orderChoices(r *receipt.Receipt, o *order.Order) (choices []receipt.OrderChoice, earmarked bool) {
-	switch r.Earmark() {
-	case receipt.EarmarkApplied:
-		return nil, true
-	case receipt.EarmarkHeld:
-	default:
-		return nil, false
-	}
-	if o == nil {
-		return nil, true
-	}
-	if ref, ok := o.TokenRef(); !ok || ref != (order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}) {
-		return nil, true
-	}
-	switch o.State() {
-	case order.StateTokenPaid:
-		return []receipt.OrderChoice{receipt.OrderBackToQuotation, receipt.OrderCancel}, true
-	case order.StateConfirmed, order.StatePacked:
-		return []receipt.OrderChoice{receipt.OrderKeep, receipt.OrderBackToQuotation, receipt.OrderCancel}, true
-	}
-	return nil, true
-}
-
-// checkOrderChoice refuses a choice the receipt and its order do not offer ([orderChoices]): none given where one is
+// checkOrderChoice refuses a choice the receipt and its order do not offer ([receipt.OrderChoicesFor]): none given where one is
 // offered (errors.order required), one given for a receipt that keeps no order waiting (errors.order not_allowed), one
 // the order's state does not offer ([ErrOrderChoiceNotAllowed]).
 func checkOrderChoice(choice receipt.OrderChoice, r *receipt.Receipt, o *order.Order) error {
-	choices, earmarked := orderChoices(r, o)
+	choices, earmarked := receipt.OrderChoicesFor(r, o)
 	switch {
 	case choice == receipt.OrderNoChoice && len(choices) > 0:
 		return &FieldError{Field: "order", Reason: "required", Err: ErrOrderChoice}
@@ -399,10 +370,11 @@ func checkCancelMoney(ctx context.Context, onOrder OrderMoneyReader, tid tenant.
 	if err != nil {
 		return 0, fmt.Errorf("read the money on the order: %w", err)
 	}
-	if facts.Invoiced && !facts.ReceivableOpen {
+	offer := order.OfferCancelMoney(facts, len(cheques))
+	if offer.Blocker == order.BlockedByOpening {
 		return 0, fmt.Errorf("%w: the order's invoice", receivable.ErrOpening)
 	}
-	freed := order.FreedMoney(facts)
+	freed := offer.FreedPaise
 	if err := order.CheckMoneyChoice(freed, money, refund); err != nil {
 		return 0, moneyChoiceField(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,18 @@ var ErrNotFound = errs.New(errs.KindNotFound, "crm_lead", "crm lead not found")
 // ErrSourceKeyTaken — another customer of the company already carries the source key an import row came
 // under (a second commit of the key raced this one; the import answers it as its 409 conflict).
 var ErrSourceKeyTaken = errors.New("crm lead: a customer already carries this source key")
+
+// ErrNameSearchTooBroad — a name search under a sort other than the name sorts starts more of the caller's leads than a read
+// can order ([MaxNameSearch]): the caller types more of the name. The name sorts walk the name index in order and have no cap.
+var ErrNameSearchTooBroad = errors.New("crm lead: the name search starts too many leads")
+
+// MaxNameSearch is the most leads a name search under another sort may name: they are read through the name index, in name
+// order and under that limit, and ordered by the sort in the adapter.
+const MaxNameSearch = 500
+
+// MaxCityFilter is the most cities one list asks for: each is read through its own index range, in the sort's order, and the reads are merged
+// (a statement over several cities would Sort every lead of them). More is `too_many_values`.
+const MaxCityFilter = 10
 
 // ----- Repository contract --------------------------------------------------
 
@@ -237,6 +250,21 @@ func (o OwnerFilter) Allows(assignee string) bool {
 		return o.Pool
 	}
 	return slices.Contains(o.Members, assignee)
+}
+
+// CityKey is the key a city is filtered by: the stored `city_key` (lower case, trimmed), so "Pune", "pune" and " PUNE " are one city.
+func CityKey(city string) string { return strings.ToLower(strings.TrimSpace(city)) }
+
+// CityKeys is the distinct keys of cities, in the order first asked: a city asked twice in other spellings is read once, and
+// [MaxCityFilter] counts keys.
+func CityKeys(cities []string) []string {
+	out := make([]string, 0, len(cities))
+	for _, c := range cities {
+		if k := CityKey(c); !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // Filer is who a lead's records are filed under when nobody else is named: the member it is assigned to now and

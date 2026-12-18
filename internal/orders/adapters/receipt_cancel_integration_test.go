@@ -435,7 +435,7 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 //   - a cancel's refund reference probes uq_orders_payments_external_reference (IsPaymentReferenceTaken; a third of the
 //     payments carry a reference);
 //   - the cheque returns after a settlement read the order's payments through idx_orders_payments_tenant_order_received,
-//     and its transfer receipt the customer's receipts through idx_orders_receipts_customer_created from the settlement's
+//     and its transfer receipt the customer's receipts through idx_orders_receipts_from_order from the settlement's
 //     moment, the order probed by its key (GetReturnsAfterSettlement);
 //   - GetReceiptOrderEffect probes the ledger's key.
 //
@@ -569,11 +569,11 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		what := "GetReturnsAfterSettlement " + mode
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.orders", "id").RequireProbes(t, plan, what)
 		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"idx_orders_payments_tenant_order_received": "order_id"})
-		requireOnlyThroughIndexes(t, plan, what, "receipts", map[string]string{"idx_orders_receipts_customer_created": "customer_lead_id"})
-		// the receipt range is bounded on both sides (a lower bound alone walks every later receipt of the customer)
+		requireOnlyThroughIndexes(t, plan, what, "receipts", map[string]string{"idx_orders_receipts_from_order": "from_order_id"})
+		// the receipts are those the order came from: its key is the Index Cond (the customer and the moment are residual of its one or two)
 		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
 			if n.Relation == "receipts" {
-				require.Regexp(t, `created_at >= .*created_at <= `, n.IndexCond, "%s walks the customer's receipts from the settlement on, unbounded:\n%s", what, plan)
+				require.Contains(t, n.IndexCond, "from_order_id = ", "%s reads receipts without the order they came from:\n%s", what, plan)
 			}
 		})
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.order_cancel_settlements", "order_id").RequireProbes(t, plan, what)
@@ -709,7 +709,8 @@ func TestMoneyLock_ReceiptCancelStepAndChequeClearanceOfItsCustomerQueue(t *test
 func (b moneyBooks) receiptRead(id receipt.ID) query.ReceiptView {
 	b.t.Helper()
 	v, err := query.NewGetReceiptHandler(b.receipts(), b.refunds(), adapters.NewReceiptOrderEffectRepository(b.pool, b.tx),
-		adapters.NewOrderRepository(b.pool, b.tx), noLeadSource{}).Handle(b.ctx, query.GetReceiptQuery{TenantID: b.tid, ReceiptID: id, Scope: leadscope.All()})
+		adapters.NewOrderRepository(b.pool, b.tx), noLeadSource{},
+		query.NewReceiptCancelOfferHandler(b.applications(), adapters.NewCreditBalances(b.pool, b.tx), adapters.NewOrderMoney(b.pool, b.tx))).Handle(b.ctx, query.GetReceiptQuery{TenantID: b.tid, ReceiptID: id, Scope: leadscope.All()})
 	require.NoError(b.t, err)
 	return v
 }
@@ -757,4 +758,102 @@ func TestReceiptRead_OrderEffectAndTheOrdersReceiptEffects(t *testing.T) {
 	require.Equal(t, v.Number, effects[0].ReceiptNumber)
 	require.Equal(t, string(receipteffect.ReasonOrderMovedOn), effects[0].Reason)
 	require.Equal(t, string(order.StateInvoiced), effects[0].OrderState)
+}
+
+// AC3b B: a failed notice is dismissed once, with who and why; the order read stops listing it, the receipt's own history still
+// shows both the failed outcome and the dismissal, and the failed row is never touched.
+func TestReceiptEffectDismissal_RoundTripAndTheOrderReadStopsListingIt(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	token := b.tokenReceipt(o, 1_000)
+	effects := adapters.NewReceiptOrderEffectRepository(b.pool, b.tx)
+	dismissals := adapters.NewReceiptEffectDismissalRepository(b.pool)
+	e, err := receipteffect.New(receipteffect.NewInput{TenantID: b.tid, ReceiptID: receipteffect.ID(token), OrderID: o.ID().String(),
+		Status: receipteffect.Failed, Reason: receipteffect.ReasonMoneyChanged, OrderState: order.StateConfirmed, By: b.actor, At: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return effects.Add(ctx, e) }))
+	require.Len(t, b.orderEffects(o), 1)
+
+	person := uuid.NewString()
+	d, err := receipteffect.Dismiss(e, receipteffect.DismissInput{By: creditapplication.Author{OperatorPersonID: person}, Reason: "Fixed the order by hand.", At: nowUTC()})
+	require.NoError(t, err)
+	require.ErrorIs(t, dismissals.Add(b.ctx, d), adapters.ErrNoTx)
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return dismissals.Add(ctx, d) }))
+	err = b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return dismissals.Add(ctx, d) })
+	require.ErrorIs(t, err, receipteffect.ErrAlreadyDismissed)
+
+	got, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
+	require.NoError(t, err)
+	require.Equal(t, receipteffect.Failed, got.Status(), "the failed row stays")
+	require.NotNil(t, got.Dismissal())
+	require.Equal(t, d, *got.Dismissal())
+	require.Equal(t, creditapplication.Author{OperatorPersonID: person}, got.Dismissal().By(), "one author: no membership")
+	require.Empty(t, b.orderEffects(o), "the order read stops listing a dismissed notice")
+}
+
+// AC3b B: a token receipt's retry restarts only its stall clock: the list reads pending_since from the retry, the receipt's own
+// created_at stays.
+func TestReceiptRepo_ARetryRestartsTheStallClock(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	r := b.newReceipt(o.CustomerLeadID().String(), func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	b.addReceipt(r)
+	require.Equal(t, r.CreatedAt(), b.receiptOf(r.ID()).PendingSince())
+
+	later := nowUTC().Add(2 * time.Hour)
+	b.updateReceipt(r, func(x *receipt.Receipt) error { return x.ResendToken(b.actor, later) })
+	got := b.receiptOf(r.ID())
+	require.WithinDuration(t, later, got.PendingSince(), time.Millisecond)
+	require.Equal(t, r.CreatedAt(), got.CreatedAt())
+	b.requireStoredReceipt(got)
+}
+
+// AC3b part 3: a cancelled receipt keeps its word to its order (the choice, what was shown, the refund instruction and the
+// actor) and when it was last sent; a retry restarts only that moment, and the list's stall clock reads it.
+func TestReceiptRepo_ACancelKeepsItsWordToTheOrderAndARetryRestartsTheClock(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	r := b.newReceipt(o.CustomerLeadID().String(), func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
+	b.addReceipt(r)
+	b.updateReceipt(r, func(x *receipt.Receipt) error { x.HoldEarmark(nowUTC()); return nil })
+	word := receipt.ForOrder{Choice: receipt.OrderCancel, Money: order.MoneyRefund, MoneySeenPaise: 5_000, OrderStateSeen: order.StateTokenPaid,
+		Refund: &order.RefundInstruction{Method: "neft", Reference: "UTR-9", RefundedOn: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)}}
+	cancelled := nowUTC()
+	b.updateReceipt(r, func(x *receipt.Receipt) error {
+		return x.Cancel("entered twice", creditapplication.Author{MembershipID: b.actor}, b.actor, word, cancelled)
+	})
+	got := b.receiptOf(r.ID())
+	req, ok := got.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, receipt.CancelRequest{Actor: b.actor, ForOrder: word, RequestedAt: cancelled}, req)
+	b.requireStoredReceipt(got)
+
+	later := cancelled.Add(2 * time.Hour)
+	b.updateReceipt(r, func(x *receipt.Receipt) error { return x.ResendCancel(later) })
+	again, _ := b.receiptOf(r.ID()).CancelRequest()
+	require.WithinDuration(t, later, again.RequestedAt, time.Millisecond)
+	require.Equal(t, word, again.ForOrder)
+	require.WithinDuration(t, cancelled, *b.receiptOf(r.ID()).CancelledAt(), time.Millisecond, "the cancel's own moment stays")
+}
+
+// AC3b fix wave m6: the dismissals table itself accepts a dismissal of any step, so the domain is the guard: an applied step
+// read back from the database is refused (ErrNothingToDismiss), and no dismissal is written for it.
+func TestReceiptEffectDismissal_AnAppliedStepIsRefusedByTheDomain(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	token := b.tokenReceipt(o, 1_000)
+	effects := adapters.NewReceiptOrderEffectRepository(b.pool, b.tx)
+	applied, err := receipteffect.New(receipteffect.NewInput{TenantID: b.tid, ReceiptID: receipteffect.ID(token), OrderID: o.ID().String(),
+		Status: receipteffect.Applied, OrderState: order.StateConfirmed, By: b.actor, At: nowUTC()})
+	require.NoError(t, err)
+	require.NoError(t, b.tx.WithinTx(b.ctx, pg.TxScopeTenant, func(ctx context.Context) error { return effects.Add(ctx, applied) }))
+
+	stored, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
+	require.NoError(t, err)
+	require.Equal(t, receipteffect.Applied, stored.Status())
+	_, err = receipteffect.Dismiss(stored, receipteffect.DismissInput{By: creditapplication.Author{MembershipID: b.actor}, Reason: "Fixed the order by hand.", At: nowUTC()})
+	require.ErrorIs(t, err, receipteffect.ErrNothingToDismiss)
+	again, err := effects.GetByID(b.ctx, b.tid, receipteffect.ID(token))
+	require.NoError(t, err)
+	require.Nil(t, again.Dismissal(), "nothing was written")
 }

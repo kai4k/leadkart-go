@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/homefacts"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
@@ -267,7 +268,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,
-		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, created_at, created_by_membership_id, seller_membership_id,
+		                            confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at, completed_at, cancelled_at, cancel_prior_state, cancelled_by_membership_id, cancel_requested_at, created_at, created_by_membership_id, seller_membership_id,
 		                            company_state_code, place_of_supply, round_off_rule)
 		 SELECT gen_random_uuid(), c.id, gen_random_uuid(), md5('gl' || (g % 1000))::uuid, s.state,
 		        jsonb_build_array(jsonb_build_object('product_id', md5('gp' || (g % 300)), 'sku', 'S', 'description', 'd', 'quantity', 10, 'unit_mrp_paise', 1000, 'unit_sale_paise', 900, 'gst_rate_bps', 500, 'hsn', '30049099')),
@@ -275,7 +276,8 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 		        CASE WHEN s.rank >= 3 THEN a.at + interval '1 hour' END, CASE WHEN s.rank >= 4 THEN a.at + interval '2 hours' END,
 		        CASE WHEN s.rank >= 5 THEN a.at + interval '3 hours' END, CASE WHEN s.rank >= 6 THEN a.at + interval '1 day' END,
 		        CASE WHEN s.rank >= 7 THEN a.at + interval '2 days' END, CASE WHEN s.rank >= 8 THEN a.at + interval '3 days' END,
-		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid,
+		        CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, CASE WHEN s.state = 'cancelled' THEN 'quotation_approved' END,
+		        CASE WHEN s.state = 'cancelled' THEN md5('gm')::uuid END, CASE WHEN s.state = 'cancelled' THEN a.at + interval '1 hour' END, a.at, md5('gm')::uuid, md5('gs' || (g % 30))::uuid,
 		        '29', '29', false
 		 FROM (SELECT $1::uuid AS id, $2::int AS n UNION ALL SELECT md5('go' || k)::uuid, 300 FROM generate_series(1, 20) k) c
 		 CROSS JOIN LATERAL generate_series(1, c.n) g
@@ -453,8 +455,8 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"idx_orders_orders_tenant_created": "(created_at >= ", "idx_orders_orders_tenant_lead_created": "(created_at >= ",
 		"idx_orders_orders_tenant_pipeline": "(state = ",
 		// the collections window: the payments' instants, the receipts' dates; a payment's order by its key
-		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_received": "(received_on >= ", "orders_pkey": "(id = ",
-		"idx_orders_receipts_customer_received": "(received_on >= ",
+		"idx_orders_payments_tenant_received": "(received_at >= ", "idx_orders_receipts_tenant_date": "(received_on >= ", "orders_pkey": "(id = ",
+		"idx_orders_receipts_customer_date": "(received_on >= ",
 	}
 	bounded := map[string]bool{
 		"HomeOrderStateCounts": true, "HomeQueues": true, "HomeSalesBySeller": true, "HomeTopProducts": true, "HomeCollectedByDay": true,
@@ -468,13 +470,13 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		"HomeRecentOrdersOfLeads": {{indexes: byLead, restricted: true}},
 		// plan 2 Task 11 (F28): the newest receipts and the newest payments, each arm walking its index in the list's order
 		// under its LIMIT, then one sort of at most 2 x row_limit rows; a payment's order is a key probe
-		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
-			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, boundedSort: true}},
+		"HomeRecentPayments": {{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"},
+			orderedArms: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"}, boundedSort: true}},
 		// a scope: per lead, its newest payments and its newest receipts, each walked in the list's order under its LIMIT
 		// (fix round, review M6: the payments arm read and sorted each lead's whole payment history through its orders),
 		// then one sort of what those LIMITs bounded; exactly these indexes, in both plan modes
-		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_received"}, restricted: true,
-			orderedArms: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_received"}, boundedSort: true}},
+		"HomeRecentPaymentsOfLeads": {{indexes: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_date"}, restricted: true,
+			orderedArms: []string{"idx_orders_payments_customer_received", "idx_orders_receipts_customer_date"}, boundedSort: true}},
 		"HomeTopProducts":   {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		"HomeSalesBySeller": {{indexes: month}, {indexes: byLead, generic: month, restricted: true}},
 		// bill-wise, at the stored outstanding (plan 2 Task 11): the open rows alone
@@ -490,16 +492,16 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 		},
 		// the payments by their instant and the receipts by their date (plan 2 Task 11), each a short range of its index (a
 		// scope also probes each payment's order by its key). The receipts arm sums each day inside the arm (fix round,
-		// review M1), so the company's walk of idx_orders_receipts_tenant_received feeds its sorted grouping in index
+		// review M1), so the company's walk of idx_orders_receipts_tenant_date feeds its sorted grouping in index
 		// order, with no Sort: under a generic plan, which prices the company at 1 / n_distinct(tenant_id), that order is
-		// what keeps it off idx_orders_receipts_customer_received (both partial on cancelled_at IS NULL, both tenant-led).
+		// what keeps it off idx_orders_receipts_customer_date (both tenant-led).
 		// Planned both ways, as the reader ships it plain. A generic plan cannot fold the catch-all scope arm, so it
 		// keeps the payment's order probe (orders_pkey) as a filter that never runs for the company. A rep's scope under a
 		// custom plan reads its 40 customers' receipts through the customer index, the window in the Index Cond.
 		"HomeCollectedByDay": {
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"},
-				genericGroupedArms: []string{"idx_orders_receipts_tenant_received"}},
-			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_received", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_received", "orders_pkey"}, restricted: true},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"},
+				genericGroupedArms: []string{"idx_orders_receipts_tenant_date"}},
+			{indexes: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_customer_date", "orders_pkey"}, generic: []string{"idx_orders_payments_tenant_received", "idx_orders_receipts_tenant_date", "orders_pkey"}, restricted: true},
 		},
 		"HomeOrderCustomers": {{indexes: []string{"orders_pkey"}}, {indexes: []string{"orders_pkey"}, restricted: true}},
 	}
@@ -787,4 +789,33 @@ func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
 			}
 		}
 	})
+}
+
+// Receipts of one day, recorded at the same instant, are told apart by id (`received_on DESC, id DESC`): with UUIDv7 ids
+// minted in order (what the wires mint), the last recorded comes first, in the company's list and a restricted scope's.
+func TestHomeRecentPayments_ReceiptsOfOneDayComeNewestMintedFirst(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	day := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+	created := expiry.DayStart(day, 330).Add(10 * time.Hour)
+	var minted []string
+	for i := range 4 {
+		r := b.newReceipt(lead, func(in *receipt.NewInput) {
+			in.ID, in.AmountPaise, in.ReceivedOn, in.Now = receipt.ID(ids.NewV7().String()), int64(100*(i+1)), day, created
+		})
+		b.addReceipt(r)
+		minted = append(minted, r.ID().String())
+	}
+	want := []string{minted[3], minted[2], minted[1], minted[0]}
+
+	facts := adapters.NewHomeFacts(b.pool, b.tx)
+	for name, r := range map[string]homefacts.LeadRestriction{"the company": {}, "a restricted scope": {Restricted: true, LeadIDs: []string{lead}}} {
+		got, err := facts.RecentPayments(b.ctx, tenancy.ID(b.tid.String()), r, 10, 330)
+		require.NoError(t, err)
+		order := make([]string, 0, len(got))
+		for _, p := range got {
+			order = append(order, p.ID)
+		}
+		require.Equal(t, want, order, name)
+	}
 }

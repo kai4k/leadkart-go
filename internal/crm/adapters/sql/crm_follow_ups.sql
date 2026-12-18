@@ -24,7 +24,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
   AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
   AND  (due_at, id) > (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
@@ -47,7 +47,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
   AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
   AND  (due_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
@@ -70,7 +70,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
   AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
   AND  lead_owner_membership_id = sqlc.arg('lead_owner')::uuid
@@ -94,7 +94,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
   AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
   AND  lead_owner_membership_id = sqlc.arg('lead_owner')::uuid
@@ -118,7 +118,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
   AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
   AND  lead_owner_membership_id IS NULL
@@ -142,10 +142,60 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
   AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
-  AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
   AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
   AND  lead_owner_membership_id IS NULL
+  AND  (due_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY due_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListLeadsFollowUpsByDueAsc :many
+-- Sort due:asc. For a search that found many leads: their reminders in one read.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  lead_id = ANY(sqlc.arg('seek_leads')::uuid[])
+  AND  state = 'pending'
+  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
+  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
+  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
+  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
+  AND  (sqlc.narg('owners')::uuid[] IS NULL OR assigned_to_membership_id = ANY(sqlc.narg('owners')::uuid[]))
+  AND  (due_at, id) > (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY due_at ASC, id ASC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListLeadsFollowUpsByDueDesc :many
+-- Sort due:desc. For a search that found many leads: their reminders in one read.
+SELECT id, tenant_id, lead_id, assigned_to_membership_id,
+       created_by_membership_id, source_call_log_id,
+       type, state,
+       due_at, notes,
+       sent_at, marked_sent_by_membership_id,
+       cancelled_at, cancelled_by_membership_id, cancel_reason,
+       created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
+FROM   crm.reminders
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  lead_id = ANY(sqlc.arg('seek_leads')::uuid[])
+  AND  state = 'pending'
+  AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
+  AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
+  AND  (sqlc.narg('lead')::uuid IS NULL OR lead_id = sqlc.narg('lead')::uuid)
+  AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
+  AND  (sqlc.narg('due_to')::timestamptz IS NULL OR due_at < sqlc.narg('due_to')::timestamptz)
+  AND  (sqlc.narg('owners')::uuid[] IS NULL OR assigned_to_membership_id = ANY(sqlc.narg('owners')::uuid[]))
   AND  (due_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY due_at DESC, id DESC
 LIMIT  sqlc.arg('page_size')::int;

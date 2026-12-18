@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -189,8 +190,8 @@ func TestSettleOrderCancellation_KeepsChequeMoneyAsAnAdvance(t *testing.T) {
 	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
 	require.NoError(t, err)
 	require.Zero(t, facts.NetPaymentsPaise, "order_money.sql nets the transfer out against the cheque's payment")
-	var recorded []integrationevents.ReceiptRecordedV1
-	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid) {
+	var recorded []integrationevents.ReceiptRecordedV2
+	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV2](t, b.tid) {
 		if e.FromOrderID != "" {
 			recorded = append(recorded, e)
 		}
@@ -432,9 +433,14 @@ func TestSettleOrderCancellation_RecordsAFailedOutcome(t *testing.T) {
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
 	token := b.heldOn(o, 30_000)
-	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
-	step := b.cancelledStep(o)
-	step.Refund.RefundedOn = b.today.AddDate(0, 0, -1) // before the token's received_on
+	earlier := b.refundToday()
+	earlier.RefundedOn = b.today.AddDate(0, 0, -1) // before the token's received_on
+	// the cancel route refuses an earlier day, so the order is cancelled by the aggregate; the settlement reads it from the order
+	b.reload(o, func(x *order.Order) error {
+		return x.Cancel("customer withdrew", order.MoneyRefund, earlier, b.actor, "", nowUTC())
+	})
+	_ = ordersOutboxOf[integrationevents.OrderCancelledV1](t, b.tid)
+	step := command.SettleOrderCancellationCommand{TenantID: b.tid, OrderID: o.ID(), By: b.actor}
 	b.settle(step)
 
 	s := b.settlementOf(o)
@@ -523,7 +529,7 @@ func TestRefund_CappedOnRealBooks(t *testing.T) {
 	o, inv := b.invoiced(uuid.NewString())
 	refund := func(amount int64) error {
 		_, err := command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-			adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+			adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
 			Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: amount, RecordedByMembership: b.actor})
 		return err
 	}
@@ -545,7 +551,7 @@ func (b moneyBooks) payReference(reference string, amount int64) {
 	other := b.newOrder(uuid.NewString())
 	b.clearedCheque(other, amount)
 	_, err := command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-		adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: other.ID(),
+		adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: other.ID(),
 		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: amount, ExternalReference: reference, RecordedByMembership: b.actor})
 	require.NoError(b.t, err)
 }
@@ -599,11 +605,16 @@ func TestSettleOrderCancellation_ARefundReferenceTakenMeanwhileIsAFailedOutcome(
 func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *testing.T) {
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
-	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
-	step := b.cancelledStep(o)
 	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
 	require.NoError(t, err)
-	step.Refund.RefundedOn = facts.NewestAppliedOn.AddDate(0, 0, -1) // before the token was applied to the bill
+	earlier := b.refundToday()
+	earlier.RefundedOn = facts.NewestAppliedOn.AddDate(0, 0, -1) // before the token was applied to the bill
+	// the cancel route refuses an earlier day, so the order is cancelled by the aggregate; the settlement reads it from the order
+	b.reload(o, func(x *order.Order) error {
+		return x.Cancel("customer withdrew", order.MoneyRefund, earlier, b.actor, "", nowUTC())
+	})
+	_ = ordersOutboxOf[integrationevents.OrderCancelledV1](t, b.tid)
+	step := command.SettleOrderCancellationCommand{TenantID: b.tid, OrderID: o.ID(), By: b.actor}
 	b.settle(step)
 
 	s := b.settlementOf(o)
@@ -619,7 +630,7 @@ func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *te
 	require.Empty(t, b.paymentsOf(o), "the choice moved no money")
 
 	_, err = command.NewRecordPaymentHandler(b.tx, b.accounts(), adapters.NewOrderRepository(b.pool, b.tx), adapters.NewPaymentRepository(b.pool, b.tx),
-		adapters.NewOrderMoney(b.pool, b.tx), time.Now, b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
+		adapters.NewOrderMoney(b.pool, b.tx), time.Now, adapters.NewPolicyReplicaRepository(b.pool, b.tx), b.newPayID).Handle(b.ctx, command.RecordPaymentCommand{TenantID: b.tid, OrderID: o.ID(),
 		Kind: string(payment.KindRefund), Method: string(payment.MethodNEFT), AmountPaise: 30_000, RecordedByMembership: b.actor})
 	require.NoError(t, err, "refunded by hand")
 	require.Zero(t, b.receivableOf(inv.ID().String()).outstanding)
@@ -658,7 +669,7 @@ func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer
 	b.requireSettled(o, cancelsettlement.MoneyKeep, 5_000, 0)
 	require.Empty(t, b.cancellationOf(o).ReturnedAfterSettlementPaise, "nothing came back yet")
 	var transfer string
-	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV1](t, b.tid) {
+	for _, e := range ordersOutboxOf[integrationevents.ReceiptRecordedV2](t, b.tid) {
 		if e.FromOrderID == o.ID().String() {
 			transfer = e.ReceiptID
 		}
@@ -915,4 +926,83 @@ func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
 		command.ReleaseEarmarkCommand{TenantID: b.tid, OrderID: o.ID(), ReceiptID: second, Reason: receipt.ReleaseReason(refused[0].Reason)}),
 		"the release waited for the order's row")
 	require.Equal(t, receipt.EarmarkReleased, b.receiptOf(second).Earmark())
+}
+
+// AC3b item 6: the invoice and credit reads say `settling` where the writes answer order_settling, from one predicate
+// (orders.order_settling): the invoice of a cancelled order with no settlement yet, as a bill (the receivables list and
+// the single read) and as a credit source (the customer's credits); false for another order's invoice, and false again
+// once the settlement is recorded.
+func TestSettleOrderCancellation_TheReadsSayWhatTheWritesRefuse(t *testing.T) {
+	b := newMoneyBooks(t)
+	lead := uuid.NewString()
+	o, inv := b.invoicedAndOpen(lead)
+	b.clearedCheque(o, b.receivableOf(inv.ID().String()).outstanding+2_000) // 2,000 in credit
+	_, other := b.invoicedAndOpen(lead)
+	store, credits := adapters.NewReceivableStore(b.pool, b.tx), adapters.NewCreditReader(b.pool, b.tx)
+	settling := func() (invoice, otherInvoice bool, source bool) {
+		b.t.Helper()
+		one, err := store.Get(b.ctx, b.tid, inv.ID().String())
+		require.NoError(b.t, err)
+		two, err := store.Get(b.ctx, b.tid, other.ID().String())
+		require.NoError(b.t, err)
+		listed, err := store.ListOpen(b.ctx, b.tid, query.ReceivableFilter{CustomerLeadID: lead}, pagination.Cursor{}, 50)
+		require.NoError(b.t, err)
+		for _, r := range listed {
+			require.Equal(b.t, r.InvoiceID == other.ID().String() && two.Settling, r.Settling && r.InvoiceID == other.ID().String(), "the list row agrees with the single read")
+		}
+		got, err := credits.CustomerCredits(b.ctx, b.tid, lead)
+		require.NoError(b.t, err)
+		for _, c := range got {
+			if c.SourceID == inv.ID().String() {
+				source = c.Settling
+			} else {
+				require.False(b.t, c.Settling, "a credit that is no cancelled order's invoice")
+			}
+		}
+		return one.Settling, two.Settling, source
+	}
+	a, c, s := settling()
+	require.False(t, a || c || s, "nothing cancelled")
+
+	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyKeepAsAdvance, nil))
+	a, c, s = settling()
+	require.True(t, a, "the bill of the cancelled order")
+	require.False(t, c, "another order's bill")
+	require.True(t, s, "its credit as a source")
+
+	b.settle(b.cancelledStep(o))
+	a, c, s = settling()
+	require.False(t, a || c || s, "settled: the normal rules apply again")
+}
+
+// AC3b B: the cancel keeps its request on the order, in the cancel's own transaction: where it was cancelled from, the
+// refund instruction, who cancelled (the author pair) and the stall clock all round trip, and a retry restarts only the clock.
+func TestOrderRepo_TheCancelKeepsItsRequest(t *testing.T) {
+	b := newMoneyBooks(t)
+	o := b.newOrder(uuid.NewString())
+	person := uuid.NewString()
+	refund := b.refundToday()
+	b.reload(o, func(x *order.Order) error {
+		return x.Cancel("customer withdrew", order.MoneyRefund, refund, b.actor, person, nowUTC())
+	})
+	got := b.reload(o)
+	req, ok := got.CancelRequest()
+	require.True(t, ok)
+	require.Equal(t, order.StateQuotationApproved, req.PriorState)
+	require.Equal(t, refund, req.Refund)
+	require.Equal(t, b.actor, req.By)
+	require.Equal(t, person, req.OperatorPersonID)
+	require.Equal(t, order.MoneyRefund, got.CancelMoney())
+
+	later := nowUTC().Add(time.Hour)
+	again := b.reload(o, func(x *order.Order) error { return x.ResendCancellation(later) })
+	again = b.reload(again)
+	req2, _ := again.CancelRequest()
+	require.WithinDuration(t, later, req2.RequestedAt, time.Millisecond)
+	req2.RequestedAt = req.RequestedAt
+	require.Equal(t, req, req2, "a retry moves the clock and nothing else")
+
+	plain := b.reload(b.newOrder(uuid.NewString()))
+	_, ok = plain.CancelRequest()
+	require.False(t, ok)
 }

@@ -104,15 +104,7 @@ func (h ReverseCreditApplicationHandler) Handle(ctx context.Context, cmd Reverse
 // of them is in or out of belongs to an order whose cancel is not settled yet: read under the customer's money lock the
 // caller holds, which the settlement takes too. No invoice named reads nothing.
 func checkNotSettling(ctx context.Context, balances creditapplication.BalanceReader, tid tenant.ID, offset int, apps []*creditapplication.Application) error {
-	var refs []creditapplication.DocRef
-	for _, a := range apps {
-		if a.SourceKind() == creditapplication.SourceInvoice {
-			refs = append(refs, creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: a.SourceID()})
-		}
-		if a.TargetKind() == creditapplication.TargetInvoice {
-			refs = append(refs, creditapplication.DocRef{Kind: creditapplication.TargetInvoice, ID: a.TargetID()})
-		}
-	}
+	refs := creditapplication.InvoiceRefs(apps)
 	if len(refs) == 0 {
 		return nil
 	}

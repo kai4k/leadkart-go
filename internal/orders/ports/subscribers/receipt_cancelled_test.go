@@ -97,6 +97,17 @@ func TestReceiptCancelledSubscriber_RunsTheOrdersStep(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, receipteffect.Applied, e.Status())
 
+	// at least once: the same event again (a retry re-publishes it) settles nothing twice, the order is cancelled once
+	require.NoError(t, s.Handle(t.Context(), evt))
+	cancels := 0
+	for _, d := range orders.DrainedEvents {
+		if c, ok := d.(order.CancelledEvent); ok && c.OrderID == o.ID() {
+			cancels++
+		}
+	}
+	require.Equal(t, 1, cancels, "a redelivery cancels the order once")
+	require.Equal(t, 1, effects.Len(), "and records its outcome once")
+
 	// order_state_seen reaches the step: a choice made on a confirmed order arriving on a token_paid one moved on
 	other, otherReceipt := tokenPaid()
 	seenElsewhere := *evt

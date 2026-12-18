@@ -21,7 +21,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,11 +32,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
@@ -279,6 +284,10 @@ func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 	orderID := orderPath[len("/api/v1/orders/orders/"):]
 	token := payToken(t, f, tok, orderID, 25_000)
 	cancel := receiptsPath + "/" + token + "/cancellations"
+	if got := readReceipt(t, f, tok, token).Cancel; len(got.OrderChoices) != 2 || got.OrderChoices[0] != "back_to_quotation" ||
+		got.OrderChoices[1] != "cancel_order" || got.Refusal != "" || got.Money == nil || len(got.Money.Choices) != 0 {
+		t.Fatalf("the cancel offered on a token_paid order's token: %+v, want back_to_quotation and cancel_order, nothing else held", got)
+	}
 
 	r := f.authedJSON(t, http.MethodPost, cancel, tok, ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "keep"})
 	if r.status != http.StatusConflict || errorCode(t, r.body) != "order_choice_not_allowed" {
@@ -306,6 +315,9 @@ func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 		e := readReceipt(t, f, tok, token).OrderEffect
 		return e != nil && e.Status == "applied" && e.OrderState == "quotation_approved"
 	})
+	if got := readReceipt(t, f, tok, token).Cancel; got.Refusal != "already_cancelled" || len(got.OrderChoices) != 0 {
+		t.Fatalf("the cancel offered after the cancel: %+v, want refusal already_cancelled", got)
+	}
 }
 
 // An advance refund pays back money on a receipt's account (RFD-0001); undone, the money is on account again and the
@@ -705,3 +717,530 @@ func clearedChequeOn(t *testing.T, f e2eFixture, tok, lead, orderID string, pais
 // businessToday is the company's business day now (the default policy's UTC+05:30), YYYY-MM-DD: a receipt, an
 // application or a refund is never dated after it, and a bill issued now is dated it.
 func businessToday() string { return expiry.BusinessDay(time.Now(), 330).Format(time.DateOnly) }
+
+// A token_paid order reads the money it holds and the choices its cancel accepts (AC3b item 1): the token receipt, its
+// amount, keep_as_advance and refund; a cancel that names a choice from the list is accepted, and once cancelled the
+// order holds nothing a cancel decides, so the read has no held money.
+func TestE2E_OrdersReadsHeldMoneyAndItsCancelChoices(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "heldmoney").AccessToken
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	if got := readOrder(t, f, tok, orderID); got.HeldMoney != nil {
+		t.Fatalf("an order that holds nothing: held_money %+v, want absent", got.HeldMoney)
+	}
+	token := payToken(t, f, tok, orderID, 25_000)
+	held := readOrder(t, f, tok, orderID).HeldMoney
+	if held == nil || held.AmountPaise != 25_000 || len(held.Receipts) != 1 || held.Receipts[0].ID != token ||
+		held.Receipts[0].AmountPaise != 25_000 || held.Receipts[0].Number == "" || held.BlockedBy != "" ||
+		len(held.Choices) != 2 || held.Choices[0] != "keep_as_advance" || held.Choices[1] != "refund" {
+		t.Fatalf("held money: %+v", held)
+	}
+	r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer left", Money: held.Choices[0]})
+	if r.status != http.StatusOK && r.status != http.StatusNoContent {
+		t.Fatalf("cancel with a listed choice: %d %s", r.status, r.body)
+	}
+	if got := readOrder(t, f, tok, orderID); got.State != "cancelled" || got.HeldMoney != nil {
+		t.Fatalf("after the cancel: state %s held_money %+v, want cancelled and absent", got.State, got.HeldMoney)
+	}
+}
+
+// AC3b B: "Try again" of a step that did not finish. A token receipt the order has not answered (its events paused) is sent
+// to the order again: 200 the receipt, still pending; once the order answered, nothing is pending (409 not_pending). A
+// cancelled order whose settlement has not run is asked again from what the order kept; once settled, 409 not_pending, and
+// an order that is not cancelled has nothing to retry. The notice of a receipt cancel's order step that did not fail has
+// nothing to dismiss, and a reason outside 10 to 500 characters is refused before anything is written.
+func TestE2E_OrdersTryAgainOfAStalledStep(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "tryagain").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	o := readOrder(t, f, tok, orderID)
+
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/cancellations/retry", tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry the cancellation of an order that is not cancelled: %d %s, want 409 not_pending", r.status, r.body)
+	}
+
+	events.pause()
+	token := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
+		Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: orderID})
+	retry := receiptsPath + "/" + token + "/retry"
+	r := f.authedJSON(t, http.MethodPost, retry, tok, nil)
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.Earmark != "pending" {
+		t.Fatalf("retry the token the order has not answered: %d %s, want 200 pending", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the order takes the token once", func() bool {
+		d := readOrder(t, f, tok, orderID)
+		return d.State == "token_paid" && d.Token != nil && d.Token.Earmark == "held"
+	})
+	if r := f.authedJSON(t, http.MethodPost, retry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry a token the order answered: %d %s, want 409 not_pending", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+uuid.NewString()+"/retry", tok, nil); r.status != http.StatusNotFound {
+		t.Fatalf("retry a receipt that is not there: %d %s, want 404", r.status, r.body)
+	}
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/cancel", tok,
+		ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order: %d %s", r.status, r.body)
+	}
+	cancelRetry := "/api/v1/orders/orders/" + orderID + "/cancellations/retry"
+	r = f.authedJSON(t, http.MethodPost, cancelRetry, tok, nil)
+	var again ordersports.OrderDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &again) != nil || again.Cancellation == nil || again.Cancellation.Settlement != "pending" {
+		t.Fatalf("retry the cancellation before it settled: %d %s, want 200 pending", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the settlement runs once", func() bool {
+		c := readOrder(t, f, tok, orderID).Cancellation
+		return c != nil && c.Settlement == "settled" && c.KeptPaise == 25_000
+	})
+	if r := f.authedJSON(t, http.MethodPost, cancelRetry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry a settled cancellation: %d %s, want 409 not_pending", r.status, r.body)
+	}
+
+	dismiss := receiptsPath + "/" + token + "/effect-dismissals"
+	if r := f.authedJSON(t, http.MethodPost, dismiss, tok, ordersports.DismissOrderEffectRequest{Reason: "short"}); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("dismiss with a short reason: %d %s, want 422", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, dismiss, tok, ordersports.DismissOrderEffectRequest{Reason: "The order was fixed by hand."}); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("dismiss a receipt with no failed step: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}
+
+// AC3b part 3: "Try again" of a receipt cancel the order has not answered. With the order's events paused the cancelled receipt
+// reads its step pending; the retry sends the cancel's word again (200 the receipt, still pending), and when the events run the
+// order takes the cancel once (the same step twice in the outbox applies once) and the retry then has nothing pending
+// (409 not_pending). A receipt that was not cancelled and one that is not there have nothing to try again.
+func TestE2E_OrdersTryAgainOfAReceiptCancel(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "rctcanretry").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	token := payToken(t, f, tok, orderID, 25_000)
+	retry := receiptsPath + "/" + token + "/cancellations/retry"
+
+	if r := f.authedJSON(t, http.MethodPost, retry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry the cancel of a receipt that was not cancelled: %d %s, want 409 not_pending", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+uuid.NewString()+"/cancellations/retry", tok, nil); r.status != http.StatusNotFound {
+		t.Fatalf("retry the cancel of a receipt that is not there: %d %s, want 404", r.status, r.body)
+	}
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+token+"/cancellations", tok,
+		ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+	}
+	r := f.authedJSON(t, http.MethodPost, retry, tok, nil)
+	var dto ordersports.ReceiptDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &dto) != nil || dto.OrderEffect == nil || dto.OrderEffect.Status != "pending" {
+		t.Fatalf("retry the cancel before the order answered: %d %s, want 200 with the step pending", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the order goes back to quotation once", func() bool {
+		e := readReceipt(t, f, tok, token).OrderEffect
+		return readOrder(t, f, tok, orderID).State == "quotation_approved" && e != nil && e.Status == "applied"
+	})
+	if r := f.authedJSON(t, http.MethodPost, retry, tok, nil); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("retry the cancel the order answered: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}
+
+// AC3b part 3: dismissing a failed order step, through the real path. A token receipt is cancelled with "back to quotation"
+// while the order's events are paused; the order is cancelled meanwhile, so when the events run the order refuses the step
+// (order_moved_on): the receipt reads its step failed and the order lists it. Dismissed with a reason, the order stops listing
+// it and the receipt's history still shows the failed step and who dismissed it and why. The same command id again is the
+// first answer replayed and writes nothing; another id finds nothing left to dismiss (409 not_pending).
+func TestE2E_OrdersDismissesAFailedOrderStep(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil) // the public chain: the command id is replayed there
+	tok := f.registerAndLogin(t, "rctdismiss").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	token := payToken(t, f, tok, orderID, 25_000)
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+token+"/cancellations", tok,
+		ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+	}
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order meanwhile: %d %s", r.status, r.body)
+	}
+	events.resume()
+	waitFor(t, "the order refuses the step", func() bool {
+		e := readReceipt(t, f, tok, token).OrderEffect
+		return e != nil && e.Status == "failed"
+	})
+	if got := readReceipt(t, f, tok, token).OrderEffect; got.Reason != "order_moved_on" || got.Dismissal != nil {
+		t.Fatalf("the failed step: %+v, want order_moved_on, not dismissed", got)
+	}
+	if got := readOrder(t, f, tok, orderID).ReceiptEffects; len(got) != 1 || got[0].ReceiptID != token {
+		t.Fatalf("the order lists the failed step: %+v, want the one of %s", got, token)
+	}
+
+	dismiss := receiptsPath + "/" + token + "/effect-dismissals"
+	commandID := uuid.NewString()
+	send := func(id string) httpResp {
+		return f.doWithHeaders(t, http.MethodPost, dismiss, tok, ordersports.DismissOrderEffectRequest{Reason: "The order was cancelled by hand."},
+			map[string]string{"X-Command-Id": id})
+	}
+	first := send(commandID)
+	var dto ordersports.ReceiptDto
+	if first.status != http.StatusOK || json.Unmarshal(first.body, &dto) != nil || dto.OrderEffect == nil || dto.OrderEffect.Dismissal == nil {
+		t.Fatalf("dismiss: %d %s, want 200 with the dismissal", first.status, first.body)
+	}
+	if d := dto.OrderEffect.Dismissal; d.Reason != "The order was cancelled by hand." || d.DismissedByMembership == "" || d.DismissedBySupport {
+		t.Fatalf("the dismissal: %+v, want the reason and the member who dismissed it", d)
+	}
+	if got := readOrder(t, f, tok, orderID).ReceiptEffects; len(got) != 0 {
+		t.Fatalf("the order after the dismissal still lists %+v", got)
+	}
+	if got := readReceipt(t, f, tok, token).OrderEffect; got == nil || got.Status != "failed" || got.Dismissal == nil || got.Dismissal.DismissedAt != dto.OrderEffect.Dismissal.DismissedAt {
+		t.Fatalf("the receipt's history after the dismissal: %+v, want the failed step with its dismissal", got)
+	}
+
+	again := send(commandID)
+	if again.status != http.StatusOK || again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+		t.Fatalf("the same command id again: %d replay=%q, want the first answer replayed", again.status, again.header.Get("X-Idempotent-Replay"))
+	}
+	tx, err := f.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	var rows int
+	if err := tx.QueryRow(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`).Scan(new(string)); err != nil {
+		t.Fatalf("platform scope: %v", err)
+	}
+	if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM orders.receipt_effect_dismissals WHERE receipt_id = $1`, token).Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("dismissals written for the receipt: %d (%v), want 1", rows, err)
+	}
+	if r := send(uuid.NewString()); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
+		t.Fatalf("dismiss again under another command id: %d %s, want 409 not_pending", r.status, r.body)
+	}
+}
+
+// AC3b part 3: the receipts list on the list framework (ADR 0089), over HTTP: the sort the caller asked for and answered,
+// the status / method / date filters, a text search over the number and the reference, a cursor that keeps its sort, and
+// the refusals (a sort the list does not have, a cursor of another sort, a status it has not, a text too short).
+func TestE2E_OrdersReceiptsListSortFilterSearchAndCursor(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "rctlist").AccessToken
+	lead := f.leadFor(t, tok)
+	day := func(back int) string { return time.Now().AddDate(0, 0, -back).Format(time.DateOnly) }
+	rec := func(amount int64, method, ref string, back int) string {
+		return recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: lead, AmountPaise: amount, Method: method, Reference: ref, ReceivedOn: day(back)})
+	}
+	a := rec(30_000, "upi", "UTR-ALPHA", 3)
+	b := rec(10_000, "cash", "", 2)
+	c := rec(20_000, "upi", "UTR-BRAVO", 1)
+	if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+b+"/cancellations", tok, ordersports.CancelReceiptRequest{Reason: "keyed twice"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the cash receipt: %d %s", r.status, r.body)
+	}
+	list := func(query string) ordersports.ListReceiptsResponse {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+query, tok, nil)
+		var out ordersports.ListReceiptsResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("list receipts %q: %d %s", query, r.status, r.body)
+		}
+		return out
+	}
+	ids := func(l ordersports.ListReceiptsResponse) []string {
+		out := make([]string, 0, len(l.Items))
+		for _, it := range l.Items {
+			out = append(out, it.ID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		query string
+		sort  string
+		want  []string
+	}{
+		{"", "date:desc", []string{c, b, a}},
+		{"?sort=date:asc", "date:asc", []string{a, b, c}},
+		{"?sort=amount:desc", "amount:desc", []string{a, c, b}},
+		{"?sort=amount:asc", "amount:asc", []string{b, c, a}},
+		{"?status=cancelled", "date:desc", []string{b}},
+		{"?method=upi&sort=date:asc", "date:asc", []string{a, c}},
+		{"?received_from=" + day(2) + "&received_to=" + day(1), "date:desc", []string{c, b}},
+		{"?q=utr-bra", "date:desc", []string{c}},
+	} {
+		got := list(tc.query)
+		if got.Sort != tc.sort || !slices.Equal(ids(got), tc.want) {
+			t.Errorf("list receipts %q: sort %q ids %v, want sort %q ids %v", tc.query, got.Sort, ids(got), tc.sort, tc.want)
+		}
+	}
+
+	first := list("?sort=amount:desc&page_size=2")
+	if !first.HasMore || first.NextCursor == "" || !slices.Equal(ids(first), []string{a, c}) {
+		t.Fatalf("first page by amount: %+v, want a and c with a next page", first)
+	}
+	second := list("?sort=amount:desc&page_size=2&cursor=" + first.NextCursor)
+	if second.HasMore || !slices.Equal(ids(second), []string{b}) {
+		t.Fatalf("second page by amount: %+v, want b and no more", second)
+	}
+	for _, tc := range []struct{ query, code string }{
+		{"?sort=number:asc", "invalid_sort"},
+		{"?sort=date:desc&cursor=" + first.NextCursor, "invalid_cursor"},
+		{"?status=paid", "invalid_filter"},
+		{"?q=a", "search_query_too_short"},
+	} {
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+tc.query, tok, nil)
+		if r.status != http.StatusBadRequest || errorCode(t, r.body) != tc.code {
+			t.Errorf("list receipts %q: %d %s, want 400 %s", tc.query, r.status, r.body, tc.code)
+		}
+	}
+}
+
+// AC3b part 3 item 5: an order refund may name the day it was paid (paid_on) over HTTP. The day is answered as the payment's
+// received_at; one after the business day is 422 paid_on date_in_future; one before the money came in is 422 paid_on
+// before_money; paid_on beside received_at, and a day that is no date, are refused.
+func TestE2E_OrdersRefundNamesTheDayItWasPaid(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	startFulfilmentStack(t, f.Pool)
+	tok := f.registerAndLogin(t, "refundday").AccessToken
+	lead := f.leadFor(t, tok)
+	_, orderID := f.quoteAndOrder(t, tok, lead)
+	orderPath := "/api/v1/orders/orders/" + orderID
+	clearedChequeOn(t, f, tok, lead, orderID, 25_000) // money paid on the order that a refund may pay back
+	today, err := time.Parse(time.DateOnly, businessToday())
+	if err != nil {
+		t.Fatalf("business today: %v", err)
+	}
+	refund := func(req ordersports.RecordPaymentRequest) httpResp {
+		req.Kind, req.Method, req.AmountPaise = "refund", "upi", 1_000
+		return f.authedJSON(t, http.MethodPost, orderPath+"/payments", tok, req)
+	}
+	expect := func(what string, r httpResp, status int, code string) {
+		t.Helper()
+		if r.status != status || (code != "" && !strings.Contains(string(r.body), code)) {
+			t.Errorf("%s: %d %s, want %d %s", what, r.status, r.body, status, code)
+		}
+	}
+	expect("a day after the business day", refund(ordersports.RecordPaymentRequest{PaidOn: today.AddDate(0, 0, 1).Format(time.DateOnly)}), http.StatusUnprocessableEntity, "date_in_future")
+	expect("a day before the money came in", refund(ordersports.RecordPaymentRequest{PaidOn: today.AddDate(0, 0, -3).Format(time.DateOnly)}), http.StatusUnprocessableEntity, "before_money")
+	expect("a day that is no date", refund(ordersports.RecordPaymentRequest{PaidOn: "yesterday"}), http.StatusBadRequest, "invalid_date")
+	expect("today", refund(ordersports.RecordPaymentRequest{PaidOn: today.Format(time.DateOnly)}), http.StatusCreated, "")
+
+	r := f.authedJSON(t, http.MethodGet, orderPath+"/payments", tok, nil)
+	var list ordersports.ListPaymentsResponse
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &list) != nil {
+		t.Fatalf("list the order's payments: %d %s", r.status, r.body)
+	}
+	found := false
+	for _, p := range list.Payments {
+		if p.Kind == "refund" {
+			found = true
+			if !expiry.BusinessDay(p.ReceivedAt, 330).Equal(today) { // the day itself, or now when the business day is ahead of UTC
+				t.Errorf("the refund's received_at %s, want the day it was paid %s", p.ReceivedAt, today)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the refund is not on the order's payments: %s", r.body)
+	}
+}
+
+// AC3b fix wave I1: "Try again" of a cancellation restarts the stall clock the order read shows. A cancel whose settlement has
+// not run reads stalled once it waited past the saga's stall time; the retry asks again and the order then reads not stalled
+// (so the person sees the retry did something), until it has waited that long again.
+func TestE2E_OrdersTryAgainOfACancellationRestartsItsStallClock(t *testing.T) {
+	var skew atomic.Int64
+	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
+	tok := f.registerAndLogin(t, "cancelclock").AccessToken
+	events := startOrderEventStack(t, f.Pool)
+	orderPath := ordersApprovedOrder(t, f, tok)
+	orderID := orderPath[len("/api/v1/orders/orders/"):]
+	payToken(t, f, tok, orderID, 25_000)
+
+	events.pause()
+	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel the order: %d %s", r.status, r.body)
+	}
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || c.Settlement != "pending" || c.Stalled {
+		t.Fatalf("a fresh cancel: %+v, want pending, not stalled", c)
+	}
+	skew.Store(int64(messaging.SagaStallAfter + time.Minute))
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || !c.Stalled {
+		t.Fatalf("a cancel unanswered past the stall time: %+v, want stalled", c)
+	}
+
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/orders/"+orderID+"/cancellations/retry", tok, nil)
+	var again ordersports.OrderDto
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &again) != nil || again.Cancellation == nil || again.Cancellation.Stalled {
+		t.Fatalf("the retry's answer: %d %s, want 200 pending and not stalled", r.status, r.body)
+	}
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || c.Settlement != "pending" || c.Stalled {
+		t.Fatalf("the order read after the retry: %+v, want pending, not stalled", c)
+	}
+	skew.Add(int64(messaging.SagaStallAfter + time.Minute))
+	if c := readOrder(t, f, tok, orderID).Cancellation; c == nil || !c.Stalled {
+		t.Fatalf("the retry unanswered past the stall time again: %+v, want stalled", c)
+	}
+	events.resume()
+}
+
+// AC3b fix wave I2 and wave 2 (F2): every state the reads call stalled has a way out. The states are the ones
+// [ordersports.StalledStates] lists, each with a scenario below (the test fails when one has none, or one is no state):
+// the order is left waiting, the clock moves past the stall time, each reads stalled, its Try again is the state's route
+// and answers 200 (never not_pending), and the read then says it is waiting afresh. The stock release waits because this
+// stack leaves out Inventory's answer ([inventorysubscribers.HandlerReleaseOnOrderReopened]).
+func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
+	var skew atomic.Int64
+	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
+	tok := f.registerAndLogin(t, "everystall").AccessToken
+	events := startOrderEventStackKeeping(t, f.Pool, func(h string) bool {
+		return orderEventStackHandler(h) && h != inventorysubscribers.HandlerReleaseOnOrderReopened
+	})
+	idOf := func(orderPath string) string { return strings.TrimPrefix(orderPath, "/api/v1/orders/orders/") }
+
+	stalledReceipt := func(id string) bool {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, receiptsPath+"?page_size=100", tok, nil)
+		var out ordersports.ListReceiptsResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("list receipts: %d %s", r.status, r.body)
+		}
+		for _, it := range out.Items {
+			if it.ID == id {
+				return it.Stalled
+			}
+		}
+		t.Fatalf("receipt %s is not in the list", id)
+		return false
+	}
+	type scenario struct {
+		route   string
+		stalled func() bool
+	}
+	// A state is left waiting in two parts: what needs the events running, then (they are paused) what needs them not to.
+	type state struct {
+		running func()
+		paused  func() scenario
+	}
+	var receiptCancelled, heldOrder, stockOrder string
+	states := map[string]state{
+		"token_pending": {paused: func() scenario {
+			pendingOrder := ordersApprovedOrder(t, f, tok)
+			o := readOrder(t, f, tok, idOf(pendingOrder))
+			pending := recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: o.CustomerLeadID, AmountPaise: 25_000, Method: "upi",
+				Reference: "UTR-" + uuid.NewString(), ReceivedOn: o.CreatedAt.UTC().Format(time.DateOnly), OrderID: idOf(pendingOrder)})
+			return scenario{receiptsPath + "/" + pending + "/retry", func() bool { return stalledReceipt(pending) }}
+		}},
+		"token_held": {
+			running: func() { heldOrder = ordersConfirmedOrder(t, f, tok) },
+			paused: func() scenario {
+				if r := f.authedJSON(t, http.MethodPost, heldOrder+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}); r.status != http.StatusOK {
+					t.Fatalf("pack: %d %s", r.status, r.body)
+				}
+				if r := f.authedJSON(t, http.MethodPost, heldOrder+"/invoice", tok, nil); r.status != http.StatusOK {
+					t.Fatalf("invoice: %d %s", r.status, r.body)
+				}
+				held := readOrder(t, f, tok, idOf(heldOrder)).Token.ReceiptID
+				return scenario{receiptsPath + "/" + held + "/retry", func() bool { return stalledReceipt(held) }}
+			},
+		},
+		"receipt_cancel": {
+			running: func() { receiptCancelled = payToken(t, f, tok, idOf(ordersApprovedOrder(t, f, tok)), 25_000) },
+			paused: func() scenario {
+				if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receiptCancelled+"/cancellations", tok,
+					ordersports.CancelReceiptRequest{Reason: "entered twice", Order: "back_to_quotation"}); r.status != http.StatusOK {
+					t.Fatalf("cancel the receipt: %d %s", r.status, r.body)
+				}
+				return scenario{receiptsPath + "/" + receiptCancelled + "/cancellations/retry", func() bool { return stalledReceipt(receiptCancelled) }}
+			},
+		},
+		"cancel_settlement": {paused: func() scenario {
+			cancelled := ordersApprovedOrder(t, f, tok)
+			if r := f.authedJSON(t, http.MethodPost, cancelled+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "customer withdrew"}); r.status != http.StatusOK {
+				t.Fatalf("cancel the order: %d %s", r.status, r.body)
+			}
+			return scenario{cancelled + "/cancellations/retry", func() bool {
+				c := readOrder(t, f, tok, idOf(cancelled)).Cancellation
+				return c != nil && c.Stalled
+			}}
+		}},
+		"stock_release": {
+			running: func() {
+				stockOrder = ordersConfirmedOrder(t, f, tok)
+				receipt := readOrder(t, f, tok, idOf(stockOrder)).Token.ReceiptID
+				if r := f.authedJSON(t, http.MethodPost, receiptsPath+"/"+receipt+"/cancellations", tok,
+					ordersports.CancelReceiptRequest{Reason: "the cheque came back", Order: "back_to_quotation"}); r.status != http.StatusOK {
+					t.Fatalf("cancel the token receipt: %d %s", r.status, r.body)
+				}
+				waitFor(t, "the order goes back to quotation and waits for its stock release", func() bool {
+					o := readOrder(t, f, tok, idOf(stockOrder))
+					return o.State == "quotation_approved" && o.StockRelease != nil
+				})
+			},
+			paused: func() scenario {
+				return scenario{stockOrder + "/stock-releases/retry", func() bool {
+					s := readOrder(t, f, tok, idOf(stockOrder)).StockRelease
+					return s != nil && s.Stalled
+				}}
+			},
+		},
+	}
+	registered := map[string]string{}
+	for _, s := range ordersports.StalledStates {
+		registered[string(s.Cause)] = s.Retry
+		if _, ok := states[string(s.Cause)]; !ok {
+			t.Errorf("%q is a stalled state of ordersports.StalledStates with no scenario here: add its way out", s.Cause)
+		}
+	}
+	for name := range states {
+		if _, ok := registered[name]; !ok {
+			t.Errorf("the scenario %q is no state of ordersports.StalledStates", name)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+
+	for _, s := range ordersports.StalledStates {
+		if r := states[string(s.Cause)].running; r != nil {
+			r()
+		}
+	}
+	events.pause()
+	scenarios := make([]scenario, 0, len(ordersports.StalledStates))
+	for _, s := range ordersports.StalledStates {
+		sc := states[string(s.Cause)].paused()
+		// the route the scenario tries is the state's own: {receiptId} / {orderId} filled in
+		method, pattern, _ := strings.Cut(s.Retry, " ")
+		tail := pattern[strings.LastIndex(pattern, "}")+1:]
+		if method != http.MethodPost || !strings.HasSuffix(sc.route, tail) {
+			t.Errorf("%s: the scenario tries %s, the state's retry is %s", s.Name, sc.route, s.Retry)
+		}
+		scenarios = append(scenarios, sc)
+	}
+	for i, sc := range scenarios {
+		if sc.stalled() {
+			t.Fatalf("%s: stalled before its time", ordersports.StalledStates[i].Name)
+		}
+	}
+	skew.Store(int64(messaging.SagaStallAfter + time.Minute))
+	for i, sc := range scenarios {
+		name := ordersports.StalledStates[i].Name
+		if !sc.stalled() {
+			t.Errorf("%s: not stalled past the stall time", name)
+			continue
+		}
+		if r := f.authedJSON(t, http.MethodPost, sc.route, tok, nil); r.status != http.StatusOK {
+			t.Errorf("%s: Try again %s answered %d %s, want 200", name, sc.route, r.status, r.body)
+		}
+		if sc.stalled() {
+			t.Errorf("%s: still stalled after Try again", name)
+		}
+	}
+	events.resume()
+}

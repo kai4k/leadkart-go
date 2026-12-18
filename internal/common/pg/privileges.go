@@ -34,6 +34,7 @@ var privilegeRevokingMigrations = []string{
 	"20261220020004_identity_impersonation_sessions_kept.sql", "20261220020006_identity_mfa_kept.sql",
 	"20261225010002_crm_lead_notes_kept.sql",
 	"20261226010001_platform_lead_accounts.sql", "20261226010008_platform_do_not_contact_register.sql", "20261226010009_platform_records_kept.sql",
+	"20261227010006_orders_receipt_effect_dismissals_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -124,6 +125,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"orders.order_token_answers": {"SELECT", "INSERT"},
 		// A receipt cancel's order step is recorded once; a redelivery reads it back (apply credit, the receipt-cancel saga).
 		"orders.receipt_order_effects": {"SELECT", "INSERT"},
+		// A dismissal of a failed order step is written once, never changed or deleted (AC3b, ADR 0071).
+		"orders.receipt_effect_dismissals": {"SELECT", "INSERT"},
 		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},

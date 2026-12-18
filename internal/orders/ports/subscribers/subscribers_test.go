@@ -329,6 +329,19 @@ func TestConsignmentDelivered_ReplayAcks(t *testing.T) {
 	require.Equal(t, order.StateDelivered, f.orderState(t))
 }
 
+// cancelOrder cancels the order as it stands (the settlement reads the cancel's request from the order, never from the event) and
+// returns the event of that cancel.
+func (f *fixture) cancelOrder(t *testing.T, reason string) *integrationevents.OrderCancelledV1 {
+	t.Helper()
+	o, err := f.orders.GetByID(t.Context(), f.tenantID, f.orderID)
+	require.NoError(t, err)
+	prior := o.State()
+	require.NoError(t, f.orders.UpdateByID(t.Context(), f.tenantID, f.orderID, func(o *order.Order) (bool, error) {
+		return true, o.Cancel(reason, "", nil, f.actor, "", now())
+	}))
+	return f.cancelledEvent(prior, reason)
+}
+
 // TestConsignmentDelivered_RedeliveryIsANoOp (round 2, item 1): the handler is replay-safe because
 // a redelivery to an order already delivered, or later (complete), changes nothing and writes
 // nothing: one delivered transition (one outbox event, so one audit row) however often the event
@@ -380,7 +393,7 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	inv, err := f.invoices.GetByOrderID(t.Context(), f.tenantID, f.orderID)
 	require.NoError(t, err)
 
-	evt := f.cancelledEvent(order.StateInvoiced, "customer withdrew")
+	evt := f.cancelOrder(t, "customer withdrew")
 	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
 
 	notes, err := f.notes.ListByInvoice(t.Context(), f.tenantID, inv.ID())
@@ -398,10 +411,12 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 	require.Len(t, notes, 1)
 	require.Equal(t, 1, f.settlements.Len())
 
-	// A malformed event (no member) and an order that is not there are never retried.
+	// The settlement is judged on the order's stored request (review m1), so an event that lost its member is no malformed one: it acks
+	// and settles nothing twice. An order that is not there is never retried.
 	bad := f.cancelledEvent(order.StateInvoiced, "x")
 	bad.CancelledByMembership = ""
-	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), bad)))
+	require.NoError(t, f.cancelComp.Handle(t.Context(), bad))
+	require.Equal(t, 1, f.settlements.Len())
 	gone := f.cancelledEvent(order.StateInvoiced, "x")
 	gone.OrderID = uuid.NewString()
 	require.True(t, messaging.IsNonRetryable(f.cancelComp.Handle(t.Context(), gone)))
@@ -412,12 +427,11 @@ func TestCancelCompensation_MintsCancellationNote(t *testing.T) {
 // Both ack without minting, and record the (empty) settlement.
 func TestCancelCompensation_NoReversalOutsideInvoicedWindow(t *testing.T) {
 	t.Parallel()
-	for _, prior := range []order.State{order.StateTokenPaid, order.StateConfirmed, order.StatePacked, order.StateDelivered} {
-		f := newFixture(t)
-		require.NoError(t, f.cancelComp.Handle(t.Context(), f.cancelledEvent(prior, "changed mind")))
-		require.Empty(t, f.notes.Store, "prior=%s must not mint", prior)
-		require.Equal(t, 1, f.settlements.Len(), "prior=%s is settled", prior)
-	}
+	f := newFixture(t)
+	evt := f.cancelOrder(t, "changed mind")
+	require.NoError(t, f.cancelComp.Handle(t.Context(), evt))
+	require.Empty(t, f.notes.Store, "prior=%s must not mint", evt.PriorState)
+	require.Equal(t, 1, f.settlements.Len(), "prior=%s is settled", evt.PriorState)
 }
 
 // TestAutoInvoice_ReplayAcks: a second order_packed delivery hits the

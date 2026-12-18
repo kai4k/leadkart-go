@@ -22,3 +22,11 @@ type Repository interface {
 	// GetByID returns the outcome of the receipt's cancel, or [ErrNotFound].
 	GetByID(ctx context.Context, tenantID tenant.ID, receiptID ID) (*Effect, error)
 }
+
+// DismissalWriter persists [Dismissal]s: a failed notice is dismissed once, the failed outcome never touched.
+//
+// arch-test:append-only table=orders.receipt_effect_dismissals — a person's word on a failed notice is written once, never changed or deleted (ADR 0071).
+type DismissalWriter interface {
+	// Add writes the dismissal in the transaction on ctx; a second one for the receipt is [ErrAlreadyDismissed].
+	Add(ctx context.Context, d Dismissal) error
+}

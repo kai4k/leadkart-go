@@ -64,15 +64,18 @@ func (m Method) IsValid() bool {
 
 // NewInput is the constructor input.
 type NewInput struct {
-	ID          ID
-	TenantID    tenant.ID
-	NumberSeq   int64
-	Actor       membership.ID
-	SupplierID  string
-	AmountPaise int64
-	Method      Method
-	Reference   string
-	PaidOn      time.Time
+	ID        ID
+	TenantID  tenant.ID
+	NumberSeq int64
+	Actor     membership.ID
+	// OperatorPersonID is LeadKart's operator person when staff record the payment inside the company's operator scope, else
+	// "": then Actor is empty (exactly one author, the member or this person).
+	OperatorPersonID string
+	SupplierID       string
+	AmountPaise      int64
+	Method           Method
+	Reference        string
+	PaidOn           time.Time
 	// AppliedPaise is what the entry sets against bills and opening payables at once (the sum of its
 	// applications), 0 to AmountPaise; the rest is on account.
 	AppliedPaise int64
@@ -95,7 +98,7 @@ type Payment struct {
 	cancelledBy  creditapplication.Author
 	version      int64
 	createdAt    time.Time
-	createdBy    membership.ID
+	createdBy    creditapplication.Author
 	events       []Event
 }
 
@@ -108,7 +111,8 @@ func New(in NewInput) (*Payment, error) {
 	if err := fieldcheck.UUID(ErrInvalid, "tenant_id", in.TenantID.String()); err != nil {
 		return nil, err
 	}
-	if err := fieldcheck.UUID(ErrInvalid, "actor", in.Actor.String()); err != nil {
+	author := creditapplication.Author{MembershipID: in.Actor, OperatorPersonID: in.OperatorPersonID}
+	if err := author.Check(ErrInvalid); err != nil {
 		return nil, err
 	}
 	if err := fieldcheck.UUID(ErrInvalid, "supplier_id", in.SupplierID); err != nil {
@@ -130,7 +134,7 @@ func New(in NewInput) (*Payment, error) {
 	now := in.Now.UTC()
 	p := &Payment{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, amount: in.AmountPaise,
 		method: in.Method, reference: ref, paidOn: in.PaidOn.UTC(), onAccount: in.AmountPaise - in.AppliedPaise,
-		createdAt: now, createdBy: in.Actor}
+		createdAt: now, createdBy: author}
 	p.recordEvent(Recorded{PaymentID: p.id, TenantID: p.tenantID, SupplierID: p.supplierID, AmountPaise: p.amount, At: now})
 	return p, nil
 }
@@ -231,7 +235,7 @@ type Snapshot struct {
 	CancelledBy  creditapplication.Author
 	Version      int64
 	CreatedAt    time.Time
-	CreatedBy    membership.ID
+	CreatedBy    creditapplication.Author
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -292,8 +296,9 @@ func (p *Payment) CancelledBy() creditapplication.Author { return p.cancelledBy 
 // CreatedAt returns the creation instant.
 func (p *Payment) CreatedAt() time.Time { return p.createdAt }
 
-// CreatedBy returns the member that recorded the payment.
-func (p *Payment) CreatedBy() membership.ID { return p.createdBy }
+// CreatedBy is who recorded the payment: the member, or LeadKart's operator person inside the company's operator scope (exactly
+// one; the session membership an operator's write moves with is never the author).
+func (p *Payment) CreatedBy() creditapplication.Author { return p.createdBy }
 
 // PullEvents drains the recorded domain events.
 func (p *Payment) PullEvents() []Event {

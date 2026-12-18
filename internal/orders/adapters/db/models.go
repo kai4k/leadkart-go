@@ -1256,17 +1256,29 @@ type OrdersOrder struct {
 	// GST state code of the customer (the state recorded on the lead), frozen from the approved quotation revision; never inferred.
 	PlaceOfSupply string
 	// Whether the company rounded the document total to the rupee (invoice.round_off = nearest_rupee) when the revision was made.
-	RoundOffRule            bool
-	CgstPaise               int64
-	SgstPaise               int64
-	IgstPaise               int64
-	RoundOffPaise           int64
-	TokenReceiptID          pgtype.UUID
-	TokenPaymentID          pgtype.UUID
-	ReservationRequestID    pgtype.UUID
-	StockReleaseRequestID   pgtype.UUID
-	StockReleaseRequestedAt pgtype.Timestamptz
-	CancelMoney             *string
+	RoundOffRule                bool
+	CgstPaise                   int64
+	SgstPaise                   int64
+	IgstPaise                   int64
+	RoundOffPaise               int64
+	TokenReceiptID              pgtype.UUID
+	TokenPaymentID              pgtype.UUID
+	ReservationRequestID        pgtype.UUID
+	StockReleaseRequestID       pgtype.UUID
+	StockReleaseRequestedAt     pgtype.Timestamptz
+	CancelMoney                 *string
+	CancelPriorState            *string
+	CancelRefundMethod          *string
+	CancelRefundReference       *string
+	CancelRefundOn              pgtype.Date
+	CancelledByMembershipID     pgtype.UUID
+	CancelledByOperatorPersonID pgtype.UUID
+	// When the settlement of the cancel was last asked for: the cancel's moment, or a retry's (the stall clock).
+	CancelRequestedAt                  pgtype.Timestamptz
+	StockReleasePriorState             *string
+	StockReleaseReservationRequestID   pgtype.UUID
+	StockReleaseReopenedAt             pgtype.Timestamptz
+	StockReleaseReopenedByMembershipID pgtype.UUID
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.
@@ -1372,6 +1384,30 @@ type OrdersReceipt struct {
 	CancelReason                string
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
+	// The LeadKart operator's person who recorded the receipt inside the company's operator scope (ADR 0080); exactly one of this and created_by_membership_id is set.
+	OperatorPersonID pgtype.UUID
+	// When the token request to the order was last sent again (a retry); NULL: the receipt's created_at.
+	TokenRequestedAt pgtype.Timestamptz
+	// The cancel's word to the order (actor, order_choice, order_state_seen, money, refund, money_seen_paise): what a retry of the order's step sends again.
+	CancelOrderRequest []byte
+	// When the cancel's word to the order was last sent: the cancel's moment, or a retry's (the stall clock).
+	CancelRequestedAt pgtype.Timestamptz
+	// The number as printed (documentnumber.Format: RCT- and at least four digits): the receipts list's number search is a prefix range over it.
+	NumberKey *string
+	// The reference lower-cased and trimmed, in byte order: the receipts list's reference search is a prefix range over it.
+	ReferenceKey *string
+	// The status the receipts list filters by: cancelled, pending and held (a token its order has not taken, or has), applied (nothing left on account), unapplied (all of it on account), partly_applied.
+	Status *string
+}
+
+// A failed order step of a receipt cancel, dismissed by a person who saw it: written once (who, when, why), never changed or deleted. Tenant-scoped, FORCE RLS.
+type OrdersReceiptEffectDismissal struct {
+	TenantID              pgtype.UUID
+	ReceiptID             pgtype.UUID
+	DismissedAt           pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	OperatorPersonID      pgtype.UUID
+	Reason                string
 }
 
 // How a token receipt cancel's order step ended (the receipt-cancel saga): applied, or failed with why (order_moved_on, money_changed) and the order's state then. One row per receipt, written in the order's transaction; a redelivery finds it. Never changed or deleted.
@@ -1958,6 +1994,14 @@ type PurchaseSupplierPayment struct {
 	CancelReason                string
 	CancelledByMembershipID     pgtype.UUID
 	CancelledByOperatorPersonID pgtype.UUID
+	// The LeadKart operator's person who recorded the payment inside the company's operator scope (ADR 0080); exactly one of this and created_by_membership_id is set.
+	OperatorPersonID pgtype.UUID
+	// The number as printed (docnumber.Format: PAY- and at least four digits): the payments list's number search is a prefix range over it.
+	NumberKey *string
+	// The reference lower-cased and trimmed, in byte order: the payments list's reference search is a prefix range over it.
+	ReferenceKey *string
+	// The status the payments list filters by: cancelled, applied (nothing left on account), unapplied (all of it on account), partly_applied.
+	Status *string
 }
 
 // Reference data from BRD Appendix C.5: a suggested GST rate (basis points) per ProductCategory. NOT applied to a product: the rate is the company GST rate entry the product names. Read-only for tenants; SuperAdmin write endpoint TODO.

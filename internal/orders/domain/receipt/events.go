@@ -17,7 +17,7 @@ type Event interface{ isReceiptEvent() }
 
 // Recorded — a customer receipt was recorded (Number is its RCT number; OnAccountPaise is what no application took at
 // entry; OrderID is set for a token receipt pending for an order, FromOrderID for a transfer from a cancelled order; By
-// is the member who recorded it).
+// is who recorded it, the author pair: the member, or the operator person with no membership).
 type Recorded struct {
 	ReceiptID      ID
 	TenantID       tenant.ID
@@ -27,8 +27,11 @@ type Recorded struct {
 	OnAccountPaise int64
 	OrderID        string
 	FromOrderID    string
-	By             membership.ID
-	At             time.Time
+	By             creditapplication.Author
+	// Actor is the membership the order's token steps move with (an operator's session membership included); never the
+	// author. Empty for a receipt that is not for an order.
+	Actor membership.ID
+	At    time.Time
 }
 
 func (Recorded) isReceiptEvent() {}
@@ -42,6 +45,16 @@ type TokenHeld struct {
 }
 
 func (TokenHeld) isReceiptEvent() {}
+
+// TokenApplicationRetried — someone tried again on a held token whose order's invoice has not applied it: the stall clock restarted at At.
+type TokenApplicationRetried struct {
+	ReceiptID ID
+	TenantID  tenant.ID
+	OrderID   string
+	At        time.Time
+}
+
+func (TokenApplicationRetried) isReceiptEvent() {}
 
 // TokenReleased — the receipt let go of its order, with the reason; its money is the customer's credit.
 type TokenReleased struct {

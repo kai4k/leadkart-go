@@ -116,6 +116,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/pack", orderManage(handlePackOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/invoice", orderManage(handleInvoiceOrder(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancel", orderManage(handleCancelOrder(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/cancellations/retry", orderManage(handleRetryOrderCancellation(log, a)))
+	mux.Handle("POST /api/v1/orders/orders/{orderId}/stock-releases/retry", orderManage(handleRetryStockRelease(log, a)))
 	mux.Handle("POST /api/v1/orders/orders/{orderId}/complete", orderManage(handleCompleteOrder(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/invoice", invoiceRead(handleGetInvoice(log, a)))
 	mux.Handle("GET /api/v1/orders/orders/{orderId}/payments", orderRead(handleListPayments(log, a)))
@@ -175,6 +177,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("GET /api/v1/orders/receipts", paymentRead(handleListReceipts(log, a)))
 	mux.Handle("GET /api/v1/orders/receipts/{receiptId}", paymentRead(handleGetReceipt(log, a)))
 	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/cancellations", paymentRecord(handleCancelReceipt(log, a)))
+	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/retry", paymentRecord(handleRetryTokenReceipt(log, a)))
+	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/cancellations/retry", paymentRecord(handleRetryReceiptCancel(log, a)))
+	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/effect-dismissals", paymentRecord(handleDismissReceiptEffect(log, a)))
 	mux.Handle("POST /api/v1/orders/receipts/{receiptId}/refunds", paymentRecord(handleRefundAdvance(log, a)))
 	mux.Handle("POST /api/v1/orders/advance-refunds/{advanceRefundId}/reversals", paymentRecord(handleReverseAdvanceRefund(log, a)))
 	mux.Handle("POST /api/v1/orders/credit-applications", paymentRecord(handleApplyCredit(log, a)))
@@ -769,10 +774,15 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		if !requireOrderInScope(w, log, r, a, tid, id, "record payment") {
 			return
 		}
+		paidOn, ok := parseDate(w, "paid_on", req.PaidOn)
+		if !ok {
+			return
+		}
 		res, err := a.Commands.RecordPayment.Handle(r.Context(), command.RecordPaymentCommand{
 			TenantID: tid, OrderID: id, Kind: req.Kind, Method: req.Method, AmountPaise: req.AmountPaise,
-			ExternalReference: req.ExternalReference, Notes: req.Notes, ReceivedAt: derefTime(req.ReceivedAt), RecordedByMembership: actor,
+			ExternalReference: req.ExternalReference, Notes: req.Notes, PaidOn: paidOn, RecordedByMembership: actor,
 		})
+		var field *command.FieldError
 		switch {
 		case err == nil:
 			answerOrderChildWrite(w, log, r, a, tid, id, "record payment", http.StatusCreated,
@@ -789,6 +799,8 @@ func handleRecordPayment(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, textlimit.ErrInvalid):
 			te, _ := textlimit.Of(err)
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, te.Code(), te.Error())
+		case errors.As(err, &field):
+			httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidation, map[string][]string{field.Field: {field.Reason}})
 		case errors.Is(err, payment.ErrChequeUseRegister):
 			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeChequeUseRegister, "log the cheque with POST /orders/cheques: it becomes a payment when it clears")
 		case errors.Is(err, payment.ErrInvalid):

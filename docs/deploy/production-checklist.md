@@ -201,6 +201,17 @@ their inbox, and the deciders of a request in theirs.
     retry (a phone switching networks) is treated as reuse and signed out: that is the
     price of the binding.
 
+- [ ] **Autovacuum on `platform.unverified_contacts` (the supply console's list).** Every walk of the contact list is an index-only scan
+    (its indexes INCLUDE what the filters and the cursor read), and the planner prices an index-only scan from the visibility map. On a table
+    whose pages are not all-visible (right after a bulk load, the supply imports included) it plans a small slice (a small city, a rare name, a
+    number's holders) as a bitmap scan and a Sort of the whole slice, and may read many times the 1,000-row scan budget
+    (`TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed` shows it). Autovacuum must stay on (no table-level override
+    switches it off) and run soon after a load: set `autovacuum_vacuum_insert_scale_factor = 0.02` and `autovacuum_vacuum_scale_factor = 0.05` on the
+    table (`ALTER TABLE platform.unverified_contacts SET (...)`; this repo sets no per-table autovacuum option in a migration, so it is a deploy setting) and run
+    `VACUUM (ANALYZE) platform.unverified_contacts` by hand at the end of every contact import. Check: `SELECT last_autovacuum,
+    n_dead_tup, n_ins_since_vacuum FROM pg_stat_user_tables WHERE relname = 'unverified_contacts'` stays recent, and
+    `relallvisible / relpages` of `pg_class` stays near 1.
+
 ## The application role
 
 `leadkart_app` is the runtime role of the api and the worker (non-owner, row-level
@@ -236,7 +247,7 @@ no UPDATE or DELETE on the sales-target history; `20261203010005_purchase_bill_r
 DELETE on the bill-to-receipt links; `20261203020005_identity_email_change_requests_kept`: no DELETE on
 the email-change requests; `20261210030002_imports_inbox_grants`: no UPDATE or DELETE on the source-key
 ledger, no DELETE on the Import inbox; `20261210040003_opening_balances_kept`: no UPDATE or DELETE on the
-opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests; `20261214210002_opening_bill_number_fill`: UPDATE back on the opening receivables, held to filling a bill's missing number by its trigger; `20261215000002_purchase_credit_applications_kept`: no UPDATE or DELETE on the credit applications; `20261217010002_orders_receipts_and_credit_applications_kept`: no DELETE on the customer receipts, no UPDATE or DELETE on the customer credit applications, the advance refunds or the order cancel settlements; `20261217010007_orders_token_answers`: the orders' answers to token receipts, re-created if missing, no UPDATE or DELETE on them; `20261217010011_dispatch_order_records_kept`: Dispatch's record of orders cancelled before their note existed, re-created if missing, no UPDATE or DELETE on it, and no DELETE on the orders' reopen record; `20261217010013_orders_receipt_order_effects_kept`: no UPDATE or DELETE on the recorded order steps of receipt cancels; `20261220020004_identity_impersonation_sessions_kept`: no DELETE on the impersonation sessions; `20261220020006_identity_mfa_kept`: no DELETE on the MFA factors or recovery codes; `20261225010002_crm_lead_notes_kept`: no UPDATE or DELETE on the notes on a lead; `20261226010001_platform_lead_accounts`: the lead accounts and their ledger, re-created if missing, no DELETE on the accounts, the leads or their purchases, no UPDATE or DELETE on the ledger; `20261226010008_platform_do_not_contact_register`: the do-not-contact register, no DELETE on it; `20261226010009_platform_records_kept`: no DELETE on the supply contacts, the verification calls or the lead tiers, no UPDATE on the verification calls), then run `migrate up` once more for River's grants. The base grants hand the
+opening receivables, no DELETE on the opening payables; `20261211000003_identity_membership_logins_kept`: no DELETE on the logins; `20261212060002_imports_claimed_keys_grants`: no UPDATE or DELETE on the claimed keys; `20261212090006_inventory_stock_requests_grants`: no UPDATE or DELETE on the stock requests; `20261214210002_opening_bill_number_fill`: UPDATE back on the opening receivables, held to filling a bill's missing number by its trigger; `20261215000002_purchase_credit_applications_kept`: no UPDATE or DELETE on the credit applications; `20261217010002_orders_receipts_and_credit_applications_kept`: no DELETE on the customer receipts, no UPDATE or DELETE on the customer credit applications, the advance refunds or the order cancel settlements; `20261217010007_orders_token_answers`: the orders' answers to token receipts, re-created if missing, no UPDATE or DELETE on them; `20261217010011_dispatch_order_records_kept`: Dispatch's record of orders cancelled before their note existed, re-created if missing, no UPDATE or DELETE on it, and no DELETE on the orders' reopen record; `20261217010013_orders_receipt_order_effects_kept`: no UPDATE or DELETE on the recorded order steps of receipt cancels; `20261220020004_identity_impersonation_sessions_kept`: no DELETE on the impersonation sessions; `20261220020006_identity_mfa_kept`: no DELETE on the MFA factors or recovery codes; `20261225010002_crm_lead_notes_kept`: no UPDATE or DELETE on the notes on a lead; `20261226010001_platform_lead_accounts`: the lead accounts and their ledger, re-created if missing, no DELETE on the accounts, the leads or their purchases, no UPDATE or DELETE on the ledger; `20261226010008_platform_do_not_contact_register`: the do-not-contact register, no DELETE on it; `20261226010009_platform_records_kept`: no DELETE on the supply contacts, the verification calls or the lead tiers, no UPDATE on the verification calls; `20261227010006_orders_receipt_effect_dismissals_kept`: no UPDATE or DELETE on the dismissals of failed order steps), then run `migrate up` once more for River's grants. The base grants hand the
 role DELETE on every table; skipping the later two leaves it on the audit trail, and the
 api and the worker refuse to boot (`holds DELETE on table common.audit_log_entry, which
 is append-only`). Each block is idempotent:
@@ -265,7 +276,8 @@ for f in migrations/20260606000001_application_role_grants.sql migrations/202611
          migrations/20261225010002_crm_lead_notes_kept.sql \
          migrations/20261226010001_platform_lead_accounts.sql \
          migrations/20261226010008_platform_do_not_contact_register.sql \
-         migrations/20261226010009_platform_records_kept.sql; do
+         migrations/20261226010009_platform_records_kept.sql \
+         migrations/20261227010006_orders_receipt_effect_dismissals_kept.sql; do
   sed -n '/^-- +goose Up/,/^-- +goose Down/p' "$f" | psql -v ON_ERROR_STOP=1 "$OWNER_DATABASE_URL"
 done
 ```

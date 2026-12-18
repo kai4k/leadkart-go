@@ -164,7 +164,7 @@ func TestRefund_CappedAtTheInvoicesUnappliedCredit(t *testing.T) {
 			t.Parallel()
 			r := newCancelRig(t)
 			payments := paymenttest.NewFakeRepository()
-			h := command.NewRecordPaymentHandler(fakeUoW{}, r.tokenRig.money, r.orders, payments, fixedFacts{tc.facts}, now,
+			h := command.NewRecordPaymentHandler(fakeUoW{}, r.tokenRig.money, r.orders, payments, fixedFacts{tc.facts}, now, fakeTerms{days: 30},
 				func() payment.ID { return payment.ID(uuid.NewString()) })
 			refund := func(amount int64) error {
 				_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: r.tid, OrderID: r.orderID, Kind: string(payment.KindRefund),
@@ -180,7 +180,7 @@ func TestRefund_CappedAtTheInvoicesUnappliedCredit(t *testing.T) {
 	}
 	r := newCancelRig(t)
 	h := command.NewRecordPaymentHandler(fakeUoW{}, r.tokenRig.money, r.orders, paymenttest.NewFakeRepository(),
-		fixedFacts{order.MoneyFacts{Invoiced: true, NetPaymentsPaise: 5_000}}, now, func() payment.ID { return payment.ID(uuid.NewString()) })
+		fixedFacts{order.MoneyFacts{Invoiced: true, NetPaymentsPaise: 5_000}}, now, fakeTerms{days: 30}, func() payment.ID { return payment.ID(uuid.NewString()) })
 	_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: r.tid, OrderID: r.orderID, Kind: string(payment.KindRefund),
 		Method: string(payment.MethodNEFT), AmountPaise: 1, RecordedByMembership: r.by})
 	require.ErrorIs(t, err, receivable.ErrOpening)

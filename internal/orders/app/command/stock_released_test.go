@@ -143,3 +143,31 @@ func TestReturnToQuotation_ConfirmWaitsForTheStockRelease(t *testing.T) {
 	require.NotEqual(t, first[0].ReservationRequestID, all[2].ReservationRequestID, "the reconfirm reserves under a new request")
 	require.Equal(t, all[2].ReservationRequestID, r.order(t).ReservationRequestID())
 }
+
+// AC3b fix wave 2 (F2): "Try again" of a stalled stock release asks Inventory again under the same release request, the
+// reopen as the first ask made it, the stall clock restarted; with no release waiting, nothing is pending.
+func TestResendStockRelease(t *testing.T) {
+	t.Parallel()
+	r := newReopenRig(t)
+	resend := command.NewResendStockReleaseHandler(r.orders, now)
+	cmd := command.ResendStockReleaseCommand{TenantID: r.tid, OrderID: r.orderID}
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd), command.ErrNothingPending, "no release waits")
+
+	require.NoError(t, r.confirm(t))
+	require.True(t, r.reopen(t, r.token))
+	releaseID, _ := r.order(t).StockReleasePending()
+	first := r.orders.DrainedEvents
+	r.orders.DrainedEvents = nil
+
+	require.NoError(t, resend.Handle(t.Context(), cmd))
+	require.Len(t, r.orders.DrainedEvents, 1)
+	require.Equal(t, first[len(first)-1], r.orders.DrainedEvents[0], "the same request, as it was asked")
+	again, _ := r.order(t).StockReleasePending()
+	require.Equal(t, releaseID, again)
+
+	r.released(t, releaseID)
+	r.orders.DrainedEvents = nil
+	require.ErrorIs(t, resend.Handle(t.Context(), cmd), command.ErrNothingPending, "answered: nothing is pending")
+	require.Empty(t, r.orders.DrainedEvents)
+	require.ErrorIs(t, resend.Handle(t.Context(), command.ResendStockReleaseCommand{TenantID: r.tid, OrderID: order.ID(uuid.NewString())}), order.ErrNotFound)
+}

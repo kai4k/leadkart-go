@@ -154,13 +154,6 @@ func CallerOf(r *http.Request) approval.Caller {
 	}
 }
 
-func derefTime(t *time.Time) time.Time {
-	if t == nil {
-		return time.Time{}
-	}
-	return *t
-}
-
 // ----- error mapping --------------------------------------------------------
 
 // orderScope / quotationScope resolve the caller's lead scope for the two
@@ -304,6 +297,11 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 			dto.ReceiptEffects = append(dto.ReceiptEffects, ReceiptEffectDto{ReceiptID: e.ReceiptID, ReceiptNumber: e.ReceiptNumber,
 				Status: query.OrderEffectFailed, Reason: e.Reason, OrderState: e.OrderState, OccurredAt: e.OccurredAt})
 		}
+		held, err := a.Queries.OrderHeldMoney.Handle(ctx, query.OrderHeldMoneyQuery{TenantID: tid, Order: *v, Earmarked: res.Earmarked})
+		if err != nil {
+			return OrderDto{}, err
+		}
+		dto.HeldMoney = heldMoneyDto(held)
 		cancelled, err := a.Queries.OrderCancellation.Handle(ctx, query.OrderCancellationQuery{TenantID: tid, Order: *v})
 		if err != nil {
 			return OrderDto{}, err
@@ -315,6 +313,20 @@ func readOrderDto(ctx context.Context, a app.Application, tid tenant.ID, id orde
 		}
 	}
 	return dto, nil
+}
+
+// heldMoneyDto is the order read's held money, nil when the order holds none; its lists are never null.
+func heldMoneyDto(v *query.HeldMoneyView) *HeldMoneyDto {
+	if v == nil {
+		return nil
+	}
+	out := &HeldMoneyDto{AmountPaise: v.AmountPaise, Receipts: make([]HeldMoneyReceiptDto, 0, len(v.Receipts)),
+		Choices: make([]string, 0, len(v.Choices)), BlockedBy: v.BlockedBy}
+	for _, r := range v.Receipts {
+		out.Receipts = append(out.Receipts, HeldMoneyReceiptDto{ID: r.ID, Number: r.Number, AmountPaise: r.AmountPaise})
+	}
+	out.Choices = append(out.Choices, v.Choices...)
+	return out
 }
 
 // answerOrderChildWrite answers a write on an order's sub-resource (record payment, credit
@@ -436,6 +448,8 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 	switch {
 	case mapCancelMoney(w, err):
 		// a cancel's money refusal (Task 10)
+	case errors.Is(err, command.ErrNothingPending), errors.Is(err, order.ErrNotCancelled):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeNotPending, "the order's cancellation is not waiting for its settlement")
 	case errors.As(err, &hold):
 		reasons := make([]string, len(hold.Reasons))
 		for i, rs := range hold.Reasons {

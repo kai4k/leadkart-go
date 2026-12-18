@@ -585,3 +585,120 @@ func TestMiddleware_PanicsOnNilNow(t *testing.T) {
 	}()
 	idempotency.Middleware(idempotency.NewInMemoryStore(time.Now), nil, 0, defaultTestKeyer, quietLog())
 }
+
+// slowDownstream blocks until released, so a second request with the same command id arrives while the first runs.
+type slowDownstream struct {
+	calls   atomic.Int32
+	started chan struct{}
+	release chan struct{}
+	status  int
+}
+
+func newSlowDownstream(status int) *slowDownstream {
+	return &slowDownstream{started: make(chan struct{}, 8), release: make(chan struct{}), status: status}
+}
+
+func (d *slowDownstream) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n := d.calls.Add(1)
+		d.started <- struct{}{}
+		<-d.release
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(d.status)
+		_, _ = io.WriteString(w, `{"call":`+string(rune('0'+n))+`}`)
+	})
+}
+
+// serve runs the middleware on one request in a goroutine and returns what it answered once done.
+func serve(t *testing.T, mw http.Handler, body, cmdID string) <-chan *httptest.ResponseRecorder {
+	t.Helper()
+	out := make(chan *httptest.ResponseRecorder, 1)
+	req := newPOST(t, body, cmdID)
+	go func() {
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, req)
+		out <- rec
+	}()
+	return out
+}
+
+// Review AC3 M5: two requests at once under one command id never get two different answers. The second waits for the
+// first, then is answered from what the first stored: the command ran once, both answers are the same, the second marked as
+// a replay.
+func TestMiddleware_ASecondRequestUnderTheSameIdWaitsAndGetsTheFirstAnswer(t *testing.T) {
+	t.Parallel()
+	d := newSlowDownstream(http.StatusOK)
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
+	id := uuid.NewString()
+
+	first := serve(t, mw, `{"x":1}`, id)
+	<-d.started
+	second := serve(t, mw, `{"x":1}`, id)
+	select {
+	case <-second:
+		t.Fatal("the second answered while the first still ran")
+	case <-time.After(100 * time.Millisecond): // arch-test:no-synctest: the middleware waits on a real timer
+	}
+	close(d.release)
+	a, b := <-first, <-second
+
+	if d.calls.Load() != 1 {
+		t.Fatalf("the command ran %d times, want 1", d.calls.Load())
+	}
+	if a.Body.String() != b.Body.String() || a.Code != b.Code {
+		t.Fatalf("two answers for one command id: %d %q and %d %q", a.Code, a.Body.String(), b.Code, b.Body.String())
+	}
+	if b.Header().Get(idempotency.ReplayHeader) != "true" || a.Header().Get(idempotency.ReplayHeader) != "" {
+		t.Errorf("replay headers: first %q, second %q", a.Header().Get(idempotency.ReplayHeader), b.Header().Get(idempotency.ReplayHeader))
+	}
+}
+
+// A first request that fails stores nothing, so the one that waited runs the command itself (a failed command is retried).
+func TestMiddleware_ASecondRequestRunsItselfWhenTheFirstFailed(t *testing.T) {
+	t.Parallel()
+	d := newSlowDownstream(http.StatusInternalServerError)
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.Middleware(store, time.Now, 0, defaultTestKeyer, quietLog())(d.handler())
+	id := uuid.NewString()
+
+	first := serve(t, mw, `{}`, id)
+	<-d.started
+	second := serve(t, mw, `{}`, id)
+	d.release <- struct{}{} // lets the first fail
+	<-d.started             // the second runs the command
+	close(d.release)
+	<-first
+	if got := <-second; got.Code != http.StatusInternalServerError {
+		t.Fatalf("second: %d", got.Code)
+	}
+	if d.calls.Load() != 2 {
+		t.Fatalf("the command ran %d times, want 2", d.calls.Load())
+	}
+}
+
+// A wait past the middleware's budget is 409 idempotency.in_progress with Retry-After: the client asks again with the same
+// id; nothing ran twice. The same id with another body in flight is the key-reuse refusal.
+func TestMiddleware_AWaitPastTheBudgetIs409InProgress(t *testing.T) {
+	t.Parallel()
+	d := newSlowDownstream(http.StatusOK)
+	store := idempotency.NewInMemoryStore(time.Now)
+	mw := idempotency.MiddlewareWithOversize(store, time.Now, 0, defaultTestKeyer, quietLog(), nil, idempotency.WithInFlightWait(50*time.Millisecond))(d.handler())
+	id := uuid.NewString()
+
+	first := serve(t, mw, `{"x":1}`, id)
+	<-d.started
+	got := <-serve(t, mw, `{"x":1}`, id)
+	if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "idempotency.in_progress") || got.Header().Get("Retry-After") == "" {
+		t.Fatalf("waiting past the budget: %d %q Retry-After=%q", got.Code, got.Body.String(), got.Header().Get("Retry-After"))
+	}
+	other := <-serve(t, mw, `{"x":2}`, id)
+	if other.Code != http.StatusUnprocessableEntity || !strings.Contains(other.Body.String(), "idempotency.key_reuse") {
+		t.Fatalf("another body in flight: %d %q", other.Code, other.Body.String())
+	}
+	close(d.release)
+	<-first
+	if d.calls.Load() != 1 {
+		t.Fatalf("the command ran %d times, want 1", d.calls.Load())
+	}
+}

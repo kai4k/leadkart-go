@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -138,7 +139,7 @@ func TestRecordPayment_OnlyARefundIsRecordedByHand(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	payments := paymenttest.NewFakeRepository()
 	orderID := approvedOrder(t, orders, tid, actor)
-	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, fakeTerms{days: 30}, payID)
 
 	for _, kind := range []string{"token", string(payment.KindFull), string(payment.KindChequeReturn)} {
 		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
@@ -157,7 +158,7 @@ func TestRecordPayment_UnknownOrderIsRefusedAndWritesNothing(t *testing.T) {
 	orders := ordertest.NewFakeRepository()
 	payments := paymenttest.NewFakeRepository()
 	otherTenantsOrder := seedOrderRow(t, orders, tenant.ID(uuid.NewString()))
-	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, payID)
+	h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{}, now, fakeTerms{days: 30}, payID)
 
 	for name, orderID := range map[string]order.ID{"unknown id": oID(), "another tenant's order": otherTenantsOrder} {
 		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{
@@ -198,4 +199,75 @@ func TestMintCreditNote_ReadsTheInvoiceOnce(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 1, invoices.reads)
+}
+
+// AC3b part 3 item 5: a refund may name the day it was paid (paid_on). The day is stored as the payment's received_at (the
+// civil day, midnight UTC, as a cancel's refund day is); absent is now; a day after the company's business day is
+// date_in_future; a refund is never dated before the newest of the money it pays back came in (before_money), the rule of a
+// receipt cancel's refund.
+func TestRecordPayment_ARefundMayNameTheDayItWasPaid(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	today := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC) // now() is noon of it, offset 0
+	facts := order.MoneyFacts{NetPaymentsPaise: 80000, NewestAppliedOn: today.AddDate(0, 0, -2)}
+	record := func(paidOn time.Time) (*paymenttest.FakeRepository, error) {
+		orders := ordertest.NewFakeRepository()
+		payments := paymenttest.NewFakeRepository()
+		orderID := approvedOrder(t, orders, tid, actor)
+		h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{facts}, now, fakeTerms{days: 30}, payID)
+		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: tid, OrderID: orderID, Kind: "refund", Method: "upi",
+			AmountPaise: 100, PaidOn: paidOn, RecordedByMembership: actor})
+		return payments, err
+	}
+
+	payments, err := record(today.AddDate(0, 0, -1))
+	require.NoError(t, err)
+	require.Len(t, payments.Store, 1)
+	for _, p := range payments.Store {
+		require.True(t, today.AddDate(0, 0, -1).Equal(p.ReceivedAt()), "received_at is the day it was paid: %s", p.ReceivedAt())
+	}
+
+	payments, err = record(time.Time{})
+	require.NoError(t, err)
+	for _, p := range payments.Store {
+		require.True(t, now().Equal(p.ReceivedAt()), "no day named: now")
+	}
+
+	_, err = record(today.AddDate(0, 0, 1))
+	require.ErrorIs(t, err, command.ErrFutureDate)
+	var field *command.FieldError
+	require.ErrorAs(t, err, &field)
+	require.Equal(t, "paid_on", field.Field)
+	require.Equal(t, "date_in_future", field.Reason)
+
+	_, err = record(today.AddDate(0, 0, -3))
+	require.ErrorIs(t, err, command.ErrRefundBeforeMoney)
+	require.ErrorAs(t, err, &field)
+	require.Equal(t, "before_money", field.Reason)
+}
+
+// AC3b fix wave m2: a refund's paid_on is a business day of the company's own offset, so the instant stored is the day's start
+// there (never 00:00 UTC, which belongs to the day before west of UTC), or now when the day is today.
+func TestRecordPayment_ARefundDayIsStoredAsTheBusinessDaysStartInTheCompanysOffset(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	const west = -300 // five hours west of UTC: noon UTC is 07:00 on the same business day
+	record := func(paidOn time.Time) *paymenttest.FakeRepository {
+		orders := ordertest.NewFakeRepository()
+		payments := paymenttest.NewFakeRepository()
+		orderID := approvedOrder(t, orders, tid, actor)
+		h := command.NewRecordPaymentHandler(fakeUoW{}, &fakeMoneyLock{}, orders, payments, fixedFacts{order.MoneyFacts{NetPaymentsPaise: 80000}}, now, fakeTerms{days: 30, offset: west}, payID)
+		_, err := h.Handle(t.Context(), command.RecordPaymentCommand{TenantID: tid, OrderID: orderID, Kind: "refund", Method: "upi", AmountPaise: 100, PaidOn: paidOn, RecordedByMembership: actor})
+		require.NoError(t, err)
+		return payments
+	}
+	for _, p := range record(time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)).Store {
+		require.Equal(t, time.Date(2026, 5, 31, 5, 0, 0, 0, time.UTC), p.ReceivedAt().UTC(), "the day's start at UTC-05:00")
+		require.Equal(t, time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC), expiry.BusinessDay(p.ReceivedAt(), west), "and that instant is on the day named")
+	}
+	for _, p := range record(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)).Store {
+		require.True(t, now().Equal(p.ReceivedAt()), "today: now")
+	}
 }

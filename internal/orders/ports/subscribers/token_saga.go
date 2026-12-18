@@ -41,15 +41,15 @@ func NewTokenSagaSubscriber(accept command.AcceptTokenReceiptHandler, hold comma
 	return &TokenSagaSubscriber{accept: accept, hold: hold, release: release}
 }
 
-// HandleReceiptRecorded is the typed cqrs handler for `orders.receipt_recorded.v1`: a receipt for an order goes to the
+// HandleReceiptRecorded is the typed cqrs handler for `orders.receipt_recorded.v2`: a receipt for an order goes to the
 // order; any other receipt is not the saga's.
-func (s *TokenSagaSubscriber) HandleReceiptRecorded(ctx context.Context, evt *integrationevents.ReceiptRecordedV1) error {
+func (s *TokenSagaSubscriber) HandleReceiptRecorded(ctx context.Context, evt *integrationevents.ReceiptRecordedV2) error {
 	if evt.OrderID == "" {
 		return nil
 	}
 	return tokenSagaError("accept", s.accept.Handle(ctx, command.AcceptTokenReceiptCommand{
 		TenantID: tenant.ID(evt.TenantIDClaim.String()), OrderID: order.ID(evt.OrderID), ReceiptID: receipt.ID(evt.ReceiptID),
-		By: membership.ID(evt.RecordedByMembershipID),
+		By: membership.ID(evt.ByMembershipID),
 	}))
 }
 
@@ -82,7 +82,7 @@ func tokenSagaError(step string, err error) error {
 	}
 }
 
-// TokenSagaHandlers returns the token saga's three handlers (orders.receipt_recorded.v1, orders.order_token_accepted.v1
+// TokenSagaHandlers returns the token saga's three handlers (orders.receipt_recorded.v2, orders.order_token_accepted.v1
 // and orders.order_token_refused.v1); a nil subscriber yields none.
 func TokenSagaHandlers(s *TokenSagaSubscriber) []cqrs.EventHandler {
 	if s == nil {

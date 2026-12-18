@@ -212,7 +212,7 @@ func fromCreditEvent(d any) (ev Event, known bool, err error) {
 		ev, err = receiptRecorded(e)
 	case receipt.Cancelled:
 		ev, err = receiptCancelled(e)
-	case receipt.TokenHeld, receipt.TokenReleased, receipt.TokenApplied:
+	case receipt.TokenHeld, receipt.TokenReleased, receipt.TokenApplied, receipt.TokenApplicationRetried:
 		return nil, true, nil // intentional suppression — intra-module token-saga steps
 	case creditapplication.Applied:
 		ev, err = creditApplied(e)
@@ -253,13 +253,16 @@ func receiptRecorded(e receipt.Recorded) (Event, error) {
 		return nil, err
 	}
 	if err := checkUUIDs(uuidField{"receipt_id", e.ReceiptID.String(), false}, uuidField{"customer_lead_id", e.CustomerLeadID, false},
-		uuidField{"recorded_by_membership_id", e.By.String(), false}, uuidField{"order_id", e.OrderID, true},
+		uuidField{"recorded_by_membership_id", e.By.MembershipID.String(), e.By.OperatorPersonID != ""},
+		uuidField{"recorded_by_operator_person_id", e.By.OperatorPersonID, e.By.MembershipID != ""},
+		uuidField{"by_membership_id", e.Actor.String(), e.OrderID == ""},
+		uuidField{"order_id", e.OrderID, true},
 		uuidField{"from_order_id", e.FromOrderID, true}); err != nil {
 		return nil, err
 	}
-	return ReceiptRecordedV1{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), Number: e.Number, CustomerLeadID: e.CustomerLeadID,
+	return ReceiptRecordedV2{TenantIDClaim: tid, ReceiptID: e.ReceiptID.String(), Number: e.Number, CustomerLeadID: e.CustomerLeadID,
 		AmountPaise: e.AmountPaise, OnAccountPaise: e.OnAccountPaise, OrderID: e.OrderID, FromOrderID: e.FromOrderID,
-		RecordedByMembershipID: e.By.String(), OccurredAtUTC: e.At.UTC()}, nil
+		ByMembershipID: e.Actor.String(), RecordedByMembershipID: e.By.MembershipID.String(), RecordedByOperatorPersonID: e.By.OperatorPersonID, OccurredAtUTC: e.At.UTC()}, nil
 }
 
 // receiptCancelled maps a cancel. by_membership_id is the actor the order's step moves the order with (required: a

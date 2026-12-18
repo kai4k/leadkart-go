@@ -25,7 +25,8 @@
 SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
        p.issued_at, p.due_on, p.billed_paise, p.received_paise, p.credited_paise, p.written_off_paise, p.charges_paise,
        p.outstanding_paise, p.applied_in_paise, p.applied_out_paise, p.in_cheques_paise, p.last_reminded_at,
-       orders.customer_credit_to_apply_paise(p.tenant_id, p.customer_lead_id)::bigint AS customer_credit_to_apply_paise
+       orders.customer_credit_to_apply_paise(p.tenant_id, p.customer_lead_id)::bigint AS customer_credit_to_apply_paise,
+       COALESCE(orders.order_settling(p.tenant_id, p.order_id), false)::boolean AS settling
 FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id,
                r.invoice_number, r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise,
                r.charges_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise, r.in_cheques_paise, r.last_reminded_at
@@ -52,7 +53,8 @@ ORDER  BY p.due_on, p.document_id;
 SELECT invoice_id, order_id, customer_lead_id, invoice_number, issued_at, due_on,
        billed_paise, received_paise, credited_paise, written_off_paise, charges_paise, outstanding_paise,
        applied_in_paise, applied_out_paise, in_cheques_paise, last_reminded_at,
-       orders.customer_credit_to_apply_paise(tenant_id, customer_lead_id)::bigint AS customer_credit_to_apply_paise
+       orders.customer_credit_to_apply_paise(tenant_id, customer_lead_id)::bigint AS customer_credit_to_apply_paise,
+       COALESCE(orders.order_settling(tenant_id, order_id), false)::boolean AS settling
 FROM   orders.receivables
 WHERE  tenant_id  = sqlc.arg('tenant_id')
 AND    invoice_id = sqlc.arg('invoice_id');

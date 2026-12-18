@@ -181,7 +181,11 @@ type PayableRow struct {
 	Review           string
 	TotalPaise       int64
 	OutstandingPaise int64
-	DaysPastDue      int
+	// SupplierCreditPaise is what stands to the company's credit with the supplier and is not applied to any bill yet
+	// (the sum of GET /purchase/suppliers/{id}/credits), so the list shows that a bill could be settled from it. 0 where the
+	// list does not read it (the job-work summary's due bills).
+	SupplierCreditPaise int64
+	DaysPastDue         int
 }
 
 // Ageing is the company's payables by days past due at one day.

@@ -108,7 +108,7 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: HomeCollectedByDay :many
 -- What came in per business day over the window: the receipts (plan 2 Task 11), not cancelled, by the day received
--- (received_on in [received_on_from, received_on_to), a short range of idx_orders_receipts_tenant_received), and the
+-- (received_on in [received_on_from, received_on_to), a short range of idx_orders_receipts_tenant_date), and the
 -- payments over [received_from, received_to) (a short range of idx_orders_payments_tenant_received): the money of a
 -- cheque that cleared, and the hand payments still recorded on an order. A cheque that comes back after it cleared
 -- (`cheque_return`) takes its money back on the day it came back, so it counts negative that day. Not collections:
@@ -120,9 +120,9 @@ LIMIT  sqlc.arg('row_limit');
 -- day_zero is the first instant of the business day received_on_from, and a payment's day is the whole days
 -- since it (a fixed UTC offset has 24-hour days); a receipt's day is its date less received_on_from. No timestamptz is
 -- cast to a date, so the database session's TimeZone never matters (review RG1-I5).
--- The receipts arm sums each day inside the arm (fix round, review M1): a walk of idx_orders_receipts_tenant_received
--- feeds that grouping in index order with no Sort, which keeps a generic plan off idx_orders_receipts_customer_received
--- (both partial on cancelled_at IS NULL and tenant-led); the reader plans it as any other read.
+-- The receipts arm sums each day inside the arm (fix round, review M1): a walk of idx_orders_receipts_tenant_date
+-- feeds that grouping in index order with no Sort, which keeps a generic plan off the customers' indexes
+-- (cancelled receipts and order transfers are a residual of the window's few rows: one index on the received date serves the list and the Home); the reader plans it as any other read.
 SELECT x.day_index, sum(x.paise)::bigint AS paise
 FROM (
     SELECT (floor(extract(epoch FROM (p.received_at - sqlc.arg('day_zero')::timestamptz)) / 86400))::int AS day_index,
@@ -155,11 +155,11 @@ ORDER  BY 1;
 -- The newest money received in the whole company (plan 2 Task 11): receipts (not cancelled, not an order transfer)
 -- and payments (not a refund, a returned cheque or a transfer out), in ONE order (F28): the business day (a receipt's
 -- received_on; a payment's received_at as whole days since day_zero, the first instant of the business day first_day),
--- then the instant (a receipt's created_at, a payment's received_at), then the id. Each arm walks its index in that
+-- then the instant (a receipt's creation, a payment's received_at), then the id. A receipt's instant within its day is its id: receipt ids are UUIDv7 minted with created_at, so the arm orders by (received_on, id), the one index idx_orders_receipts_tenant_date serves (owner, AC3b fix wave). Each arm walks its index in that
 -- order, bounded in its own subquery (ORDER BY + LIMIT): the payments through idx_orders_payments_tenant_received
 -- (newest first, then a primary-key lookup of each of the few orders for its customer: a load-bearing fence pinned by
 -- the Home plan gate, as with a plain join the planner may drive from the company's orders and sort all of its
--- payments), the receipts through idx_orders_receipts_tenant_received backwards. The merge sorts at most 2 x row_limit
+-- payments), the receipts through idx_orders_receipts_tenant_date backwards. The merge sorts at most 2 x row_limit
 -- rows. day_index counts from first_day; the reader turns it back into the date.
 SELECT x.id, x.customer_lead_id, x.amount_paise, x.day_index, x.at
 FROM (
@@ -180,7 +180,7 @@ FROM (
             WHERE  w.tenant_id = sqlc.arg('tenant_id')
             AND    w.cancelled_at IS NULL
             AND    w.method <> 'order_transfer'
-            ORDER  BY w.received_on DESC, w.created_at DESC, w.id DESC
+            ORDER  BY w.received_on DESC, w.id DESC
             LIMIT  sqlc.arg('row_limit')) c
 ) x
 ORDER  BY x.day_index DESC, x.at DESC, x.id DESC
@@ -189,7 +189,7 @@ LIMIT  sqlc.arg('row_limit');
 -- name: HomeRecentPaymentsOfLeads :many
 -- The same list for a restricted scope: for each of the caller's customer leads, its newest row_limit payments
 -- (idx_orders_payments_customer_received: a payment names its order's customer, migration 20261217010015) and its newest
--- row_limit receipts (idx_orders_receipts_customer_received), each walked in the list's order (newest first) and stopped
+-- row_limit receipts (idx_orders_receipts_customer_date, walked backwards: a receipt's id is a UUIDv7 minted with its created_at, so within a day id order is creation order; cancelled receipts and order transfers are a residual), each walked in the list's order (newest first) and stopped
 -- at its LIMIT (fix round, review M6: the payments arm once read each lead's orders and all their payments, and sorted
 -- them); then the newest row_limit of those, in the one order HomeRecentPayments uses (F28). Per lead, so the planner
 -- can never trade it for a walk of the company's newest money filtered row by row (review RG1-I3): the cost is
@@ -213,7 +213,7 @@ CROSS  JOIN LATERAL (
      AND    c.customer_lead_id = l.id
      AND    c.cancelled_at IS NULL
      AND    c.method <> 'order_transfer'
-     ORDER  BY c.received_on DESC, c.created_at DESC, c.id DESC
+     ORDER  BY c.received_on DESC, c.id DESC
      LIMIT  sqlc.arg('row_limit'))
 ) x
 ORDER  BY x.day_index DESC, x.at DESC, x.id DESC

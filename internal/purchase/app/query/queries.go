@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
@@ -570,25 +572,78 @@ func (h PayablesAgeingHandler) Handle(ctx context.Context, q PayablesAgeingQuery
 
 // PaymentReader is the read port behind the supplier-payment queries.
 type PaymentReader interface {
-	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[PaymentRow], error)
+	SupplierSearcher
+	// ListPage reads the sort's page: limit rows after the cursor (the first page when it is empty), in the sort's order.
+	ListPage(ctx context.Context, tenantID tenant.ID, f PaymentFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) ([]PaymentRow, error)
+}
+
+// PaymentFilter narrows the payments list; its zero value is every payment of the company.
+type PaymentFilter struct {
+	SupplierID string
+	Statuses   []string
+	Methods    []string
+	// PaidFrom and PaidTo are the inclusive ends of the paid-on range; nil is open.
+	PaidFrom, PaidTo *time.Time
+	// Search is the typed text resolved: a prefix of the number or the reference, or one of the suppliers whose name matched.
+	Search *PaymentSearch
+}
+
+// PaymentSearch is a typed text as the list reads it: the number's and the reference's prefixes (in the case of their
+// stored keys) and the suppliers whose name starts with it (none: NULL, the arm folds away).
+type PaymentSearch struct {
+	NumberPrefix, ReferencePrefix string
+	SupplierIDs                   []string
 }
 
 // ListPaymentsQuery is the input of GET /purchase/payments.
 type ListPaymentsQuery struct {
 	TenantID tenant.ID
-	Supplier string
-	Page     Page
+	// Sort is the applied sort and Cursor the one issued for it.
+	Sort     listquery.Sort
+	Cursor   pagination.Cursor
+	PageSize int
+	Filter   PaymentFilter
+	// Q is the typed search text ("" for none).
+	Q string
 }
 
-// ListPaymentsHandler lists supplier payments, newest first.
+// ListPaymentsHandler lists supplier payments in the sort's order (the payment's date, newest first, by default).
 type ListPaymentsHandler struct{ r PaymentReader }
 
 // NewListPaymentsHandler wires the handler.
 func NewListPaymentsHandler(r PaymentReader) ListPaymentsHandler { return ListPaymentsHandler{r: r} }
 
-// Handle returns one page.
+// Handle returns one page, or [ErrSearchTooBroad] when the text names more suppliers than a list filters by.
 func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (pagination.Page[PaymentRow], error) {
-	return h.r.ListPage(ctx, q.TenantID, q.Supplier, q.Page)
+	f := q.Filter
+	if q.Q != "" {
+		ids, err := h.r.SupplierIDsByName(ctx, q.TenantID, q.Q, MaxSearchSuppliers+1)
+		if err != nil {
+			return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase search: %w", err)
+		}
+		if len(ids) > MaxSearchSuppliers {
+			return pagination.Page[PaymentRow]{}, ErrSearchTooBroad
+		}
+		f.Search = &PaymentSearch{NumberPrefix: strings.ToUpper(q.Q), ReferencePrefix: strings.ToLower(q.Q), SupplierIDs: ids}
+	}
+	size := pagination.ClampPageSize(q.PageSize)
+	rows, err := h.r.ListPage(ctx, q.TenantID, f, q.Sort, q.Cursor, size+1)
+	if err != nil {
+		return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase list_payments: %w", err)
+	}
+	return pagination.BuildPage(rows, size, func(r PaymentRow) pagination.Cursor { return paymentCursor(q.Sort, r) })
+}
+
+// paymentCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
+// amount) beside its id.
+func paymentCursor(sort listquery.Sort, r PaymentRow) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
+	if sort.Key == "amount" {
+		c.Num = &r.AmountPaise
+	} else {
+		c.SortValue = r.PaidOn
+	}
+	return c
 }
 
 // GetPaymentQuery is the input of GET /purchase/payments/{id}.

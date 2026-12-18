@@ -47,3 +47,29 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, receiptI
 
 // Len is the number of outcomes stored.
 func (r *FakeRepository) Len() int { return len(r.effects) }
+
+// FakeDismissals is the in-memory [receipteffect.DismissalWriter] over a [FakeRepository]: a dismissal shows on its outcome.
+type FakeDismissals struct{ effects *FakeRepository }
+
+// NewFakeDismissals returns the dismissals of effects.
+func NewFakeDismissals(effects *FakeRepository) *FakeDismissals {
+	return &FakeDismissals{effects: effects}
+}
+
+var _ receipteffect.DismissalWriter = (*FakeDismissals)(nil)
+
+// Add records the dismissal of the receipt's failed notice; a second one is receipteffect.ErrAlreadyDismissed, and a receipt
+// with no outcome receipteffect.ErrNotFound.
+func (f *FakeDismissals) Add(_ context.Context, d receipteffect.Dismissal) error {
+	k := key{d.TenantID(), d.ReceiptID()}
+	e, ok := f.effects.effects[k]
+	if !ok {
+		return receipteffect.ErrNotFound
+	}
+	if e.Dismissal() != nil {
+		return receipteffect.ErrAlreadyDismissed
+	}
+	f.effects.effects[k] = receipteffect.UnmarshalFromDB(receipteffect.Snapshot{ReceiptID: e.ReceiptID(), TenantID: e.TenantID(), OrderID: e.OrderID(),
+		Status: e.Status(), Reason: e.Reason(), OrderState: e.OrderState(), OccurredAt: e.OccurredAt(), By: e.By(), Dismissal: &d})
+	return nil
+}

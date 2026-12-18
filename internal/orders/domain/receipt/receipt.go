@@ -109,7 +109,13 @@ type NewInput struct {
 	// applications), 0 to AmountPaise; the rest is on account. Always 0 for a receipt for an order.
 	AppliedPaise int64
 	By           membership.ID
-	Now          time.Time
+	// Actor is the membership the receipt's order steps move with, for a receipt for an order (the token): an operator's
+	// session membership included, never the author. Empty means By (a member's own).
+	Actor membership.ID
+	// OperatorPersonID is LeadKart's operator person when staff record the receipt inside the company's operator scope: then By is empty
+	// (the receipt has exactly one author, the member By or this person; the session membership is never the author).
+	OperatorPersonID string
+	Now              time.Time
 }
 
 // TransferInput is the input of [NewTransfer].
@@ -124,7 +130,9 @@ type TransferInput struct {
 	AmountPaise int64
 	ReceivedOn  time.Time
 	By          membership.ID
-	Now         time.Time
+	// OperatorPersonID as in [NewInput].
+	OperatorPersonID string
+	Now              time.Time
 }
 
 // Receipt is the aggregate root.
@@ -146,11 +154,16 @@ type Receipt struct {
 	earmarkReason  ReleaseReason
 	version        int64
 	createdAt      time.Time
-	createdBy      membership.ID
-	cancelledAt    *time.Time
-	cancelReason   string
-	cancelledBy    creditapplication.Author
-	events         []Event
+	createdBy      creditapplication.Author
+	// tokenRequestedAt is when the token request was last sent (a retry restarts the stall clock); nil: when it was recorded.
+	tokenRequestedAt *time.Time
+	cancelledAt      *time.Time
+	cancelReason     string
+	cancelledBy      creditapplication.Author
+	// cancelRequest is the cancel's word to the order, kept with the cancel so "Try again" sends the same; nil while the
+	// receipt stands.
+	cancelRequest *CancelRequest
+	events        []Event
 }
 
 // New constructs a receipt recorded by hand. A cheque is [ErrChequeUseRegister], the method order_transfer
@@ -167,7 +180,8 @@ func New(in NewInput) (*Receipt, error) {
 	if !in.Method.IsValid() {
 		return nil, fieldcheck.Invalid(ErrInvalid, "method", "invalid", "method %q not in catalogue", in.Method)
 	}
-	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
+	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn,
+		creditapplication.Author{MembershipID: in.By, OperatorPersonID: in.OperatorPersonID}, in.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +205,18 @@ func New(in NewInput) (*Receipt, error) {
 		return nil, fmt.Errorf("%w: applied (%d) is 0 to the receipt (%d)", ErrInvalid, in.AppliedPaise, in.AmountPaise)
 	}
 	r.onAccount = in.AmountPaise - in.AppliedPaise
-	r.recordRecorded()
+	actor := in.Actor
+	if actor == "" {
+		actor = in.By // a member is the actor of their own receipt
+	}
+	if in.OrderID != "" {
+		if err := fieldcheck.UUID(ErrInvalid, "actor", actor.String()); err != nil {
+			return nil, err
+		}
+	} else {
+		actor = "" // only a token has order steps to move
+	}
+	r.recordEvent(r.recordedEvent(actor))
 	return r, nil
 }
 
@@ -207,7 +232,8 @@ func CheckNew(in NewInput) error {
 // Q3): method order_transfer, reference the order's number, no earmark, all of it on account. Only the cancel
 // settlement calls it. It records [Recorded] with FromOrderID.
 func NewTransfer(in TransferInput) (*Receipt, error) {
-	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn, in.By, in.Now)
+	r, err := base(in.ID, in.TenantID, in.NumberSeq, in.CustomerLeadID, in.AmountPaise, in.ReceivedOn,
+		creditapplication.Author{MembershipID: in.By, OperatorPersonID: in.OperatorPersonID}, in.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -218,14 +244,14 @@ func NewTransfer(in TransferInput) (*Receipt, error) {
 		return nil, err
 	}
 	r.method, r.fromOrderID, r.earmark, r.onAccount = payment.MethodOrderTransfer, in.FromOrderID, EarmarkNone, in.AmountPaise
-	r.recordRecorded()
+	r.recordEvent(r.recordedEvent("")) // a transfer is no token: no order steps move with it
 	return r, nil
 }
 
 // base checks and holds what every new receipt has.
-func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receivedOn time.Time, by membership.ID, now time.Time) (*Receipt, error) {
+func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receivedOn time.Time, by creditapplication.Author, now time.Time) (*Receipt, error) {
 	for _, f := range [...]struct{ name, v string }{
-		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer}, {"created_by", by.String()},
+		{"id", id.String()}, {"tenant_id", tid.String()}, {"customer_lead_id", customer},
 	} {
 		if err := fieldcheck.UUID(ErrInvalid, f.name, f.v); err != nil {
 			return nil, err
@@ -237,13 +263,16 @@ func base(id ID, tid tenant.ID, seq int64, customer string, amount int64, receiv
 	if err := fieldcheck.Positive(ErrInvalid, "amount_paise", amount); err != nil {
 		return nil, err
 	}
+	if err := by.Check(ErrInvalid); err != nil {
+		return nil, err
+	}
 	return &Receipt{id: id, tenantID: tid, numberSeq: seq, customerLeadID: customer, amount: amount,
 		receivedOn: fieldcheck.CalendarDate(receivedOn), createdAt: now.UTC(), createdBy: by}, nil
 }
 
-func (r *Receipt) recordRecorded() {
-	r.recordEvent(Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
-		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, At: r.createdAt})
+func (r *Receipt) recordedEvent(actor membership.ID) Recorded {
+	return Recorded{ReceiptID: r.id, TenantID: r.tenantID, Number: r.Number(), CustomerLeadID: r.customerLeadID, AmountPaise: r.amount,
+		OnAccountPaise: r.onAccount, OrderID: r.orderID, FromOrderID: r.fromOrderID, By: r.createdBy, Actor: actor, At: r.createdAt}
 }
 
 // HoldEarmark moves a pending receipt to held (the order accepted it as its token) and reports whether it moved;
@@ -444,14 +473,10 @@ func (f ForOrder) check(orderID string) error {
 // step moves the order with: an operator's session membership, F8) and the word to the order ([ForOrder]). A held
 // receipt is released first (reason receipt_cancelled, F23). It records [TokenReleased] for that and [Cancelled].
 func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membership.ID, forOrder ForOrder, now time.Time) error {
-	switch {
-	case r.cancelledAt != nil:
-		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, r.id)
-	case r.earmark == EarmarkPending:
-		return fmt.Errorf("%w: %s", ErrEarmarkPending, r.id)
-	case r.refunded > 0:
-		return fmt.Errorf("%w: %d of %d paid back", ErrRefunded, r.refunded, r.amount)
-	case r.onAccount != r.amount:
+	if err := checkCancellable(r); err != nil {
+		return err
+	}
+	if r.onAccount != r.amount {
 		return fmt.Errorf("%w: %d of %d is applied: reverse its applications first", ErrInvalid, r.amount-r.onAccount, r.amount)
 	}
 	reason, err := fieldcheck.Text(ErrInvalid, "reason", reason, MaxCancelReasonChars, false)
@@ -470,6 +495,7 @@ func (r *Receipt) Cancel(reason string, by creditapplication.Author, actor membe
 	_, _ = r.ReleaseEarmark(ReleaseReceiptCancelled, now) // a held receipt moves; the reason is in the set
 	at := now.UTC()
 	r.cancelledAt, r.cancelReason, r.cancelledBy = &at, reason, by
+	r.cancelRequest = &CancelRequest{Actor: actor, ForOrder: forOrder.clone(), RequestedAt: at}
 	r.version++
 	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
 		Reason: reason, By: by, Actor: actor, ForOrder: forOrder, At: at})
@@ -508,11 +534,15 @@ type Snapshot struct {
 	EarmarkReason  ReleaseReason
 	Version        int64
 	CreatedAt      time.Time
-	CreatedBy      membership.ID
+	CreatedBy      creditapplication.Author
+	// TokenRequestedAt is when the token request was last sent, nil when never sent again.
+	TokenRequestedAt *time.Time
 	// CancelledAt is nil while the receipt stands; CancelReason and CancelledBy are set with it.
 	CancelledAt  *time.Time
 	CancelReason string
 	CancelledBy  creditapplication.Author
+	// CancelRequest is set with CancelledAt.
+	CancelRequest *CancelRequest
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -520,8 +550,8 @@ func UnmarshalFromDB(s Snapshot) *Receipt {
 	return &Receipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, customerLeadID: s.CustomerLeadID, amount: s.AmountPaise,
 		method: s.Method, fromOrderID: s.FromOrderID, reference: s.Reference, receivedOn: s.ReceivedOn, notes: s.Notes,
 		onAccount: s.OnAccountPaise, refunded: s.RefundedPaise, orderID: s.OrderID, earmark: s.Earmark, earmarkReason: s.EarmarkReason,
-		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancelledAt: copyTime(s.CancelledAt),
-		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy}
+		version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, tokenRequestedAt: copyTime(s.TokenRequestedAt), cancelledAt: copyTime(s.CancelledAt),
+		cancelReason: s.CancelReason, cancelledBy: s.CancelledBy, cancelRequest: s.CancelRequest.clone()}
 }
 
 func copyTime(t *time.Time) *time.Time {
@@ -588,8 +618,9 @@ func (r *Receipt) EarmarkReason() ReleaseReason { return r.earmarkReason }
 // CreatedAt returns when the receipt was recorded.
 func (r *Receipt) CreatedAt() time.Time { return r.createdAt }
 
-// CreatedBy returns the member who recorded it.
-func (r *Receipt) CreatedBy() membership.ID { return r.createdBy }
+// CreatedBy is who recorded it: the member, or LeadKart's operator person inside the company's operator scope. Exactly one;
+// the session membership an operator's write moves with is never the author.
+func (r *Receipt) CreatedBy() creditapplication.Author { return r.createdBy }
 
 // IsCancelled reports whether the receipt was cancelled.
 func (r *Receipt) IsCancelled() bool { return r.cancelledAt != nil }
@@ -611,3 +642,180 @@ func (r *Receipt) PullEvents() []Event {
 }
 
 func (r *Receipt) recordEvent(e Event) { r.events = append(r.events, e) }
+
+// CancelOffer is what cancelling the receipt offers now: Refusal is the receipt's own refusal of a cancel, the first
+// met (nil when it may be cancelled), and OrderChoices what the person may choose for its order ([OrderChoicesFor]).
+type CancelOffer struct {
+	Refusal      error
+	OrderChoices []OrderChoice
+}
+
+// OfferCancel is the one rule of what a receipt's cancel accepts, run by the cancel command and the receipt read: the
+// receipt's refusals in [Receipt.Cancel]'s order (cancelled, pending, refunded), an order_transfer no cheque return
+// undoes ([Receipt.CheckTransferCancel]; returnedPaise is what came back on its order since it was written), then the
+// choices for the order o (nil for none). A refused receipt offers no choice.
+func (r *Receipt) OfferCancel(o *order.Order, returnedPaise int64) CancelOffer {
+	if err := checkCancellable(r); err != nil {
+		return CancelOffer{Refusal: err}
+	}
+	if err := r.CheckTransferCancel(returnedPaise); err != nil {
+		return CancelOffer{Refusal: err}
+	}
+	choices, _ := OrderChoicesFor(r, o)
+	return CancelOffer{OrderChoices: choices}
+}
+
+// checkCancellable is the first refusals of [Receipt.Cancel]: already cancelled, still pending, refunded.
+func checkCancellable(r *Receipt) error {
+	switch {
+	case r.cancelledAt != nil:
+		return fmt.Errorf("%w: %s", ErrAlreadyCancelled, r.id)
+	case r.earmark == EarmarkPending:
+		return fmt.Errorf("%w: %s", ErrEarmarkPending, r.id)
+	case r.refunded > 0:
+		return fmt.Errorf("%w: %d of %d paid back", ErrRefunded, r.refunded, r.amount)
+	}
+	return nil
+}
+
+// OrderChoicesFor is what the person may choose for the order of receipt r (o: its order, nil for none), the spec's table
+// (F10): a held token whose order still takes it as its token offers back_to_quotation and cancel_order on a token_paid
+// order, and keep too on a confirmed or packed one; any other receipt offers none (a receipt of no order, released, or
+// applied, or a held token whose order is past packed: its cancel releases it). earmarked says whether the receipt still
+// names its order as its token (held or applied): a choice there is refused as the order's state (409), elsewhere as
+// the field (422).
+func OrderChoicesFor(r *Receipt, o *order.Order) (choices []OrderChoice, earmarked bool) {
+	switch r.Earmark() {
+	case EarmarkApplied:
+		return nil, true
+	case EarmarkHeld:
+	default:
+		return nil, false
+	}
+	if o == nil {
+		return nil, true
+	}
+	if ref, ok := o.TokenRef(); !ok || ref != (order.TokenRef{Kind: order.TokenReceipt, ID: r.ID().String()}) {
+		return nil, true
+	}
+	switch o.State() {
+	case order.StateTokenPaid:
+		return []OrderChoice{OrderBackToQuotation, OrderCancel}, true
+	case order.StateConfirmed, order.StatePacked:
+		return []OrderChoice{OrderKeep, OrderBackToQuotation, OrderCancel}, true
+	}
+	return nil, true
+}
+
+// CancelRequest is what a cancel sent to the receipt's order, kept with the cancel: the word to the order, the actor its
+// step moves the order with, and when the request was last sent (the cancel's moment, or a retry's: the stall clock).
+type CancelRequest struct {
+	Actor       membership.ID
+	ForOrder    ForOrder
+	RequestedAt time.Time
+}
+
+func (c *CancelRequest) clone() *CancelRequest {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.ForOrder = c.ForOrder.clone()
+	return &out
+}
+
+func (f ForOrder) clone() ForOrder {
+	if f.Refund != nil {
+		refund := *f.Refund
+		f.Refund = &refund
+	}
+	return f
+}
+
+// CancelRequest returns the cancel's request to the order; false for a receipt that was not cancelled.
+func (r *Receipt) CancelRequest() (CancelRequest, bool) {
+	if r.cancelRequest == nil {
+		return CancelRequest{}, false
+	}
+	return *r.cancelRequest.clone(), true
+}
+
+// ResendCancel sends the cancel's word to the order again ("Try again" of a cancel the order has not answered, ADR 0086
+// section 5): the same [Cancelled], from what the cancel kept, the stall clock restarted at now. The order's step is
+// idempotent by receipt (its outcome is written once), so a late first answer and this one apply once. A receipt that was
+// not cancelled, or has no order, is [ErrNotPending].
+func (r *Receipt) ResendCancel(now time.Time) error {
+	if r.cancelRequest == nil || r.cancelledAt == nil || r.orderID == "" {
+		return ErrNotPending
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	r.cancelRequest.RequestedAt = now.UTC()
+	r.version++
+	r.recordEvent(Cancelled{ReceiptID: r.id, TenantID: r.tenantID, CustomerLeadID: r.customerLeadID, OrderID: r.orderID, AmountPaise: r.amount,
+		Reason: r.cancelReason, By: r.cancelledBy, Actor: r.cancelRequest.Actor, ForOrder: r.cancelRequest.ForOrder.clone(), At: *r.cancelledAt})
+	return nil
+}
+
+// ErrNotPending — the receipt is not waiting for its order's answer, so there is no token request to send again.
+var ErrNotPending = errors.New("receipt: not pending")
+
+// PendingSince is when the receipt's request to its order was last sent: recorded, or the last "Try again". The stall clock
+// of a pending receipt.
+func (r *Receipt) PendingSince() time.Time {
+	if r.tokenRequestedAt != nil {
+		return *r.tokenRequestedAt
+	}
+	return r.createdAt
+}
+
+// TokenRequestedAt returns when the token request was last sent again, nil when it never was.
+func (r *Receipt) TokenRequestedAt() *time.Time { return copyTime(r.tokenRequestedAt) }
+
+// HeldSince is when a held token began to wait for its order's invoice step: the later of the invoice's issue and the last
+// request ([Receipt.PendingSince], which a [Receipt.RestartApplication] moves). The stall clock of a held token.
+func HeldSince(invoicedAt, pendingSince time.Time) time.Time {
+	if pendingSince.After(invoicedAt) {
+		return pendingSince
+	}
+	return invoicedAt
+}
+
+// RestartApplication restarts the stall clock of a held token whose order's invoice has not applied it ("Try again" of the
+// invoice's money step, ADR 0086 section 5). It records [TokenApplicationRetried], an intra-module fact with no integration event: the command runs the step itself, which applies what is held
+// once, however often it is asked. A receipt that is not held, or has no order, is [ErrNotPending].
+func (r *Receipt) RestartApplication(now time.Time) error {
+	if r.earmark != EarmarkHeld || r.orderID == "" {
+		return ErrNotPending
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	at := now.UTC()
+	r.tokenRequestedAt = &at
+	r.version++
+	r.recordEvent(TokenApplicationRetried{ReceiptID: r.id, TenantID: r.tenantID, OrderID: r.orderID, At: at})
+	return nil
+}
+
+// ResendToken sends the receipt's request to its order again ("Try again" of a token the order has not answered, ADR 0086
+// section 5): the same [Recorded], with actor, the person trying again, as the member the order's steps move with, and the
+// stall clock restarted at now. The order answers a receipt it already decided from its ledger, so the token is accepted or
+// refused once. A receipt that is not pending is [ErrNotPending].
+func (r *Receipt) ResendToken(actor membership.ID, now time.Time) error {
+	if r.earmark != EarmarkPending {
+		return ErrNotPending
+	}
+	if err := fieldcheck.UUID(ErrInvalid, "actor", actor.String()); err != nil {
+		return err
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now is required", ErrInvalid)
+	}
+	at := now.UTC()
+	r.tokenRequestedAt = &at
+	r.version++
+	r.recordEvent(r.recordedEvent(actor))
+	return nil
+}

@@ -2,6 +2,7 @@ package ports
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -98,6 +99,10 @@ func parseLeadSets(q url.Values, f *crmlead.ListFilter) (err error) {
 			return err
 		}
 		*tf.dst(f) = vs
+	}
+	f.Cities = crmlead.CityKeys(f.Cities)
+	if len(f.Cities) > crmlead.MaxCityFilter {
+		return refusal(listquery.CodeTooManyValues, fmt.Sprintf("city: at most %d values", crmlead.MaxCityFilter))
 	}
 	return nil
 }
@@ -292,6 +297,10 @@ func handleListLeads(log *slog.Logger, a app.Application) http.Handler {
 			}
 		}
 		page, err := a.Queries.ListLeads.Handle(r.Context(), q)
+		if errors.Is(err, crmlead.ErrNameSearchTooBroad) {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchTooBroad, "the name starts too many of your leads: type more of the name")
+			return
+		}
 		if err != nil {
 			log.ErrorContext(r.Context(), "crm: list leads", "err", err)
 			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")

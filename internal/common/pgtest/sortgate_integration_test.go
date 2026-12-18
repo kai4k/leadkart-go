@@ -63,7 +63,7 @@ func sortgateTable(t *testing.T) string {
 }
 
 // The gate refuses a plan that reads through another index than the row names, a sequential scan, a
-// Sort the row did not count, a counted Sort with no stated bound and a row with no plan mode; the
+// Sort the row did not count, a counted Sort with no stated bound or whose input no LIMIT bounds (a label is not a bound) and a row with no plan mode; the
 // row that states its plan exactly passes, in both modes.
 func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	company := sortgateTable(t)
@@ -71,7 +71,10 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
 	byLabel := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLabel")
 	byLower := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerName")
+	byLowerPage := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNameOfAPage")
 	byPrefix := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNamePrefix")
+	byNameAsFilter := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByNameKeysetAsFilter")
+	byPrefixCte := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNamePrefixOfACte")
 	nameArgs := map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	right := pgtest.SortGateRow{
@@ -102,26 +105,119 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "a page", SortRows: pgtest.SortRowsCeiling,
-		}, []string{"the scans under a Sort read 500 rows, over its bound of 51"}},
+		}, []string{"sorts rows no LIMIT bounds", "the scans under a Sort read 500 rows, over its bound of 51"}},
 		{"a bound set too low", pgtest.SortGateRow{
-			Name: "prefix", Statement: byPrefix, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "the rows of one name prefix", SortRows: 1,
+			SortBound: "one page (20 rows) of the index walk", SortRows: 1,
 		}, []string{"over its bound of 1 ("}},
 		{"a bound set too low in the generic plan", pgtest.SortGateRow{
-			Name: "prefix", Statement: byPrefix, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Generic}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-			SortBound: "the rows of one name prefix", SortRows: 1,
+			SortBound: "one page (20 rows) of the index walk", SortRows: 1,
 		}, []string{"over its bound of 1 ("}},
 		{"a bound past a page", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "the company", SortRows: 500,
 		}, []string{"SortRows 500 must be between 1 and 51"}},
+		{"a small range no LIMIT bounds", pgtest.SortGateRow{
+			Name: "prefix", Statement: byPrefix, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "the rows of one name prefix of one company", SortRows: 51,
+		}, []string{"sorts rows no LIMIT bounds", "sorts rows no LIMIT bounds"}},
+		{"a small range no LIMIT bounds, read through a CTE", pgtest.SortGateRow{
+			Name: "prefix cte", Statement: byPrefixCte, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "the rows of one name prefix of one company", SortRows: 51,
+		}, []string{"sorts rows no LIMIT bounds"}},
+		{"the keyset in the Index Cond", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexCond = map[string]string{"idx_sortgate_tenant_name": "ROW(name, id) >"}
+			return r
+		}(), nil},
+		{"a keyset read as a Filter, not an Index Cond", pgtest.SortGateRow{
+			Name: "name:asc as filter", Statement: byNameAsFilter, Named: nameArgs, Tenant: company,
+			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantIndexCond: map[string]string{"idx_sortgate_tenant_name": "ROW(name, id) >"},
+		}, []string{"Index Cond", "Index Cond"}},
+		{"an index cond asked of an index the plan does not read", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexCond = map[string]string{"idx_sortgate_note": "x"}
+			return r
+		}(), []string{"idx_sortgate_note", "idx_sortgate_note"}},
+		{"a plan check that finds fault", func() pgtest.SortGateRow {
+			r := right
+			r.PlanChecks = []func(testing.TB, pgtest.PlanMode, string){func(t testing.TB, mode pgtest.PlanMode, _ string) { t.Errorf("name:asc: a fault in the %s plan", mode) }}
+			return r
+		}(), []string{"a fault in the custom plan", "a fault in the generic plan"}},
+		{"two bounds", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a page", SortRows: 20, Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 1},
+		}, []string{"states 2 bounds"}},
+		{"merged walks of more parties than the code caps", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 201, MaxParties: 200},
+		}, []string{"Merged.Parties 201 must be between 1 and its code cap 200"}},
+		{"merged walks within their parties", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 200},
+		}, nil},
+		{"merged walks over what their parties allow", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "merged walks", Merged: &pgtest.MergedWalks{Parties: 2, MaxParties: 200},
+		}, []string{"sorts rows no LIMIT bounds", "read 500 rows, over its bound of 102"}},
+		{"a capped search with a bound no argument of the row supports", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 1_000_000, KeyLimit: 5},
+		}, []string{"scan_cap 1000000 is not the row's scan_cap argument"}},
+		{"a capped search whose row names no scan_cap", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
+		}, []string{"is not the row's"}},
+		{"a capped search over its arms' caps", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 5}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 5},
+		}, []string{"over its bound of 15 ("}},
+		{"a capped search within its caps", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company, "scan_cap": 10, "key_limit": 10}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped search", Search: &pgtest.CappedSearch{Arms: 1, ScanCap: 10, KeyLimit: 10},
+		}, nil},
+		{"a bound on a row that counts no Sort", pgtest.SortGateRow{
+			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, Modes: both,
+			WantIndexes: []string{"idx_sortgate_tenant_name"}, Merged: &pgtest.MergedWalks{Parties: 1, MaxParties: 1},
+		}, []string{"WantSorts 0"}},
 		{"a counted sort with no bound", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 		}, []string{"WantSorts 1 names no SortBound"}},
+		{"a counted sort whose bound is only a label", pgtest.SortGateRow{
+			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "one company's rows (500): a label the plan does not prove", SortRows: 51,
+		}, []string{"sorts rows no LIMIT bounds", "the scans under a Sort read 500 rows, over its bound of 51"}},
+		{"a shape that returns rows, asked for one", func() pgtest.SortGateRow {
+			r := right
+			r.MinRows = 1
+			return r
+		}(), nil},
+		{"a shape that returns no row, asked for one", func() pgtest.SortGateRow {
+			r := right
+			r.MinRows = 1
+			r.Named = map[string]any{"tenant_id": company, "after_name": "~", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
+			return r
+		}(), []string{"returns 0 row(s) under the seed, want at least 1"}},
+		{"a statement that fails when run, asked for a row count", pgtest.SortGateRow{
+			Name: "fails when run", Statement: pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsThatFailWhenRun"), Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, MinRows: 1,
+		}, []string{"the statement fails when run: ERROR: division by zero"}},
 		{"no plan mode", pgtest.SortGateRow{
 			Name: "name:asc", Statement: byName, Named: nameArgs, Tenant: company, WantIndexes: []string{"idx_sortgate_tenant_name"},
 		}, []string{"states no plan mode"}},
@@ -150,11 +246,11 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 		})
 	}
 
-	// A counted sort with its bound passes, and so does the whole table through the public gate.
+	// A counted sort over what a LIMIT bounded passes, and so does the whole table through the public gate.
 	bounded := pgtest.SortGateRow{
-		Name: "prefix", Statement: byPrefix, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+		Name: "lower(name)", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
 		Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
-		SortBound: "the rows of one name prefix of one company", SortRows: 51,
+		SortBound: "one page (20 rows) of the index walk", SortRows: 20,
 	}
 	pgtest.SortGate(t, db, []pgtest.SortGateRow{right, bounded})
 }
@@ -175,6 +271,9 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 	plan := func(child string) string {
 		return `[{"Plan": {"Node Type": "Limit", "Actual Rows": 10, "Actual Loops": 1, "Plans": [{"Node Type": "Sort", "Actual Rows": 10, "Actual Loops": 1, "Plans": [` + child + `]}]}}]`
 	}
+	subquery := func(child string) string {
+		return `{"Node Type": "Subquery Scan", "Actual Rows": 20, "Actual Loops": 1, "Plans": [{"Node Type": "Limit", "Actual Rows": 20, "Actual Loops": 1, "Plans": [` + child + `]}]}`
+	}
 	row := pgtest.SortGateRow{Name: "r", SortBound: "b", SortRows: 51}
 	for _, c := range []struct {
 		name  string
@@ -188,6 +287,10 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 		{"loops round up: ten rows over five loops", plan(scanLooped("Index Scan", 10, 0, 5)), "read 58 rows"},
 		{"a bitmap heap scan counts its recheck once, not its index scan", plan(bitmap(30, 15)), ""},
 		{"a bitmap heap scan counts rows removed by recheck", plan(bitmap(30, 30)), "read 60 rows"},
+		{"a Subquery Scan is not read twice", plan(subquery(scan("Index Scan", 20, 0))), ""},
+		{"a CTE Scan counts the rows it answers", plan(`{"Node Type": "CTE Scan", "CTE Name": "walk", "Actual Rows": 500, "Actual Loops": 1}`), "read 500 rows"},
+		{"a Function Scan counts the rows it answers", plan(`{"Node Type": "Function Scan", "Actual Rows": 500, "Actual Loops": 1}`), "read 500 rows"},
+		{"a nested loop counts its inner scan over its loops", plan(`{"Node Type": "Nested Loop", "Actual Rows": 100, "Actual Loops": 1, "Plans": [` + scan("Index Scan", 1, 0) + `,` + scanLooped("Index Scan", 10, 0, 10) + `]}`), "read "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -202,5 +305,174 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 				t.Fatalf("findings %q, want one containing %q", got, c.wants)
 			}
 		})
+	}
+}
+
+// ReadsUnder counts what the server says the execution read: a walk of n recursive LIMIT 1 seeks reads exactly n index entries (the
+// index-only scan, whatever the rounding of EXPLAIN's per-loop averages), a whole-table count reads every tuple, and the row's budget is
+// judged on that number.
+func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	for _, steps := range []int32{1, 10, 333, 1001} {
+		plan, reads := readsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": steps}))
+		if reads != int64(steps) {
+			t.Errorf("a walk of %d steps read %d, want %d:\n%s", steps, reads, steps, plan)
+		}
+	}
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	if _, reads := readsUnder(t, db, company, pgtest.Custom, count, nil); reads < sortgateCompanies*sortgateRowsEach {
+		t.Errorf("a count of the table read %d, want at least its %d rows", reads, sortgateCompanies*sortgateRowsEach)
+	}
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, ScanAtLeast: 100}
+	for reads, wantFindings := range map[int64]int{99: 1, 100: 0, 101: 0, 102: 1} {
+		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, row); len(got) != wantFindings {
+			t.Errorf("%d reads under a budget of 100 (at least 100): findings %q, want %d", reads, got, wantFindings)
+		}
+	}
+	dead := row
+	dead.DeadEntries = 7
+	for reads, wantFindings := range map[int64]int{108: 0, 109: 1} {
+		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, dead); len(got) != wantFindings {
+			t.Errorf("%d reads under a budget of 100 with 7 dead entries: findings %q, want %d", reads, got, wantFindings)
+		}
+	}
+}
+
+// A parallel plan's workers count their reads in their own backends, which the transaction's counters never see: ReadsUnder refuses a plan
+// with a Gather or Gather Merge (a list read is never parallel) instead of reporting the leader's share as the statement's reads.
+func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	ctx := t.Context()
+	if _, err := db.Exec(ctx, `SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; SET min_parallel_index_scan_size = 0`); err != nil {
+		t.Fatalf("force parallel plans: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET parallel_setup_cost; RESET parallel_tuple_cost; RESET min_parallel_table_scan_size; RESET min_parallel_index_scan_size`)
+	})
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	rec := &gateRecorder{TB: t}
+	plan, _ := readsUnder(rec, db, company, pgtest.Custom, count, nil)
+	if !strings.Contains(plan, `"Gather"`) {
+		t.Fatalf("the setup did not force a parallel plan:\n%s", plan)
+	}
+	if len(rec.findings) != 1 || !strings.Contains(rec.findings[0], "parallel") {
+		t.Errorf("findings %q, want one that refuses the parallel plan", rec.findings)
+	}
+}
+
+// The measurement is calibrated against shapes whose reads are known: a filter inside the seek reads more than its steps (what the gate
+// exists to catch), a constant the planner probes the index for costs the execution only its own reads, and a bitmap scan counts the entries
+// it collected, not the heap tuples it then fetched.
+func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	ctx := t.Context()
+
+	filtered := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNoteWithAFilterInTheSeek")
+	_, reads := readsUnder(t, db, company, pgtest.Custom, filtered, filtered.Args(t, nil, map[string]any{"steps": int32(100), "label": "8"}))
+	if reads <= 100 {
+		t.Errorf("100 steps with a filter in the seek read %d, want more than 100", reads)
+	}
+
+	probed := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "FirstItemsAfter")
+	probedReading := pgtest.ReadsUnder(t, db, company, pgtest.Custom, probed, probed.Args(t, nil, map[string]any{"after": ""}), "")
+	if probedReading.Reads != 5 || probedReading.PlanReads == 0 {
+		t.Errorf("a LIMIT 5 index read after a probed constant read %d (want exactly 5) with %d planning reads (want some: the probe the subtraction takes off)", probedReading.Reads, probedReading.PlanReads)
+	}
+
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	if _, reads := readsUnder(t, db, company, pgtest.Custom, count, nil); reads != sortgateCompanies*sortgateRowsEach {
+		t.Errorf("a count of the table read %d, want exactly %d", reads, sortgateCompanies*sortgateRowsEach)
+	}
+
+	if _, err := db.Exec(ctx, `SET enable_indexscan = off; SET enable_seqscan = off; SET enable_indexonlyscan = off`); err != nil {
+		t.Fatalf("force a bitmap scan: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET enable_indexscan; RESET enable_seqscan; RESET enable_indexonlyscan`)
+	})
+	bitmap := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ItemsOfACompany")
+	plan, reads := readsUnder(t, db, company, pgtest.Custom, bitmap, bitmap.Args(t, nil, map[string]any{"tenant_id": company}))
+	if !strings.Contains(plan, "Bitmap Heap Scan") || reads != sortgateRowsEach {
+		t.Errorf("a bitmap scan of one company read %d, want its %d index entries (plan has a Bitmap Heap Scan: %v)", reads, sortgateRowsEach, strings.Contains(plan, "Bitmap Heap Scan"))
+	}
+}
+
+// readsUnder is [pgtest.ReadsUnder] for a statement that carries no step count: the plan and the reads.
+func readsUnder(t testing.TB, db pgtest.Beginner, tenantID string, mode pgtest.PlanMode, s pgtest.Statement, args []any) (string, int64) {
+	t.Helper()
+	r := pgtest.ReadsUnder(t, db, tenantID, mode, s, args, "")
+	return r.Plan, r.Reads
+}
+
+// A row that names its step column is held to steps <= reads <= steps + dead entries, from the one transaction's measurement: a walk that
+// read fewer entries than it says it stepped over (a missed count) or more (a filter inside the seek) is refused, and so is one that read
+// exactly its steps when the seed left dead ones only if the row says none.
+func TestReadsUnder_HoldsAWalkToItsOwnStepCount(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	m := pgtest.ReadsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": int32(50)}), "n")
+	if m.Reads != 50 || m.Steps != 50 {
+		t.Fatalf("a walk of 50 steps measured reads %d, steps %d, want 50 and 50", m.Reads, m.Steps)
+	}
+	row := pgtest.SortGateRow{Name: "r", StepsColumn: "n"}
+	for name, c := range map[string]struct {
+		r    pgtest.Reading
+		dead int
+		want int
+	}{
+		"exactly its steps":                {pgtest.Reading{Reads: 50, Steps: 50}, 0, 0},
+		"its steps and its dead entries":   {pgtest.Reading{Reads: 57, Steps: 50}, 7, 0},
+		"fewer dead entries than the seed": {pgtest.Reading{Reads: 53, Steps: 50}, 7, 0},
+		"a step that read two entries":     {pgtest.Reading{Reads: 100, Steps: 50}, 0, 1},
+		"more than the dead entries allow": {pgtest.Reading{Reads: 58, Steps: 50}, 7, 1},
+		"fewer reads than steps":           {pgtest.Reading{Reads: 49, Steps: 50}, 0, 1},
+	} {
+		r := row
+		r.DeadEntries = c.dead
+		if got := pgtest.ScanReadFindings(c.r, r); len(got) != c.want {
+			t.Errorf("%s: findings %q, want %d", name, got, c.want)
+		}
+	}
+}
+
+// A row that states the dead entries its seed left holds the server's count to steps + D exactly when it says so (a pin that silently failed
+// would let the dead entries be killed, and the count fall under steps + D), and the live steps stay within the budget and its look-ahead row
+// whatever D is. A row with a step column and no budget to judge it against is refused, not passed over.
+func TestScanReadFindings_DeadEntriesAreExactAndLiveStepsStayInTheBudget(t *testing.T) {
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, StepsColumn: "n", DeadEntries: 7}
+	exact := row
+	exact.DeadEntriesExact = true
+	for name, c := range map[string]struct {
+		r    pgtest.Reading
+		row  pgtest.SortGateRow
+		want int
+	}{
+		"fewer dead entries read than the seed left, not asked to be exact": {pgtest.Reading{Reads: 53, Steps: 50}, row, 0},
+		"fewer dead entries read than the seed left, asked to be exact":     {pgtest.Reading{Reads: 53, Steps: 50}, exact, 1},
+		"exactly steps and D, asked to be exact":                            {pgtest.Reading{Reads: 57, Steps: 50}, exact, 0},
+		"live steps over the budget and its look-ahead row, dead room left": {pgtest.Reading{Reads: 105, Steps: 102}, row, 1},
+		"live steps at the look-ahead row":                                  {pgtest.Reading{Reads: 101, Steps: 101}, row, 0},
+	} {
+		if got := pgtest.ScanReadFindings(c.r, c.row); len(got) != c.want {
+			t.Errorf("%s: findings %q, want %d", name, got, c.want)
+		}
+	}
+
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	unjudged := pgtest.SortGateRow{
+		Name: "no budget", Statement: walk, Named: map[string]any{"steps": int32(5)}, Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom},
+		WantIndexes: []string{"idx_sortgate_note"}, StepsColumn: "n",
+	}
+	rec := &gateRecorder{TB: t}
+	pgtest.CheckSortGateRow(rec, db, unjudged)
+	if len(rec.findings) != 1 || !strings.Contains(rec.findings[0], "StepsColumn") {
+		t.Errorf("findings %q, want one that refuses a step column with no ScanBudget or ScanAtLeast", rec.findings)
 	}
 }

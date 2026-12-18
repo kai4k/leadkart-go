@@ -31,91 +31,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
-// TestContactListStatements_WalkTheirIndex gates the supply console's list as it ships: each sort's statement walks its own
-// index in order (idx_uvc_created for both created_at sorts, idx_uvc_callback for the callback queue), with no Seq Scan and no
-// Sort, bare and with the filters that matter (a state, callback_due), over a table where the contacts staff work are a small
-// part of everyone ever received. A contact's calls walk idx_vc_contact_keyset both ways.
-func TestContactListStatements_WalkTheirIndex(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
-	sharedPG.TruncateAll(t)
-	pool := platformPool(t)
-	seedNewContacts(t, pool, 200)
-	seedHandledContacts(t, 20000)
-	seedBusyContacts(t, 300)
-	sharedPG.Analyze(t, "platform.unverified_contacts")
-
-	conn, err := pool.Acquire(t.Context())
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	defer conn.Release()
-	rlstest.SetSessionPlatform(t, t.Context(), conn.Conn())
-
-	asc := map[string]any{"cursor_time": pagination.FirstPageTime(false), "cursor_id": pagination.FirstPageIDAsc}
-	desc := map[string]any{"cursor_time": pagination.FirstPageTime(true), "cursor_id": uuid.Max.String()}
-	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
-	cases := []struct {
-		stmt, index string
-		cursor      map[string]any
-	}{
-		{"ListContactsOldest", "idx_uvc_created", asc},
-		{"ListContactsNewest", "idx_uvc_created", desc},
-		{"ListContactsByCallback", "idx_uvc_callback", asc},
-	}
-	filters := []struct {
-		name string
-		with map[string]any
-	}{
-		{"unfiltered", nil},
-		{"state", map[string]any{"state": "new"}},
-		{"callback_due", map[string]any{"callback_due": true}},
-		{"state_geo", map[string]any{"state_geo": "Goa"}},
-		{"city", map[string]any{"city": "panaji"}},
-		{"created range", map[string]any{"from_at": time.Date(2025, 1, 3, 0, 0, 0, 0, time.UTC), "to_at": time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC)}},
-		{"q mobile", map[string]any{"q_mobile": "+918800000007"}},
-		{"q name", map[string]any{"q_name": "anil ph"}},
-		{"q rare name", map[string]any{"q_name": "zubin ag"}},
-		{"q name that matches nothing", map[string]any{"q_name": "zzz"}},
-	}
-	var rows []pgtest.SortGateRow
-	for _, c := range cases {
-		for _, f := range filters {
-			if c.stmt == "ListContactsByCallback" && f.name == "state" {
-				continue // a state other than busy cannot meet the busy-only queue: the planner folds it to no rows
-			}
-			named := map[string]any{"callback_due": false, "now_at": now, "page_size": int32(51)}
-			for k, v := range c.cursor {
-				named[k] = v
-			}
-			for k, v := range f.with {
-				named[k] = v
-			}
-			want, sorts, bound, sortRows := []string{c.index}, 0, "", 0
-			switch {
-			case f.name == "state" && c.index == "idx_uvc_created": // one state: its own index, in order
-				want = []string{"idx_uvc_state_created_keyset"}
-			case f.name == "callback_due" && c.index == "idx_uvc_created": // the due callbacks are few: read from the callback index, sorted
-				want, sorts, sortRows, bound = []string{"idx_uvc_callback"}, 1, pgtest.SortRowsCeiling, "the busy contacts whose callback window began: a callback worklist, a small part of the queue, never the table"
-			case f.name == "city" && c.index == "idx_uvc_created": // one city: its own index, in order (a plain equality on city_key: the lower-cased city, as RLS lets only a leakproof qual be an index condition)
-				want = []string{"idx_uvc_city_created"}
-			case f.name == "state_geo" && c.index == "idx_uvc_created": // one state: its own index, in order
-				want = []string{"idx_uvc_state_geo_created"}
-			case f.name == "q mobile" && c.index == "idx_uvc_created":
-				want, sorts, sortRows, bound = []string{"idx_uvc_mobile"}, 1, pgtest.SortRowsCeiling, "the contacts that ever held one mobile number: the live one and the rejected ones before it, a handful"
-			case f.name == "q rare name" && c.index == "idx_uvc_created":
-				want, sorts, sortRows, bound = []string{"idx_uvc_name_key"}, 1, pgtest.SortRowsCeiling, "the contacts whose name starts with a prefix that few have (about ten of 20,500 here): the name index is in name order, so the created_at order needs its Sort, which the planner takes only while it estimates the prefix small (a common prefix walks idx_uvc_created in order, row anil ph); the Sort sees the prefix's matches, never the table"
-			case f.name == "q name that matches nothing" && c.index == "idx_uvc_created":
-				want, sorts, sortRows, bound = []string{"idx_uvc_name_key"}, 1, pgtest.SortRowsCeiling, "the contacts whose name starts with a prefix the planner finds nearly empty: a name that matches nothing reads no row (a prefix it finds common walks idx_uvc_created)"
-			}
-			rows = append(rows, pgtest.SortGateRow{
-				Name: c.stmt + "/" + f.name, Statement: pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt),
-				Named: named, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: want, WantSorts: sorts, SortBound: bound, SortRows: sortRows,
-			})
-		}
-	}
-	pgtest.SortGate(t, conn.Conn(), rows)
-}
-
 // A contact's calls are walked in either order on one index.
 func TestContactCallStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
@@ -179,7 +94,8 @@ func TestUnverifiedContactReader_PagesEverySortAndFilters(t *testing.T) {
 	list := func(sort listquery.Sort, f query.ContactFilter, cursor pagination.Cursor, size int) []query.UnverifiedContactView {
 		t.Helper()
 		f.NowAt = now
-		got, err := reader.ListContacts(t.Context(), sort, f, cursor, size)
+		gotScan, err := reader.ListContacts(t.Context(), sort, f, cursor, size)
+		got := gotScan.Rows
 		if err != nil {
 			t.Fatalf("list %s: %v", sort, err)
 		}
@@ -229,7 +145,8 @@ func TestUnverifiedContactReader_CallbackQueue(t *testing.T) {
 	seedBusyContacts(t, 6) // callbacks one hour apart from 2026-06-01 00:00 UTC
 	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
 	now := time.Date(2026, 6, 1, 2, 30, 0, 0, time.UTC) // callbacks 0:00, 1:00, 2:00 are due
-	got, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{CallbackDue: true, NowAt: now}, pagination.Cursor{}, 10)
+	gotScan, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{CallbackDue: true, NowAt: now}, pagination.Cursor{}, 10)
+	got := gotScan.Rows
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,13 +158,15 @@ func TestUnverifiedContactReader_CallbackQueue(t *testing.T) {
 			t.Errorf("callbacks out of order at %d", i)
 		}
 	}
-	all, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{NowAt: now}, pagination.Cursor{}, 10)
+	allScan, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{NowAt: now}, pagination.Cursor{}, 10)
+	all := allScan.Rows
 	if err != nil || len(all) != 6 {
 		t.Fatalf("the callback queue = %d, %v; want 6", len(all), err)
 	}
 	// the page after the third
 	cursor := pagination.Cursor{Key: byCallback.String(), SortValue: *all[2].CallbackAt, ID: all[2].ID}
-	rest, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{NowAt: now}, cursor, 10)
+	restScan, err := reader.ListContacts(t.Context(), byCallback, query.ContactFilter{NowAt: now}, cursor, 10)
+	rest := restScan.Rows
 	if err != nil || len(rest) != 3 || rest[0].ID != all[3].ID {
 		t.Fatalf("after the third = %d, %v; want the other three", len(rest), err)
 	}
@@ -358,16 +277,13 @@ func seedBusyContacts(t *testing.T, n int) {
 }
 
 // TestContactListStatements_SeekAtAMidListCursor plans each sort of the supply console's list at a cursor taken from the middle of
-// what the sort lists (a real row, not the first page's open bound) and requires the keyset in the Index Cond of the sort's index:
-// a keyset kept as a Filter would re-read every earlier page on each page.
+// what the sort lists (a real row, not the first page's open bound) and requires the keyset in the Index Cond of the sort's index, with
+// no residual (a LIMIT of the page) and with one (a LIMIT of the scan budget): a keyset kept as a Filter would re-read every earlier page
+// on each page, and a residual's longer walk is where the planner is tempted to Sort.
 func TestContactListStatements_SeekAtAMidListCursor(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	seedGateTable(t)
 	pool := platformPool(t)
-	seedNewContacts(t, pool, 200)
-	seedHandledContacts(t, 20000)
-	seedBusyContacts(t, 300)
-	sharedPG.Analyze(t, "platform.unverified_contacts")
 	conn, err := pool.Acquire(t.Context())
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
@@ -380,26 +296,118 @@ func TestContactListStatements_SeekAtAMidListCursor(t *testing.T) {
 		{"ListContactsOldest", "idx_uvc_created", "created_at", "created_at ASC, id ASC", "true", "ROW(created_at, id) >"},
 		{"ListContactsNewest", "idx_uvc_created", "created_at", "created_at DESC, id DESC", "true", "ROW(created_at, id) <"},
 		{"ListContactsByCallback", "idx_uvc_callback", "busy_callback_at", "busy_callback_at ASC, id ASC", "state = 'busy'", "ROW(busy_callback_at, id) >"},
+		{"ListContactsByName", "idx_uvc_name_key", "contact_name_key", "contact_name_key ASC, id ASC", "contact_name_key >= 'anil ph' AND contact_name_key < 'anil pi'", "ROW(contact_name_key, id) >"},
 	} {
-		// arch-test:serial — the subtests plan on one pooled connection
-		t.Run(c.stmt, func(t *testing.T) {
-			var at time.Time
-			var id string
-			sel := "SELECT " + c.col + ", id::text FROM platform.unverified_contacts WHERE " + c.where + " ORDER BY " + c.order +
-				" OFFSET (SELECT count(*) / 2 FROM platform.unverified_contacts WHERE " + c.where + ") LIMIT 1"
-			if err := owner.QueryRow(t.Context(), sel).Scan(&at, &id); err != nil {
-				t.Fatalf("pick a mid-list cursor: %v\n%s", err, sel)
-			}
-			stmt := pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt)
-			named := map[string]any{"callback_due": false, "now_at": now, "page_size": int32(51), "cursor_time": at, "cursor_id": id}
-			plan := stmt.PlanBoth(t, conn.Conn(), uuid.NewString(), stmt.Args(t, nil, named)...)["custom"]
-			found := false
-			pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
-				found = found || (n.IndexName == c.index && strings.Contains(n.IndexCond, c.keyset))
+		for _, residual := range []bool{false, true} {
+			// arch-test:serial — the subtests plan on one pooled connection
+			t.Run(c.stmt+map[bool]string{false: "", true: " with a residual"}[residual], func(t *testing.T) {
+				var id string
+				var at time.Time
+				var text string
+				sel := "SELECT " + c.col + ", id::text FROM platform.unverified_contacts WHERE " + c.where + " ORDER BY " + c.order +
+					" OFFSET (SELECT count(*) / 2 FROM platform.unverified_contacts WHERE " + c.where + ") LIMIT 1"
+				scan := []any{&at, &id}
+				if c.stmt == "ListContactsByName" {
+					scan[0] = &text
+				}
+				if err := owner.QueryRow(t.Context(), sel).Scan(scan...); err != nil {
+					t.Fatalf("pick a mid-list cursor: %v\n%s", err, sel)
+				}
+				stmt := pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt)
+				named := map[string]any{
+					"callback_due": false, "now_at": now, "page_size": int32(51), "scan_budget": int32(1000), "cursor_id": id, "walk": "all",
+					"has_residual": residual, "q_name": "anil ph",
+				}
+				if c.stmt == "ListContactsByName" {
+					named["cursor_text"] = text
+					delete(named, "q_name")
+					named["q_name"] = "anil ph"
+				} else {
+					named["cursor_time"] = at
+					if residual {
+						named["q_name"] = "zzz"
+					} else {
+						delete(named, "q_name")
+					}
+				}
+				plan := stmt.PlanBoth(t, conn.Conn(), uuid.NewString(), stmt.Args(t, nil, named)...)["custom"]
+				found := false
+				pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+					found = found || (n.IndexName == c.index && strings.Contains(n.IndexCond, c.keyset))
+				})
+				if !found {
+					t.Errorf("the keyset %q is not in the Index Cond of %s at a mid-list cursor:\n%s", c.keyset, c.index, plan)
+				}
+				if strings.Contains(plan, `"Node Type": "Sort"`) {
+					t.Errorf("the plan holds a Sort:\n%s", plan)
+				}
 			})
-			if !found {
-				t.Errorf("the keyset %q is not in the Index Cond of %s at a mid-list cursor:\n%s", c.keyset, c.index, plan)
+		}
+	}
+}
+
+// TestContactListStatements_SeekAtAMidListCursorOfEachWalk is the mid-list keyset check for the created-order walks beside the whole-table
+// one: a city, a geo state, a mobile number and a state each walk their own index at a cursor taken from the middle of their rows (the
+// value chosen is the commonest one of its column), the keyset in that index's Index Cond, no Sort, with and without a residual.
+func TestContactListStatements_SeekAtAMidListCursorOfEachWalk(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	seedGateTable(t)
+	pool := platformPool(t)
+	conn, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	rlstest.SetSessionPlatform(t, t.Context(), conn.Conn())
+	owner := ownerConn(t)
+	now := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct{ walk, col, param, index string }{
+		{"city", "city_key", "city", "idx_uvc_city_created"},
+		{"state_geo", "state_geo", "state_geo", "idx_uvc_state_geo_created"},
+		{"mobile", "mobile_e164", "mobile", "idx_uvc_mobile_created"},
+		{"state", "state", "walk_state", "idx_uvc_new_created"},
+	} {
+		for _, stmtName := range []string{"ListContactsOldest", "ListContactsNewest"} {
+			for _, residual := range []bool{false, true} {
+				// arch-test:serial — the subtests plan on one pooled connection
+				t.Run(c.walk+" "+stmtName+map[bool]string{false: "", true: " with a residual"}[residual], func(t *testing.T) {
+					var value, id string
+					var at time.Time
+					pick := "SELECT " + c.col + " FROM platform.unverified_contacts"
+					if c.walk == "state" {
+						pick += " WHERE state = 'new'"
+					}
+					if err := owner.QueryRow(t.Context(), pick+" GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1").Scan(&value); err != nil {
+						t.Fatalf("pick the commonest %s: %v", c.col, err)
+					}
+					order := map[string]string{"ListContactsOldest": "created_at, id", "ListContactsNewest": "created_at DESC, id DESC"}[stmtName]
+					sel := "SELECT created_at, id::text FROM platform.unverified_contacts WHERE " + c.col + " = $1 ORDER BY " + order +
+						" OFFSET (SELECT count(*) / 2 FROM platform.unverified_contacts WHERE " + c.col + " = $1) LIMIT 1"
+					if err := owner.QueryRow(t.Context(), sel, value).Scan(&at, &id); err != nil {
+						t.Fatalf("pick a mid-list cursor: %v", err)
+					}
+					stmt := pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", stmtName)
+					named := map[string]any{
+						"callback_due": false, "now_at": now, "page_size": int32(51), "scan_budget": int32(1000), "cursor_id": id, "cursor_time": at,
+						"walk": c.walk, c.param: value, "has_residual": residual,
+					}
+					if residual {
+						named["q_name"] = "zzz"
+					}
+					keyset := map[string]string{"ListContactsOldest": "ROW(created_at, id) >", "ListContactsNewest": "ROW(created_at, id) <"}[stmtName]
+					plan := stmt.PlanBoth(t, conn.Conn(), uuid.NewString(), stmt.Args(t, nil, named)...)["custom"]
+					found := false
+					pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+						found = found || (n.IndexName == c.index && strings.Contains(n.IndexCond, keyset))
+					})
+					if !found {
+						t.Errorf("the keyset %q is not in the Index Cond of %s at a mid-list cursor (%s = %q):\n%s", keyset, c.index, c.col, value, plan)
+					}
+					if strings.Contains(plan, `"Node Type": "Sort"`) {
+						t.Errorf("the plan holds a Sort:\n%s", plan)
+					}
+				})
 			}
-		})
+		}
 	}
 }

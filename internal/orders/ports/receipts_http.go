@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -91,29 +92,82 @@ func handleRecordReceipt(log *slog.Logger, a app.Application) http.Handler {
 	})
 }
 
-// handleListReceipts is GET /orders/receipts?customer_lead_id=&order_id=&cursor=&page_size=: newest first, in the
-// caller's lead scope.
+// The receipts list's query vocabulary (ADR 0089): the derived statuses a receipt really has, the methods one is recorded
+// with, and the shortest and longest search.
+var (
+	// receiptStatuses are the values of the status filter. cancelled: kept with its number, its money no longer counts;
+	// pending and held: a token receipt the order has not taken yet, or has taken; applied: nothing left on account (set
+	// against bills, applied to the order's invoice, or paid back); unapplied: all of it still on account; partly_applied:
+	// some used and some left.
+	receiptStatuses = []string{"cancelled", "pending", "held", "applied", "unapplied", "partly_applied"}
+	// receiptMethods are the methods a receipt has: a cheque goes through the register, never a receipt.
+	receiptMethods = []string{"upi", "neft", "rtgs", "imps", "cash", "card_offline", "order_transfer"}
+)
+
+const (
+	receiptSearchMin = 2
+	receiptSearchMax = 100
+)
+
+// parseReceiptsQuery reads the receipts list's query through its registered spec; a refusal is answered (400) and false.
+func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request) (query.ListReceiptsPageQuery, bool) {
+	q := r.URL.Query()
+	fail := func(err error) (query.ListReceiptsPageQuery, bool) {
+		if !httpanswer.ListQueryProblem(w, err) {
+			internal(w, log, r, "list receipts: query", err)
+		}
+		return query.ListReceiptsPageQuery{}, false
+	}
+	opt, err := receiptsSpec.ParseSortQuery(q)
+	if err != nil {
+		return fail(err)
+	}
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), opt.Sort.String(), opt.Kind)
+	if err != nil {
+		return fail(err)
+	}
+	size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	if !ok {
+		return query.ListReceiptsPageQuery{}, false
+	}
+	lead, ok := httpanswer.QueryID(w, "customer_lead_id", q.Get("customer_lead_id"))
+	if !ok {
+		return query.ListReceiptsPageQuery{}, false
+	}
+	orderID, ok := httpanswer.QueryID(w, "order_id", q.Get("order_id"))
+	if !ok {
+		return query.ListReceiptsPageQuery{}, false
+	}
+	statuses, err := receiptsSpec.Multi(q, "status", func(v string) bool { return slices.Contains(receiptStatuses, v) })
+	if err != nil {
+		return fail(err)
+	}
+	methods, err := receiptsSpec.Multi(q, "method", func(v string) bool { return slices.Contains(receiptMethods, v) })
+	if err != nil {
+		return fail(err)
+	}
+	received, err := receiptsSpec.ParseDateRange(q, "received")
+	if err != nil {
+		return fail(err)
+	}
+	search, err := receiptsSpec.PrefixQuery(q, "q", receiptSearchMin, receiptSearchMax)
+	if err != nil {
+		return fail(err)
+	}
+	return query.ListReceiptsPageQuery{Sort: opt.Sort, Cursor: cursor, PageSize: size, CustomerLeadID: lead, OrderID: orderID,
+		Statuses: statuses, Methods: methods, ReceivedFrom: received.From, ReceivedTo: received.To, Search: search}, true
+}
+
+// handleListReceipts is GET /orders/receipts?sort=&status=&method=&received_from=&received_to=&q=&customer_lead_id=&order_id=&
+// cursor=&page_size= (ADR 0089): in the sort's order (the receipt's date, newest first, by default), in the caller's lead
+// scope.
 func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, tid, ok := actorTenant(w, r)
 		if !ok {
 			return
 		}
-		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return
-		}
-		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
-		if !ok {
-			return
-		}
-		lead, ok := httpanswer.QueryID(w, "customer_lead_id", q.Get("customer_lead_id"))
-		if !ok {
-			return
-		}
-		orderID, ok := httpanswer.QueryID(w, "order_id", q.Get("order_id"))
+		lq, ok := parseReceiptsQuery(w, log, r)
 		if !ok {
 			return
 		}
@@ -122,13 +176,23 @@ func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list receipts: scope", err)
 			return
 		}
-		page, err := a.Queries.ListReceipts.Handle(r.Context(), query.ListReceiptsPageQuery{TenantID: tid, Cursor: cursor, PageSize: size,
-			CustomerLeadID: lead, OrderID: orderID, Scope: scope})
+		lq.TenantID, lq.Scope = tid, scope
+		page, err := a.Queries.ListReceipts.Handle(r.Context(), lq)
 		if err != nil {
-			internal(w, log, r, "list receipts", err)
+			if errors.Is(err, query.ErrCustomerSearchTooBroad) {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
+				return
+			}
+			if errors.Is(err, query.ErrReceiptSearchTooBroad) {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchTooBroad, "that text starts too many receipt numbers or references: type more of it")
+				return
+			}
+			if !httpanswer.ListQueryProblem(w, err) {
+				internal(w, log, r, "list receipts", err)
+			}
 			return
 		}
-		out := ListReceiptsResponse{Items: make([]ReceiptRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListReceiptsResponse{Items: make([]ReceiptRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: lq.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, receiptRowToDto(v))
 		}
@@ -302,17 +366,21 @@ func handleReverseAdvanceRefund(log *slog.Logger, a app.Application) http.Handle
 func receiptRowToDto(v query.ReceiptRowView) ReceiptRowDto {
 	return ReceiptRowDto{ID: v.ID, Number: v.Number, CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, AmountPaise: v.AmountPaise,
 		OnAccountPaise: v.OnAccountPaise, RefundedPaise: v.RefundedPaise, Method: v.Method, Reference: v.Reference,
-		ReceivedOn: v.ReceivedOn.Format(dateLayout), OrderID: v.OrderID, Earmark: v.Earmark, EarmarkReason: v.EarmarkReason,
+		ReceivedOn: v.ReceivedOn.Format(dateLayout), OrderID: v.OrderID, OrderNumber: v.OrderNumber, Earmark: v.Earmark, EarmarkReason: v.EarmarkReason,
 		CancelledAt: v.CancelledAt, Stalled: v.Stalled}
 }
 
 func receiptToDto(v query.ReceiptView) ReceiptDto {
 	out := ReceiptDto{ReceiptRowDto: receiptRowToDto(v.ReceiptRowView), Notes: v.Notes, CancelReason: v.CancelReason,
 		CancelledByMembershipID: v.CancelledByMembershipID, CancelledBySupport: v.CancelledByOperatorPersonID != "",
-		CreatedByMembershipID: v.CreatedByMembershipID, CreatedAt: v.CreatedAt, FromOrderID: v.FromOrderID, FromOrderNumber: v.FromOrderNumber,
-		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds))}
+		CreatedByMembershipID: v.CreatedByMembershipID, CreatedBySupport: v.CreatedByOperatorPersonID != "",
+		CreatedAt: v.CreatedAt, FromOrderID: v.FromOrderID, FromOrderNumber: v.FromOrderNumber,
+		Refunds: make([]AdvanceRefundDto, 0, len(v.Refunds)), Cancel: receiptCancelDto(v.Cancel)}
 	if e := v.OrderEffect; e != nil {
 		out.OrderEffect = &OrderEffectDto{Status: e.Status, Reason: e.Reason, OrderState: e.OrderState}
+		if d := e.Dismissal; d != nil {
+			out.OrderEffect.Dismissal = &EffectDismissalDto{DismissedAt: d.At, Reason: d.Reason, DismissedByMembership: d.MembershipID, DismissedBySupport: d.OperatorPerson != ""}
+		}
 	}
 	for _, f := range v.Refunds {
 		out.Refunds = append(out.Refunds, AdvanceRefundDto{ID: f.ID, Number: f.Number, AmountPaise: f.AmountPaise, Method: f.Method,
@@ -320,4 +388,21 @@ func receiptToDto(v query.ReceiptView) ReceiptDto {
 			Reason: f.Reason})
 	}
 	return out
+}
+
+// receiptCancelDto is the receipt read's cancel offer; the refusal answers with the code the cancel itself answers.
+func receiptCancelDto(v query.ReceiptCancelView) ReceiptCancelDto {
+	out := ReceiptCancelDto{OrderChoices: append(make([]string, 0, len(v.OrderChoices)), v.OrderChoices...), Money: heldMoneyDto(v.Money)}
+	if v.Refusal != nil {
+		out.Refusal = refusalCode(v.Refusal)
+	}
+	return out
+}
+
+// refusalCode is the code a refusal answers with ([creditRefusals]).
+func refusalCode(err error) string {
+	if f, ok := creditRefusalFor(err); ok {
+		return f.code
+	}
+	return errCodeValidation
 }

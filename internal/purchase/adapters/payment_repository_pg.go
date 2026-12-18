@@ -53,14 +53,18 @@ func (r *PaymentRepository) Add(ctx context.Context, p *payment.Payment) error {
 		if err != nil {
 			return err
 		}
-		by, err := parseID("created_by", p.CreatedBy().String())
+		operatorUUID, err := optionalUUID("operator_person_id", p.CreatedBy().OperatorPersonID)
+		if err != nil {
+			return err
+		}
+		by, err := optionalUUID("created_by", p.CreatedBy().MembershipID.String())
 		if err != nil {
 			return err
 		}
 		if err := r.q.WithTx(tx).InsertSupplierPayment(ctx, db.InsertSupplierPaymentParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: p.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
 			AmountPaise: p.AmountPaise(), Method: string(p.Method()), Reference: p.Reference(), PaidOn: pgconv.PgDate(p.PaidOn()),
-			OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			OnAccountPaise: p.OnAccountPaise(), CreatedAt: pgconv.PgRequiredTimestamp(p.CreatedAt()), CreatedByMembershipID: by, OperatorPersonID: operatorUUID,
 		}); err != nil {
 			if isUnique(err, uqPaymentReference) {
 				return payment.ErrDuplicateReference
@@ -103,7 +107,7 @@ func (r *PaymentRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, 
 			if lerr != nil {
 				return nil, paymentLookupErr(lerr)
 			}
-			return rowToPayment(row)
+			return rowToPayment(db.GetSupplierPaymentByIDRow(row))
 		},
 		mutator,
 		func(ctx context.Context, tx pgx.Tx, p *payment.Payment) error {
@@ -137,13 +141,13 @@ func paymentLookupErr(err error) error {
 	return fmt.Errorf("payment repo: get: %w", err)
 }
 
-func rowToPayment(row db.PurchaseSupplierPayment) (*payment.Payment, error) {
+func rowToPayment(row db.GetSupplierPaymentByIDRow) (*payment.Payment, error) {
 	return payment.UnmarshalFromDB(payment.Snapshot{
 		ID: payment.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), AmountPaise: row.AmountPaise,
 		Method: payment.Method(row.Method), Reference: row.Reference, PaidOn: pgconv.TimeFromPgDate(row.PaidOn),
 		OnAccount: row.OnAccountPaise, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
-		CreatedBy:   membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		CreatedBy:   creditapplication.Author{MembershipID: membership.ID(optionalID(row.CreatedByMembershipID)), OperatorPersonID: optionalID(row.OperatorPersonID)},
 		CancelledAt: pgconv.TimePtrFromPg(row.CancelledAt), CancelReason: row.CancelReason,
 		CancelledBy: creditapplication.Author{MembershipID: optionalMembership(row.CancelledByMembershipID), OperatorPersonID: optionalID(row.CancelledByOperatorPersonID)},
 	}), nil

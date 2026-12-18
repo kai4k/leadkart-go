@@ -37,7 +37,15 @@ type Commands struct {
 	MarkOrderDelivered command.MarkOrderDeliveredHandler
 	CompleteOrder      command.CompleteOrderHandler
 	CancelOrder        command.CancelOrderHandler
-	RecordPayment      command.RecordPaymentHandler
+	// ResendOrderCancellation, ResendTokenReceipt, ResendReceiptCancel and DismissReceiptEffect are "Try again" of a stalled cancellation, of a token
+	// the order has not answered, of a receipt cancel the order has not answered, and the dismissal of a failed order step (ADR 0086 section 5).
+	ResendOrderCancellation command.ResendOrderCancellationHandler
+	// ResendStockRelease is "Try again" of a stock release Inventory has not answered (a return to quotation).
+	ResendStockRelease   command.ResendStockReleaseHandler
+	ResendTokenReceipt   command.ResendTokenReceiptHandler
+	ResendReceiptCancel  command.ResendReceiptCancelHandler
+	DismissReceiptEffect command.DismissReceiptEffectHandler
+	RecordPayment        command.RecordPaymentHandler
 	// RecordReceipt records customer money received, with or without bills (the rest an advance on account);
 	// ApplyCredit sets a customer's credit (a receipt on account, an opening credit, an overpaid invoice) against the
 	// customer's open bills. Both are money writes under the customer's money lock.
@@ -130,6 +138,8 @@ type Queries struct {
 	OrderToken query.OrderTokenHandler
 	// OrderCancellation is a cancelled order's money and its settlement (apply credit plan 2 T10).
 	OrderCancellation query.OrderCancellationHandler
+	// OrderHeldMoney is the money an order holds that a cancel decides and the choices the cancel accepts (AC3b item 1).
+	OrderHeldMoney query.OrderHeldMoneyHandler
 	// ListReceipts is the receipts newest first and GetReceipt one receipt with its refunds and its cancel's order step;
 	// OrderReceiptEffects is the order read's failed receipt-cancel steps; CreditRecordScope is the lead-scope probe of a
 	// credit application's or an advance refund's reversal, CreditDocumentsScope the probe of the documents a receipt or
