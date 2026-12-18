@@ -429,10 +429,10 @@ func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
 		desc bool
 		over map[string]any
 	}{
-		{"ListLeadsFollowUpsByDueAsc", false, map[string]any{"lead_ids": leadsOf(25)}},
-		{"ListLeadsFollowUpsByDueDesc", true, map[string]any{"lead_ids": leadsOf(25)}},
-		{"ListLeadsFollowUpsByDueAsc", false, map[string]any{"lead_ids": leadsOf(100)}},
-		{"ListLeadsFollowUpsByDueDesc", true, map[string]any{"lead_ids": leadsOf(100)}},
+		{"ListLeadsFollowUpsByDueAsc", false, map[string]any{"seek_leads": leadsOf(25)}},
+		{"ListLeadsFollowUpsByDueDesc", true, map[string]any{"seek_leads": leadsOf(25)}},
+		{"ListLeadsFollowUpsByDueAsc", false, map[string]any{"seek_leads": leadsOf(100)}},
+		{"ListLeadsFollowUpsByDueDesc", true, map[string]any{"seek_leads": leadsOf(100)}},
 	} {
 		named := map[string]any{"tenant_id": tenantID, "page_size": 51, "cursor_time": pagination.FirstPageTime(c.desc), "cursor_id": uuid.Nil}
 		if c.desc {
@@ -443,7 +443,7 @@ func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
 			Name: c.name, Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", c.name), Named: named, Tenant: tenantID.String(),
 			WantIndexes: []string{"idx_crm_reminders_tenant_lead_due"},
 		}
-		t.Run(fmt.Sprintf("%s %d leads", row.Name, len(c.over["lead_ids"].([]uuid.UUID))), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s %d leads", row.Name, len(c.over["seek_leads"].([]uuid.UUID))), func(t *testing.T) {
 			t.Parallel()
 			requireLeadsRangeOnly(t, row)
 		})

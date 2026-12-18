@@ -167,7 +167,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
+  AND  lead_id = ANY(sqlc.arg('seek_leads')::uuid[])
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
   AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)
@@ -193,7 +193,7 @@ SELECT id, tenant_id, lead_id, assigned_to_membership_id,
        created_at, responsible_membership_id, due_notified_at, lead_owner_membership_id
 FROM   crm.reminders
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
-  AND  lead_id = ANY(sqlc.arg('lead_ids')::uuid[])
+  AND  lead_id = ANY(sqlc.arg('seek_leads')::uuid[])
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
   AND  (sqlc.narg('responsible')::uuid IS NULL OR responsible_membership_id = sqlc.narg('responsible')::uuid)

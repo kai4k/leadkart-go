@@ -231,7 +231,7 @@ LIMIT  $13::int
 
 type ListLeadsFollowUpsByDueAscParams struct {
 	TenantID    pgtype.UUID
-	LeadIds     []pgtype.UUID
+	SeekLeads   []pgtype.UUID
 	Owner       pgtype.UUID
 	Responsible pgtype.UUID
 	Mine        pgtype.UUID
@@ -249,7 +249,7 @@ type ListLeadsFollowUpsByDueAscParams struct {
 func (q *Queries) ListLeadsFollowUpsByDueAsc(ctx context.Context, arg ListLeadsFollowUpsByDueAscParams) ([]CrmReminder, error) {
 	rows, err := q.db.Query(ctx, listLeadsFollowUpsByDueAsc,
 		arg.TenantID,
-		arg.LeadIds,
+		arg.SeekLeads,
 		arg.Owner,
 		arg.Responsible,
 		arg.Mine,
@@ -328,7 +328,7 @@ LIMIT  $13::int
 
 type ListLeadsFollowUpsByDueDescParams struct {
 	TenantID    pgtype.UUID
-	LeadIds     []pgtype.UUID
+	SeekLeads   []pgtype.UUID
 	Owner       pgtype.UUID
 	Responsible pgtype.UUID
 	Mine        pgtype.UUID
@@ -346,7 +346,7 @@ type ListLeadsFollowUpsByDueDescParams struct {
 func (q *Queries) ListLeadsFollowUpsByDueDesc(ctx context.Context, arg ListLeadsFollowUpsByDueDescParams) ([]CrmReminder, error) {
 	rows, err := q.db.Query(ctx, listLeadsFollowUpsByDueDesc,
 		arg.TenantID,
-		arg.LeadIds,
+		arg.SeekLeads,
 		arg.Owner,
 		arg.Responsible,
 		arg.Mine,

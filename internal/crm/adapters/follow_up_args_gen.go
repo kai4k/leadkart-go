@@ -105,7 +105,7 @@ func (a followUpArgs) forListPoolFollowUpsByDueDesc() db.ListPoolFollowUpsByDueD
 func (a followUpArgs) forListLeadsFollowUpsByDueAsc() db.ListLeadsFollowUpsByDueAscParams {
 	return db.ListLeadsFollowUpsByDueAscParams{
 		TenantID:    a.TenantID,
-		LeadIds:     a.LeadIds,
+		SeekLeads:   a.SeekLeads,
 		Owner:       a.Owner,
 		Responsible: a.Responsible,
 		Mine:        a.Mine,
@@ -123,7 +123,7 @@ func (a followUpArgs) forListLeadsFollowUpsByDueAsc() db.ListLeadsFollowUpsByDue
 func (a followUpArgs) forListLeadsFollowUpsByDueDesc() db.ListLeadsFollowUpsByDueDescParams {
 	return db.ListLeadsFollowUpsByDueDescParams{
 		TenantID:    a.TenantID,
-		LeadIds:     a.LeadIds,
+		SeekLeads:   a.SeekLeads,
 		Owner:       a.Owner,
 		Responsible: a.Responsible,
 		Mine:        a.Mine,

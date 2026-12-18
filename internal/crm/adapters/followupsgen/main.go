@@ -120,7 +120,7 @@ func leads() []listsqlgen.Statement {
 	out := listsqlgen.Statements("ListLeadsFollowUpsBy", sorts)
 	for i := range out {
 		out[i].Filter = leadsFilter
-		out[i].Where = []string{"lead_id = ANY(sqlc.arg('lead_ids')::uuid[])"}
+		out[i].Where = []string{"lead_id = ANY(sqlc.arg('seek_leads')::uuid[])"}
 		out[i].Doc += " For a search that found many leads: their reminders in one read."
 	}
 	return out

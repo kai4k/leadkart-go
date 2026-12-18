@@ -138,7 +138,7 @@ type followUpArgs struct {
 	Lead           pgtype.UUID // the one lead read; invalid = every lead
 	LeadOwner      pgtype.UUID // the owned-leads statements: the member whose leads they read
 	Types          []string
-	LeadIds        []pgtype.UUID // the leads of a leadsUnit
+	SeekLeads      []pgtype.UUID // the leads of a leadsUnit
 	Owners         []pgtype.UUID // the owners named, any of them, a residual of a leadsUnit; nil = off
 	DueFrom, DueTo pgtype.Timestamptz
 	CursorTime     pgtype.Timestamptz
@@ -156,7 +156,7 @@ func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) fo
 	}
 	a.Owners = uuidArrayOpt(f.Owners)
 	if len(f.LeadIDs) > 0 {
-		a.LeadIds = uuidArrayOpt(uniqueStrings(f.LeadIDs))
+		a.SeekLeads = uuidArrayOpt(uniqueStrings(f.LeadIDs))
 	}
 	return a
 }
