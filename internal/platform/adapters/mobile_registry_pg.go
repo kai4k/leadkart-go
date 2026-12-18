@@ -56,7 +56,7 @@ func claimMobile(ctx context.Context, q *db.Queries, mobile string, except unver
 	}
 	// A contact still in the queue is the holder. A verified one yields to its lead when that exists (the lead is what the
 	// number is sold as), and holds the number itself while the lead is not written yet.
-	verifiedOnly := len(live) > 0 && live[0].State == "verified"
+	verifiedOnly := len(live) > 0 && live[0].State == unverifiedcontact.StateVerified.String()
 	if len(live) > 0 && !verifiedOnly {
 		return contactHolder(live[0]), false, nil
 	}
