@@ -38,3 +38,20 @@ func FollowUpWalks(f reminder.FollowUpFilter) []FollowUpWalk {
 // FilterUnits is how many reads a lead list filter splits into (one per owner and per city or stage), for the test that a city asked twice
 // in other spellings is read once.
 func FilterUnits(f crmlead.ListFilter) []crmlead.ListFilter { return filterUnits(f) }
+
+// LeadSegmentStarts is, for each sort that walks more than one segment, the cursor the reader issues when its budget ends before a segment begins, one per
+// segment in the sort's order and in both directions, for the test that every one of them opens.
+func LeadSegmentStarts() map[string][]pagination.Cursor {
+	out := map[string][]pagination.Cursor{}
+	for sort, ls := range leadSorts {
+		if len(ls.segments) < 2 {
+			continue
+		}
+		for _, desc := range []bool{false, true} {
+			for _, s := range ls.segments {
+				out[sort] = append(out[sort], segmentStart(s, desc))
+			}
+		}
+	}
+	return out
+}

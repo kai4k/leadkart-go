@@ -143,3 +143,40 @@ func TestLeadWalks_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 		require.Equal(t, wantBatches, counter.Batches(), "%s: batches sent", tc.name)
 	}
 }
+
+// A null segment that ends exactly on the budget (review I1): 1,000 and 2,000 never-contacted leads in front of 100 contacted ones, a name only ten of the contacted ones hold,
+// last_contacted:asc (the null segment first). Every request answers a short page, has_more true, and a cursor that opens; the pages end at the
+// end of the list, and the ten are found.
+func TestLeadWalks_ANullSegmentEndingExactlyOnTheBudgetIssuesACursorThatOpens(t *testing.T) {
+	pool := crmRepoFixture(t)
+	ctx := t.Context()
+	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(ctx) })
+	for _, nulls := range []int{1000, 2000} {
+		tid := uuid.New()
+		sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
+		_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at, last_contacted_at)
+			SELECT gen_random_uuid(), $1, 'new', 'warm', CASE WHEN g > $2 AND g % 10 = 0 THEN 'Pick ' || g ELSE 'Other ' || g END, '+9198' || lpad(g::text, 8, '0'), now() - (g || ' minutes')::interval,
+			       CASE WHEN g > $2 THEN now() - (g || ' hours')::interval END
+			FROM generate_series(1, $2 + 100) g`, tid, nulls)
+		require.NoError(t, err)
+		tctx := withTenantCtxFromString(ctx, tid.String())
+		sort := listquery.Sort{Key: "last_contacted", Dir: listquery.Asc}
+		var cursor pagination.Cursor
+		found := 0
+		for requests := 0; ; requests++ {
+			require.Less(t, requests, 10, "%d nulls: the cursor never ends", nulls)
+			page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), crmlead.ListFilter{NameQuery: "pick"}, sort, cursor, 50)
+			require.NoError(t, err, "%d nulls", nulls)
+			found += len(page.Items)
+			if !page.HasMore {
+				break
+			}
+			cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmLeads, tid.String()), sort.String(), pagination.ValueTime.Nullable())
+			require.NoError(t, err, "%d nulls: request %d issued a cursor the next request refuses", nulls, requests)
+		}
+		require.Equal(t, 10, found, "%d nulls: the contacted leads that match, after the null segment", nulls)
+	}
+}

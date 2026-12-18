@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -249,13 +250,29 @@ func startSegment(segs []leadSegment, c pagination.Cursor) int {
 	return max(0, slices.IndexFunc(segs, func(s leadSegment) bool { return s.nulls == c.Null }))
 }
 
-// segmentStart is the cursor at the start of a segment, for a read that spent its budget before it began: the first-page bound of the sort's direction.
+// segmentStart is the cursor at the start of a segment, for a read that spent its budget before it began: the first-page bound of the sort's direction. The
+// null segment's cursor is the id alone (Null); the value segment's carries a time that sorts before every lead (ascending) or after (descending), since a
+// cursor of a keyed sort that is neither Null nor holds a value is refused (review I1). Only the sorts that have a null segment have a second segment, and
+// they key on a time.
 func segmentStart(s leadSegment, desc bool) pagination.Cursor {
-	id := "00000000-0000-0000-0000-000000000000"
+	id := pagination.FirstPageIDAsc
 	if desc {
-		id = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		id = pagination.FirstPageID
 	}
-	return pagination.Cursor{Null: s.nulls, ID: id}
+	c := pagination.Cursor{Null: s.nulls, ID: id}
+	if !s.nulls {
+		c.SortValue = firstPageValue(desc)
+	}
+	return c
+}
+
+// firstPageValue is the first-page time of a direction as a cursor may carry it: the descending bound is the shared sentinel, the ascending one the day after the
+// zero time (the zero time itself reads as "no value").
+func firstPageValue(desc bool) time.Time {
+	if desc {
+		return pagination.FirstPageTime(true)
+	}
+	return time.Date(1, time.January, 2, 0, 0, 0, 0, time.UTC)
 }
 
 // walkLeads runs the sort's segments in order and answers the keys of the matching leads in the sort's order, at most limit, and, when the walk spent
