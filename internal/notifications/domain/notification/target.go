@@ -53,6 +53,8 @@ const (
 	// TargetOpeningPayable is an opening payable, what the company owed a supplier at the cut-over (preflight M4):
 	// ID is its id (GET /purchase/opening-payables/{id}).
 	TargetOpeningPayable = "opening_payable"
+	// TargetMarketplace is the lead marketplace, the page of the company's allowance and purchases.
+	TargetMarketplace = "marketplace"
 )
 
 // TargetKinds is the closed list of kinds (the OpenAPI enum).
@@ -61,7 +63,7 @@ func TargetKinds() []string {
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
-		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable,
+		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace,
 	}
 }
 
@@ -106,6 +108,7 @@ var pageKinds = map[string]string{
 	"members_added":                  TargetTeam,
 	"mfa_reset":                      TargetAccount,
 	"mfa_recovery_code_used":         TargetAccount,
+	"marketplace_allowance":          TargetMarketplace,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the

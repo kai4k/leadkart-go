@@ -11066,7 +11066,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -19974,7 +19974,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }
@@ -20003,7 +20003,7 @@ components:
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }

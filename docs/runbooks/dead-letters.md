@@ -364,6 +364,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Remedy:** none needed: the next stock movement or scan below the level raises it again.
 - **Tell:** nobody.
 
+### notifications.subscribers.MarketplaceAllowanceAlert
+
+- **Does:** on `platform.lead_purchase_charged.v1`, tells the company's buyers and administrators the free lead allowance is running low or used up, or the day's cap is reached.
+- **Missed:** one notice; the wallet page still shows the true figures.
+- **Check:** `SELECT allowance_used, allowance_total FROM platform.lead_accounts WHERE tenant_id = '<tenant>';` (the allowance at or under a fifth left, and no `marketplace_allowance` notice for the company: missed).
+- **Remedy:** none needed: the next charge says it again only at its own line; the wallet page is the source of truth.
+- **Tell:** nobody.
+
 ### notifications.subscribers.PurchaseBillDue
 
 - **Does:** on `purchase.bill_due.v1`, tells the supplier-payment readers a bill is coming due.

@@ -110,6 +110,10 @@ const (
 	// reset their second factor, or one of their recovery codes was used (staff two-step sign-in,
 	// identity.mfa_reset.v1 and identity.mfa_recovery_code_used.v1).
 	CategoryAccountSecurity Category = "account_security"
+
+	// CategoryMarketplaceAllowance — a company's free lead allowance is running low or used up, or its daily purchase cap is
+	// reached (platform.lead_purchase_charged.v1), told to the holders of marketplace.leads.purchase.
+	CategoryMarketplaceAllowance Category = "marketplace_allowance"
 )
 
 // String returns the wire form.
@@ -124,7 +128,7 @@ func (c Category) IsValid() bool {
 		CategoryTargetSet, CategoryApprovalRequested, CategoryApprovalDecided,
 		CategoryInvoiceDueSoon, CategoryInvoiceOverdue, CategoryChequeBounced,
 		CategoryPurchaseOrderOverdue, CategoryPurchaseBillDue, CategoryEmailChange, CategoryMembersAdded,
-		CategoryMemberSignedInElsewhere, CategoryAccountSecurity:
+		CategoryMemberSignedInElsewhere, CategoryAccountSecurity, CategoryMarketplaceAllowance:
 		return true
 	}
 	return false

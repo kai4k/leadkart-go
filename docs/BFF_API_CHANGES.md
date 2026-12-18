@@ -1753,6 +1753,11 @@ OpenAPI is the contract; this is what the web must do:
 - **What the rules do.** A lead registered with no assignee (typed in without one, imported, or bought without `assign_to_membership_id`) is routed once: the first rule that takes it picks its next member who holds fewer than `cap_open_leads` open leads; otherwise the fallback member (the cap applies to it too); otherwise the lead stays in the pool. The lead is assigned as the author of the rules, with the reason `distribution rule N` or `distribution fallback`; a lead somebody assigned meanwhile is left alone. `crm.lead_routed.v1` is the event.
 - **First call.** When `first_call_hours` is set, an assignment of a lead that has never been called and holds no pending reminder raises a reminder of type `first_call` due at assignment + the hours. `reminders[].type` may now be `first_call`.
 
+## 5bi. Allowance alerts (branch `feat/w2-marketplace-c`, 2026-12-19; marketplace wave 2, Task 18)
+
+- **Notifications:** new category `marketplace_allowance`, target `{kind: "marketplace"}` (no id; the notice opens the marketplace). Told to the company's administrators and every holder of `marketplace.leads.purchase`, one notice each, by the purchase that crosses the line: the free allowance reaches a fifth of its total, rounded up ("N of M free leads are left"; 3 free leads warn at 1 left); the allowance is used up ("Your free lead allowance is used up"); the day's cap is reached ("You have reached today's lead limit"). An unlimited allowance warns of nothing. Label and icon the category in the inbox.
+
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
