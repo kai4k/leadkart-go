@@ -6,6 +6,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ const beforePerCompanyLogin = 20261208000001
 // first; each runs once its table is empty, and the whole set applies again.
 func TestMigrations_ADownRefusesWhileItsTableHoldsRows(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

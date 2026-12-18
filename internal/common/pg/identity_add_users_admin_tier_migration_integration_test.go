@@ -33,7 +33,7 @@ type addUsersWorld struct {
 
 func TestMigration_IdentityAddUsersAdminTierOnly_UpDownUp(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

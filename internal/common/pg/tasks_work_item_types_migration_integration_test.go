@@ -7,6 +7,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 		t.Run(retired, func(t *testing.T) {
 			t.Parallel()
 			dsn := startPostgres(t)
-			db, err := goose.OpenDBWithDriver("pgx", dsn)
+			db, err := sql.Open("pgx", dsn)
 			if err != nil {
 				t.Fatalf("open: %v", err)
 			}
@@ -82,7 +83,7 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 	t.Parallel()
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
