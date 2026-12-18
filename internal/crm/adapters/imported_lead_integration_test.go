@@ -71,22 +71,22 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 	require.Empty(t, steps)
 }
 
-// ?source=imported in a company of 60,000 leads, a tenth of them imported, reads the imported slice in order
+// ?source=imported in a company of 60,000 leads, half of them imported (a company that brought its book in), reads the imported slice in order
 // through its own partial index, no Sort (the ordinary statement; it no longer routes to the customers statement,
 // which holds converted leads only). The scoped form (one member's leads, the LATERAL arm of a rep or team list)
-// reads the member's own book by the assignee index and sorts it under the page limit.
+// reads the member's imported leads in order through its own partial index, no Sort.
 func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "il")
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, import_kind, operator_person_id, assignee_membership_id, created_at)
 		SELECT gen_random_uuid(), md5('il' || (g % 6))::uuid,
-		       CASE WHEN g % 10 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
-		       CASE WHEN g % 10 = 0 THEN NULL ELSE gen_random_uuid() END,
-		       CASE WHEN g % 10 = 0 THEN md5('ii' || (g % 6))::uuid END,
-		       CASE WHEN g % 10 = 0 THEN 'k' || g END,
-		       CASE WHEN g % 10 = 0 THEN 'leads' END,
-		       CASE WHEN g % 10 = 0 THEN md5('io')::uuid END,
-		       CASE WHEN g % 10 = 0 THEN md5('ia' || (g % 3))::uuid END,
+		       CASE WHEN g % 2 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
+		       CASE WHEN g % 2 = 0 THEN NULL ELSE gen_random_uuid() END,
+		       CASE WHEN g % 2 = 0 THEN md5('ii' || (g % 6))::uuid END,
+		       CASE WHEN g % 2 = 0 THEN 'k' || g END,
+		       CASE WHEN g % 2 = 0 THEN 'leads' END,
+		       CASE WHEN g % 2 = 0 THEN md5('io')::uuid END,
+		       CASE WHEN g % 2 = 0 THEN md5('ia' || ((g / 2) % 3))::uuid END,
 		       now() - (g || ' minutes')::interval
 		FROM generate_series(1, 60000) g`)
 	require.NoError(t, err)
@@ -105,8 +105,7 @@ func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
 		{Name: "imported company", Statement: stmt, Named: company, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"idx_crm_leads_tenant_imported_created"}},
 		{Name: "imported scoped to one member", Statement: stmt, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-			WantIndexes: []string{"idx_crm_leads_tenant_assignee"}, WantSorts: 1,
-			SortBound: "one member's own leads, the book of a single rep: the page limit makes it a top-N sort over those rows only"},
+			WantIndexes: []string{"idx_crm_leads_tenant_assignee_imported_created"}},
 	})
 }
 
