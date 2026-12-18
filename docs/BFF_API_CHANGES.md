@@ -1523,6 +1523,14 @@ The framework every list adopts in the W3 module rollouts; no list changes its w
 - **`outcome`** is one of connected, busy, interested, converted or other, by label (case and spacing aside); any other label lands as `other` with note `mapped_to_other`. The call raises the lead's `last_contacted_at` (after the chunk, never backwards); a call in the past never creates a callback reminder.
 - Event `crm.lead_follow_ups_imported.v1`. Contract in `docs/import/leads-workbook-v1.md`.
 
+## 5at. Bulk stage, temperature and follow-up reminders on leads (branch `feat/w3-lists-3b-crm`, 2026-12-25; W3 lists plan 3, Task 11)
+
+- **`POST /crm/leads/bulk-stage`** `{lead_ids, stage, lost_reason?}`, **`POST /crm/leads/bulk-temperature`** `{lead_ids, temperature}`, **`POST /crm/leads/bulk-reminders`** `{lead_ids, due_at, notes?}`; gate `crm.leads.manage`; `X-Command-Id` replays the stored answer and changes nothing twice.
+- **At most 200 distinct leads per call**: 201 is `400 bulk_too_many` and nothing changes; none is `400 invalid_selection`; a non-UUID is `400 invalid_lead_id`.
+- **Answer `200 {batch_id, changed, skipped:[{lead_id, code}]}`.** Each lead is its own transaction; a lead that cannot change is skipped and named, the rest stand: `lead_not_found` (unseen in the caller's scope or not there; the two are alike), `lead_terminal` (lost or converted: no temperature, no reminder, no further stage), `stage_not_allowed` (a backtrack or a skip of the state machine). A lead already at the stage or temperature counts as changed.
+- `stage` accepts `converted` and `lost`; `lost` needs `lost_reason` (`422 reason_required`, `reason_too_long`). `bulk-reminders` adds one manual reminder per lead for its owner (the caller when it has none), `422 invalid_due_at` when `due_at` is missing, `notes_too_long` over 2000 characters.
+- Every lead's change is its own event (`crm.lead_stage_changed.v1`, `crm.lead_temperature_changed.v1`, `crm.lead_converted.v1`, `crm.lead_lost.v1`, `crm.reminder_created.v1`) naming who changed it; the write is one edge audit row per call.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

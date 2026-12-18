@@ -38,6 +38,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 	newLeadNoteID := func() leadnote.ID { return leadnote.ID(ids.NewV7().String()) }
 	newHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
 	newReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
+	newBatchID := func() string { return ids.NewV7().String() }
 
 	reads := crmadapters.NewLeadReads(pool, tx)
 	tree := newProductionHierarchyReader(tx)
@@ -60,6 +61,9 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			UpdateLeadProfile:     crmcommand.NewUpdateLeadProfileHandler(leads, leads, tx, now),
 			AssignLead:            assignLead,
 			BulkAssignLeads:       crmcommand.NewBulkAssignLeadsHandler(assignLead, leads, tx, func() string { return ids.NewV7().String() }),
+			BulkChangeStage:       crmcommand.NewBulkChangeStageHandler(crmcommand.NewChangeLeadStageHandler(leads, now), crmcommand.NewLoseLeadHandler(leads, now), crmcommand.NewConvertLeadHandler(leads, now), newBatchID),
+			BulkChangeTemperature: crmcommand.NewBulkChangeTemperatureHandler(crmcommand.NewChangeLeadTemperatureHandler(leads, now), newBatchID),
+			BulkAddReminders:      crmcommand.NewBulkAddReminderHandler(leads, crmcommand.NewCreateReminderHandler(leads, reminders, tx, now, newReminderID), newBatchID),
 			ChangeLeadStage:       crmcommand.NewChangeLeadStageHandler(leads, now),
 			ChangeLeadTemperature: crmcommand.NewChangeLeadTemperatureHandler(leads, now),
 			LogCall:               crmcommand.NewLogCallHandler(leads, calls, tx, now, newCallLogID),

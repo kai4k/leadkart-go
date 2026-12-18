@@ -5350,6 +5350,103 @@ paths:
         '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`; `same_assignee`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/crm/leads/bulk-stage:
+    post:
+      tags: [crm]
+      summary: Move many leads to one stage
+      description: |
+        Up to 200 `lead_ids`, one stage: each lead goes through the same rules as `POST /crm/leads/{leadId}/stage`
+        (a forward step; a lead already at the stage counts as changed), or converts (`converted`) or is lost
+        (`lost`, which needs `lost_reason`). Each lead is its own transaction and emits its own event naming who
+        changed it. A lead the caller cannot see (or that does not exist) is skipped as `lead_not_found`, a lost
+        or converted lead as `lead_terminal`, a stage the lead cannot move to (a backtrack or a skip) as
+        `stage_not_allowed`; the rest of the call stands. Retried with the same `X-Command-Id` it replays the
+        stored answer and changes nothing twice. Gate `crm.leads.manage`.
+
+        Answers: 400 malformed body, no `lead_ids`, an id that is not a UUID, `invalid_stage`, `bulk_too_many`
+        (over 200 distinct ids); 422 `reason_required` (lost without `lost_reason`), `reason_too_long`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkChangeStageRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What changed and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkChangeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/crm/leads/bulk-temperature:
+    post:
+      tags: [crm]
+      summary: Set the temperature of many leads
+      description: |
+        Up to 200 `lead_ids`, one temperature. Each lead is its own transaction. A lead the caller cannot see is
+        skipped as `lead_not_found`, a lost or converted lead as `lead_terminal`. Retried with the same
+        `X-Command-Id` it replays the stored answer. Gate `crm.leads.manage`. Answers: 400 malformed body, no
+        `lead_ids`, a bad id, `invalid_temperature`, `bulk_too_many` (over 200 distinct ids).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkChangeTemperatureRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What changed and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkChangeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/crm/leads/bulk-reminders:
+    post:
+      tags: [crm]
+      summary: Add a follow-up reminder to many leads
+      description: |
+        Up to 200 `lead_ids`, one `due_at`: each lead gets one manual reminder, for the lead's owner, or for the
+        caller when it has none. A lost lead takes none (skipped as `lead_terminal`); a lead the caller cannot see
+        is skipped as `lead_not_found`. Each lead is its own transaction. Retried with the same `X-Command-Id` it
+        replays the stored answer and adds nothing twice. Gate `crm.leads.manage`. Answers: 400 malformed body,
+        no `lead_ids`, a bad id, `bulk_too_many` (over 200 distinct ids); 422 `invalid_due_at` (missing),
+        `notes_too_long`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkAddRemindersRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was added and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkChangeResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`invalid_due_at`; `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/crm/leads/{leadId}/stage:
     post:
       tags: [crm]
@@ -15262,6 +15359,44 @@ components:
               lead_id: { type: string, format: uuid }
               code:    { type: string, enum: [lead_not_found, lead_moved] }
         remaining: { type: integer }
+
+    BulkChangeStageRequest:
+      type: object
+      required: [lead_ids, stage]
+      properties:
+        lead_ids:    { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        stage:       { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
+        lost_reason: { type: string, description: Required when `stage` is `lost` }
+
+    BulkChangeTemperatureRequest:
+      type: object
+      required: [lead_ids, temperature]
+      properties:
+        lead_ids:    { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        temperature: { type: string, enum: [hot, warm, cold, dead] }
+
+    BulkAddRemindersRequest:
+      type: object
+      required: [lead_ids, due_at]
+      properties:
+        lead_ids: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+        due_at:   { type: string, format: date-time }
+        notes:    { type: string }
+
+    BulkChangeResponse:
+      type: object
+      required: [batch_id, changed, skipped]
+      properties:
+        batch_id: { type: string, format: uuid }
+        changed:  { type: integer }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [lead_id, code]
+            properties:
+              lead_id: { type: string, format: uuid }
+              code:    { type: string, enum: [lead_not_found, lead_terminal, stage_not_allowed] }
 
     LeadAssignmentDto:
       type: object

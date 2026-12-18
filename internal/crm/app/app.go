@@ -60,6 +60,9 @@ type Commands struct {
 	UpdateLeadProfile     command.UpdateLeadProfileHandler
 	AssignLead            command.AssignLeadHandler
 	BulkAssignLeads       command.BulkAssignLeadsHandler
+	BulkChangeStage       command.BulkChangeStageHandler
+	BulkChangeTemperature command.BulkChangeTemperatureHandler
+	BulkAddReminders      command.BulkAddReminderHandler
 	ChangeLeadStage       command.ChangeLeadStageHandler
 	ChangeLeadTemperature command.ChangeLeadTemperatureHandler
 	LogCall               command.LogCallHandler
