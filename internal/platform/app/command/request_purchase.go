@@ -23,6 +23,8 @@ type RequestPurchaseCommand struct {
 	TenantID       platformlead.TenantID
 	MembershipID   unverifiedcontact.MembershipID
 	ConfirmInCrm   bool
+	// AssignToMembershipID is the member who receives the lead in the CRM once bought (empty: the company's pool). The port has judged the buyer may hand it to them.
+	AssignToMembershipID unverifiedcontact.MembershipID
 }
 
 // RequestPurchaseResult is the new, pending purchase.
@@ -64,9 +66,13 @@ func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseC
 		return RequestPurchaseResult{}, fmt.Errorf("request purchase: crm phones: %w", err)
 	}
 	id := h.newPurchaseID()
+	var opts []platformlead.PurchaseOption
+	if cmd.AssignToMembershipID != "" {
+		opts = append(opts, platformlead.AssignTo(cmd.AssignToMembershipID))
+	}
 	now := h.now()
 	err = h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
-		if err := l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now); err != nil {
+		if err := l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now, opts...); err != nil {
 			return false, err
 		}
 		if held && !cmd.ConfirmInCrm {

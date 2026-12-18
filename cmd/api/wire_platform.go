@@ -48,7 +48,12 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	purchases := platformadapters.NewPurchaseReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
 
+	tree := newProductionHierarchyReader(tx)
+
 	return platformapp.Application{
+		// the buyer's reach judges who a purchase may be assigned to (ADR 0076 W5), as the CRM's own assign does
+		LeadTeam: tree,
+		Members:  tree,
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, mobiles, now, newContactID),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),

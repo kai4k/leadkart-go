@@ -100,6 +100,8 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	uploads := platformadapters.NewContactUploadRepository(pool, tx)
 
 	platformApp := platformapp.Application{
+		LeadTeam: newProductionHierarchyReader(tx),
+		Members:  newProductionHierarchyReader(tx),
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),

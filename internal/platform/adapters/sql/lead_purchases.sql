@@ -5,9 +5,9 @@
 -- company and lead (the partial unique index uq_lp_lead_tenant_live); a failed one does not count.
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, requested_at, state,
-    list_price_paisa
+    list_price_paisa, assign_to_membership_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $5, $6, $7
+    $1, $2, $3, $4, $5, $5, $6, $7, $8
 );
 
 -- name: UpdateLeadPurchase :exec

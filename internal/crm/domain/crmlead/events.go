@@ -43,7 +43,7 @@ type Registered struct {
 	Source   RegisteredSource
 	Origin   *bulkimport.Origin
 	Stage    Stage
-	Assignee string // a lead is registered unassigned: CreateLead's assignment follows as crm.lead_assigned.v1 in the same write
+	Assignee string // empty for a lead registered unassigned; set for a bought lead the buyer handed to a member (the assignment still follows as crm.lead_assigned.v1 in the same write)
 	// Phone is the number the lead holds (E.164), empty when it has none: the platform's "already in your CRM" projection follows it.
 	Phone string
 	// PurchaseID is the purchase a bought lead came from; empty otherwise.

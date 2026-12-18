@@ -69,19 +69,22 @@ func handleRequestPurchase(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		tenant := platformlead.TenantID(c.TenantID)
-		// Courtesy precheck: an account that cannot buy is told so before a slot is taken. The account's own answer, in the
-		// saga, stays the decision (a refusal there is recorded and the purchase fails).
-		if code, err := purchaseBlock(r.Context(), a, tenant); err != nil {
-			log.ErrorContext(r.Context(), "purchase precheck failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		} else if code != "" {
-			httpanswer.WriteProblem(w, http.StatusConflict, code, "this company cannot buy leads now")
+		assignee := ""
+		if req.AssignToMembershipID != "" {
+			if assignee, ok = authn.CanonicalID(req.AssignToMembershipID); !ok {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "assign_to_membership_id must be a UUID")
+				return
+			}
+		}
+		// Courtesy prechecks: a buyer or account that cannot go on is told so before a slot is taken. The account's own answer, in
+		// the saga, stays the decision (a refusal there is recorded and the purchase fails).
+		if !purchasePrechecks(w, r, log, a, tenant, membershipID, assignee) {
 			return
 		}
 		member := unverifiedcontact.MembershipID(membershipID)
 		out, err := a.Commands.RequestPurchase.Handle(r.Context(), command.RequestPurchaseCommand{
 			PlatformLeadID: platformlead.ID(leadID), TenantID: tenant, MembershipID: member, ConfirmInCrm: req.ConfirmInCrm,
+			AssignToMembershipID: unverifiedcontact.MembershipID(assignee),
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[PurchaseDto]{
 			Log: log, What: "read purchase after request", Status: http.StatusCreated, CreatedID: out.PurchaseID.String(), Err: err, WriteJSON: httpanswer.WriteJSON,

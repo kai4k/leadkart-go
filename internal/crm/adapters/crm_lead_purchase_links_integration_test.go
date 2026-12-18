@@ -6,6 +6,7 @@
 package adapters_test
 
 import (
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func TestIngest_AttachesToTheLeadHoldingThePhone(t *testing.T) {
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
-	h := command.NewIngestPurchasedLeadHandler(repo, repo, time.Now, func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) })
+	h := command.NewIngestPurchasedLeadHandler(repo, repo, adapters.NewAssignmentHistoryRepository(pool, pg.NewTransactor(pool)), pg.NewTransactor(pool), everyoneActive{}, time.Now, func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }, func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) })
 
 	holder, err := crmlead.NewManual(crmlead.ID(ids.NewV7().String()), tid, crmlead.Profile{
 		ContactName: "Already Here", PhoneE164: "+919876543299", Pincode: "411001"}, uuid.NewString(), time.Now())

@@ -193,6 +193,9 @@ type RequestPurchaseBody struct {
 	LeadID string `json:"lead_id"`
 	// ConfirmInCrm says the buyer knows a lead of the company already holds this number and buys it anyway.
 	ConfirmInCrm bool `json:"confirm_in_crm,omitzero"`
+	// AssignToMembershipID is the member who receives the lead in the CRM once it is bought; empty leaves it in the company's pool.
+	// Naming anyone but the buyer needs crm.leads.assign, and the member must be one the buyer may assign to.
+	AssignToMembershipID string `json:"assign_to_membership_id,omitzero"`
 }
 
 // PurchaseLeadDto is the lead of a purchase as its buyer sees it: the name masked, the place, the tier. It is null once the

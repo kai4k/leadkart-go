@@ -1,0 +1,99 @@
+package ports_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/platform/ports"
+)
+
+// team is a reporting tree of one fixed subtree; current names who has not left the company.
+type team struct {
+	under   []string
+	current map[string]bool
+}
+
+func (t team) Subtree(context.Context, tenancy.ID, string) ([]hierarchy.Node, error) {
+	out := make([]hierarchy.Node, 0, len(t.under))
+	for _, id := range t.under {
+		out = append(out, hierarchy.Node{ID: id, Depth: 1})
+	}
+	return out, nil
+}
+
+func (t team) IsCurrentMember(_ context.Context, _ tenancy.ID, member string) (bool, error) {
+	return t.current[member], nil
+}
+
+func buyAssigning(t *testing.T, perms []string, tm team, assignee string) (int, string) {
+	t.Helper()
+	claims := tenantClaims(perms)
+	a, _, _ := buildApp(t)
+	a.LeadTeam, a.Members = tm, tm
+	rec := doRequest(t, wireMux(t, claims, a), "POST", "/api/v1/marketplace/purchases",
+		ports.RequestPurchaseBody{LeadID: ids.NewV7().String(), AssignToMembershipID: assignee})
+	return rec.Code, rec.Body.String()
+}
+
+var buyerPerms = []string{permission.IdentityPermissions.Marketplace.Leads.Purchase}
+
+// Naming a member to receive the lead is an assignment: it needs the CRM's assign permission, and says so before anything else.
+func TestPurchase_AssignNeedsAssignPermission(t *testing.T) {
+	t.Parallel()
+	rep := ids.NewV7().String()
+	code, body := buyAssigning(t, buyerPerms, team{under: []string{rep}, current: map[string]bool{rep: true}}, rep)
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.Contains(t, body, "assign_not_allowed")
+}
+
+// An assignee outside the buyer's reach is refused before the account is asked (the company here has no account: had the
+// request got past the check, the answer would be 409 paid_mode_unavailable).
+func TestPurchase_AssigneeOutsideTeamRefused(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	perms := append([]string{crm.Assign, crm.Read, crm.ReadTeam}, buyerPerms...)
+	mine, stranger := ids.NewV7().String(), ids.NewV7().String()
+	code, body := buyAssigning(t, perms, team{under: []string{mine}, current: map[string]bool{mine: true, stranger: true}}, stranger)
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	require.Contains(t, body, "assignee_not_eligible")
+}
+
+// A member of the buyer's team passes the check: the request goes on to the account's own refusal.
+func TestPurchase_AssigneeInTeamPassesTheCheck(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	perms := append([]string{crm.Assign, crm.Read, crm.ReadTeam}, buyerPerms...)
+	mine := ids.NewV7().String()
+	code, body := buyAssigning(t, perms, team{under: []string{mine}, current: map[string]bool{mine: true}}, mine)
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "paid_mode_unavailable")
+}
+
+// A buyer who sees the whole company may hand the lead to any member who has not left, and to nobody who has.
+func TestPurchase_WholeCompanyAssigneeMustBeCurrent(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	perms := append([]string{crm.Assign, crm.Read, crm.ReadAll}, buyerPerms...)
+	here, gone := ids.NewV7().String(), ids.NewV7().String()
+	tm := team{current: map[string]bool{here: true}}
+	code, body := buyAssigning(t, perms, tm, here)
+	require.Equal(t, http.StatusConflict, code, body)
+	code, body = buyAssigning(t, perms, tm, gone)
+	require.Equal(t, http.StatusUnprocessableEntity, code, body)
+	require.Contains(t, body, "assignee_not_eligible")
+}
+
+// A malformed assignee id is a bad request, not a lookup.
+func TestPurchase_AssigneeMustBeAUUID(t *testing.T) {
+	t.Parallel()
+	crm := permission.IdentityPermissions.Crm.Leads
+	code, body := buyAssigning(t, append([]string{crm.Assign}, buyerPerms...), team{}, "not-a-uuid")
+	require.Equal(t, http.StatusBadRequest, code, body)
+}

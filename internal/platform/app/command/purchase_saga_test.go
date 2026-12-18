@@ -466,3 +466,38 @@ func TestRequestPurchase_AProjectionFailureFailsTheRequest(t *testing.T) {
 	l, _ := f.leads.GetByID(t.Context(), leadID)
 	require.Zero(t, l.PurchaseCount())
 }
+
+// The member the buyer names rides the purchase: the request event, the stored purchase and the purchased event all carry
+// it, so the CRM can hand the bought lead over without asking the buyer again.
+func TestRequestPurchase_TheAssigneeRidesThePurchase(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	leadID := seedAvailableLead(t, f.leads)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	rep := buyer()
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: tenant, MembershipID: buyer(), AssignToMembershipID: rep})
+	require.NoError(t, err)
+
+	l, _ := f.leads.GetByID(t.Context(), leadID)
+	p, ok := l.Purchase(out.PurchaseID)
+	require.True(t, ok)
+	require.Equal(t, rep, p.AssignToMembershipID())
+
+	require.NoError(t, f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}))
+	got := eventsOf[integrationevents.LeadPurchasedV1](f)
+	require.Len(t, got, 1)
+	require.Equal(t, rep.String(), got[0].AssignToMembershipID)
+}
+
+// A purchase with no assignee carries none: the lead lands in the company's pool as before.
+func TestRequestPurchase_NoAssigneeCarriesNone(t *testing.T) {
+	t.Parallel()
+	f := newSaga(t)
+	leadID := seedAvailableLead(t, f.leads)
+	out, err := f.request.Handle(t.Context(), command.RequestPurchaseCommand{PlatformLeadID: leadID, TenantID: platformlead.TenantID(ids.NewV7().String()), MembershipID: buyer()})
+	require.NoError(t, err)
+	require.NoError(t, f.confirm.Handle(t.Context(), command.ConfirmPurchaseCommand{PlatformLeadID: leadID, PurchaseID: out.PurchaseID, PricingMode: "complimentary"}))
+	got := eventsOf[integrationevents.LeadPurchasedV1](f)
+	require.Len(t, got, 1)
+	require.Empty(t, got[0].AssignToMembershipID)
+}

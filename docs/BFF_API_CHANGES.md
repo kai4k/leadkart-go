@@ -1695,6 +1695,19 @@ OpenAPI is the contract; this is what the web must do:
 - The link is the open-the-lead action of My purchases: `crm_lead_id` opens the lead in the CRM (a company member who may not read it gets the CRM's own 404).
 - No new route, no new permission, no new error code.
 
+## 5be. Assign a bought lead at checkout (branch `feat/w2-marketplace-c`, 2026-12-18; marketplace wave 2, Task 14)
+
+OpenAPI is the contract; this is what the web must do:
+
+- **`POST /marketplace/purchases` takes `assign_to_membership_id`** (a member UUID, optional): the colleague who receives the bought lead in the CRM. Omit it and the lead lands unassigned, in the company's pool, as before. Naming the caller themselves needs nothing extra.
+- **Naming anyone else needs `crm.leads.assign`**: without it the request is **403 `assign_not_allowed`**. Show the member picker only to a caller who holds it (the picker's options are the CRM's own assign targets: the caller's team inside a restricted scope, the whole company for a caller who reads all).
+- **422 `assignee_not_eligible`**: the named member is unknown, has left, or is outside the caller's reach (one answer for all three, as `/assign`). Nothing is written and nothing is charged; the picker was stale, refresh it.
+- The check runs before the account is asked, in the same pre-check as the account refusals (`allowance_exhausted`, `daily_cap_reached`, ...). A malformed id is `400 invalid_body`.
+- **A colleague who leaves between checkout and settlement gets nothing**: the lead stays in the company's pool (unassigned). No error reaches the buyer; the lead appears in the CRM pool.
+- **A number the company already holds** (`confirm_in_crm`) attaches to the lead that holds it, and that lead **keeps its owner**: the named colleague is not applied.
+- The colleague gets the CRM's usual "lead assigned" notice; the lead's assignment history shows the buyer as the assigner.
+- No new route, no new permission; two new error codes: `assign_not_allowed` (403) and `assignee_not_eligible` (422).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

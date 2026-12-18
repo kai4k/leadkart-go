@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -38,7 +41,10 @@ type IngestPurchasedLeadCommand struct {
 	TenantID                tenant.ID
 	PlatformLeadID          string
 	PurchasedByMembershipID string
-	Snapshot                crmlead.PurchaseSnapshot
+	// AssignToMembershipID is the member the buyer handed the lead to at checkout (empty: none). It takes effect only for a lead the
+	// purchase creates, and only while the member is still with the company; a lead the number attaches to keeps its owner.
+	AssignToMembershipID string
+	Snapshot             crmlead.PurchaseSnapshot
 }
 
 // IngestPurchasedLeadResult is the handler's success payload. LeadID is
@@ -57,8 +63,12 @@ type IngestPurchasedLeadResult struct {
 type IngestPurchasedLeadHandler struct {
 	leads     crmlead.Repository
 	phones    crmlead.PhoneFinder
+	history   assignmenthistory.Repository
+	uow       pg.TenantUnitOfWork
+	members   CurrentMemberChecker
 	now       func() time.Time
 	newLeadID func() crmlead.ID
+	newHistID func() assignmenthistory.ID
 }
 
 // NewIngestPurchasedLeadHandler wires the handler against the lead
@@ -69,7 +79,10 @@ type IngestPurchasedLeadHandler struct {
 // `TestArch_HandlersInjectIDFactory` discipline. Production passes
 // `func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }`;
 // tests inject a deterministic counter so the minted ID is pinnable.
-func NewIngestPurchasedLeadHandler(leads crmlead.Repository, phones crmlead.PhoneFinder, now func() time.Time, newLeadID func() crmlead.ID) IngestPurchasedLeadHandler {
+func NewIngestPurchasedLeadHandler(
+	leads crmlead.Repository, phones crmlead.PhoneFinder, history assignmenthistory.Repository, uow pg.TenantUnitOfWork,
+	members CurrentMemberChecker, now func() time.Time, newLeadID func() crmlead.ID, newHistID func() assignmenthistory.ID,
+) IngestPurchasedLeadHandler {
 	if leads == nil {
 		panic("command: NewIngestPurchasedLeadHandler leads repository required")
 	}
@@ -79,10 +92,13 @@ func NewIngestPurchasedLeadHandler(leads crmlead.Repository, phones crmlead.Phon
 	if newLeadID == nil {
 		panic("command: NewIngestPurchasedLeadHandler newLeadID required")
 	}
+	if history == nil || uow == nil || members == nil || newHistID == nil {
+		panic("command: NewIngestPurchasedLeadHandler history, uow, members and newHistID required")
+	}
 	if now == nil {
 		panic("command: NewIngestPurchasedLeadHandler now required")
 	}
-	return IngestPurchasedLeadHandler{leads: leads, phones: phones, now: now, newLeadID: newLeadID}
+	return IngestPurchasedLeadHandler{leads: leads, phones: phones, history: history, uow: uow, members: members, now: now, newLeadID: newLeadID, newHistID: newHistID}
 }
 
 // Handle is the subscriber entrypoint. Returns nil + AlreadyExisted=true
@@ -139,13 +155,60 @@ func (h IngestPurchasedLeadHandler) Handle(ctx context.Context, cmd IngestPurcha
 		}
 	}
 
+	return h.create(ctx, cmd, snap)
+}
+
+// create makes the lead the purchase brings, assigned to the buyer's pick when they are still with the company, and persists it
+// (with the assignment's history row in one transaction).
+func (h IngestPurchasedLeadHandler) create(ctx context.Context, cmd IngestPurchasedLeadCommand, snap crmlead.PurchaseSnapshot) (IngestPurchasedLeadResult, error) {
 	leadID := h.newLeadID()
+	// The buyer's pick receives the lead only while still with the company; a leaver leaves it in the pool (the platform
+	// already judged the pick at checkout, the company may have changed since).
+	assignee, err := h.assignee(ctx, cmd.TenantID, cmd.AssignToMembershipID)
+	if err != nil {
+		return IngestPurchasedLeadResult{}, err
+	}
+	snap.AssignTo = assignee
 	lead, err := crmlead.NewFromPurchaseSnapshot(leadID, cmd.TenantID, snap, h.now())
 	if err != nil {
 		return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: factory: %w", err)
 	}
-	if err := h.leads.Add(ctx, lead); err != nil {
-		return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: persist: %w", err)
+	if assignee == "" {
+		if err := h.leads.Add(ctx, lead); err != nil {
+			return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: persist: %w", err)
+		}
+		return IngestPurchasedLeadResult{LeadID: leadID, AlreadyExisted: false}, nil
+	}
+	entry, err := assignmenthistory.New(h.newHistID(), cmd.TenantID, leadID, "", assignee, snap.PurchasedByMembershipID, "", h.now(), h.now())
+	if err != nil {
+		return IngestPurchasedLeadResult{}, fmt.Errorf("crm ingest: history factory: %w", err)
+	}
+	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := h.leads.Add(ctx, lead); err != nil {
+			return fmt.Errorf("crm ingest: persist: %w", err)
+		}
+		if err := h.history.Add(ctx, entry); err != nil {
+			return fmt.Errorf("crm ingest: history persist: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return IngestPurchasedLeadResult{}, err
 	}
 	return IngestPurchasedLeadResult{LeadID: leadID, AlreadyExisted: false}, nil
+}
+
+// assignee is who the new lead is handed to: the buyer's pick when they are still a member of the company, else nobody.
+func (h IngestPurchasedLeadHandler) assignee(ctx context.Context, tid tenant.ID, pick string) (string, error) {
+	if pick == "" {
+		return "", nil
+	}
+	current, err := h.members.IsCurrentMember(ctx, tenancy.ID(tid), pick)
+	if err != nil {
+		return "", fmt.Errorf("crm ingest: look up assignee: %w", err)
+	}
+	if !current {
+		return "", nil
+	}
+	return pick, nil
 }

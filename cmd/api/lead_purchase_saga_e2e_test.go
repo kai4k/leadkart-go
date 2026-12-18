@@ -10,6 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
+	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
+	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
+	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	notificationssubscribers "github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
 	"net/http"
 	"slices"
 	"sync"
@@ -95,14 +100,17 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 		platformcommand.NewConfirmPurchaseHandler(tx, leads, outbox, time.Now),
 		platformcommand.NewFailPurchaseHandler(leads, time.Now))
 	crmLeads := crmadapters.NewCrmLeadRepository(pool, tx)
-	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, time.Now,
-		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
+	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, crmadapters.NewAssignmentHistoryRepository(pool, tx), tx, newProductionHierarchyReader(tx), time.Now,
+		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }, func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }))
 	linkPurchase := platformcommand.NewLinkPurchaseToCrmHandler(leads, leads)
 	projectPhones := platformcommand.NewProjectLeadPhonesHandler(platformadapters.NewTenantLeadPhones(pool, tx, e2ePhoneKeyer), time.Now)
+	createNotice := notificationscommand.NewCreateNotificationHandler(notificationsadapters.NewNotificationRepository(pool, tx), time.Now,
+		func() notification.ID { return notification.ID(ids.NewV7().String()) })
 	var handlers []cqrs.EventHandler
 	all := slices.Concat(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil),
 		platformsubscribers.CrmPhoneHandlers(platformsubscribers.NewProjectCrmLeadPhones(projectPhones), platformsubscribers.NewProjectCrmLeadPhoneChange(projectPhones)),
-		platformsubscribers.CrmPurchaseLinkHandlers(platformsubscribers.NewLinkPurchaseOnCrmLeadRegistered(linkPurchase), platformsubscribers.NewLinkPurchaseOnCrmPurchaseAttached(linkPurchase)))
+		platformsubscribers.CrmPurchaseLinkHandlers(platformsubscribers.NewLinkPurchaseOnCrmLeadRegistered(linkPurchase), platformsubscribers.NewLinkPurchaseOnCrmPurchaseAttached(linkPurchase)),
+		notificationssubscribers.Handlers(notificationssubscribers.NewLeadAssignedSubscriber(createNotice, silentLogger()), nil, nil, nil, nil, nil, nil, nil, nil))
 	for _, h := range all {
 		if len(steps) == 0 || slices.Contains(steps, h.HandlerName()) {
 			handlers = append(handlers, h)

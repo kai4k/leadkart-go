@@ -1,5 +1,6 @@
 //go:build integration
 
+// arch-test:raw-sql-justified — the assign walk counts a colleague's notices: no route lists another member's inbox.
 // arch-test:no-timeout-needed — newPlatformE2E → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
 
@@ -9,7 +10,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strconv"
 	"strings"
@@ -400,4 +403,59 @@ func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
 	if err != nil || l.ID().String() != held.ID {
 		t.Errorf("the CRM lead of the purchase is %v (%v), want the lead the company held, %s", l, err, held.ID)
 	}
+}
+
+// assigningBuyer is inCrmBuyer who may also hand a bought lead to a colleague: the CRM's assign permission over the whole company.
+func (f platformE2E) assigningBuyer(t *testing.T, slug string) (registeredTenant, createdMember) {
+	t.Helper()
+	b := f.id.registerAndLogin(t, slug)
+	rep := f.id.createMember(t, b, "rep") // with the admin sign-in, before it is traded for the buyer's narrower token
+	b.AccessToken = f.mintBuyerTokenWith(t, b,
+		permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Crm.Leads.Read, permission.IdentityPermissions.Crm.Leads.Manage,
+		permission.IdentityPermissions.Crm.Leads.Assign, permission.IdentityPermissions.Crm.Leads.ReadAll)
+	f.seedAllowance(t, b.TenantID, 3)
+	return b, rep
+}
+
+// TestE2E_Marketplace_BuyAndAssign (Task 14, 2.8): the buyer names a colleague at checkout; the bought lead lands in the CRM
+// assigned to them, by the buyer, and the colleague is told. A leaver, or a member of another company, is refused before any charge.
+func TestE2E_Marketplace_BuyAndAssign(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	b, rep := f.assigningBuyer(t, "assignbuyer")
+	other := f.id.registerAndLogin(t, "assignother")
+
+	lead := f.verifiedLead(t, op, "Assign Pharma")
+	// someone who is not a member of the company is refused with nothing spent
+	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: other.MembershipID})
+	if r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.body), "assignee_not_eligible") {
+		t.Fatalf("assigning to another company's member: %d %s, want 422 assignee_not_eligible", r.status, r.body)
+	}
+
+	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: rep.membershipID})
+	id := createdID(t, r)
+	f.waitPurchase(t, b, id, "confirmed")
+
+	repo := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool))
+	var assigned string
+	waitFor(t, "the bought lead to land with the colleague", func() bool {
+		l, err := repo.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+		if err != nil {
+			return false
+		}
+		assigned = l.AssigneeMembershipID()
+		return assigned != ""
+	})
+	if assigned != rep.membershipID {
+		t.Errorf("the bought lead is assigned to %s, want the colleague %s", assigned, rep.membershipID)
+	}
+	waitFor(t, "the colleague to be told", func() bool {
+		var n int
+		err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), b.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM notifications.notifications WHERE recipient_membership_id = $1 AND category = 'lead_assigned'`, rep.membershipID).Scan(&n)
+		})
+		return err == nil && n == 1
+	})
 }

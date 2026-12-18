@@ -151,6 +151,10 @@ func loadPlatformLeadForUpdate(ctx context.Context, q *db.Queries, id platformle
 }
 
 func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
+	var assignTo unverifiedcontact.MembershipID
+	if p.AssignToMembershipID.Valid {
+		assignTo = unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.AssignToMembershipID).String())
+	}
 	s := platformlead.PurchaseSnapshot{
 		ID:                platformlead.PurchaseID(pgconv.UUIDFromPg(p.ID).String()),
 		LeadID:            platformlead.ID(pgconv.UUIDFromPg(p.LeadID).String()),
@@ -161,6 +165,7 @@ func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
 		State:             platformlead.PurchaseState(p.State),
 		FailureCode:       p.FailureCode,
 		CrmLinkedExisting: p.CrmLinkedExisting,
+		AssignTo:          assignTo,
 		PurchasedAt:       pgconv.TimeFromPg(p.PurchasedAt),
 		RequestedAt:       pgconv.TimeFromPg(p.RequestedAt),
 		ConfirmedAt:       pgconv.TimePtrFromPg(p.ConfirmedAt),
@@ -310,10 +315,15 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 		if err != nil {
 			return err
 		}
+		assignee, err := optionalUUID("assignee membership id", s.AssignTo.String())
+		if err != nil {
+			return err
+		}
 		err = q.InsertLeadPurchase(ctx, db.InsertLeadPurchaseParams{
 			ID: pgconv.PgUUID(pid), LeadID: pgconv.PgUUID(leadID), TenantID: pgconv.PgUUID(tenantID),
 			CreatedByMembershipID: pgconv.PgUUID(membershipID), PurchasedAt: pgconv.PgRequiredTimestamp(s.PurchasedAt),
 			State: string(platformlead.PurchasePending), ListPricePaisa: s.ListPricePaisa,
+			AssignToMembershipID: assignee,
 		})
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -493,4 +503,16 @@ func (r *PlatformLeadRepository) LeadIDByPurchase(ctx context.Context, id platfo
 		return "", fmt.Errorf("platform lead repo: lead by purchase: %w", err)
 	}
 	return out, nil
+}
+
+// optionalUUID is a UUID column's value for a possibly empty id: empty is NULL.
+func optionalUUID(what, s string) (pgtype.UUID, error) {
+	if s == "" {
+		return pgtype.UUID{}, nil
+	}
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("platform lead repo: parse %s: %w", what, err)
+	}
+	return pgconv.PgUUID(id), nil
 }

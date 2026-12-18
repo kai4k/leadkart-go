@@ -32,11 +32,13 @@ type LeadPurchase struct {
 	tenantID       TenantID
 	membershipID   unverifiedcontact.MembershipID
 	listPricePaisa int64
-	pricingMode    string
-	amountPaisa    *int64
-	state          PurchaseState
-	failureCode    string
-	purchasedAt    time.Time
+	// assignTo is the member the buyer named to receive the lead in the CRM; empty leaves it in the company's pool.
+	assignTo    unverifiedcontact.MembershipID
+	pricingMode string
+	amountPaisa *int64
+	state       PurchaseState
+	failureCode string
+	purchasedAt time.Time
 	// requestedAt is when the request was last sent: the purchase, or a Try again. The stall clock runs from it.
 	requestedAt time.Time
 	// crmLeadID is the buyer's CRM lead the purchase landed on, empty until the CRM reports it.
@@ -54,6 +56,7 @@ type PurchaseSnapshot struct {
 	TenantID          TenantID
 	MembershipID      unverifiedcontact.MembershipID
 	ListPricePaisa    int64
+	AssignTo          unverifiedcontact.MembershipID
 	PricingMode       string
 	AmountPaisa       *int64
 	State             PurchaseState
@@ -69,7 +72,7 @@ type PurchaseSnapshot struct {
 // PurchaseFromDB rehydrates a purchase.
 func PurchaseFromDB(s PurchaseSnapshot) *LeadPurchase {
 	return &LeadPurchase{
-		id: s.ID, leadID: s.LeadID, tenantID: s.TenantID, membershipID: s.MembershipID,
+		id: s.ID, leadID: s.LeadID, tenantID: s.TenantID, membershipID: s.MembershipID, assignTo: s.AssignTo,
 		listPricePaisa: s.ListPricePaisa, pricingMode: s.PricingMode, amountPaisa: s.AmountPaisa,
 		state: s.State, failureCode: s.FailureCode, purchasedAt: s.PurchasedAt, requestedAt: s.RequestedAt, crmLeadID: s.CrmLeadID, crmLinkedExisting: s.CrmLinkedExisting, confirmedAt: s.ConfirmedAt, failedAt: s.FailedAt,
 	}
@@ -78,7 +81,7 @@ func PurchaseFromDB(s PurchaseSnapshot) *LeadPurchase {
 // Snapshot is the persistence form.
 func (p *LeadPurchase) Snapshot() PurchaseSnapshot {
 	return PurchaseSnapshot{
-		ID: p.id, LeadID: p.leadID, TenantID: p.tenantID, MembershipID: p.membershipID,
+		ID: p.id, LeadID: p.leadID, TenantID: p.tenantID, MembershipID: p.membershipID, AssignTo: p.assignTo,
 		ListPricePaisa: p.listPricePaisa, PricingMode: p.pricingMode, AmountPaisa: p.amountPaisa,
 		State: p.state, FailureCode: p.failureCode, PurchasedAt: p.purchasedAt, RequestedAt: p.requestedAt, CrmLeadID: p.crmLeadID, CrmLinkedExisting: p.crmLinkedExisting, ConfirmedAt: p.confirmedAt, FailedAt: p.failedAt,
 	}
@@ -95,6 +98,9 @@ func (p *LeadPurchase) TenantID() TenantID { return p.tenantID }
 
 // MembershipID is the member who requested it.
 func (p *LeadPurchase) MembershipID() unverifiedcontact.MembershipID { return p.membershipID }
+
+// AssignToMembershipID is the member the buyer named to receive the lead (empty: none).
+func (p *LeadPurchase) AssignToMembershipID() unverifiedcontact.MembershipID { return p.assignTo }
 
 // ListPricePaisa is the list price when it was requested.
 func (p *LeadPurchase) ListPricePaisa() int64 { return p.listPricePaisa }
@@ -150,7 +156,16 @@ func (l *PlatformLead) PullChangedPurchases() []*LeadPurchase {
 // RequestPurchase takes a slot for the company and records the purchase pending. The refusals come in this order: a
 // company that already owns the lead or has one in flight is told so first, then an unlisted lead (404 at the port),
 // then a sold-out one. The list price is the lead's price at the moment before the slot is taken.
-func (l *PlatformLead) RequestPurchase(id PurchaseID, tenant TenantID, by unverifiedcontact.MembershipID, now time.Time) error {
+func (l *PlatformLead) RequestPurchase(id PurchaseID, tenant TenantID, by unverifiedcontact.MembershipID, now time.Time, opts ...PurchaseOption) error {
+	var o purchaseOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.assignTo != "" {
+		if err := validateUUID("assignee membership", o.assignTo.String()); err != nil {
+			return err
+		}
+	}
 	if err := validateUUID("purchase id", id.String()); err != nil {
 		return err
 	}
@@ -178,7 +193,7 @@ func (l *PlatformLead) RequestPurchase(id PurchaseID, tenant TenantID, by unveri
 		return ErrSoldOut
 	}
 	p := &LeadPurchase{
-		id: id, leadID: l.id, tenantID: tenant, membershipID: by,
+		id: id, leadID: l.id, tenantID: tenant, membershipID: by, assignTo: o.assignTo,
 		listPricePaisa: l.listing.currentPrice, state: PurchasePending, purchasedAt: now, requestedAt: now,
 	}
 	l.purchases = append(l.purchases, p)
@@ -187,7 +202,7 @@ func (l *PlatformLead) RequestPurchase(id PurchaseID, tenant TenantID, by unveri
 	l.listing.currentPrice = l.listing.priceFor(l.listing.purchaseCount)
 	l.listing.version++
 	l.recordEvent(PurchaseRequestedEvent{
-		PlatformLeadID: l.id, PurchaseID: id, TenantID: tenant, MembershipID: by, ListPricePaisa: p.listPricePaisa,
+		PlatformLeadID: l.id, PurchaseID: id, TenantID: tenant, MembershipID: by, AssignTo: o.assignTo, ListPricePaisa: p.listPricePaisa,
 		At: now,
 	})
 	return nil
@@ -248,6 +263,7 @@ type PurchaseRequestedEvent struct {
 	PurchaseID     PurchaseID
 	TenantID       TenantID
 	MembershipID   unverifiedcontact.MembershipID
+	AssignTo       unverifiedcontact.MembershipID
 	ListPricePaisa int64
 	At             time.Time
 }
@@ -321,4 +337,17 @@ func (l *PlatformLead) LinkCrmLead(id PurchaseID, crmLeadID string, existing boo
 	p.crmLeadID, p.crmLinkedExisting = crmLeadID, existing
 	l.changedPurchases = append(l.changedPurchases, p)
 	return true, nil
+}
+
+// PurchaseOption adjusts a purchase request.
+type PurchaseOption func(*purchaseOptions)
+
+type purchaseOptions struct {
+	assignTo unverifiedcontact.MembershipID
+}
+
+// AssignTo names the member who receives the lead in the buyer's CRM once it is bought. The caller has already judged that
+// the buyer may hand the lead to them.
+func AssignTo(member unverifiedcontact.MembershipID) PurchaseOption {
+	return func(o *purchaseOptions) { o.assignTo = member }
 }

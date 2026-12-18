@@ -31,10 +31,10 @@ func wireCrm(deps hostDeps, workers *river.Workers, handover *crmsubscribers.Mem
 	newCrmLeadID := func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }
 	newCrmReminderID := func() crmreminder.ID { return crmreminder.ID(ids.NewV7().String()) }
 	crmCreateReminder := crmcommand.NewCreateReminderHandler(crmLeads, crmReminders, tx, time.Now, newCrmReminderID)
-	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
-		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, time.Now, newCrmLeadID))
 	crmHistory := crmadapters.NewAssignmentHistoryRepository(pool, tx)
 	newCrmHistoryID := func() assignmenthistory.ID { return assignmenthistory.ID(ids.NewV7().String()) }
+	crmIngest := crmsubscribers.NewPurchasedLeadIngestor(
+		crmcommand.NewIngestPurchasedLeadHandler(crmLeads, crmLeads, crmHistory, tx, reminderTree, time.Now, newCrmLeadID, newCrmHistoryID))
 	ownerDirectory := bridges.NewOwnerDirectory(tx)
 	crmImportCustomers := crmcommand.NewImportCustomersHandler(tx, crmLeads, crmLeads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), time.Now, newCrmLeadID, ids.NewV7).
 		WithOwners(ownerDirectory, crmHistory, newCrmHistoryID)

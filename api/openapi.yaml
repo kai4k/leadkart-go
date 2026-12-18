@@ -4681,6 +4681,11 @@ paths:
         stands even if staff raise the allowance later. `201` answers the purchase as the GET does when the
         caller may read it, else `{id}` only. An early refusal (allowance, daily cap, ended entitlement, paid
         mode, already bought, sold out, a number the company's CRM already holds without `confirm_in_crm`) answers 409 and writes nothing. The price is computed server-side.
+        `assign_to_membership_id` hands the bought lead to a colleague in the CRM: anyone but the caller needs `crm.leads.assign` (403 `assign_not_allowed`) and
+        must be a member the caller may assign to, by the CRM's own rule (the caller's team inside a restricted scope, any member who has not left
+        for the whole company; 422 `assignee_not_eligible`, one answer for unknown, left and out of reach). Both are refused before any charge.
+        A colleague who has left by the time the purchase settles gets nothing: the lead stays in the company's pool. A number the company already
+        holds attaches to the lead holding it and that lead keeps its owner.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
       requestBody:
@@ -4696,14 +4701,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PurchaseDto' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
+        '403':
+          description: "Operator scope or an impersonation session (error: tenant_scope_not_supported, impersonation_not_allowed), or the caller may not assign leads (error: assign_not_allowed)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           description: "Lead sold out, already bought or a purchase of it is pending, or the company may not buy now (error: lead_sold_out, already_owned, purchase_pending, allowance_exhausted, daily_cap_reached, entitlement_ended, paid_mode_unavailable, lead_in_crm)"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { $ref: '#/components/responses/ValidationError' }
+        '422':
+          description: "The named colleague cannot receive the lead (error: assignee_not_eligible)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
   /api/v1/marketplace/purchases/{purchaseId}:
@@ -16883,6 +16896,7 @@ components:
       properties:
         lead_id:                  { type: string, format: uuid, description: The lead to buy. The price is computed server-side. }
         confirm_in_crm:           { type: boolean, description: "Send true to buy a lead whose number a lead of the company's CRM already holds (`in_crm`); without it that request is 409 `lead_in_crm` and writes nothing. When bought, CRM attaches the purchase to the oldest lead holding the number." }
+        assign_to_membership_id:  { type: string, format: uuid, description: "The colleague who receives the bought lead in the CRM (omit to leave it in the company's pool). Anyone but the caller needs `crm.leads.assign`; the member must be one the caller may assign to. Rides the purchase to the CRM." }
 
     PurchaseLeadDto:
       type: object

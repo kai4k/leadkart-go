@@ -1950,6 +1950,7 @@ platform.lead_purchase_requested.v1 requested_by_membership_id string required
 platform.lead_purchase_requested.v1 tenant_id string required
 platform.lead_purchased.v1 $ object required
 platform.lead_purchased.v1 amount_paisa integer required
+platform.lead_purchased.v1 assign_to_membership_id string optional
 platform.lead_purchased.v1 lead_snapshot object required
 platform.lead_purchased.v1 lead_snapshot.business_type string required
 platform.lead_purchased.v1 lead_snapshot.buy_timeline string required
