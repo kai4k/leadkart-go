@@ -34,6 +34,10 @@ const (
 	deviceDigestLabel   = "leadkart device digest v1"
 	deviceTokenMaxBytes = 160 // a real token is about 90; refused before any work
 	deviceIDBytes       = 16
+	// The exact encoded lengths of the id (16 bytes) and the MAC (32 bytes), unpadded: base64 Strict still skips CR
+	// and LF, so only the length makes a part's spelling unique (review F7 fix wave 1, N3).
+	deviceIDChars  = 22
+	deviceSigChars = 43
 	// deviceSkew is how far in the future an issue time may be (clock drift between replicas).
 	deviceSkew = 5 * time.Minute
 )
@@ -107,7 +111,8 @@ func (i *Issuer) VerifyDeviceToken(addr email.Address, token string) (DeviceID, 
 	if len(token) <= deviceTokenMaxBytes {
 		parts = strings.Split(token, ".")
 	}
-	ok := len(parts) == 4 && parts[0] == deviceTokenVersion && plainDecimal(parts[2])
+	ok := len(parts) == 4 && parts[0] == deviceTokenVersion && plainDecimal(parts[2]) &&
+		len(parts[1]) == deviceIDChars && len(parts[3]) == deviceSigChars
 	if ok {
 		enc := base64.RawURLEncoding.Strict()
 		raw, err1 := enc.DecodeString(parts[1])

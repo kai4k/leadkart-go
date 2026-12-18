@@ -257,6 +257,8 @@ func TestDeviceToken_ExactlyOneSpellingIsAccepted(t *testing.T) {
 		"padding on the id":               join(parts[1]+"==", parts[2], parts[3]),
 		"a standard-alphabet MAC":         join(parts[1], parts[2], strings.NewReplacer("-", "+", "_", "/").Replace(parts[3])+"x"),
 		"a longer token than any is real": valid + strings.Repeat("0", 200),
+		"an LF inside the id":             join(parts[1][:4]+"\n"+parts[1][4:], parts[2], parts[3]),
+		"a CR inside the MAC":             join(parts[1], parts[2], parts[3][:4]+"\r"+parts[3][4:]),
 	}
 	for name, token := range cases {
 		if token == valid {
