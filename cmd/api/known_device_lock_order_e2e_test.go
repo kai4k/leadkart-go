@@ -4,68 +4,36 @@
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context(); the lock waits are bounded
 // by the deadlock detector (1 s) and an explicit 10 s deadline.
 //
-// arch-test:wait-justified — the test waits for the session transaction to queue on a row lock held by
-// the test's own transaction (polls pg_stat_activity, 10 ms, 10 s deadline); there is no event to wait on.
-//
-// arch-test:raw-sql-justified — the test holds a login row's lock exactly as a stranger's registration
-// does; which locks a session takes, and in which order, is the contract and no adapter exposes it.
+// arch-test:raw-sql-justified — the tests hold a login row's lock exactly as a stranger's registration
+// does, and drop one trust row; which locks a session takes, and in which order, is the contract and no
+// adapter exposes it.
 
 package main
 
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/config"
+	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
-// Review F7 fix wave 1, N1: a known browser's one-step sign-in is MIXED when the person holds two logins with
-// different passwords and the browser is trusted on one only (its right password counts on the browser's rows;
-// the other login counts on its own). Every login-row lock of the session transaction is taken in membership
-// order, so a stranger's registration, which locks the two logins in that order, never deadlocks with it.
+// Review F7 fix wave 1, N1: every login-row lock of a session transaction is taken in membership order, so a
+// stranger's registration, which locks the logins in that order, never deadlocks with a session. Each test
+// below plays the registration on one path of the session: it holds the lower login's row, waits until the
+// session queues on a row lock, then asks for the higher login's row. A session holding the higher row (or
+// reading it first) while it waits for the lower crosses the registration, and Postgres answers 40P01 to one of
+// them; with the order fixed the session queues holding no login row and both finish.
 //
-// The test plays the registration: it holds the lower login's row, waits until the session queues on a row
-// lock, then asks for the higher login's row. With the session holding the higher row first (the old order:
-// the revert of the untrusted login, then the target's re-read), the two cross and Postgres answers 40P01
-// to one of them; with the order fixed the session queues holding no login row and both finish.
-func TestE2E_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T) {
-	f, _ := newE2EChainFixture(t, nil)
-	a := f.registerAndLogin(t, "lockorda")
-	b := f.registerAndLogin(t, "lockordb")
-	m := f.createMember(t, a, "lockord")
-	const passwordB = "Other-Company-Pass-2026!"
-	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", b.AccessToken,
-		ports.CreateUserRequest{Email: m.email, Password: passwordB, FirstName: "Lock", LastName: "Order"})
-	f.wantStatus(t, "B adds the same person with a password of its own", r, http.StatusCreated)
-	membershipB := decodeInto[ports.CreateUserResponse](t, r.body).MembershipID
-	identitytest.ClearMustChangePassword(t, f.Pool, m.email)
-	identitytest.SettlePassword(t, f.Pool, m.email)
-
-	lo, hi, loPassword := m.membershipID, membershipB, m.password
-	if hi < lo {
-		lo, hi, loPassword = hi, lo, passwordB
-	}
-	signIn := func(token, forwarded string) httpResp {
-		h := map[string]string{"X-Forwarded-For": forwarded}
-		if token != "" {
-			h[ports.DeviceTokenHeader] = token
-		}
-		return f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/login", "",
-			ports.LoginRequest{Email: m.email, Password: loPassword, DeviceLabel: "lock-order"}, h)
-	}
-	first := signIn("", "198.51.100.81")
-	f.wantStatus(t, "the first sign-in with the lower login's password", first, http.StatusOK)
-	var opened ports.LoginResponse
-	if err := json.Unmarshal(first.body, &opened); err != nil || opened.DeviceToken == "" {
-		t.Fatalf("the first sign-in answered no device_token: %v", err)
-	}
-
+// crossingRegistration runs session while a registration of lo then hi crosses it, and answers its response.
+func crossingRegistration(t *testing.T, f e2eFixture, lo, hi string, session func() httpResp) httpResp {
+	t.Helper()
 	ctx := t.Context()
 	deadlocks := func() int {
 		t.Helper()
@@ -92,15 +60,7 @@ func TestE2E_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T
 	}
 
 	answered := make(chan httpResp, 1)
-	go func() { // the known browser's second sign-in: mixed, trusted on lo, untrusted on hi
-		r, err := f.tryDo(ctx, http.MethodPost, "/api/v1/auth/login", "",
-			ports.LoginRequest{Email: m.email, Password: loPassword, DeviceLabel: "lock-order"},
-			map[string]string{"X-Forwarded-For": "198.51.100.82", ports.DeviceTokenHeader: opened.DeviceToken})
-		if err != nil {
-			r = httpResp{status: -1, body: []byte(err.Error())}
-		}
-		answered <- r
-	}()
+	go func() { answered <- session() }()
 
 	// arch-test:wait-justified — bounded poll (10 s) for the session to queue on the row lock; no event to wait on
 	deadline := time.Now().Add(10 * time.Second)
@@ -132,7 +92,144 @@ func TestE2E_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T
 	if n := deadlocks() - before; n != 0 {
 		t.Fatalf("Postgres detected %d deadlock(s) (40P01) between the session and the registration; the session answered %d", n, got.status)
 	}
-	if got.status != http.StatusOK || strings.Contains(string(got.body), "deadlock") {
-		t.Fatalf("the session = %d %s, want 200 once the registration is done", got.status, got.body)
+	return got
+}
+
+// One-step sign-in: MIXED when the person holds two logins with different passwords and the browser is trusted
+// on one only (its right password counts on the browser's rows; the other login counts on its own).
+func TestE2E_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil)
+	a := f.registerAndLogin(t, "lockorda")
+	b := f.registerAndLogin(t, "lockordb")
+	m := f.createMember(t, a, "lockord")
+	const passwordB = "Other-Company-Pass-2026!"
+	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", b.AccessToken,
+		ports.CreateUserRequest{Email: m.email, Password: passwordB, FirstName: "Lock", LastName: "Order"})
+	f.wantStatus(t, "B adds the same person with a password of its own", r, http.StatusCreated)
+	membershipB := decodeInto[ports.CreateUserResponse](t, r.body).MembershipID
+	identitytest.ClearMustChangePassword(t, f.Pool, m.email)
+	identitytest.SettlePassword(t, f.Pool, m.email)
+
+	lo, hi, loPassword := m.membershipID, membershipB, m.password
+	if hi < lo {
+		lo, hi, loPassword = hi, lo, passwordB
+	}
+	signIn := func(token, forwarded string) httpResp {
+		h := map[string]string{"X-Forwarded-For": forwarded}
+		if token != "" {
+			h[ports.DeviceTokenHeader] = token
+		}
+		resp, err := f.tryDo(t.Context(), http.MethodPost, "/api/v1/auth/login", "",
+			ports.LoginRequest{Email: m.email, Password: loPassword, DeviceLabel: "lock-order"}, h)
+		if err != nil {
+			return httpResp{status: -1, body: []byte(err.Error())}
+		}
+		return resp
+	}
+	first := signIn("", "198.51.100.81")
+	f.wantStatus(t, "the first sign-in with the lower login's password", first, http.StatusOK)
+	var opened ports.LoginResponse
+	if err := json.Unmarshal(first.body, &opened); err != nil || opened.DeviceToken == "" {
+		t.Fatalf("the first sign-in answered no device_token: %v", err)
+	}
+	got := crossingRegistration(t, f, lo, hi, func() httpResp { return signIn(opened.DeviceToken, "198.51.100.82") })
+	f.wantStatus(t, "the known browser's mixed sign-in once the registration is done", got, http.StatusOK)
+}
+
+// The second step of a challenge that offered two companies, with the browser trusted on the lower login only:
+// the success clear writes the higher login's own row, the re-proof reads both in company-name order.
+func TestE2E_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *testing.T) {
+	f, w := mfaFixture(t, config.StaffMfaOptional)
+	two := f.activeInTwo(t)
+	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)
+	identitytest.SettlePassword(t, f.Pool, two.person.email)
+	secret := seedFactor(t, w, two.person.personID)
+	addr, err := email.New(two.person.email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo, hi := two.person.membershipID, two.membershipB
+	if hi < lo {
+		lo, hi = hi, lo
+	}
+
+	// A first full sign-in (password, second step, company choice) trusts the browser on both logins.
+	step := f.postJSON(t, "/api/v1/auth/login/mfa", ports.MfaCodeRequest{
+		MfaToken: f.mfaChallenge(t, two.person.email, two.person.password, ports.ErrCodeMfaRequired), Code: totpAt(t, secret, time.Now()),
+	})
+	if step.status != http.StatusForbidden || errCodeOf(step) != ports.ErrCodeCompanyChoiceRequired {
+		t.Fatalf("the first second step = %d %s, want 403 company_choice_required", step.status, step.body)
+	}
+	chosen := f.postJSON(t, "/api/v1/auth/login/company", ports.CompanyChoiceRequest{
+		CompanyChoiceToken: decodeInto[ports.CompanyChoiceRequiredProblem](t, step.body).CompanyChoiceToken, MembershipID: two.person.membershipID,
+	})
+	f.wantStatus(t, "the first company choice", chosen, http.StatusOK)
+	token := decodeInto[ports.LoginResponse](t, chosen.body).DeviceToken
+	if token == "" {
+		t.Fatal("the first sign-in answered no device_token")
+	}
+	if _, ok := w.Issuer.VerifyDeviceToken(addr, token); !ok {
+		t.Fatal("the answered device_token does not verify")
+	}
+	dropTrust(t, f, hi) // the browser stays trusted on the lower login only
+
+	r := f.doWithHeaders(t, http.MethodPost, "/api/v1/auth/login", "",
+		ports.LoginRequest{Email: two.person.email, Password: two.person.password, DeviceLabel: "e2e"}, map[string]string{ports.DeviceTokenHeader: token})
+	if r.status != http.StatusForbidden || errCodeOf(r) != ports.ErrCodeMfaRequired {
+		t.Fatalf("the known browser's password step = %d %s, want 403 mfa_required", r.status, r.body)
+	}
+	bound := decodeInto[ports.MfaChallengeProblem](t, r.body).MfaToken
+	code := totpAt(t, secret, time.Now().Add(30*time.Second))
+	got := crossingRegistration(t, f, lo, hi, func() httpResp {
+		resp, err := f.tryDo(t.Context(), http.MethodPost, "/api/v1/auth/login/mfa", "",
+			ports.MfaCodeRequest{MfaToken: bound, Code: code}, map[string]string{ports.DeviceTokenHeader: token})
+		if err != nil {
+			return httpResp{status: -1, body: []byte(err.Error())}
+		}
+		return resp
+	})
+	if got.status != http.StatusForbidden || errCodeOf(got) != ports.ErrCodeCompanyChoiceRequired {
+		t.Fatalf("the second step = %d %s, want 403 company_choice_required once the registration is done", got.status, got.body)
+	}
+}
+
+// The company choice: the target's re-read, then the offered logins in company-name order. The company named
+// first is the higher login here (it joined the person later), and it is the one chosen.
+func TestE2E_CompanyChoice_LocksLoginsInMembershipOrder(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil)
+	two := f.activeInTwo(t)
+	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)
+	identitytest.SettlePassword(t, f.Pool, two.person.email)
+	lo, hi := two.person.membershipID, two.membershipB
+	if hi < lo {
+		t.Fatalf("company B's login %s is below A's %s: the test needs the company named first (alpha, B) to be the higher login", hi, lo)
+	}
+	choice := f.choiceRequired(t, two)
+	got := crossingRegistration(t, f, lo, hi, func() httpResp {
+		resp, err := f.tryDo(t.Context(), http.MethodPost, "/api/v1/auth/login/company", "",
+			ports.CompanyChoiceRequest{CompanyChoiceToken: choice.CompanyChoiceToken, MembershipID: hi}, nil)
+		if err != nil {
+			return httpResp{status: -1, body: []byte(err.Error())}
+		}
+		return resp
+	})
+	f.wantStatus(t, "the company choice once the registration is done", got, http.StatusOK)
+}
+
+// dropTrust deletes every browser's trust row of the login.
+func dropTrust(t *testing.T, f e2eFixture, membershipID string) {
+	t.Helper()
+	tx, err := f.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context()) //nolint:errcheck // rollback after commit is a no-op
+	rlstest.SetSessionPlatformLocal(t, t.Context(), tx)
+	tag, err := tx.Exec(t.Context(), `DELETE FROM identity.login_device_trust WHERE membership_id = $1`, membershipID)
+	if err != nil || tag.RowsAffected() == 0 {
+		t.Fatalf("drop the trust on %s: %v, rows %d", membershipID, err, tag.RowsAffected())
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
