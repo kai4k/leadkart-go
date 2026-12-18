@@ -31,7 +31,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -39,8 +41,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -99,7 +99,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -107,8 +109,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -168,7 +168,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -176,8 +178,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -237,7 +237,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -245,8 +247,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -306,7 +306,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -314,8 +316,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -375,7 +375,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -383,8 +385,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -444,7 +444,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -452,8 +454,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -513,7 +513,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -521,8 +523,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -581,7 +581,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -649,7 +651,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -717,7 +721,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -725,8 +731,6 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
   AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
   AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
-  AND  (sqlc.narg('name_prefix')::text IS NULL
-        OR (contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)))
   AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
   AND  (sqlc.narg('phone_prefix')::text IS NULL
         OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
@@ -787,7 +791,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -856,7 +862,9 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
         OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
         OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
-  AND  (sqlc.narg('cities')::text[] IS NULL OR city_key = ANY(sqlc.narg('cities')::text[]))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
   AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
   AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
   AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
@@ -898,4 +906,71 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
        END
   AND  (created_at, id) < (sqlc.arg('cursor_time')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('page_size')::int;
+
+-- name: ListCrmLeadsByNamePrefix :many
+-- The leads a name search matches, in no order, at most page_size (the adapter orders them by the sort asked and refuses a search that fills the page).
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  contact_name_key >= lower(sqlc.narg('name_prefix')::text) AND contact_name_key < lower(sqlc.narg('name_prefix')::text) || chr(1114111)
+  AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
+  AND  (sqlc.narg('temperatures')::text[] IS NULL OR temperature = ANY(sqlc.narg('temperatures')::text[]))
+  AND  (NOT sqlc.arg('source_set')::bool
+        OR (sqlc.arg('want_purchased')::bool AND source_purchase_id IS NOT NULL)
+        OR (sqlc.arg('want_manual')::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR (sqlc.arg('want_imported')::bool AND import_id IS NOT NULL))
+  AND  (sqlc.narg('cities')::text[] IS NULL
+        OR (cardinality(sqlc.narg('cities')::text[]) = 1 AND city_key = (sqlc.narg('cities')::text[])[1])
+        OR (cardinality(sqlc.narg('cities')::text[]) > 1 AND city_key = ANY(sqlc.narg('cities')::text[])))
+  AND  (sqlc.narg('districts')::text[] IS NULL OR district = ANY(sqlc.narg('districts')::text[]))
+  AND  (sqlc.narg('states')::text[] IS NULL OR state_code = ANY(sqlc.narg('states')::text[]))
+  AND  (sqlc.narg('pincodes')::text[] IS NULL OR pincode = ANY(sqlc.narg('pincodes')::text[]))
+  AND  (sqlc.narg('business_types')::text[] IS NULL OR business_type = ANY(sqlc.narg('business_types')::text[]))
+  AND  (sqlc.narg('medicine_systems')::text[] IS NULL OR medicine_system = ANY(sqlc.narg('medicine_systems')::text[]))
+  AND  (sqlc.narg('product_ranges')::text[] IS NULL OR product_ranges @> sqlc.narg('product_ranges')::text[])
+  AND  (sqlc.narg('dosage_forms')::text[] IS NULL OR dosage_forms @> sqlc.narg('dosage_forms')::text[])
+  AND  (sqlc.narg('phone_exact')::text IS NULL OR phone_key = sqlc.narg('phone_exact')::text)
+  AND  (sqlc.narg('phone_prefix')::text IS NULL
+        OR (phone_key >= sqlc.narg('phone_prefix')::text AND phone_key < sqlc.narg('phone_prefix')::text || chr(1114111)))
+  AND  (sqlc.narg('gstin')::text IS NULL OR gstin_key = sqlc.narg('gstin')::text)
+  AND  (sqlc.narg('created_from')::timestamptz IS NULL OR created_at >= sqlc.narg('created_from')::timestamptz)
+  AND  (sqlc.narg('created_to')::timestamptz IS NULL OR created_at < sqlc.narg('created_to')::timestamptz)
+  AND  (sqlc.narg('converted_from')::timestamptz IS NULL OR converted_at >= sqlc.narg('converted_from')::timestamptz)
+  AND  (sqlc.narg('converted_to')::timestamptz IS NULL OR converted_at < sqlc.narg('converted_to')::timestamptz)
+  AND  (sqlc.narg('last_contacted_from')::timestamptz IS NULL OR last_contacted_at >= sqlc.narg('last_contacted_from')::timestamptz)
+  AND  (sqlc.narg('last_contacted_to')::timestamptz IS NULL OR last_contacted_at < sqlc.narg('last_contacted_to')::timestamptz)
+  AND  (sqlc.narg('not_contacted_since')::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < sqlc.narg('not_contacted_since')::timestamptz)
+  AND  (sqlc.narg('follow_up_from')::timestamptz IS NULL OR next_follow_up_at >= sqlc.narg('follow_up_from')::timestamptz)
+  AND  (sqlc.narg('follow_up_to')::timestamptz IS NULL OR next_follow_up_at < sqlc.narg('follow_up_to')::timestamptz)
+  AND  (NOT sqlc.arg('no_follow_up')::bool OR next_follow_up_at IS NULL)
+  AND  (NOT sqlc.arg('has_phone')::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT sqlc.arg('has_gst_flag')::bool OR has_gst)
+  AND  (NOT sqlc.arg('has_drug_licence_flag')::bool OR has_drug_licence)
+  AND  (NOT sqlc.arg('owner_restricted')::bool
+        OR assignee_membership_id = sqlc.narg('owner_member')::uuid
+        OR (sqlc.arg('owner_pool')::bool AND assignee_membership_id IS NULL))
+  AND  CASE sqlc.arg('missing')::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END
 LIMIT  sqlc.arg('page_size')::int;

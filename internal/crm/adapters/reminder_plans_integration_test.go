@@ -161,8 +161,8 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 		}{
 			{"no filter", nil, []string{"idx_crm_reminders_tenant_pending_due"}, 0},
 			{"a type", map[string]any{"types": []string{"manual"}}, []string{"idx_crm_reminders_tenant_pending_due"}, 0},
-			{"a lead set", map[string]any{"lead_ids": []uuid.UUID{lead}}, []string{"idx_crm_reminders_tenant_lead_due"}, 1},
-			{"mine", map[string]any{"mine": mine}, []string{"idx_crm_reminders_pending_assignee_due", "idx_crm_reminders_pending_responsible_due"}, 1},
+			// "mine" ships as two seeks, merged by the adapter: the reminders assigned to the member (gated as an owner is, below) and the ones held for them
+			{"mine, stood in for", map[string]any{"responsible": mine}, []string{"idx_crm_reminders_pending_responsible_due"}, 0},
 		} {
 			rows = append(rows, pgtest.SortGateRow{
 				Name:      st.name + " " + c.name,
@@ -201,6 +201,28 @@ func TestFollowUps_PlansReadTheirIndex(t *testing.T) {
 			t.Parallel()
 			requireMemberRangeOnly(t, memberRead{"assigned_to_membership_id", row, owner.String()})
 		})
+	}
+	// "mine" (assigned) is the same seek on the same index. A search that found leads is one seek per lead, on that lead's own range
+	// of the lead index, however the planner prices the lead (it may read the range and sort it: that lead's own few reminders).
+	for _, name := range []string{"ListFollowUpsByDueAsc", "ListFollowUpsByDueDesc"} {
+		desc := strings.HasSuffix(name, "Desc")
+		for _, c := range []struct {
+			name, column, index string
+			over                map[string]any
+			member              uuid.UUID
+		}{
+			{"mine, assigned", "assigned_to_membership_id", "idx_crm_reminders_pending_assignee_due", map[string]any{"owner": mine}, mine},
+			{"a lead", "lead_id", "idx_crm_reminders_tenant_lead_due", map[string]any{"lead": lead}, lead},
+		} {
+			row := pgtest.SortGateRow{
+				Name: name + " " + c.name, Statement: pgtest.ShippedStatement(t, "sql/crm_follow_ups.sql", name),
+				Named: named(desc, c.over), Tenant: tenantID.String(), WantIndexes: []string{c.index},
+			}
+			t.Run(row.Name, func(t *testing.T) {
+				t.Parallel()
+				requireMemberRangeOnly(t, memberRead{c.column, row, c.member.String()})
+			})
+		}
 	}
 }
 

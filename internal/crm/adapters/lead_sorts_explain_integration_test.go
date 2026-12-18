@@ -10,6 +10,9 @@ package adapters_test
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -18,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
 // leadSortGate is one lead-list statement: the order it walks (for its first-page bound), the index a
@@ -147,12 +151,10 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 		sorts int
 		bound string
 	}{
-		{"stage lost", map[string]any{"stages": []string{"lost"}}, "idx_crm_leads_lost", 1, "the company's lost leads, a fortieth of them: the partial index holds only those"},
+		{"stage lost", map[string]any{"stages": []string{"lost"}}, "idx_crm_leads_lost_created", 0, ""},
 		{"stage that matches nothing", map[string]any{"stages": []string{"converted"}}, "idx_crm_leads_tenant_customers_created", 0, ""},
-		{"city", map[string]any{"cities": []string{"city 7"}}, "idx_crm_leads_tenant_city_key", 1, "the leads of one city key of the company"},
-		{"city that matches nothing", map[string]any{"cities": []string{"nowhere"}}, "idx_crm_leads_tenant_city_key", 1, "the leads of one city key of the company"},
-		{"name prefix", map[string]any{"name_prefix": "lead 00"}, "idx_crm_leads_tenant_name_key_id", 1, "the leads whose name key starts with the prefix"},
-		{"name prefix that matches nothing", map[string]any{"name_prefix": "zzz"}, "idx_crm_leads_tenant_name_key_id", 1, "the leads whose name key starts with the prefix"},
+		{"city", map[string]any{"cities": []string{"city 7"}}, "idx_crm_leads_tenant_city_key", 0, ""},
+		{"city that matches nothing", map[string]any{"cities": []string{"nowhere"}}, "idx_crm_leads_tenant_city_key", 0, ""},
 	} {
 		over := map[string]any{}
 		for k, v := range timeCursor(true) {
@@ -170,6 +172,30 @@ func TestLeadSorts_PlansReadTheirIndex(t *testing.T) {
 			WantIndexes: []string{fc.index},
 			WantSorts:   fc.sorts,
 			SortBound:   fc.bound,
+		})
+	}
+	// A name search under any other sort reads its matches through the name index in no order, at most crmlead.MaxNameSearch+1 of them
+	// (the adapter orders them by the sort and refuses a search that fills the read; TestLeadList_NameSearch*): the shipped read is
+	// ListCrmLeadsByNamePrefix, a walk of the name index (the owner's own, for a member or the pool) under its LIMIT with no Sort. The
+	// statements of the other sorts carry no name arm at all (TestLeadSorts_OnlyTheNameSortsCarryTheNameArm).
+	for _, c := range []struct {
+		name, prefix, index string
+		owner               map[string]any
+	}{
+		{"name prefix", "lead 00", "idx_crm_leads_tenant_name_key_id", nil},
+		{"name prefix that matches nothing", "zzz", "idx_crm_leads_tenant_name_key_id", nil},
+		{"name prefix of a member", "lead 0", "idx_crm_leads_tenant_assignee_name_key_id", map[string]any{"owner_restricted": true, "owner_member": uuid.MustParse(members[0])}},
+		{"name prefix of the pool", "lead 0", "idx_crm_leads_pool_name_key_id", map[string]any{"owner_restricted": true, "owner_pool": true}},
+	} {
+		over := map[string]any{"name_prefix": c.prefix, "page_size": crmlead.MaxNameSearch + 1}
+		maps.Copy(over, c.owner)
+		rows = append(rows, pgtest.SortGateRow{
+			Name:        "filter " + c.name,
+			Statement:   pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByNamePrefix"),
+			Named:       leadListNamed(tenantID, over),
+			Tenant:      tenantID.String(),
+			Modes:       []pgtest.PlanMode{pgtest.Custom},
+			WantIndexes: []string{c.index},
 		})
 	}
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
@@ -216,4 +242,18 @@ func requireMemberRangeOnly(t *testing.T, mr memberRead) {
 		}
 	})
 	require.LessOrEqual(t, sorts, 1, "plan:\n%s", plan)
+}
+
+// Only the name sorts (and the views, each with its own bounded statement) carry the name prefix arm: a statement of any other sort
+// that took it would sort every match of a short prefix, which no LIMIT bounds. The adapter reads those matches through the name
+// sorts (pageNamed) instead.
+func TestLeadSorts_OnlyTheNameSortsCarryTheNameArm(t *testing.T) {
+	file, err := os.ReadFile("sql/crm_lead_lists.sql")
+	require.NoError(t, err)
+	for _, g := range leadSortGates {
+		_, rest, found := strings.Cut(string(file), "-- name: ListCrmLeadsBy"+g.stmt+" :many")
+		require.True(t, found, g.stmt)
+		body, _, _ := strings.Cut(rest, "-- name: ")
+		require.Equal(t, strings.HasPrefix(g.stmt, "Name"), strings.Contains(body, "name_prefix"), g.stmt)
+	}
 }

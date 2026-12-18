@@ -49,6 +49,9 @@ type Statement struct {
 	Fenced bool
 	// Filter replaces the spec's filter block for this statement when set.
 	Filter string
+	// Unordered is a bounded read of the matches in no order: no keyset and no ORDER BY, the first page_size rows the predicates find
+	// (the caller orders them). Order, Desc and Fenced are not used.
+	Unordered bool
 }
 
 // Sort is one offered sort of a list: its order columns and, when its first column can be NULL, that
@@ -58,6 +61,8 @@ type Sort struct {
 	Desc     bool
 	Order    []string
 	Nullable string
+	// Filter replaces the spec's filter block in this sort's statements when set.
+	Filter string
 }
 
 // Statements expands sorts into statements named prefix + Key + Asc|Desc, plus a `Nulls` statement
@@ -69,14 +74,14 @@ func Statements(prefix string, sorts []Sort) []Statement {
 		if s.Desc {
 			dir = "Desc"
 		}
-		st := Statement{Name: prefix + s.Key + dir, Doc: "Sort " + strings.ToLower(s.Key) + ":" + strings.ToLower(dir) + ".", Order: s.Order, Desc: s.Desc}
+		st := Statement{Name: prefix + s.Key + dir, Doc: "Sort " + strings.ToLower(s.Key) + ":" + strings.ToLower(dir) + ".", Order: s.Order, Desc: s.Desc, Filter: s.Filter}
 		if s.Nullable != "" {
 			st.Where = []string{s.Nullable + " IS NOT NULL"}
 			out = append(out, st)
 			out = append(out, Statement{
 				Name:  prefix + s.Key + "Nulls" + dir,
 				Doc:   "The null segment of " + s.Key + ": the rows with no " + s.Nullable + ", by id; the cursor's z flag says the walk is here, and only its id is compared.",
-				Where: []string{s.Nullable + " IS NULL"}, Order: []string{"id"}, Desc: s.Desc,
+				Where: []string{s.Nullable + " IS NULL"}, Order: []string{"id"}, Desc: s.Desc, Filter: s.Filter,
 			})
 			continue
 		}
@@ -105,6 +110,14 @@ func (s Spec) SQL() (string, error) {
 }
 
 func (s Spec) statement(st Statement) (string, error) {
+	if st.Unordered {
+		var out bytes.Buffer
+		err := unorderedTmpl.Execute(&out, map[string]any{
+			"Name": st.Name, "Doc": strings.Split(strings.TrimSpace(st.Doc), "\n"), "Columns": s.Columns, "Table": s.Table,
+			"Tenant": s.Tenant, "Where": st.Where, "Filter": strings.Trim(cmpOr(st.Filter, s.Filter), "\n"),
+		})
+		return out.String(), err
+	}
 	if len(st.Order) == 0 {
 		return "", fmt.Errorf("listsqlgen: %s has no order columns", st.Name)
 	}
@@ -137,6 +150,16 @@ func (s Spec) statement(st Statement) (string, error) {
 	})
 	return out.String(), err
 }
+
+var unorderedTmpl = template.Must(template.New("unordered").Parse(`-- name: {{.Name}} :many
+{{range .Doc}}{{if .}}-- {{.}}
+{{end}}{{end}}SELECT {{.Columns}}
+FROM   {{.Table}}
+WHERE  {{.Tenant}} = sqlc.arg('tenant_id')::uuid
+{{range .Where}}  AND  {{.}}
+{{end}}{{.Filter}}
+LIMIT  sqlc.arg('page_size')::int;
+`))
 
 var stmtTmpl = template.Must(template.New("stmt").Parse(`-- name: {{.Name}} :many
 {{range .Doc}}{{if .}}-- {{.}}

@@ -24,6 +24,14 @@ var ErrNotFound = errs.New(errs.KindNotFound, "crm_lead", "crm lead not found")
 // under (a second commit of the key raced this one; the import answers it as its 409 conflict).
 var ErrSourceKeyTaken = errors.New("crm lead: a customer already carries this source key")
 
+// ErrNameSearchTooBroad — a name search under a sort other than the name sorts starts more of the caller's leads than a read
+// can order ([MaxNameSearch]): the caller types more of the name. The name sorts walk the name index in order and have no cap.
+var ErrNameSearchTooBroad = errors.New("crm lead: the name search starts too many leads")
+
+// MaxNameSearch is the most leads a name search under another sort may name: they are read through the name index, in name
+// order and under that limit, and ordered by the sort in the adapter.
+const MaxNameSearch = 500
+
 // ----- Repository contract --------------------------------------------------
 
 // Repository persists CrmLead aggregates. The contract is declared here

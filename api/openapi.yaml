@@ -5063,6 +5063,10 @@ paths:
         first on `last_contacted:asc`, last on `:desc`; no reminder last on `next_follow_up:asc`). The
         pool, manual, missing and handover views offer `created:desc` only (400 `sort_not_offered`
         otherwise). A cursor belongs to the sort that issued it (400 `invalid_cursor` otherwise).
+
+        A `name` search under any sort but `name:asc` and `name:desc` is read through the name index and ordered by the
+        sort: one that starts more than 500 of the caller's own leads (their scope, with every other filter applied) is
+        422 `search_too_broad`: type more of the name. The name sorts walk the name index in order and have no cap.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -5178,6 +5182,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { description: "`search_too_broad`: the `name` search under a sort other than the name sorts starts more than 500 of the caller's leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}:

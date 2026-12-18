@@ -39,18 +39,55 @@ const (
 	assigneeUnit
 	leadOwnerUnit
 	poolUnit
+	responsibleUnit
 )
 
-// followUpUnit is one seek of a follow-ups read: its kind and the member it names.
+// followUpUnit is one seek of a follow-ups read: its kind, the member it names and the one lead it reads (a search that found
+// several leads is one unit per lead, each a seek on the lead's own index).
 type followUpUnit struct {
 	kind   unitKind
-	member pgtype.UUID // the assignee (assigneeUnit) or the lead's owner (leadOwnerUnit)
+	member pgtype.UUID // the assignee (assigneeUnit), the stand-in (responsibleUnit) or the lead's owner (leadOwnerUnit)
+	lead   pgtype.UUID // invalid = every lead
+	// mine marks the two arms of "mine" (assigned to the member, or held for them): the seeks that replace the OR of the filter, so
+	// each walks its own partial index in due order and stops at the page.
+	mine bool
 }
 
 // followUpUnits splits a read into its seeks, each served by one index: a named owner (the team filter) is one unit
 // per owner; else a scope names one unit per member whose leads it holds and one for the pool if it holds that; no
-// scope and no owner is one company-wide unit. A scope of nobody has no unit.
+// scope and no owner is one company-wide unit. A scope of nobody has no unit. Two filters are split into seeks too, so
+// no statement orders what an OR or a list of values leaves unordered: "mine" with no owner and no scope is two units
+// (the reminders assigned to the member, the ones held for them as a stand-in), and a search that found leads is one
+// unit per lead (the leads are the caller's own already, and the page's leads are judged again on themselves, so the
+// scope's units add nothing there).
 func followUpUnits(f reminder.FollowUpFilter) []followUpUnit {
+	units := scopeUnits(f)
+	if len(units) == 0 {
+		return nil
+	}
+	if len(f.LeadIDs) > 0 && len(f.Owners) == 0 {
+		units = []followUpUnit{{kind: companyUnit}}
+	}
+	if f.Mine != "" && len(units) == 1 && units[0].kind == companyUnit {
+		m := uuidParamOpt(f.Mine)
+		units = []followUpUnit{{kind: assigneeUnit, member: m, mine: true}, {kind: responsibleUnit, member: m, mine: true}}
+	}
+	if len(f.LeadIDs) == 0 {
+		return units
+	}
+	leads := uniqueStrings(f.LeadIDs)
+	out := make([]followUpUnit, 0, len(units)*len(leads))
+	for _, u := range units {
+		for _, l := range leads {
+			u.lead = uuidParamOpt(l)
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// scopeUnits is the seek of each owner, scope member or pool the read names, before the filters that split further.
+func scopeUnits(f reminder.FollowUpFilter) []followUpUnit {
 	var units []followUpUnit
 	switch {
 	case len(f.Owners) > 0:
@@ -88,9 +125,10 @@ func uniqueStrings(in []string) []string {
 type followUpArgs struct {
 	TenantID       pgtype.UUID
 	Owner, Mine    pgtype.UUID // invalid = off
+	Responsible    pgtype.UUID // the stand-in a reminder is held for; invalid = off
+	Lead           pgtype.UUID // the one lead read; invalid = every lead
 	LeadOwner      pgtype.UUID // the owned-leads statements: the member whose leads they read
 	Types          []string
-	LeadIds        []pgtype.UUID //nolint:revive // the name of the sqlc Params field (follow_up_args_gen.go copies by name)
 	DueFrom, DueTo pgtype.Timestamptz
 	CursorTime     pgtype.Timestamptz
 	CursorID       pgtype.UUID
@@ -99,7 +137,7 @@ type followUpArgs struct {
 
 func newFollowUpArgs(tid pgtype.UUID, f reminder.FollowUpFilter, limit int32) followUpArgs {
 	a := followUpArgs{
-		TenantID: tid, Mine: uuidParamOpt(f.Mine), LeadIds: uuidArrayOpt(f.LeadIDs),
+		TenantID: tid, Mine: uuidParamOpt(f.Mine),
 		DueFrom: pgconv.PgTimestampPtr(f.DueFrom), DueTo: pgconv.PgTimestampPtr(f.DueTo), PageSize: limit,
 	}
 	if f.Types != nil {
@@ -222,9 +260,15 @@ func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit,
 	var all []db.CrmReminder
 	for _, u := range units {
 		a := base
+		a.Lead = u.lead
+		if u.mine {
+			a.Mine = pgtype.UUID{}
+		}
 		switch u.kind {
 		case assigneeUnit:
 			a.Owner = u.member
+		case responsibleUnit:
+			a.Responsible = u.member
 		case leadOwnerUnit:
 			a.LeadOwner = u.member
 		}
@@ -246,6 +290,7 @@ func readFollowUpUnits(ctx context.Context, q *db.Queries, units []followUpUnit,
 			}
 			return c
 		})
+		all = slices.CompactFunc(all, func(x, y db.CrmReminder) bool { return x.ID == y.ID }) // a reminder assigned to the member and held for them is read by both arms
 	}
 	more := len(all) >= int(base.PageSize)
 	return all[:min(len(all), int(base.PageSize))], more, nil

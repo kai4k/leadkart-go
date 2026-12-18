@@ -254,6 +254,44 @@ func nameCursor(r db.CrmCrmLead) pagination.Cursor {
 	return pagination.Cursor{Text: &key, ID: uuidStringOrEmpty(r.ID)}
 }
 
+// leadCursorRows turns a sort's cursor back into the row it stands on (only the sort's own columns and the id are set), so
+// rows ordered in the adapter can be told from the ones the cursor has already passed: a row is after the cursor when the
+// sort's order puts it after that row. Every sort of leadSorts has one.
+var leadCursorRows = map[string]func(pagination.Cursor) db.CrmCrmLead{
+	"created:desc":        createdAt,
+	"created:asc":         createdAt,
+	"last_contacted:desc": timeAt(func(r *db.CrmCrmLead, t pgtype.Timestamptz) { r.LastContactedAt = t }),
+	"last_contacted:asc":  timeAt(func(r *db.CrmCrmLead, t pgtype.Timestamptz) { r.LastContactedAt = t }),
+	"next_follow_up:asc":  timeAt(func(r *db.CrmCrmLead, t pgtype.Timestamptz) { r.NextFollowUpAt = t }),
+	"name:asc":            nameAt,
+	"name:desc":           nameAt,
+	"temperature:desc": func(c pagination.Cursor) db.CrmCrmLead {
+		row := createdAt(c)
+		if c.Num != nil {
+			rank := int16(*c.Num) //nolint:gosec // a rank is 0 to 3
+			row.TemperatureRank = &rank
+		}
+		return row
+	},
+}
+
+var createdAt = timeAt(func(r *db.CrmCrmLead, t pgtype.Timestamptz) { r.CreatedAt = t })
+
+// timeAt is the cursor row of a sort on one time column: a null cursor (the null segment) leaves the column unset.
+func timeAt(set func(*db.CrmCrmLead, pgtype.Timestamptz)) func(pagination.Cursor) db.CrmCrmLead {
+	return func(c pagination.Cursor) db.CrmCrmLead {
+		row := db.CrmCrmLead{ID: uuidParamOpt(c.ID)}
+		if !c.Null && !c.SortValue.IsZero() {
+			set(&row, pgconv.PgRequiredTimestamp(c.SortValue))
+		}
+		return row
+	}
+}
+
+func nameAt(c pagination.Cursor) db.CrmCrmLead {
+	return db.CrmCrmLead{ID: uuidParamOpt(c.ID), ContactNameKey: c.Text}
+}
+
 // pageUnit reads one page (limit rows) of the list under f in sort order, starting after c. A sort with a
 // null segment walks the segments in its order and fills a short page from the next one.
 func (r *CrmLeadRepository) pageUnit(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
@@ -416,6 +454,9 @@ func (r *CrmLeadRepository) GetListed(ctx context.Context, tenantID tenant.ID, i
 // member's index range through a join, which the planner prices on a company-wide row estimate and
 // answers with a sort of each member's whole book.)
 func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
+	if strings.TrimSpace(f.NameQuery) != "" && sort.Key != "name" && viewStatement(f, sort) == nil {
+		return r.pageNamed(ctx, q, tenantID, f, sort, c, limit)
+	}
 	units := ownerUnits(f.Owner)
 	if len(units) <= 1 {
 		return r.pageUnit(ctx, q, tenantID, f, sort, c, limit)
@@ -436,6 +477,51 @@ func (r *CrmLeadRepository) pageRows(ctx context.Context, q *db.Queries, tenantI
 	}
 	slices.SortStableFunc(merged, ls.order)
 	return merged[:min(len(merged), int(limit))], nil
+}
+
+// pageNamed reads one page of a name search under a sort other than the name sorts. A search names its leads by prefix of the
+// name key, which no index serves in another sort's order, so the matches are read through the name index (ListCrmLeadsByNamePrefix), at
+// most [crmlead.MaxNameSearch] of them over the whole owner filter, in no order (more is [crmlead.ErrNameSearchTooBroad], counted over the
+// caller's own leads and every other filter, never the company's), then ordered by the sort and cut after the cursor here. No
+// statement sorts a set the data grows: the read is a walk of an index under its LIMIT, which the plan gate holds.
+func (r *CrmLeadRepository) pageNamed(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, f crmlead.ListFilter, sort listquery.Sort, c pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
+	ls, ok := leadSorts[sort.String()]
+	if !ok {
+		return nil, fmt.Errorf("crm lead list: sort %q is not served", sort)
+	}
+	units := ownerUnits(f.Owner)
+	if len(units) == 0 {
+		units = []crmlead.OwnerFilter{f.Owner}
+	}
+	var matches []db.CrmCrmLead
+	for _, u := range units {
+		fu := f
+		fu.Owner = u
+		if fu.Owner.Restricted && len(fu.Owner.Members) == 0 && !fu.Owner.Pool {
+			continue // nobody: no leads, never the company's
+		}
+		a, err := newLeadListArgs(tenantID, fu, int32(crmlead.MaxNameSearch+1-len(matches))) //nolint:gosec // at most 501
+		if err != nil {
+			return nil, err
+		}
+		rows, err := q.ListCrmLeadsByNamePrefix(ctx, a.forListCrmLeadsByNamePrefix())
+		if err != nil {
+			return nil, err
+		}
+		if matches = append(matches, rows...); len(matches) > crmlead.MaxNameSearch {
+			return nil, crmlead.ErrNameSearchTooBroad
+		}
+	}
+	slices.SortStableFunc(matches, ls.order)
+	if c.ID != "" {
+		at := leadCursorRows[sort.String()](c)
+		start := slices.IndexFunc(matches, func(row db.CrmCrmLead) bool { return ls.order(row, at) > 0 })
+		if start < 0 {
+			return nil, nil
+		}
+		matches = matches[start:]
+	}
+	return matches[:min(len(matches), int(limit))], nil
 }
 
 // ownerUnits splits a restricted owner filter into one filter per assignee, and one for the pool.

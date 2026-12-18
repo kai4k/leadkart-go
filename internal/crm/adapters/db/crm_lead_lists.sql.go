@@ -36,7 +36,9 @@ WHERE  tenant_id = $1::uuid
         OR ($6::bool AND source_purchase_id IS NOT NULL)
         OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($8::bool AND import_id IS NOT NULL))
-  AND  ($9::text[] IS NULL OR city_key = ANY($9::text[]))
+  AND  ($9::text[] IS NULL
+        OR (cardinality($9::text[]) = 1 AND city_key = ($9::text[])[1])
+        OR (cardinality($9::text[]) > 1 AND city_key = ANY($9::text[])))
   AND  ($10::text[] IS NULL OR district = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR state_code = ANY($11::text[]))
   AND  ($12::text[] IS NULL OR pincode = ANY($12::text[]))
@@ -261,7 +263,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -269,30 +273,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -301,9 +303,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  (created_at, id) > ($37::timestamptz, $38::uuid)
+  AND  (created_at, id) > ($36::timestamptz, $37::uuid)
 ORDER  BY created_at ASC, id ASC
-LIMIT  $39::int
+LIMIT  $38::int
 `
 
 type ListCrmLeadsByCreatedAscParams struct {
@@ -322,7 +324,6 @@ type ListCrmLeadsByCreatedAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -366,7 +367,6 @@ func (q *Queries) ListCrmLeadsByCreatedAsc(ctx context.Context, arg ListCrmLeads
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -485,7 +485,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -493,30 +495,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -525,9 +525,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  (created_at, id) < ($37::timestamptz, $38::uuid)
+  AND  (created_at, id) < ($36::timestamptz, $37::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $39::int
+LIMIT  $38::int
 `
 
 type ListCrmLeadsByCreatedDescParams struct {
@@ -546,7 +546,6 @@ type ListCrmLeadsByCreatedDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -598,7 +597,6 @@ func (q *Queries) ListCrmLeadsByCreatedDesc(ctx context.Context, arg ListCrmLead
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -717,7 +715,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -725,30 +725,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -757,9 +755,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  (last_contacted_at, id) > ($37::timestamptz, $38::uuid)
+  AND  (last_contacted_at, id) > ($36::timestamptz, $37::uuid)
 ORDER  BY last_contacted_at ASC, id ASC
-LIMIT  $39::int
+LIMIT  $38::int
 `
 
 type ListCrmLeadsByLastContactedAscParams struct {
@@ -778,7 +776,6 @@ type ListCrmLeadsByLastContactedAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -822,7 +819,6 @@ func (q *Queries) ListCrmLeadsByLastContactedAsc(ctx context.Context, arg ListCr
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -941,7 +937,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -949,30 +947,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -981,9 +977,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  (last_contacted_at, id) < ($37::timestamptz, $38::uuid)
+  AND  (last_contacted_at, id) < ($36::timestamptz, $37::uuid)
 ORDER  BY last_contacted_at DESC, id DESC
-LIMIT  $39::int
+LIMIT  $38::int
 `
 
 type ListCrmLeadsByLastContactedDescParams struct {
@@ -1002,7 +998,6 @@ type ListCrmLeadsByLastContactedDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1046,7 +1041,6 @@ func (q *Queries) ListCrmLeadsByLastContactedDesc(ctx context.Context, arg ListC
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1165,7 +1159,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -1173,30 +1169,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -1205,9 +1199,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  id > $37::uuid
+  AND  id > $36::uuid
 ORDER  BY id ASC
-LIMIT  $38::int
+LIMIT  $37::int
 `
 
 type ListCrmLeadsByLastContactedNullsAscParams struct {
@@ -1226,7 +1220,6 @@ type ListCrmLeadsByLastContactedNullsAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1269,7 +1262,6 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsAsc(ctx context.Context, arg L
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1387,7 +1379,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -1395,30 +1389,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -1427,9 +1419,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  id < $37::uuid
+  AND  id < $36::uuid
 ORDER  BY id DESC
-LIMIT  $38::int
+LIMIT  $37::int
 `
 
 type ListCrmLeadsByLastContactedNullsDescParams struct {
@@ -1448,7 +1440,6 @@ type ListCrmLeadsByLastContactedNullsDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -1491,7 +1482,6 @@ func (q *Queries) ListCrmLeadsByLastContactedNullsDesc(ctx context.Context, arg 
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -1608,7 +1598,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -1831,7 +1823,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -2031,7 +2025,7 @@ func (q *Queries) ListCrmLeadsByNameDesc(ctx context.Context, arg ListCrmLeadsBy
 	return items, nil
 }
 
-const listCrmLeadsByNextFollowUpAsc = `-- name: ListCrmLeadsByNextFollowUpAsc :many
+const listCrmLeadsByNamePrefix = `-- name: ListCrmLeadsByNamePrefix :many
 SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        stage, temperature,
        contact_name, phone_e164, city, district, pincode,
@@ -2048,23 +2042,23 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
 FROM   crm.crm_leads
 WHERE  tenant_id = $1::uuid
-  AND  next_follow_up_at IS NOT NULL
-  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
-  AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
-  AND  (NOT $4::bool
-        OR ($5::bool AND source_purchase_id IS NOT NULL)
-        OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
-        OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
-  AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
-  AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
-  AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
-  AND  ($12::text[] IS NULL OR business_type = ANY($12::text[]))
-  AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
-  AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
-  AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
+  AND  contact_name_key >= lower($2::text) AND contact_name_key < lower($2::text) || chr(1114111)
+  AND  ($3::text[] IS NULL OR stage = ANY($3::text[]))
+  AND  ($4::text[] IS NULL OR temperature = ANY($4::text[]))
+  AND  (NOT $5::bool
+        OR ($6::bool AND source_purchase_id IS NOT NULL)
+        OR ($7::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($8::bool AND import_id IS NOT NULL))
+  AND  ($9::text[] IS NULL
+        OR (cardinality($9::text[]) = 1 AND city_key = ($9::text[])[1])
+        OR (cardinality($9::text[]) > 1 AND city_key = ANY($9::text[])))
+  AND  ($10::text[] IS NULL OR district = ANY($10::text[]))
+  AND  ($11::text[] IS NULL OR state_code = ANY($11::text[]))
+  AND  ($12::text[] IS NULL OR pincode = ANY($12::text[]))
+  AND  ($13::text[] IS NULL OR business_type = ANY($13::text[]))
+  AND  ($14::text[] IS NULL OR medicine_system = ANY($14::text[]))
+  AND  ($15::text[] IS NULL OR product_ranges @> $15::text[])
+  AND  ($16::text[] IS NULL OR dosage_forms @> $16::text[])
   AND  ($17::text IS NULL OR phone_key = $17::text)
   AND  ($18::text IS NULL
         OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
@@ -2095,9 +2089,227 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  (next_follow_up_at, id) > ($37::timestamptz, $38::uuid)
+LIMIT  $37::int
+`
+
+type ListCrmLeadsByNamePrefixParams struct {
+	TenantID           pgtype.UUID
+	NamePrefix         *string
+	Stages             []string
+	Temperatures       []string
+	SourceSet          bool
+	WantPurchased      bool
+	WantManual         bool
+	WantImported       bool
+	Cities             []string
+	Districts          []string
+	States             []string
+	Pincodes           []string
+	BusinessTypes      []string
+	MedicineSystems    []string
+	ProductRanges      []string
+	DosageForms        []string
+	PhoneExact         *string
+	PhonePrefix        *string
+	Gstin              *string
+	CreatedFrom        pgtype.Timestamptz
+	CreatedTo          pgtype.Timestamptz
+	ConvertedFrom      pgtype.Timestamptz
+	ConvertedTo        pgtype.Timestamptz
+	LastContactedFrom  pgtype.Timestamptz
+	LastContactedTo    pgtype.Timestamptz
+	NotContactedSince  pgtype.Timestamptz
+	FollowUpFrom       pgtype.Timestamptz
+	FollowUpTo         pgtype.Timestamptz
+	NoFollowUp         bool
+	HasPhone           bool
+	HasGstFlag         bool
+	HasDrugLicenceFlag bool
+	OwnerRestricted    bool
+	OwnerMember        pgtype.UUID
+	OwnerPool          bool
+	Missing            string
+	PageSize           int32
+}
+
+// The leads a name search matches, in no order, at most page_size (the adapter orders them by the sort asked and refuses a search that fills the page).
+func (q *Queries) ListCrmLeadsByNamePrefix(ctx context.Context, arg ListCrmLeadsByNamePrefixParams) ([]CrmCrmLead, error) {
+	rows, err := q.db.Query(ctx, listCrmLeadsByNamePrefix,
+		arg.TenantID,
+		arg.NamePrefix,
+		arg.Stages,
+		arg.Temperatures,
+		arg.SourceSet,
+		arg.WantPurchased,
+		arg.WantManual,
+		arg.WantImported,
+		arg.Cities,
+		arg.Districts,
+		arg.States,
+		arg.Pincodes,
+		arg.BusinessTypes,
+		arg.MedicineSystems,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.PhoneExact,
+		arg.PhonePrefix,
+		arg.Gstin,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.ConvertedFrom,
+		arg.ConvertedTo,
+		arg.LastContactedFrom,
+		arg.LastContactedTo,
+		arg.NotContactedSince,
+		arg.FollowUpFrom,
+		arg.FollowUpTo,
+		arg.NoFollowUp,
+		arg.HasPhone,
+		arg.HasGstFlag,
+		arg.HasDrugLicenceFlag,
+		arg.OwnerRestricted,
+		arg.OwnerMember,
+		arg.OwnerPool,
+		arg.Missing,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CrmCrmLead
+	for rows.Next() {
+		var i CrmCrmLead
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SourcePurchaseID,
+			&i.SourcePlatformLeadID,
+			&i.Stage,
+			&i.Temperature,
+			&i.ContactName,
+			&i.PhoneE164,
+			&i.City,
+			&i.District,
+			&i.Pincode,
+			&i.BusinessType,
+			&i.MedicineSystem,
+			&i.OrderValue,
+			&i.BuyTimeline,
+			&i.HasDrugLicence,
+			&i.HasGst,
+			&i.GstVerified,
+			&i.ProductRanges,
+			&i.DosageForms,
+			&i.ExtraProfile,
+			&i.AssigneeMembershipID,
+			&i.AssignedAt,
+			&i.ConvertedAt,
+			&i.ConvertedByMembershipID,
+			&i.LostAt,
+			&i.LostByMembershipID,
+			&i.LostReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.AssignmentVersion,
+			&i.ProfileUpdatedAt,
+			&i.ProfileUpdatedByMembershipID,
+			&i.ContactNameKey,
+			&i.StateCode,
+			&i.Gstin,
+			&i.AddressLine1,
+			&i.AddressLine2,
+			&i.DrugLicenceNumbers,
+			&i.ContactPerson,
+			&i.ImportID,
+			&i.OperatorPersonID,
+			&i.SourceKey,
+			&i.PendingOwnerMobile,
+			&i.PendingOwnerEmail,
+			&i.LastContactedAt,
+			&i.NextFollowUpAt,
+			&i.PhoneKey,
+			&i.CityKey,
+			&i.GstinKey,
+			&i.TemperatureRank,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCrmLeadsByNextFollowUpAsc = `-- name: ListCrmLeadsByNextFollowUpAsc :many
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  next_follow_up_at IS NOT NULL
+  AND  ($2::text[] IS NULL OR stage = ANY($2::text[]))
+  AND  ($3::text[] IS NULL OR temperature = ANY($3::text[]))
+  AND  (NOT $4::bool
+        OR ($5::bool AND source_purchase_id IS NOT NULL)
+        OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
+        OR ($7::bool AND import_id IS NOT NULL))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
+  AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
+  AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
+  AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
+  AND  ($12::text[] IS NULL OR business_type = ANY($12::text[]))
+  AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
+  AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
+  AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
+           WHEN ''           THEN true
+           WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
+           WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
+           WHEN 'address'    THEN stage = 'converted' AND address_line1 IS NULL
+           WHEN 'state_code' THEN stage = 'converted' AND state_code IS NULL
+           WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
+           ELSE false
+       END
+  AND  (next_follow_up_at, id) > ($36::timestamptz, $37::uuid)
 ORDER  BY next_follow_up_at ASC, id ASC
-LIMIT  $39::int
+LIMIT  $38::int
 `
 
 type ListCrmLeadsByNextFollowUpAscParams struct {
@@ -2116,7 +2328,6 @@ type ListCrmLeadsByNextFollowUpAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2160,7 +2371,6 @@ func (q *Queries) ListCrmLeadsByNextFollowUpAsc(ctx context.Context, arg ListCrm
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2279,7 +2489,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -2287,30 +2499,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -2319,9 +2529,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  id > $37::uuid
+  AND  id > $36::uuid
 ORDER  BY id ASC
-LIMIT  $38::int
+LIMIT  $37::int
 `
 
 type ListCrmLeadsByNextFollowUpNullsAscParams struct {
@@ -2340,7 +2550,6 @@ type ListCrmLeadsByNextFollowUpNullsAscParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2383,7 +2592,6 @@ func (q *Queries) ListCrmLeadsByNextFollowUpNullsAsc(ctx context.Context, arg Li
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2500,7 +2708,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
@@ -2508,30 +2718,28 @@ WHERE  tenant_id = $1::uuid
   AND  ($13::text[] IS NULL OR medicine_system = ANY($13::text[]))
   AND  ($14::text[] IS NULL OR product_ranges @> $14::text[])
   AND  ($15::text[] IS NULL OR dosage_forms @> $15::text[])
-  AND  ($16::text IS NULL
-        OR (contact_name_key >= lower($16::text) AND contact_name_key < lower($16::text) || chr(1114111)))
-  AND  ($17::text IS NULL OR phone_key = $17::text)
-  AND  ($18::text IS NULL
-        OR (phone_key >= $18::text AND phone_key < $18::text || chr(1114111)))
-  AND  ($19::text IS NULL OR gstin_key = $19::text)
-  AND  ($20::timestamptz IS NULL OR created_at >= $20::timestamptz)
-  AND  ($21::timestamptz IS NULL OR created_at < $21::timestamptz)
-  AND  ($22::timestamptz IS NULL OR converted_at >= $22::timestamptz)
-  AND  ($23::timestamptz IS NULL OR converted_at < $23::timestamptz)
-  AND  ($24::timestamptz IS NULL OR last_contacted_at >= $24::timestamptz)
-  AND  ($25::timestamptz IS NULL OR last_contacted_at < $25::timestamptz)
-  AND  ($26::timestamptz IS NULL
-        OR last_contacted_at IS NULL OR last_contacted_at < $26::timestamptz)
-  AND  ($27::timestamptz IS NULL OR next_follow_up_at >= $27::timestamptz)
-  AND  ($28::timestamptz IS NULL OR next_follow_up_at < $28::timestamptz)
-  AND  (NOT $29::bool OR next_follow_up_at IS NULL)
-  AND  (NOT $30::bool OR phone_e164 IS NOT NULL)
-  AND  (NOT $31::bool OR has_gst)
-  AND  (NOT $32::bool OR has_drug_licence)
-  AND  (NOT $33::bool
-        OR assignee_membership_id = $34::uuid
-        OR ($35::bool AND assignee_membership_id IS NULL))
-  AND  CASE $36::text
+  AND  ($16::text IS NULL OR phone_key = $16::text)
+  AND  ($17::text IS NULL
+        OR (phone_key >= $17::text AND phone_key < $17::text || chr(1114111)))
+  AND  ($18::text IS NULL OR gstin_key = $18::text)
+  AND  ($19::timestamptz IS NULL OR created_at >= $19::timestamptz)
+  AND  ($20::timestamptz IS NULL OR created_at < $20::timestamptz)
+  AND  ($21::timestamptz IS NULL OR converted_at >= $21::timestamptz)
+  AND  ($22::timestamptz IS NULL OR converted_at < $22::timestamptz)
+  AND  ($23::timestamptz IS NULL OR last_contacted_at >= $23::timestamptz)
+  AND  ($24::timestamptz IS NULL OR last_contacted_at < $24::timestamptz)
+  AND  ($25::timestamptz IS NULL
+        OR last_contacted_at IS NULL OR last_contacted_at < $25::timestamptz)
+  AND  ($26::timestamptz IS NULL OR next_follow_up_at >= $26::timestamptz)
+  AND  ($27::timestamptz IS NULL OR next_follow_up_at < $27::timestamptz)
+  AND  (NOT $28::bool OR next_follow_up_at IS NULL)
+  AND  (NOT $29::bool OR phone_e164 IS NOT NULL)
+  AND  (NOT $30::bool OR has_gst)
+  AND  (NOT $31::bool OR has_drug_licence)
+  AND  (NOT $32::bool
+        OR assignee_membership_id = $33::uuid
+        OR ($34::bool AND assignee_membership_id IS NULL))
+  AND  CASE $35::text
            WHEN ''           THEN true
            WHEN 'phone'      THEN stage = 'converted' AND phone_e164 IS NULL
            WHEN 'pincode'    THEN stage = 'converted' AND pincode = ''
@@ -2540,9 +2748,9 @@ WHERE  tenant_id = $1::uuid
            WHEN 'owner'      THEN stage = 'converted' AND assignee_membership_id IS NULL
            ELSE false
        END
-  AND  (temperature_rank, created_at, id) < ($37::bigint, $38::timestamptz, $39::uuid)
+  AND  (temperature_rank, created_at, id) < ($36::bigint, $37::timestamptz, $38::uuid)
 ORDER  BY temperature_rank DESC, created_at DESC, id DESC
-LIMIT  $40::int
+LIMIT  $39::int
 `
 
 type ListCrmLeadsByTemperatureDescParams struct {
@@ -2561,7 +2769,6 @@ type ListCrmLeadsByTemperatureDescParams struct {
 	MedicineSystems    []string
 	ProductRanges      []string
 	DosageForms        []string
-	NamePrefix         *string
 	PhoneExact         *string
 	PhonePrefix        *string
 	Gstin              *string
@@ -2606,7 +2813,6 @@ func (q *Queries) ListCrmLeadsByTemperatureDesc(ctx context.Context, arg ListCrm
 		arg.MedicineSystems,
 		arg.ProductRanges,
 		arg.DosageForms,
-		arg.NamePrefix,
 		arg.PhoneExact,
 		arg.PhonePrefix,
 		arg.Gstin,
@@ -2726,7 +2932,9 @@ WHERE  tenant_id = $1::uuid
         OR ($5::bool AND source_purchase_id IS NOT NULL)
         OR ($6::bool AND source_purchase_id IS NULL AND import_id IS NULL)
         OR ($7::bool AND import_id IS NOT NULL))
-  AND  ($8::text[] IS NULL OR city_key = ANY($8::text[]))
+  AND  ($8::text[] IS NULL
+        OR (cardinality($8::text[]) = 1 AND city_key = ($8::text[])[1])
+        OR (cardinality($8::text[]) > 1 AND city_key = ANY($8::text[])))
   AND  ($9::text[] IS NULL OR district = ANY($9::text[]))
   AND  ($10::text[] IS NULL OR state_code = ANY($10::text[]))
   AND  ($11::text[] IS NULL OR pincode = ANY($11::text[]))
