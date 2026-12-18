@@ -600,3 +600,34 @@ func TestKnownBrowser_ASecondStepOfABoundChallengeNeedsTheSameBrowser(t *testing
 		t.Fatalf("the browser's own second step: %v, token %q", err, res.DeviceToken)
 	}
 }
+
+// A second step with the wrong browser is refused before the challenge spends a code attempt (F7 re-review N4):
+// its five attempts are the owner's, not the answer to a request that could never succeed, so the owner's
+// own second step, with the right token, still opens the session on the first try.
+func TestKnownBrowser_AWrongBrowserSecondStepSpendsNoAttemptOfTheChallenge(t *testing.T) {
+	t.Parallel()
+	r := newKnownRig(t)
+	token := r.firstDeviceToken(t)
+	_, err := r.handler.Handle(t.Context(), command.LoginCommand{Email: r.p.Email(), Password: knownPassword, DeviceLabel: "unit", DeviceToken: token})
+	var required *command.MfaRequiredError
+	if !errors.As(err, &required) {
+		t.Fatalf("the password step answered %v, want the second step", err)
+	}
+	r.advance(time.Minute)
+	code := codeAt(t, r.secret, *r.clock)
+	other := command.DeviceToken(r.issuer.IssueDeviceToken(r.p.Email(), mustDeviceID(t)))
+	before := r.strikes.total()
+	for range command.MfaChallengeAttempts + 1 {
+		for _, presented := range []command.DeviceToken{"", other} {
+			if _, err := r.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: code, DeviceToken: presented}); !errors.Is(err, command.ErrMfaChallengeExpired) {
+				t.Fatalf("a wrong browser's second step: %v, want ErrMfaChallengeExpired", err)
+			}
+		}
+	}
+	if got := r.strikes.total(); got != before {
+		t.Fatalf("the challenge counted %d code attempts for wrong-browser steps, want %d", got-before, 0)
+	}
+	if _, err := r.handler.NewMfaLogin().Handle(t.Context(), command.MfaLoginCommand{Token: required.Challenge.Token, Code: code, DeviceToken: token}); err != nil {
+		t.Fatalf("the browser's own second step after the refused ones: %v", err)
+	}
+}

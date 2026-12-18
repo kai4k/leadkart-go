@@ -37,6 +37,7 @@ type mfaRig struct {
 	factors *mfatest.FakeRepository
 	codes   *mfatest.FakeCodeCounts
 	events  *sentEvents
+	strikes *fakeStrikes
 }
 
 func newMfaRig(t *testing.T, required bool) mfaRig {
@@ -56,6 +57,7 @@ func newMfaRigWithBudget(t *testing.T, required bool, attempts command.MfaAttemp
 func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpender, enqueuer command.MfaEventEnqueuer, events *sentEvents, base command.MfaSettings, wrap func(mfa.Repository) mfa.Repository) mfaRig {
 	t.Helper()
 	codes := mfatest.NewFakeCodeCounts()
+	strikes := newFakeStrikes()
 	rig := newLoginRigOver(t, codeCountUoW{codes})
 	factors := mfatest.NewFakeRepository()
 	var held mfa.Repository = factors
@@ -65,10 +67,10 @@ func newMfaRigWith(t *testing.T, required bool, attempts command.MfaAttemptSpend
 	rig.handler = rig.handler.WithMfa(command.MfaSettings{
 		Log: logOr(base.Log), RequestID: base.RequestID,
 		Factors: held, Box: testBox, Required: required, Events: enqueuer,
-		Attempts: attempts, Codes: codes, Strikes: newFakeStrikes(),
+		Attempts: attempts, Codes: codes, Strikes: strikes,
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: rand.Reader,
 	})
-	return mfaRig{wiredLoginRig: rig, factors: factors, codes: codes, events: events}
+	return mfaRig{wiredLoginRig: rig, factors: factors, codes: codes, events: events, strikes: strikes}
 }
 
 // codeCountUoW is a unit of work whose rollback the code counts see: what a refused transaction did to them is
@@ -320,6 +322,17 @@ func (f *fakeStrikes) Strike(_ context.Context, jti, _ string, _ time.Time) (int
 	defer f.mu.Unlock()
 	f.n[jti]++
 	return f.n[jti], f.spent[jti], nil
+}
+
+// total is every code attempt counted on any challenge.
+func (f *fakeStrikes) total() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.n {
+		n += c
+	}
+	return n
 }
 
 func (f *fakeStrikes) Spend(_ context.Context, jti string, _ time.Time) (bool, error) {

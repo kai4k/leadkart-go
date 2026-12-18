@@ -359,7 +359,9 @@ func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol b
 //  1. The challenge must be current ([LoginHandler.challengeCurrent]): one issued before a sign-in, a
 //     changed password or a factor reset is [ErrMfaChallengeExpired], its code counted nowhere and never
 //     tried (round 5, F5). Step 4 checks again, for what changes meanwhile.
-//  2. One of the challenge's [MfaChallengeAttempts] is counted on its row (none left, or the challenge
+//  2. A challenge bound to a known browser is answered by that browser only ([LoginHandler.counterOfChallenge]):
+//     the check runs before an attempt is spent, so a wrong-browser step costs the owner none (F7 re-review N4).
+//     One of the challenge's [MfaChallengeAttempts] is counted on its row (none left, or the challenge
 //     spent: [ErrMfaChallengeExpired]).
 //  3. The attempt is registered on each offered login, as a password attempt is, and a guess on the
 //     person's code count ([LoginHandler.attemptCode]): a lock an earlier attempt set on either answers
@@ -379,6 +381,14 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	}); err != nil {
 		return LoginResult{}, nil, err
 	}
+	ids := make([]membership.ID, len(c.Offered))
+	for i, id := range c.Offered {
+		ids[i] = membership.ID(id)
+	}
+	counter, err := h.counterOfChallenge(ctx, c, device, ids)
+	if err != nil {
+		return LoginResult{}, nil, err
+	}
 	var expires time.Time
 	if c.ExpiresAt != nil {
 		expires = c.ExpiresAt.Time
@@ -390,16 +400,8 @@ func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims,
 	if spent || n > MfaChallengeAttempts {
 		return LoginResult{}, nil, ErrMfaChallengeExpired
 	}
-	ids := make([]membership.ID, len(c.Offered))
-	for i, id := range c.Offered {
-		ids[i] = membership.ID(id)
-	}
 	var res LoginResult
 	var choice *CompanyChoice
-	counter, err := h.counterOfChallenge(ctx, c, device, ids)
-	if err != nil {
-		return LoginResult{}, nil, err
-	}
 	err = h.attemptCode(ctx, person.ID(c.Subject), ids, counter, g, func(ctx context.Context, a codeAttempt) error {
 		var err error
 		res, choice, err = h.factorSession(ctx, c, a, device, counter, prove)
