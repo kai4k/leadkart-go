@@ -74,7 +74,7 @@ func newLeadListArgs(tenantID pgtype.UUID, f crmlead.ListFilter, limit int32) (l
 	}
 	if len(f.Cities) > 0 {
 		for _, c := range f.Cities {
-			a.Cities = append(a.Cities, strings.ToLower(strings.TrimSpace(c)))
+			a.Cities = append(a.Cities, crmlead.CityKey(c))
 		}
 	}
 	if len(f.Sources) > 0 {

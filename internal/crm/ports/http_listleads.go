@@ -100,6 +100,7 @@ func parseLeadSets(q url.Values, f *crmlead.ListFilter) (err error) {
 		}
 		*tf.dst(f) = vs
 	}
+	f.Cities = crmlead.CityKeys(f.Cities)
 	if len(f.Cities) > crmlead.MaxCityFilter {
 		return refusal(listquery.CodeTooManyValues, fmt.Sprintf("city: at most %d values", crmlead.MaxCityFilter))
 	}

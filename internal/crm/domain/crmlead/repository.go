@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -247,4 +248,19 @@ func (o OwnerFilter) Allows(assignee string) bool {
 		return o.Pool
 	}
 	return slices.Contains(o.Members, assignee)
+}
+
+// CityKey is the key a city is filtered by: the stored `city_key` (lower case, trimmed), so "Pune", "pune" and " PUNE " are one city.
+func CityKey(city string) string { return strings.ToLower(strings.TrimSpace(city)) }
+
+// CityKeys is the distinct keys of cities, in the order first asked: a city asked twice in other spellings is read once, and
+// [MaxCityFilter] counts keys.
+func CityKeys(cities []string) []string {
+	out := make([]string, 0, len(cities))
+	for _, c := range cities {
+		if k := CityKey(c); !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }

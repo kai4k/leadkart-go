@@ -30,6 +30,12 @@ func TestParseListFilter_W3(t *testing.T) {
 		{"the most cities a list reads one at a time", cityQuery(crmlead.MaxCityFilter), func(t *testing.T, f crmlead.ListFilter) {
 			require.Len(t, f.Cities, crmlead.MaxCityFilter)
 		}},
+		{"one city in other spellings is one city (its key: lower case, trimmed)", "city=Pune&city=pune&city=%20PUNE%20&city=Nashik", func(t *testing.T, f crmlead.ListFilter) {
+			require.Equal(t, []string{"pune", "nashik"}, f.Cities)
+		}},
+		{"the most cities, each asked in two spellings", cityQuery(crmlead.MaxCityFilter) + "&" + strings.ToUpper(cityQuery(crmlead.MaxCityFilter)), func(t *testing.T, f crmlead.ListFilter) {
+			require.Len(t, f.Cities, crmlead.MaxCityFilter)
+		}},
 		{"temperatures", "temperature=hot", func(t *testing.T, f crmlead.ListFilter) {
 			require.Equal(t, []crmlead.Temperature{crmlead.TemperatureHot}, f.Temperatures)
 		}},
