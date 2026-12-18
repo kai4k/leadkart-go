@@ -11,6 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPendingPurchases = `-- name: CountPendingPurchases :one
+SELECT count(*)::bigint FROM platform.lead_purchases WHERE tenant_id = $1::uuid AND state = 'pending'
+`
+
+// The company's purchases requested whose charge has not landed: each will take one of its allowance and of its day.
+func (q *Queries) CountPendingPurchases(ctx context.Context, tenantID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingPurchases, tenantID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getLeadIDByPurchase = `-- name: GetLeadIDByPurchase :one
 SELECT lead_id FROM platform.lead_purchases WHERE id = $1
 `

@@ -13,7 +13,7 @@ import (
 // MaxCheckoutLines is the most leads one checkout takes.
 const MaxCheckoutLines = 50
 
-// The result of a checkout line, as the wire names it. The last four are the account's own codes, answered by the lines that were not
+// The result of a checkout line, as the wire names it. The last two are the account's own codes, answered by the lines that were not
 // requested because the account had no room left (an account blocked at the start is refused whole, before the checkout).
 const (
 	LineRequested          = "requested"
@@ -29,6 +29,8 @@ const (
 type Capacity struct {
 	AllowanceLeft *int
 	DailyLeft     *int
+	// Pending is the purchases requested whose charge has not landed: each will take one of the allowance and of the day.
+	Pending int
 }
 
 // CapacityReader reads a company's room to buy.
@@ -88,6 +90,7 @@ func (h CheckoutHandler) Handle(ctx context.Context, cmd CheckoutCommand) (Check
 	if err != nil {
 		return CheckoutResult{}, fmt.Errorf("checkout: read the account: %w", err)
 	}
+	room.holdPending()
 	out := CheckoutResult{Lines: make([]CheckoutLine, 0, len(cmd.LeadIDs))}
 	for _, lead := range cmd.LeadIDs {
 		if why := room.refusal(); why != "" {
@@ -160,4 +163,15 @@ func CheckCart(leads []platformlead.ID) error {
 		seen[id] = struct{}{}
 	}
 	return nil
+}
+
+// holdPending takes what pending purchases will use out of the room: the allowance is spent first, and a charge counts against the day.
+func (c *Capacity) holdPending() {
+	for _, left := range []**int{&c.AllowanceLeft, &c.DailyLeft} {
+		if *left != nil {
+			v := max(**left-c.Pending, 0)
+			*left = &v
+		}
+	}
+	c.Pending = 0
 }

@@ -132,3 +132,25 @@ func TestCheckout_DistinctAndBounded(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, out.Lines, 50, "fifty is the most")
 }
+
+// Purchases requested earlier whose charge has not landed already hold the room: a second checkout sent before the first one's charges
+// finds the allowance as the first left it.
+func TestCheckout_RoomIsWhatPendingPurchasesLeave(t *testing.T) {
+	t.Parallel()
+	three := 3
+	l := leadIDs(3)
+	r := &requesterOver{}
+	out, err := command.NewCheckoutHandler(r, pendingRoom{allowance: &three, pending: 2}).Handle(t.Context(), checkoutOf(l))
+	require.NoError(t, err)
+	require.Equal(t, []string{command.LineRequested, command.LineAllowanceExhausted, command.LineAllowanceExhausted}, resultsOf(out))
+	require.Len(t, r.asked, 1)
+}
+
+type pendingRoom struct {
+	allowance *int
+	pending   int
+}
+
+func (p pendingRoom) Capacity(context.Context, platformlead.TenantID) (command.Capacity, error) {
+	return command.Capacity{AllowanceLeft: p.allowance, Pending: p.pending}, nil
+}

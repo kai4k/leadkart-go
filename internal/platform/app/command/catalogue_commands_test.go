@@ -103,9 +103,10 @@ func TestEditListing_RefusalsNameTheirField(t *testing.T) {
 // follow's own unlist stays a no-op when repeated.
 func TestUnlistRelist_Reasons(t *testing.T) {
 	t.Parallel()
-	leads := platformtest.NewFakePlatformLeadRepository()
-	id := seedAvailableLead(t, leads)
-	unlist, relist := command.NewUnlistLeadHandler(leads, nowFunc), command.NewRelistLeadHandler(leads, nowFunc)
+	f, ev, publish, _ := publishFixture(t)
+	require.NoError(t, publish.Handle(t.Context(), command.PublishLeadCommand{Event: ev}))
+	leads, id := f.leads, platformlead.ID(ev.PlatformLeadID)
+	unlist, relist := command.NewUnlistLeadHandler(leads, nowFunc), relistOver(f)
 
 	require.ErrorIs(t, relist.Handle(t.Context(), command.RelistLeadCommand{LeadID: id, Reason: "x"}), command.ErrAlreadyListed)
 	_, ok := fieldcheck.Of(unlist.Handle(t.Context(), command.UnlistLeadCommand{LeadID: id, RefuseIfUnlisted: true}))
@@ -248,4 +249,27 @@ func TestReverify_RefusesWithoutConsentAndWhileMarked(t *testing.T) {
 	_, err = r.h.Handle(t.Context(), command.ReverifyContactCommand{LeadID: r.lead, ConsentGiven: true, By: r.staff})
 	require.ErrorIs(t, err, unverifiedcontact.ErrDoNotContact)
 	require.Empty(t, r.outbox.Events)
+}
+
+func relistOver(f verifyFixture) command.RelistLeadHandler {
+	return command.NewRelistLeadHandler(platformtest.NewFakeUnitOfWork(f.contacts, f.leads), f.contacts, platformtest.NewFakeMobileRegistry(f.contacts), f.leads, nowFunc)
+}
+
+// A relist reads the number's mark from the register under the number's lock, not from the lead's own copy of it: a mark committed whose
+// follower has not reached the lead yet still refuses, so the lead is never listed behind a number that said stop.
+func TestRelist_ReadsTheRegistersMarkNotTheLeadsCopy(t *testing.T) {
+	t.Parallel()
+	f, ev, publish, _ := publishFixture(t)
+	require.NoError(t, publish.Handle(t.Context(), command.PublishLeadCommand{Event: ev}))
+	id := platformlead.ID(ev.PlatformLeadID)
+	require.NoError(t, command.NewUnlistLeadHandler(f.leads, nowFunc).Handle(t.Context(), command.UnlistLeadCommand{LeadID: id, Reason: "checking the number", RefuseIfUnlisted: true}))
+
+	markNumber(t, f.contacts, f.contact, f.agent) // the follower has not run: the lead still holds no mark
+	l, _ := f.leads.GetByID(t.Context(), id)
+	require.False(t, l.DoNotContactOn())
+
+	err := relistOver(f).Handle(t.Context(), command.RelistLeadCommand{LeadID: id, Reason: "all clear"})
+	require.ErrorIs(t, err, unverifiedcontact.ErrDoNotContact)
+	l, _ = f.leads.GetByID(t.Context(), id)
+	require.Equal(t, platformlead.Unlisted, l.ListingState())
 }

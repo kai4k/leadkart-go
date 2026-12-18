@@ -171,7 +171,6 @@ func TestE2E_Catalogue_WritesReplayOnce(t *testing.T) {
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
 	_, lead := f.verifiedContact(t, op, supplyForm("Replay Catalogue Traders"))
-	waitFor(t, "the outbox to drain", func() bool { return countEvents(t, f, "platform.lead_listing_changed.v1") >= 0 })
 	for _, s := range []struct {
 		method, path, id string
 		body             any

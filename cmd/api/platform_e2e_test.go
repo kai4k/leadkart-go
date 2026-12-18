@@ -113,7 +113,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
 			RequestPurchase:         requestPurchase,
-			Checkout:                platformcommand.NewCheckoutHandler(requestPurchase, platformadapters.NewAccountCapacity(getAccount)),
+			Checkout:                platformcommand.NewCheckoutHandler(requestPurchase, platformadapters.NewAccountCapacity(getAccount, pool, tx)),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
@@ -123,7 +123,7 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
 			EditListing:             platformcommand.NewEditListingHandler(leads, tiers, now),
 			UnlistLead:              platformcommand.NewUnlistLeadHandler(leads, now),
-			RelistLead:              platformcommand.NewRelistLeadHandler(leads, now),
+			RelistLead:              platformcommand.NewRelistLeadHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), leads, now),
 			// staff re-verify an hour after the fixed clock verified the lead, so the lead has a newer time to move to
 			ReverifyContact: platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, func() time.Time { return now().Add(time.Hour) }, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
 			SetTier:         platformcommand.NewSetTierHandler(catalogue, now),

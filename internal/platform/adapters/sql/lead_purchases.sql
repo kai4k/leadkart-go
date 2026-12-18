@@ -47,3 +47,7 @@ WHERE  lp.id = $1;
 -- name: GetLeadIDByPurchase :one
 -- The lead a purchase is of (platform scope): how a CRM event that names only the purchase finds the lead to link it on.
 SELECT lead_id FROM platform.lead_purchases WHERE id = $1;
+
+-- name: CountPendingPurchases :one
+-- The company's purchases requested whose charge has not landed: each will take one of its allowance and of its day.
+SELECT count(*)::bigint FROM platform.lead_purchases WHERE tenant_id = sqlc.arg(tenant_id)::uuid AND state = 'pending';
