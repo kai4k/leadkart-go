@@ -4,6 +4,8 @@
 package adapters
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -131,18 +133,26 @@ const (
 	readCustomers
 	readOrder
 	readMatching
+	// readScope is a rep's scope, whose strategy [scopeRead] chooses once the scope is reduced to its customers (it answers readCustomers or readCompany).
+	readScope
 )
 
-// ScopeWalkMaxCustomers is the most customers of a rep's scope a list walks one by one: the walk is a seek per customer and
-// step, so its cost grows with the scope (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100
-// customers, 4.8 ms at 200, 9.3 ms at 400, 46 to 69 ms at 800 to 2,000). A larger scope reads the company's walk of the sort's index with the
-// scope as a residual: 0.1 to 0.3 ms when the scope's receipts are spread over the dates, and about 9 ms (the index read to its
-// oldest end, whatever the scope's size) when they are the company's oldest. Both are EXPLAIN-gated
-// (receipt_reads_explain_integration_test.go); TestWalksPerCustomer_SwitchesAtTheScopeThreshold holds the switch.
+// ScopeWalkMaxCustomers is the most customers a list walks one by one in a read: the walk is a seek per customer and step, so its cost grows
+// with them (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100 customers, 4.8 ms at 200, 9.3 ms at 400, 46 to
+// 69 ms at 800 to 2,000). A larger scope that is not dense ([companyWalks]) is read in chunks of this many customers, the chunks merged: the
+// work is the scope's customers with receipts, never the company's receipts. TestCompanyWalks_OnlyADenseScope holds the switch.
 const ScopeWalkMaxCustomers = 200
 
-// walksPerCustomer is whether a rep's scope of n customers is read one customer at a time (else: the company's walk, the scope a residual).
-func walksPerCustomer(n int) bool { return n <= ScopeWalkMaxCustomers }
+// ScopeCompanyWalkPercent is the share of the company's customers a scope must hold, with at least [ScopeWalkMaxCustomers] customers, to be read by
+// the company's walk (the scope a residual of the sort's index): the walk reads company receipts until it has found a page of the scope's, so it
+// costs the company's receipts per scope receipt, which only a dense scope keeps small. Every other scope is read per customer.
+const ScopeCompanyWalkPercent = 10
+
+// companyWalks is whether a rep's scope of customers (those of its leads that have receipts), in a company of accounts customer accounts,
+// is read by the company's walk; else customer by customer, [ScopeWalkMaxCustomers] at a time, the chunks merged.
+func companyWalks(customers, accounts int) bool {
+	return customers >= ScopeWalkMaxCustomers && customers*100 >= accounts*ScopeCompanyWalkPercent
+}
 
 // receiptsReadOf picks the statement of a list read and, for the customers' one, the customers it walks: the one named when it
 // is in the caller's scope (none when it is not), else the scope's.
@@ -160,10 +170,7 @@ func receiptsReadOf(f query.ReceiptFilter, a *receiptsListArgs) receiptsRead {
 		}
 		return readCustomers
 	case f.RestrictToLeads:
-		if !walksPerCustomer(len(a.leads)) {
-			return readCompany // the scope is a residual of the company's walk (a.restrict, a.leads)
-		}
-		return readCustomers
+		return readScope
 	}
 	return readCompany
 }
@@ -184,6 +191,15 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 	}
 	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
+		if read == readScope {
+			var serr error
+			if read, serr = scopeRead(ctx, q, &a); serr != nil {
+				return serr
+			}
+			if read == readCustomers && len(a.leads) == 0 {
+				return nil
+			}
+		}
 		if read == readMatching {
 			//nolint:gosec // MaxReceiptSearchKeys is a small constant
 			matches, cerr := q.CountReceiptSearchKeys(ctx, db.CountReceiptSearchKeysParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix,
@@ -224,7 +240,7 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 func (r *ReceiptReader) listBySort(ctx context.Context, q *db.Queries, read receiptsRead, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
 	switch read {
 	case readCustomers:
-		return listReceiptsOfCustomers(ctx, q, sort, a)
+		return listReceiptsOfCustomerChunks(ctx, q, sort, a)
 	case readOrder:
 		return listReceiptsOfOrder(ctx, q, sort, a)
 	case readMatching:
@@ -369,4 +385,66 @@ func listReceiptsOfOrder(ctx context.Context, q *db.Queries, sort listquery.Sort
 		}), err
 	}
 	return nil, fmt.Errorf("orders receipts: no statement for the sort %q", sort)
+}
+
+// scopeRead reduces a rep's scope to its customers that have receipts and chooses how they are read: the company's walk, the scope a
+// residual, for a dense scope ([companyWalks]), else customer by customer. It answers readCustomers with no leads when none of the scope
+// has paid (an empty page).
+func scopeRead(ctx context.Context, q *db.Queries, a *receiptsListArgs) (receiptsRead, error) {
+	customers, err := q.ListReceiptCustomersOfScope(ctx, db.ListReceiptCustomersOfScopeParams{TenantID: a.tenant, LeadIds: a.leads})
+	if err != nil {
+		return readCustomers, fmt.Errorf("orders receipts: the scope's customers: %w", err)
+	}
+	a.leads = customers
+	if len(customers) < ScopeWalkMaxCustomers {
+		return readCustomers, nil // the base of the share is not needed: the floor decides
+	}
+	accounts, err := q.CountCustomerAccountsOfCompany(ctx, a.tenant)
+	if err != nil {
+		return readCustomers, fmt.Errorf("orders receipts: the company's customers: %w", err)
+	}
+	if companyWalks(len(customers), int(accounts)) {
+		return readCompany, nil
+	}
+	return readCustomers, nil
+}
+
+// listReceiptsOfCustomerChunks reads the customers' walk [ScopeWalkMaxCustomers] customers at a time, merging the chunks' pages in the
+// sort's order and cutting the page: each chunk's page is the first rows after the cursor of its customers, so the first rows of the
+// merge are the first rows of all of them.
+func listReceiptsOfCustomerChunks(ctx context.Context, q *db.Queries, sort listquery.Sort, a receiptsListArgs) ([]db.ListReceiptsByDateDescRow, error) {
+	if len(a.leads) <= ScopeWalkMaxCustomers {
+		return listReceiptsOfCustomers(ctx, q, sort, a)
+	}
+	var merged []db.ListReceiptsByDateDescRow
+	for chunk := range slices.Chunk(a.leads, ScopeWalkMaxCustomers) {
+		part := a
+		part.leads = chunk
+		rows, err := listReceiptsOfCustomers(ctx, q, sort, part)
+		if err != nil {
+			return nil, err
+		}
+		merged = append(merged, rows...)
+	}
+	slices.SortFunc(merged, receiptOrder(sort))
+	return merged[:min(len(merged), int(a.limit))], nil
+}
+
+// receiptOrder is the order of a sort's statements: the sort's key in its direction, then the id.
+func receiptOrder(sort listquery.Sort) func(a, b db.ListReceiptsByDateDescRow) int {
+	return func(a, b db.ListReceiptsByDateDescRow) int {
+		var c int
+		if sort.Key == "amount" {
+			c = cmp.Compare(a.AmountPaise, b.AmountPaise)
+		} else {
+			c = a.ReceivedOn.Time.Compare(b.ReceivedOn.Time)
+		}
+		if c == 0 {
+			c = bytes.Compare(a.ID.Bytes[:], b.ID.Bytes[:])
+		}
+		if sort.Desc() {
+			return -c
+		}
+		return c
+	}
 }

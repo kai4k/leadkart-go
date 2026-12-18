@@ -56,6 +56,6 @@ func RefreshOpeningReceivables(ctx context.Context, tenantID string, ids ...stri
 	return refreshOpeningReceivables(ctx, tx, tid, list)
 }
 
-// WalksPerCustomer is the receipts list's switch between the walk per customer and the company's walk (the scope a residual)
+// CompanyWalks is the receipts list's switch between the company's walk (the scope a residual) and the walk per customer
 // for a rep's scope of n customers.
-var WalksPerCustomer = walksPerCustomer
+var CompanyWalks = companyWalks
