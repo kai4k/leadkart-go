@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
@@ -237,21 +236,10 @@ func oneInt(s *listquery.ListSpec, q url.Values, key string, valid func(string) 
 	return &n, nil
 }
 
-// searchTokens are the words of a search, lower-cased and cut to letters and digits (so no LIKE wildcard reaches the
+// searchTokens are the words of a search, cut like the lead's own tokens (letters and digits; so no LIKE wildcard reaches the
 // statement), at most maxSearchTokens of them. They are matched against the lead's search tokens: city, district, state
 // and product ranges, all of them shown on the card, never the name, mobile or any tax number.
 func searchTokens(raw string) []string {
-	var out []string
-	for w := range strings.FieldsSeq(strings.ToLower(raw)) {
-		w = strings.Map(func(r rune) rune {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				return r
-			}
-			return -1
-		}, w)
-		if w != "" && len(out) < maxSearchTokens {
-			out = append(out, w)
-		}
-	}
-	return out
+	words := platformlead.SearchWords(raw)
+	return words[:min(maxSearchTokens, len(words))]
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
@@ -199,17 +200,22 @@ func (l *PlatformLead) OrderValueRank() int {
 	return 0
 }
 
-// SearchTokens are the lower-cased city, district, state and each product range, de-duplicated and sorted: what the
-// browse search matches.
+// SearchTokens are the words of the lower-cased city, district, state and each product range ("Navi Mumbai" gives navi and
+// mumbai, "Anti-Diabetic" anti and diabetic), de-duplicated and sorted: what the browse search matches. Only fields the
+// card shows are here.
 func (l *PlatformLead) SearchTokens() []string {
 	var out []string
 	for _, s := range append([]string{l.form.City(), l.form.District(), l.form.State()}, l.form.ProductRanges()...) {
-		if t := strings.ToLower(strings.TrimSpace(s)); t != "" {
-			out = append(out, t)
-		}
+		out = append(out, SearchWords(s)...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// SearchWords cuts a value or a search into lower-cased words of letters and digits; every other character, hyphens
+// included, separates. The lead's tokens and the browse query both use it, so the two sides cut alike.
+func SearchWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // ----- Listing changes (each records a ListingChangedEvent) ----------------------

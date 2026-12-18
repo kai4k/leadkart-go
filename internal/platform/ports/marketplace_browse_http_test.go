@@ -159,8 +159,8 @@ func TestBrowse_SearchMatchesTokenPrefix(t *testing.T) {
 	t.Parallel()
 	a, m, _ := browseApp(t)
 	rec := doRequest(t, wireMux(t, tenantClaims(browseClaims()), a), "GET", "/api/v1/marketplace/leads?q="+url.QueryEscape("  PU% _ne  anti-bio "), nil)
-	if rec.Code != http.StatusOK || strings.Join(m.LastCall.Filter.Q, ",") != "pu,ne,antibio" {
-		t.Fatalf("search tokens = %v (%d %s), want pu, ne, antibio", m.LastCall.Filter.Q, rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || strings.Join(m.LastCall.Filter.Q, ",") != "pu,ne,anti,bio" {
+		t.Fatalf("search tokens = %v (%d %s), want pu, ne, anti, bio (a hyphen separates words, as in the lead's own tokens)", m.LastCall.Filter.Q, rec.Code, rec.Body.String())
 	}
 }
 

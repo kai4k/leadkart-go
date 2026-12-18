@@ -583,3 +583,24 @@ func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
 		t.Fatalf("re-create after the lift: %d %s, want 201 with the previously_rejected warning", r.status, r.body)
 	}
 }
+
+// Any word of a multi-word city or a hyphenated range finds the lead in the marketplace search, and the whole hyphenated
+// phrase does too.
+func TestE2E_Supply_ASearchFindsAnyWordOfACityOrARange(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	buyer := f.buyerWithAllowance(t, "wordsbuyer", 3)
+	req := supplyForm("Words Traders")
+	req.City, req.District, req.ProductRanges = "Navi Mumbai", "Thane", []string{"Anti-Diabetic"}
+	_, lead := f.verifiedContact(t, op, req)
+	for _, q := range []string{"mumbai", "navi", "navi+mumbai", "diabetic", "anti", "anti-diabetic"} {
+		list := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads?page_size=100&q="+q, buyer.AccessToken, nil)
+		if list.status != http.StatusOK || !strings.Contains(string(list.body), lead) {
+			t.Errorf("q=%s: %d, want 200 listing the lead %s: %s", q, list.status, lead, list.body)
+		}
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads?page_size=100&q=pharma", buyer.AccessToken, nil); strings.Contains(string(r.body), lead) {
+		t.Errorf("q=pharma listed the lead; a word that is on no card field must not")
+	}
+}

@@ -2,6 +2,7 @@ package platformlead_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -442,5 +443,31 @@ func mustDo(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("unexpected: %v", err)
+	}
+}
+
+// A search token is a word of a searchable value, so any word of "Navi Mumbai" or "Anti-Diabetic" finds the lead; the
+// words are cut the way the browse query is cut (SearchWords).
+func TestSearchTokens_AreTheWordsOfEachValue(t *testing.T) {
+	t.Parallel()
+	f, err := leadform.New(leadform.Input{
+		ContactName: "Acme Pharma", MobileE164: "+919876543210", Pincode: "400703", City: "Navi Mumbai", District: "Thane",
+		State: "Maharashtra", BusinessType: leadform.BusinessTypePCD, MedicineSystem: leadform.MedicineSystemAllopathic,
+		OrderValue: leadform.OrderValueUpto25000, BuyTimeline: leadform.BuyTimelineWithin15Days,
+		ProductRanges: []string{"Anti-Diabetic", "Cardiac"},
+	})
+	if err != nil {
+		t.Fatalf("form: %v", err)
+	}
+	l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, f, agentID, platformleadtest.Publish(), now)
+	if err != nil {
+		t.Fatalf("new lead: %v", err)
+	}
+	want := []string{"anti", "cardiac", "diabetic", "maharashtra", "mumbai", "navi", "thane"}
+	if got := l.SearchTokens(); !slices.Equal(got, want) {
+		t.Errorf("tokens = %v, want %v", got, want)
+	}
+	if got := platformlead.SearchWords(" Anti-Diabetic, navi  MUMBAI! "); !slices.Equal(got, []string{"anti", "diabetic", "navi", "mumbai"}) {
+		t.Errorf("words = %v", got)
 	}
 }
