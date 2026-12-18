@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
@@ -19,7 +22,7 @@ import (
 )
 
 // errCodeCommandIDRequired is a bulk reminder call sent without X-Command-Id: each reminder's id is derived from it.
-const errCodeCommandIDRequired = "command_id_required"
+const errCodeCommandIDRequired = bulkimport.ErrCodeCommandIDRequired
 
 // BulkChangeStageRequest is the body for POST /api/v1/crm/leads/stage-changes: up to 200 leads to one stage; a lost
 // stage needs lost_reason.
@@ -179,7 +182,18 @@ func handleBulkAddReminders(log *slog.Logger, a app.Application) http.Handler {
 			}
 			return func(r *http.Request) (command.BulkChangeResult, error) {
 				return a.Commands.BulkAddReminders.Handle(r.Context(), command.BulkAddReminderCommand{BulkLeadsSelection: sel, DueAt: req.DueAt, Notes: req.Notes,
-					CommandID: strings.TrimSpace(r.Header.Get(idempotency.CommandIDHeader))})
+					CommandID: canonicalCommandID(r)})
 			}, nil
 		}, func(req BulkAddRemindersRequest) []string { return req.LeadIDs })
+}
+
+// canonicalCommandID is the request's X-Command-Id as a lowercase UUID, "" when it names none or is not one (the
+// call then answers command_id_required): a reminder id is derived from it, so one call retried with its id in
+// another case must derive the same ids.
+func canonicalCommandID(r *http.Request) string {
+	id, err := uuid.Parse(strings.TrimSpace(r.Header.Get(idempotency.CommandIDHeader)))
+	if err != nil {
+		return ""
+	}
+	return id.String()
 }

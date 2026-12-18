@@ -31,7 +31,7 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 // team import into the caller's company (or the operator's scope company). The body is the shared
 // bulk-import request; a dry run answers 200 with every row's verdict and writes nothing, a commit
 // answers 200 with the verdicts (and the new membership ids) or 422 import_chunk_refused with the
-// verdicts and nothing written. A commit must carry X-Command-Id (400 import_command_id_required:
+// verdicts and nothing written. A commit must carry X-Command-Id (400 command_id_required:
 // the command refuses it before anything is read). The new members' creator is derived from the
 // actor by the command.
 func handleImportUsers(log *slog.Logger, a app.Application, budget bulkimporthttp.Limiter) http.Handler {

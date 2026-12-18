@@ -99,7 +99,7 @@ const (
 	ErrCodeConflict = "import_conflict"
 	// ErrCodeCommandIDRequired (400): a commit (dry_run false) sent without X-Command-Id. The
 	// field errors name the header: {"X-Command-Id": ["required"]}. Nothing was judged or written.
-	ErrCodeCommandIDRequired = "import_command_id_required"
+	ErrCodeCommandIDRequired = "command_id_required"
 )
 
 // CommandIDField is the key of the field error [ErrCodeCommandIDRequired] carries: the header.

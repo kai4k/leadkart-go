@@ -136,7 +136,7 @@ func TestBulkReminders_OnePerLeadForItsOwnerElseTheCaller(t *testing.T) {
 	}
 }
 
-// 200 leads are a call; 201 is bulk_too_many and changes nothing.
+// 200 leads are a call; 201 is too_many_leads and changes nothing.
 func TestBulkChange_TooManyIsRefusedBeforeAnyLeadChanges(t *testing.T) {
 	t.Parallel()
 	r := newBulkRig()

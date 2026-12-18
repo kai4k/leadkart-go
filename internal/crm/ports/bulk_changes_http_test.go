@@ -125,3 +125,21 @@ func TestBulkChangeRoutes_AnswerTheCallsResult(t *testing.T) {
 		t.Fatalf("reminders: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// The command id is read as a UUID, so the same call retried with its id in another case adds nothing twice.
+func TestBulkReminders_ARetryWithAnotherCaseOfTheCommandIDAddsNothingTwice(t *testing.T) {
+	t.Parallel()
+	w := newAccessWorld(t)
+	body := `{"lead_ids":["__LEAD__"],"due_at":"2026-12-20T10:00:00Z"}`
+	const lower = "01923400-0000-7000-8000-00000000abcd"
+	if rec := bulkChangeCall(t, w, "reminder-additions", body, lower); rec.Code != 200 {
+		t.Fatalf("first: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := bulkChangeCall(t, w, "reminder-additions", body, strings.ToUpper(lower))
+	if rec.Code != 200 || len(w.reminders.ByID) != 2 { // the seeded reminder and the call's one
+		t.Fatalf("retry: %d %s, %d reminders, want 2", rec.Code, rec.Body.String(), len(w.reminders.ByID))
+	}
+	if rec := bulkChangeCall(t, w, "reminder-additions", body, "not-a-uuid"); rec.Code != 400 || !strings.Contains(rec.Body.String(), `"command_id_required"`) {
+		t.Fatalf("not a uuid: %d %s", rec.Code, rec.Body.String())
+	}
+}

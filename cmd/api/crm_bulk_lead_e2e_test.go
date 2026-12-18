@@ -23,7 +23,7 @@ import (
 
 // Bulk stage, temperature and reminders on the wired stack: leads in scope change, an unseen lead and a converted
 // one are skipped by name, a rep's scope holds, the same X-Command-Id replays the stored answer and changes
-// nothing twice, 201 leads is bulk_too_many, and a reminder lands for the lead's owner (the caller when it has
+// nothing twice, 201 leads is too_many_leads, and a reminder lands for the lead's owner (the caller when it has
 // none).
 func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {

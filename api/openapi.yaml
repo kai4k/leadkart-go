@@ -2170,7 +2170,7 @@ paths:
         `import_chunk_refused` carrying the per-row `results`. A commit the company changed under (the same email added
         by hand between the dry run and the commit) is 409 `import_conflict`, nothing written; check the file again.
 
-        `X-Command-Id` is required on a commit: without it the answer is 400 `import_command_id_required`
+        `X-Command-Id` is required on a commit: without it the answer is 400 `command_id_required`
         (`errors: {"X-Command-Id": ["required"]}`), nothing judged or written; a dry run may omit it. It makes a chunk
         retried after a lost answer replay the stored 200 (`X-Idempotent-Replay: true`), nothing created twice, and a
         refused chunk retried under it count once in the import log. A body over 1 MiB is 413 `import_chunk_too_large`
@@ -2197,7 +2197,7 @@ paths:
           required: true
           description: |
             The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
-            without it, 400 `import_command_id_required`. A dry run may omit it. Reuse the id only to retry the same
+            without it, 400 `command_id_required`. A dry run may omit it. Reuse the id only to retry the same
             attempt; mint a new one for the next chunk.
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
@@ -2216,7 +2216,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkImportAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`), `import_command_id_required` (a commit without `X-Command-Id`; `errors` names the header) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name` or `rows`), `command_id_required` (a commit without `X-Command-Id`; `errors` names the header) or `tenant_scope_reason_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `identity.users.import`) or `admin_tier_required` (below the Administrator tier), `impersonation_not_allowed`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB (with or without `X-Command-Id`); send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4439,7 +4439,7 @@ paths:
         blocks on the manufacturer. `hsn_code`, `dosage_form`, `pack_size`, `category`, `composition` that are not
         valid are dropped with a note.
 
-        `X-Command-Id` is required on a commit (400 `import_command_id_required`). Every chunk spends one token of the
+        `X-Command-Id` is required on a commit (400 `command_id_required`). Every chunk spends one token of the
         company's bulk import budget (429 `import_rate_limited` with `Retry-After`). A commit the company changed under
         (a SKU or key taken meanwhile) is 409 `import_conflict`, nothing written. A body over 1 MiB is 413
         `import_chunk_too_large`. `assume_keys` (dry runs only) names keys earlier chunks of this run are taken to land;
@@ -4451,7 +4451,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `import_command_id_required`. A dry run may omit it."
+          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `command_id_required`. A dry run may omit it."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4469,7 +4469,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4508,7 +4508,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `import_command_id_required`. A dry run may omit it."
+          description: "The chunk's idempotency key (UUID). Required on a commit (`dry_run: false`): without it, 400 `command_id_required`. A dry run may omit it."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4526,7 +4526,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4547,7 +4547,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The retry's idempotency key (UUID); without it, 400 `import_command_id_required`."
+          description: "The retry's idempotency key (UUID); without it, 400 `command_id_required`."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4561,7 +4561,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RetryHeldRowAnswer' }
-        '400': { description: "`invalid_body` (not one JSON object of the request's members; `row_id` or `version` missing) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_body` (not one JSON object of the request's members; `row_id` or `version` missing) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -4581,7 +4581,7 @@ paths:
         - name: X-Command-Id
           in: header
           required: true
-          description: "The retry's idempotency key (UUID); without it, 400 `import_command_id_required`."
+          description: "The retry's idempotency key (UUID); without it, 400 `command_id_required`."
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -4595,7 +4595,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RetryHeldRowAnswer' }
-        '400': { description: "`invalid_body` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`invalid_body` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { description: "`unauthenticated`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '403': { description: "`forbidden` (no `inventory.catalog.import`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7492,7 +7492,7 @@ paths:
         `to_fix` reasons: `required` / `too_long` (`source_key`), `duplicate_in_workbook` (the key is on an earlier row
         of the import), `waiting_for` (`ref` the customer not landed yet).
 
-        A commit needs `X-Command-Id` (400 `import_command_id_required` without it, nothing read); a chunk retried
+        A commit needs `X-Command-Id` (400 `command_id_required` without it, nothing read); a chunk retried
         under it replays the stored 200. An account written by someone else during the commit is 409 `import_conflict`
         when it persists; a fresh dry run names the row. Every chunk spends one token of the company's bulk import
         budget (429 `import_rate_limited` with `Retry-After`). A body over 1 MiB is 413 `import_chunk_too_large`.
@@ -7505,7 +7505,7 @@ paths:
           required: true
           description: |
             The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
-            without it, 400 `import_command_id_required`. A dry run may omit it.
+            without it, 400 `command_id_required`. A dry run may omit it.
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7523,7 +7523,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7543,7 +7543,7 @@ paths:
         event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
         what this retry lands are released for their owners to retry, for the kinds the caller may import.
 
-        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        `X-Command-Id` is required (400 `command_id_required`); a retry repeated under it replays the stored
         200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
         dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
         retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
@@ -7571,7 +7571,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7618,7 +7618,7 @@ paths:
         of the chunk names it in `ref` and, on a commit, its new opening in `record_id`), `waiting_for` (`field`
         `party_key`, `ref` the customer account not landed yet).
 
-        A commit needs `X-Command-Id` (400 `import_command_id_required`); a chunk retried under it replays the stored
+        A commit needs `X-Command-Id` (400 `command_id_required`); a chunk retried under it replays the stored
         200. A key, or an opening of the same natural key, another commit posted meanwhile is 409 `import_conflict`.
         Every chunk spends one token of the company's bulk import budget (429 `import_rate_limited`). A body over
         1 MiB is 413 `import_chunk_too_large`.
@@ -7631,7 +7631,7 @@ paths:
           required: true
           description: |
             The chunk's idempotency key (UUID; see the XCommandId component). Required on a commit (`dry_run: false`):
-            without it, 400 `import_command_id_required`. A dry run may omit it.
+            without it, 400 `command_id_required`. A dry run may omit it.
           schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
         - $ref: '#/components/parameters/XTenantId'
       requestBody:
@@ -7649,7 +7649,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not one chunk; `errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required` (a commit without `X-Command-Id`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '409': { description: "`import_conflict`: the company changed under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -7669,7 +7669,7 @@ paths:
         event, typically within 2 s: a read right after may still show it `open`. Rows of other kinds waiting on
         what this retry lands are released for their owners to retry, for the kinds the caller may import.
 
-        `X-Command-Id` is required (400 `import_command_id_required`); a retry repeated under it replays the stored
+        `X-Command-Id` is required (400 `command_id_required`); a retry repeated under it replays the stored
         200. 404 `inbox_row_not_found` (no such row, or another kind's); 409 `inbox_row_closed` (resolved or
         dismissed), `version_conflict` (edited since read) or `import_conflict` (the company changed under the
         retry); 422 `inbox_payload_invalid` (the held payload is not the kind's row; `errors` names the member).
@@ -7697,7 +7697,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (the body is not `{row_id, version}`, or is over 1 KiB: never a 413; `errors` names `row_id` or `version` as `required` or `invalid`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9433,7 +9433,7 @@ paths:
         A commit is one transaction: its leads, the source keys they claim, its to-fix rows held in the inbox and one
         `crm.customers_imported.v1` event (the import log, `GET /imports?kind=customers`). A key or phone another import
         took meanwhile is 409 `import_conflict`, nothing written. `X-Command-Id` is required on a commit (400
-        `import_command_id_required` without it) and replays the stored 200 to a retry. Every chunk spends one token of
+        `command_id_required` without it) and replays the stored 200 to a retry. Every chunk spends one token of
         the company's bulk import budget (429 `import_rate_limited`).
 
         Gate `crm.customers.import` (admin tier). LeadKart staff import through an impersonation session; under
@@ -9460,7 +9460,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9477,7 +9477,7 @@ paths:
         `POST /crm/customers/bulk`). It spends none of the company's bulk budget. The answer is the row's outcome; the
         inbox row itself changes asynchronously, typically within 2 s.
 
-        `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
+        `X-Command-Id` is required (400 `command_id_required` without it) and replays the stored 200 to a repeat.
         404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` or
         `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
 
@@ -9496,7 +9496,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9558,7 +9558,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9590,7 +9590,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9645,7 +9645,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -9676,7 +9676,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10572,7 +10572,7 @@ paths:
         A commit is one transaction: its created and incomplete suppliers, the source keys they claim, its to-fix rows
         held in the inbox and one `purchase.suppliers_imported.v1` event (the import log, `GET /imports?kind=suppliers`).
         A key or GSTIN another import took meanwhile is 409 `import_conflict`, nothing written; dry run the chunk again.
-        `X-Command-Id` is required on a commit (400 `import_command_id_required` without it) and replays the stored 200
+        `X-Command-Id` is required on a commit (400 `command_id_required` without it) and replays the stored 200
         to a retry. Every chunk spends one token of the company's bulk import budget (429 `import_rate_limited`).
 
         Gate `purchase.suppliers.import` (admin tier). LeadKart staff import through an impersonation session; under
@@ -10599,7 +10599,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or GSTIN was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10617,7 +10617,7 @@ paths:
         budget. When it lands, rows of the kinds the caller may import that wait on its key are released in turn. The
         answer is the row's outcome; the inbox row itself changes asynchronously, typically within 2 s.
 
-        `X-Command-Id` is required (400 `import_command_id_required` without it) and replays the stored 200 to a repeat.
+        `X-Command-Id` is required (400 `command_id_required` without it) and replays the stored 200 to a repeat.
         404 `inbox_row_not_found` (no such row, or one of another kind); 409 `inbox_row_closed`, `version_conflict` (the
         row was edited or dismissed since the caller read it) or `import_conflict`; 422 `inbox_payload_invalid` (always with `errors`); a body over 1 KiB is 400 `import_request_invalid`.
 
@@ -10636,7 +10636,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10735,7 +10735,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `row_id` or `version`; a body over 1 KiB, an unknown member or trailing data answers it too, without `errors`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
@@ -10813,7 +10813,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
-        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { description: "`import_request_invalid` (`errors` names `import_id`, `file_name`, `rows`, `assume_keys` or `assume_taken`) or `command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: "`import_conflict`: a key or natural key was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }

@@ -268,7 +268,7 @@ func TestE2E_SuppliersBulk_BelowAdminTier(t *testing.T) {
 	}
 }
 
-// A commit is a command: without X-Command-Id it is 400 import_command_id_required naming the header,
+// A commit is a command: without X-Command-Id it is 400 command_id_required naming the header,
 // and nothing is written; a dry run needs none.
 func TestE2E_SuppliersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 	f, owner := newSuppliersWorld(t)
@@ -281,7 +281,7 @@ func TestE2E_SuppliersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 	r := send(false)
 	f.wantStatus(t, "commit without X-Command-Id", r, http.StatusBadRequest)
 	if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeCommandIDRequired || len(e.Errors["X-Command-Id"]) != 1 || e.Errors["X-Command-Id"][0] != "required" {
-		t.Fatalf("400 = %s, want import_command_id_required naming X-Command-Id", r.body)
+		t.Fatalf("400 = %s, want command_id_required naming X-Command-Id", r.body)
 	}
 	if n := supplierCount(t, f, owner.AccessToken); n != 0 {
 		t.Fatalf("a commit without a command id wrote %d suppliers", n)

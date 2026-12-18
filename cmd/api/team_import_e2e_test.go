@@ -356,7 +356,7 @@ func TestE2E_UsersBulk_FullChunkFitsTheBudget(t *testing.T) {
 }
 
 // A commit is a command (ruling on review I2): without X-Command-Id it is 400
-// import_command_id_required naming the header, and nothing is written; a dry run needs none.
+// command_id_required naming the header, and nothing is written; a dry run needs none.
 func TestE2E_UsersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 	f, c, _ := newBulkWorld(t, nil, "bulknocmd")
 	importID := uuid.New()
@@ -365,7 +365,7 @@ func TestE2E_UsersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 	r := c.send(t, importID, false, "", rows...)
 	f.wantStatus(t, "commit without X-Command-Id", r, http.StatusBadRequest)
 	if e := decodeError(t, r.body); e.Error != bulkimport.ErrCodeCommandIDRequired || len(e.Errors["X-Command-Id"]) != 1 || e.Errors["X-Command-Id"][0] != "required" {
-		t.Fatalf("400 = %s, want import_command_id_required naming X-Command-Id", r.body)
+		t.Fatalf("400 = %s, want command_id_required naming X-Command-Id", r.body)
 	}
 	if n := len(c.listed(t, "status=all&import_id="+importID.String()).Users); n != 0 {
 		t.Fatalf("a commit without a command id wrote %d members", n)
