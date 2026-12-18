@@ -4186,7 +4186,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: '`contact_not_editable`, or `contact_duplicate` (with `holder_kind` and `holder_id`)'
+          description: '`contact_not_editable`, `contact_duplicate` (with `holder_kind` and `holder_id`), or `write_conflict` (two edits swapping numbers deadlocked and this one was rolled back: nothing changed, retry)'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }

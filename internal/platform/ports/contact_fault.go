@@ -25,6 +25,8 @@ func writeContactFault(w http.ResponseWriter, err error, invalidCode string) boo
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeContactNotFound, "")
 	case errors.Is(err, unverifiedcontact.ErrDoNotContact):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeDoNotContact, "this contact is marked do not contact")
+	case errors.Is(err, command.ErrWriteConflict):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeWriteConflict, "a concurrent change conflicted with this one; retry")
 	case errors.Is(err, command.ErrContactAlreadyTerminal):
 		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeContactAlreadyTerminal, "contact is already in a terminal state")
 	case errors.Is(err, unverifiedcontact.ErrNotEditable):

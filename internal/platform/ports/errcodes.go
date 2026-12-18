@@ -21,6 +21,7 @@ const (
 	ErrCodeContactDuplicate          = "contact_duplicate"
 	ErrCodeContactNotEditable        = "contact_not_editable"
 	ErrCodeDoNotContact              = "do_not_contact"
+	ErrCodeWriteConflict             = "write_conflict"
 	ErrCodeInternalError             = "internal_error"
 	ErrCodeMembershipContextRequired = "membership_context_required"
 )

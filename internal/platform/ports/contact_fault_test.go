@@ -28,6 +28,7 @@ var contactFaults = map[string]struct {
 	code   string
 }{
 	"command.ErrContactNotFound":        {command.ErrContactNotFound, http.StatusNotFound, ErrCodeContactNotFound},
+	"command.ErrWriteConflict":          {command.ErrWriteConflict, http.StatusConflict, ErrCodeWriteConflict},
 	"command.ErrContactAlreadyTerminal": {command.ErrContactAlreadyTerminal, http.StatusConflict, ErrCodeContactAlreadyTerminal},
 	"query.ErrContactNotFound":          {query.ErrContactNotFound, http.StatusNotFound, ErrCodeContactNotFound},
 	"unverifiedcontact.ErrNotFound":     {unverifiedcontact.ErrNotFound, http.StatusNotFound, ErrCodeContactNotFound},
@@ -62,7 +63,7 @@ func TestContactFaults_EachErrorAnswersItsStatusAndCode(t *testing.T) {
 // The source a console handler's errors are declared in: a package directory or one file.
 var consoleErrorSources = []string{
 	"../domain/unverifiedcontact", "../domain/verificationcall", "../domain/leadform", "../domain/platformlead/platformlead.go",
-	"../app/command/log_verification_call.go", "../app/command/verify_unverified_contact.go", "../app/query/contact_detail.go",
+	"../app/command/log_verification_call.go", "../app/command/verify_unverified_contact.go", "../app/command/edit_unverified_contact.go", "../app/query/contact_detail.go",
 }
 
 // declaredErrors lists the `Err... = errors.New(...)` variables of the files (test files aside) as "package.Name".

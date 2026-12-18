@@ -18,6 +18,10 @@ type EditUnverifiedContactCommand struct {
 	EditedBy  unverifiedcontact.MembershipID
 }
 
+// ErrWriteConflict means the edit's transaction met a concurrent one in a deadlock (pg 40P01: two edits swapping numbers take each
+// other's number lock in turn) and the database rolled it back; nothing was changed. Wire shape: 409 write_conflict, retryable.
+var ErrWriteConflict = errors.New("edit unverified contact: a concurrent change conflicted; retry")
+
 // EditUnverifiedContactHandler edits a contact in one transaction. A changed mobile number is claimed inside the locked update: a live contact
 // or a lead holding it refuses the edit ([unverifiedcontact.ErrDuplicate]), and two edits onto one number cannot both pass.
 type EditUnverifiedContactHandler struct {
@@ -66,6 +70,9 @@ func (h EditUnverifiedContactHandler) Handle(ctx context.Context, cmd EditUnveri
 	if err != nil {
 		if errors.Is(err, unverifiedcontact.ErrNotFound) {
 			return ErrContactNotFound
+		}
+		if pg.IsDeadlock(err) {
+			return fmt.Errorf("%w: %w", ErrWriteConflict, err)
 		}
 		return fmt.Errorf("edit unverified contact: %w", err)
 	}
