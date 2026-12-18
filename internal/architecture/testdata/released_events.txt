@@ -251,6 +251,7 @@ crm.lead_assigned.v1 previous_assignee string optional
 crm.lead_assigned.v1 reason string optional
 crm.lead_assigned.v1 tenant_id string required
 crm.lead_converted.v1 $ object required
+crm.lead_converted.v1 batch_id string optional
 crm.lead_converted.v1 converted_by_membership_id string required
 crm.lead_converted.v1 lead_id string required
 crm.lead_converted.v1 occurred_at_utc string required
@@ -315,6 +316,7 @@ crm.lead_follow_ups_imported.v1 touches[] object required
 crm.lead_follow_ups_imported.v1 touches[].at string required
 crm.lead_follow_ups_imported.v1 touches[].lead_id string required
 crm.lead_lost.v1 $ object required
+crm.lead_lost.v1 batch_id string optional
 crm.lead_lost.v1 lead_id string required
 crm.lead_lost.v1 lost_by_membership_id string required
 crm.lead_lost.v1 occurred_at_utc string required

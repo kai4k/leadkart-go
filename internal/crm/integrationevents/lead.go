@@ -137,7 +137,9 @@ type CrmLeadConvertedV1 struct {
 	LeadID                  uuid.UUID `json:"lead_id"`
 	TenantIDClaim           uuid.UUID `json:"tenant_id"`
 	ConvertedByMembershipID uuid.UUID `json:"converted_by_membership_id"`
-	OccurredAtUTC           time.Time `json:"occurred_at_utc"`
+	// BatchID is the bulk call that converted the lead; zero for a single conversion.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
@@ -158,7 +160,9 @@ type CrmLeadLostV1 struct {
 	TenantIDClaim      uuid.UUID `json:"tenant_id"`
 	LostByMembershipID uuid.UUID `json:"lost_by_membership_id"`
 	Reason             string    `json:"reason"`
-	OccurredAtUTC      time.Time `json:"occurred_at_utc"`
+	// BatchID is the bulk call that lost the lead; zero for a single loss.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

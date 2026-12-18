@@ -732,6 +732,14 @@ func (l *CrmLead) ChangeTemperatureInBatch(newTemp Temperature, changedBy, batch
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) Convert(convertedBy string, now time.Time) error {
+	return l.ConvertInBatch(convertedBy, "", now)
+}
+
+// ConvertInBatch is [CrmLead.Convert] made by a bulk call: the event names the call (batchID, a UUID).
+func (l *CrmLead) ConvertInBatch(convertedBy, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if err := validateUUIDString("converted-by membership id", strings.TrimSpace(convertedBy)); err != nil {
 		return err
 	}
@@ -749,6 +757,7 @@ func (l *CrmLead) Convert(convertedBy string, now time.Time) error {
 		TenantID:                l.tenantID,
 		ConvertedByMembershipID: convertedBy,
 		At:                      now,
+		BatchID:                 batchID,
 	})
 	return nil
 }
@@ -761,6 +770,14 @@ func (l *CrmLead) Convert(convertedBy string, now time.Time) error {
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) Lose(lostBy, reason string, now time.Time) error {
+	return l.LoseInBatch(lostBy, reason, "", now)
+}
+
+// LoseInBatch is [CrmLead.Lose] made by a bulk call: the event names the call (batchID, a UUID).
+func (l *CrmLead) LoseInBatch(lostBy, reason, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if err := validateUUIDString("lost-by membership id", strings.TrimSpace(lostBy)); err != nil {
 		return err
 	}
@@ -786,6 +803,7 @@ func (l *CrmLead) Lose(lostBy, reason string, now time.Time) error {
 		LostByMembershipID: lostBy,
 		Reason:             reason,
 		At:                 now,
+		BatchID:            batchID,
 	})
 	return nil
 }

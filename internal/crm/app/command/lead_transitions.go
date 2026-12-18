@@ -174,6 +174,8 @@ type ConvertLeadCommand struct {
 	TenantID                tenant.ID
 	LeadID                  crmlead.ID
 	ConvertedByMembershipID string
+	// BatchID is the bulk call making the change; empty for a single one. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -215,7 +217,7 @@ func (h ConvertLeadHandler) Handle(ctx context.Context, cmd ConvertLeadCommand) 
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
-		if err := l.Convert(cmd.ConvertedByMembershipID, now); err != nil {
+		if err := l.ConvertInBatch(cmd.ConvertedByMembershipID, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		return true, nil
@@ -233,6 +235,8 @@ type LoseLeadCommand struct {
 	LeadID             crmlead.ID
 	LostByMembershipID string
 	Reason             string
+	// BatchID is the bulk call making the change; empty for a single one. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -278,7 +282,7 @@ func (h LoseLeadHandler) Handle(ctx context.Context, cmd LoseLeadCommand) error 
 		if !leadInScope(l, cmd.OnlyAssignedTo) {
 			return false, crmlead.ErrNotFound
 		}
-		if err := l.Lose(cmd.LostByMembershipID, cmd.Reason, now); err != nil {
+		if err := l.LoseInBatch(cmd.LostByMembershipID, cmd.Reason, cmd.BatchID, now); err != nil {
 			return false, err
 		}
 		return true, nil

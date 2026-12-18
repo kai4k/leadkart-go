@@ -156,10 +156,15 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
+		batch, err := parseOptionalUUID("batch_id", e.BatchID)
+		if err != nil {
+			return nil, err
+		}
 		return CrmLeadConvertedV1{
 			LeadID:                  leadID,
 			TenantIDClaim:           tenantID,
 			ConvertedByMembershipID: convertedBy,
+			BatchID:                 batch,
 			OccurredAtUTC:           e.At.UTC(),
 		}, nil
 
@@ -176,11 +181,16 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
+		batch, err := parseOptionalUUID("batch_id", e.BatchID)
+		if err != nil {
+			return nil, err
+		}
 		return CrmLeadLostV1{
 			LeadID:             leadID,
 			TenantIDClaim:      tenantID,
 			LostByMembershipID: lostBy,
 			Reason:             e.Reason,
+			BatchID:            batch,
 			OccurredAtUTC:      e.At.UTC(),
 		}, nil
 

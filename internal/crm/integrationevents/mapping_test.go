@@ -289,3 +289,23 @@ func TestFromDomainEvent_BulkEventsCarryTheBatch(t *testing.T) {
 		t.Fatalf("reminder batch = %s, want %s", got, batch)
 	}
 }
+
+func TestFromDomainEvent_BulkConvertedAndLostCarryTheBatch(t *testing.T) {
+	t.Parallel()
+	batch := uuid.MustParse("01923400-0000-7000-8000-0000000000b2")
+	lead, ten := crmlead.ID(leadID.String()), tenant.ID(tenantID.String())
+	cv, err := integrationevents.FromDomainEvent(crmlead.ConvertedEvent{LeadID: lead, TenantID: ten, ConvertedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cv.(integrationevents.CrmLeadConvertedV1).BatchID; got != batch {
+		t.Fatalf("converted batch = %s", got)
+	}
+	ls, err := integrationevents.FromDomainEvent(crmlead.LostEvent{LeadID: lead, TenantID: ten, LostByMembershipID: memberA.String(), Reason: "r", At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ls.(integrationevents.CrmLeadLostV1).BatchID; got != batch {
+		t.Fatalf("lost batch = %s", got)
+	}
+}

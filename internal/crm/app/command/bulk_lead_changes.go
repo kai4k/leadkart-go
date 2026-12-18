@@ -121,9 +121,9 @@ func (h BulkChangeStageHandler) Handle(ctx context.Context, cmd BulkChangeStageC
 	return bulkEach(ctx, h.batches, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID, batch string) (bool, error) {
 		switch cmd.Stage {
 		case crmlead.StageLost:
-			return true, h.lose.Handle(ctx, LoseLeadCommand{TenantID: cmd.TenantID, LeadID: id, LostByMembershipID: cmd.ChangedBy, Reason: cmd.LostReason, OnlyAssignedTo: cmd.OnlyAssignedTo})
+			return true, h.lose.Handle(ctx, LoseLeadCommand{TenantID: cmd.TenantID, LeadID: id, LostByMembershipID: cmd.ChangedBy, Reason: cmd.LostReason, OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: batch})
 		case crmlead.StageConverted:
-			return true, h.convert.Handle(ctx, ConvertLeadCommand{TenantID: cmd.TenantID, LeadID: id, ConvertedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo})
+			return true, h.convert.Handle(ctx, ConvertLeadCommand{TenantID: cmd.TenantID, LeadID: id, ConvertedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: batch})
 		default:
 			return h.stage.Change(ctx, ChangeLeadStageCommand{TenantID: cmd.TenantID, LeadID: id, NewStage: cmd.Stage, ChangedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: batch})
 		}

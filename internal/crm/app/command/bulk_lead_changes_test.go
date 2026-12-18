@@ -296,3 +296,32 @@ func TestBulkReminders_TheOwnerIsResolvedInsideTheLockedRead(t *testing.T) {
 		}
 	}
 }
+
+// A bulk move to converted or lost is one batch like any other: its events name the call.
+func TestBulkStage_ConvertedAndLostEventsNameTheBatch(t *testing.T) {
+	t.Parallel()
+	r := newBulkRig()
+	a, b := seedLead(t, r.leads), seedLead(t, r.leads)
+	conv, err := r.stage.Handle(t.Context(), command.BulkChangeStageCommand{BulkLeadsSelection: r.sel(a), Stage: crmlead.StageConverted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost, err := r.stage.Handle(t.Context(), command.BulkChangeStageCommand{BulkLeadsSelection: r.sel(b), Stage: crmlead.StageLost, LostReason: "bought elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cb, lb string
+	for _, e := range r.leads.EmittedEventsByLead[a] {
+		if c, ok := e.(crmlead.ConvertedEvent); ok {
+			cb = c.BatchID
+		}
+	}
+	for _, e := range r.leads.EmittedEventsByLead[b] {
+		if c, ok := e.(crmlead.LostEvent); ok {
+			lb = c.BatchID
+		}
+	}
+	if cb != conv.BatchID || lb != lost.BatchID || cb == "" || lb == "" {
+		t.Fatalf("converted event batch %q (call %q), lost event batch %q (call %q)", cb, conv.BatchID, lb, lost.BatchID)
+	}
+}

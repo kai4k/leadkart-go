@@ -5362,7 +5362,7 @@ paths:
         changed it. A lead the caller cannot see (or that does not exist) is skipped as `lead_not_found`, a lost
         or converted lead as `lead_terminal`, a stage the lead cannot move to (a backtrack or a skip) as
         `stage_not_allowed`, a lead already at the stage as `unchanged` (nothing written, not counted in `changed`);
-        the rest of the call stands. Events the call writes (`crm.lead_stage_changed.v1`) carry the call's `batch_id`. Retried with the same `X-Command-Id` it replays the
+        the rest of the call stands. Events the call writes (`crm.lead_stage_changed.v1`, `crm.lead_converted.v1`, `crm.lead_lost.v1`) carry the call's `batch_id`. Retried with the same `X-Command-Id` it replays the
         stored answer and changes nothing twice. Gate `crm.leads.manage`.
 
         Answers: 400 malformed body, no `lead_ids`, an id that is not a UUID, `invalid_stage`, `too_many_leads`

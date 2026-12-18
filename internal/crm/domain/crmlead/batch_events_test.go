@@ -37,3 +37,21 @@ func TestChangeTemperatureInBatch_TheEventNamesTheBatch(t *testing.T) {
 		t.Fatalf("event = %#v, want a TemperatureChangedEvent with BatchID %q", evs[0], testBatch)
 	}
 }
+
+func TestConvertAndLoseInBatch_TheEventsNameTheBatch(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	if err := l.ConvertInBatch(tidMemSales, testBatch, fixedNow); err != nil {
+		t.Fatalf("ConvertInBatch: %v", err)
+	}
+	if e, ok := l.PullEvents()[0].(crmlead.ConvertedEvent); !ok || e.BatchID != testBatch {
+		t.Fatalf("converted event batch = %q, want %q", e.BatchID, testBatch)
+	}
+	m := newLead(t)
+	if err := m.LoseInBatch(tidMemSales, "bought elsewhere", testBatch, fixedNow); err != nil {
+		t.Fatalf("LoseInBatch: %v", err)
+	}
+	if e, ok := m.PullEvents()[0].(crmlead.LostEvent); !ok || e.BatchID != testBatch {
+		t.Fatalf("lost event batch = %q, want %q", e.BatchID, testBatch)
+	}
+}

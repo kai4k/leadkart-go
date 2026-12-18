@@ -104,6 +104,7 @@ type ConvertedEvent struct {
 	TenantID                tenant.ID
 	ConvertedByMembershipID string
 	At                      time.Time
+	BatchID                 string // the bulk call that made it; empty for a single conversion
 }
 
 func (ConvertedEvent) isCrmLeadEvent() {}
@@ -116,6 +117,7 @@ type LostEvent struct {
 	LostByMembershipID string
 	Reason             string
 	At                 time.Time
+	BatchID            string // the bulk call that made it; empty for a single loss
 }
 
 func (LostEvent) isCrmLeadEvent() {}
