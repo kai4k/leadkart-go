@@ -2,7 +2,10 @@ package listsqlgen
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 )
@@ -38,6 +41,46 @@ type WalkStatement struct {
 // WalkKey is one ordered column of a composite key and the cursor's parameter for it, with its cast.
 type WalkKey struct{ Name, Param string }
 
+// validate refuses a statement that does not say exactly what it orders by: one of Key (with its KeyParam), Keys or IDOnly, every key named and
+// with its cursor parameter. Two at once would have the template choose silently (a Keys list used to drop a Key beside it).
+func (st WalkStatement) validate() error {
+	set := 0
+	for _, on := range []bool{st.Key != "" || st.KeyParam != "", len(st.Keys) > 0, st.IDOnly} {
+		if on {
+			set++
+		}
+	}
+	switch {
+	case st.Name == "":
+		return errors.New("listsqlgen: a walk statement has no name")
+	case set != 1:
+		return fmt.Errorf("listsqlgen: %s must order by exactly one of Key, Keys and IDOnly (%d set)", st.Name, set)
+	case len(st.Keys) == 0 && !st.IDOnly && (st.Key == "" || st.KeyParam == ""):
+		return fmt.Errorf("listsqlgen: %s: Key and KeyParam go together", st.Name)
+	}
+	for _, k := range st.Keys {
+		if k.Name == "" || k.Param == "" {
+			return fmt.Errorf("listsqlgen: %s: every key needs its column and its cursor parameter", st.Name)
+		}
+	}
+	return nil
+}
+
+// CursorParams are the sqlc parameters the walk's cursor binds, in the order of the key: each key's parameter, then cursor_id. A reader's cursor must
+// bind every one of them (the first page's bounds included).
+func (st WalkStatement) CursorParams() []string {
+	var out []string
+	for _, k := range st.keys() {
+		m := paramName.FindStringSubmatch(k.Param)
+		if m != nil {
+			out = append(out, m[1])
+		}
+	}
+	return append(out, "cursor_id")
+}
+
+var paramName = regexp.MustCompile("sqlc\\.n?arg\\(\\s*'?([a-z_]+)'?\\s*\\)")
+
 // keys answers the statement's ordered columns before the id.
 func (st WalkStatement) keys() []WalkKey {
 	switch {
@@ -69,6 +112,9 @@ func (w WalkSet) render(tail, suffix, kind string) (string, error) {
 	tmpl := template.Must(template.New("walk").Parse(walkTemplate))
 	var b bytes.Buffer
 	for _, st := range w.Statements {
+		if err := st.validate(); err != nil {
+			return "", err
+		}
 		op, dir := ">", "ASC"
 		if st.Desc {
 			op, dir = "<", "DESC"
@@ -184,10 +230,18 @@ func ReplaceRegion(file, begin, end, content string) (string, error) {
 	return file[:from] + content + file[to:], nil
 }
 
-// NullSegments splits a walk over a nullable first column into its two segments: the rows with a value, walked by the statement's key, and the rows
-// with none, walked by the id alone under nullsName (the cursor says which segment it stands in; the caller walks them in the sort's order, nulls first
-// or last). The index of each segment is the caller's to own.
-func NullSegments(st WalkStatement, col, nullsName string) (withValue, nulls WalkStatement) {
+// NullSegments splits a walk over a nullable first column into its two segments: the rows with a value, walked by the statement's keys, and the rows
+// with none, walked by the keys that come after the column (the id alone when the column was the only key) under nullsName; the cursor says which
+// segment it stands in, and the caller walks them in the sort's order, nulls first or last. The column must be the first key of the statement: a
+// segment can only split on what the walk orders by first. The index of each segment is the caller's to own.
+func NullSegments(st WalkStatement, col, nullsName string) (withValue, nulls WalkStatement, err error) {
+	if err := st.validate(); err != nil {
+		return WalkStatement{}, WalkStatement{}, err
+	}
+	keys := st.keys()
+	if st.IDOnly || keys[0].Name != col {
+		return WalkStatement{}, WalkStatement{}, fmt.Errorf("listsqlgen: %s cannot split on %q: a null segment splits on the first key of the walk", st.Name, col)
+	}
 	and := func(seek, cond string) string {
 		if seek == "" {
 			return cond
@@ -197,7 +251,8 @@ func NullSegments(st WalkStatement, col, nullsName string) (withValue, nulls Wal
 	withValue = st
 	withValue.Seek = and(st.Seek, col+" IS NOT NULL")
 	nulls = st
-	nulls.Name, nulls.Keys, nulls.Key, nulls.KeyParam, nulls.IDOnly = nullsName, nil, "", "", true
+	nulls.Name, nulls.Key, nulls.KeyParam = nullsName, "", ""
+	nulls.Keys, nulls.IDOnly = slices.Clone(keys[1:]), len(keys) == 1
 	nulls.Seek = and(st.Seek, col+" IS NULL")
-	return withValue, nulls
+	return withValue, nulls, nil
 }

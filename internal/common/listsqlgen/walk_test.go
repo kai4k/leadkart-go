@@ -59,6 +59,7 @@ func TestWalkSet_StepsVariantSharesTheWalk(t *testing.T) {
 func TestWalkSet_ACompositeKeyComparesTheWholeTuple(t *testing.T) {
 	t.Parallel()
 	w := walkSet()
+	w.Statements[0].Key, w.Statements[0].KeyParam = "", ""
 	w.Statements[0].Keys = []listsqlgen.WalkKey{
 		{Name: "temperature_rank", Param: "sqlc.arg(cursor_num)::bigint"},
 		{Name: "created_at", Param: "sqlc.arg(cursor_time)::timestamptz"},
@@ -80,10 +81,38 @@ func TestWalkSet_ACompositeKeyComparesTheWholeTuple(t *testing.T) {
 	}
 }
 
+// A statement orders by exactly one of a key, several keys or the id alone: two at once is a spec that does not say what it walks, and the
+// generator refuses it instead of choosing (a Keys list beside a Key silently dropped the Key).
+func TestWalkSet_RefusesAKeyBesideKeysOrAnIDOnlyWalk(t *testing.T) {
+	t.Parallel()
+	keys := []listsqlgen.WalkKey{{Name: "rank", Param: "sqlc.arg(cursor_num)::bigint"}}
+	for name, mutate := range map[string]func(*listsqlgen.WalkStatement){
+		"Key and Keys":                   func(s *listsqlgen.WalkStatement) { s.Keys = keys },
+		"Key and IDOnly":                 func(s *listsqlgen.WalkStatement) { s.IDOnly = true },
+		"Keys and IDOnly":                func(s *listsqlgen.WalkStatement) { s.Key, s.KeyParam, s.Keys, s.IDOnly = "", "", keys, true },
+		"no key at all":                  func(s *listsqlgen.WalkStatement) { s.Key, s.KeyParam = "", "" },
+		"a Key with no cursor parameter": func(s *listsqlgen.WalkStatement) { s.KeyParam = "" },
+		"a key with no name": func(s *listsqlgen.WalkStatement) {
+			s.Key, s.KeyParam = "", ""
+			s.Keys = []listsqlgen.WalkKey{{Param: "p"}}
+		},
+	} {
+		w := walkSet()
+		mutate(&w.Statements[0])
+		if _, err := w.Render(false); err == nil {
+			t.Errorf("%s: rendered, want an error", name)
+		}
+		if _, err := w.RenderBatch(); err == nil {
+			t.Errorf("%s: the batch rendered, want an error", name)
+		}
+	}
+}
+
 // The null segment of a nullable sort is ordered by the id alone.
 func TestWalkSet_AnIDOnlyWalkKeysOnTheIDAlone(t *testing.T) {
 	t.Parallel()
 	w := walkSet()
+	w.Statements[0].Key, w.Statements[0].KeyParam = "", ""
 	w.Statements[0].IDOnly = true
 	sql, err := w.Render(false)
 	if err != nil {
@@ -104,8 +133,12 @@ func TestWalkSet_AnIDOnlyWalkKeysOnTheIDAlone(t *testing.T) {
 func TestNullSegments_SplitTheWalkIntoValueAndNullSegments(t *testing.T) {
 	t.Parallel()
 	st := walkSet().Statements[0]
-	withValue, nulls := listsqlgen.NullSegments(st, "last_contacted_at", "ListByCreatedNulls")
-	if withValue.Seek != "a = sqlc.arg(a)::text AND last_contacted_at IS NOT NULL" || withValue.Key != "created_at" {
+	st.Key, st.KeyParam = "last_contacted_at", "sqlc.arg(cursor_time)::timestamptz"
+	withValue, nulls, err := listsqlgen.NullSegments(st, "last_contacted_at", "ListByCreatedNulls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withValue.Seek != "a = sqlc.arg(a)::text AND last_contacted_at IS NOT NULL" || withValue.Key != "last_contacted_at" {
 		t.Errorf("value segment = %+v", withValue)
 	}
 	if nulls.Name != "ListByCreatedNulls" || !nulls.IDOnly || nulls.Seek != "a = sqlc.arg(a)::text AND last_contacted_at IS NULL" {
@@ -115,5 +148,65 @@ func TestNullSegments_SplitTheWalkIntoValueAndNullSegments(t *testing.T) {
 	sql, err := listsqlgen.WalkSet{Table: "s.t", Columns: []string{"id", "a"}, Statements: []listsqlgen.WalkStatement{nulls}}.Render(false)
 	if err != nil || !strings.Contains(sql, "ORDER  BY id ASC") {
 		t.Errorf("the null segment is not ordered by id: %v\n%s", err, sql)
+	}
+}
+
+// The null segment of a sort over several keys keeps the keys after the nullable one: the rows with no last_contacted_at of a list ordered by
+// (last_contacted_at, created_at, id) are walked by (created_at, id), not by the id alone, so the null segment's order is the sort's order on
+// the rest of the key, and its cursor carries that created_at.
+func TestNullSegments_ACompositeKeyKeepsTheRemainingKeys(t *testing.T) {
+	t.Parallel()
+	st := walkSet().Statements[0]
+	st.Key, st.KeyParam = "", ""
+	st.Keys = []listsqlgen.WalkKey{
+		{Name: "last_contacted_at", Param: "sqlc.arg(cursor_time)::timestamptz"},
+		{Name: "created_at", Param: "sqlc.arg(cursor_created)::timestamptz"},
+	}
+	withValue, nulls, err := listsqlgen.NullSegments(st, "last_contacted_at", "ListByNulls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(withValue.Keys) != 2 || nulls.IDOnly || len(nulls.Keys) != 1 || nulls.Keys[0].Name != "created_at" || nulls.Key != "" {
+		t.Fatalf("value %+v, nulls %+v", withValue, nulls)
+	}
+	sql, err := listsqlgen.WalkSet{Table: "s.t", Columns: []string{"id", "created_at"}, Statements: []listsqlgen.WalkStatement{nulls}}.Render(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"SELECT sqlc.arg(cursor_created)::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0",
+		"(created_at, id) > (c.created_at, c.id)",
+		"last_contacted_at IS NULL",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("the null segment lacks %q:\n%s", want, sql)
+		}
+	}
+}
+
+// A null segment can only split on the column the statement orders by first: any other column is a mistake in the spec, not a walk.
+func TestNullSegments_RefuseAColumnThatIsNotTheFirstKey(t *testing.T) {
+	t.Parallel()
+	st := walkSet().Statements[0] // ordered by created_at
+	if _, _, err := listsqlgen.NullSegments(st, "last_contacted_at", "ListByNulls"); err == nil {
+		t.Error("split on a column the statement does not order by first")
+	}
+	if _, _, err := listsqlgen.NullSegments(listsqlgen.WalkStatement{Name: "x", IDOnly: true}, "id", "ListByNulls"); err == nil {
+		t.Error("split an id-only walk")
+	}
+}
+
+// A walk's parameters are the key parameters, the cursor's id and the ones every walk takes: the list the reader's cursor binds from.
+func TestWalkStatement_CursorParamsAreTheKeysThenTheID(t *testing.T) {
+	t.Parallel()
+	st := walkSet().Statements[0]
+	st.Key, st.KeyParam = "", ""
+	st.Keys = []listsqlgen.WalkKey{{Name: "rank", Param: "sqlc.arg(cursor_num)::bigint"}, {Name: "created_at", Param: "sqlc.arg(cursor_time)::timestamptz"}}
+	got := st.CursorParams()
+	if len(got) != 3 || got[0] != "cursor_num" || got[1] != "cursor_time" || got[2] != "cursor_id" {
+		t.Errorf("cursor params = %v", got)
+	}
+	if got := (listsqlgen.WalkStatement{IDOnly: true}).CursorParams(); len(got) != 1 || got[0] != "cursor_id" {
+		t.Errorf("id-only cursor params = %v", got)
 	}
 }
