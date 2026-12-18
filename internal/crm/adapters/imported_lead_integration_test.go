@@ -92,7 +92,7 @@ func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
 // A member holding less than a page of imported leads (thirty members share the slice): the planner prices a sort of
 // those few rows under the walk of the index, so the one Sort it plans sees at most a page.
 func TestImportedLeadsRead_ASmallBookSortsUnderAPage(t *testing.T) {
-	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 10) % 30))::uuid`, 1, "one member's imported leads, about thirty: under a page")
+	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 30) % 60))::uuid`, 1, "one member's imported leads, about thirty: under a page")
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(), rows)
 }
@@ -127,7 +127,7 @@ func importedSliceRows(t *testing.T, tag, assignee string, scopedSorts int, boun
 		{Name: "imported company", Statement: stmt, Named: company, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"idx_crm_leads_tenant_imported_created"}},
 		{Name: "imported scoped to one member", Statement: stmt, Named: scoped, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom},
-			WantIndexes: []string{"idx_crm_leads_tenant_imported_assignee_created"}, WantSorts: scopedSorts, SortBound: bound},
+			WantIndexes: []string{"idx_crm_leads_tenant_imported_assignee_created"}, WantSorts: scopedSorts, SortBound: bound, SortRows: pgtest.SortRowsCeiling},
 	}
 }
 

@@ -21,6 +21,12 @@ type PlanNode struct {
 	IndexCond string `json:"Index Cond"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// PlanRows is the planner's estimate of the rows the node answers.
 	PlanRows float64 `json:"Plan Rows"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// ActualRows and ActualLoops are what EXPLAIN (ANALYZE) measured: the rows the node answered per loop, and its loops.
+	ActualRows  float64 `json:"Actual Rows"`  //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	ActualLoops float64 `json:"Actual Loops"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// RemovedByFilter and RemovedByRecheck are the rows a scan read and dropped (per loop).
+	RemovedByFilter  float64 `json:"Rows Removed by Filter"`        //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	RemovedByRecheck float64 `json:"Rows Removed by Index Recheck"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// Filter is a condition checked on each row the node read, after the index bounded the read.
 	Filter string `json:"Filter"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// OneTimeFilter is a Result node's constant condition ("false": the branch reads nothing).

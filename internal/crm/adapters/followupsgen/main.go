@@ -16,13 +16,15 @@ import (
 )
 
 // filter is the one filter block of every statement. `state = 'pending'` is a literal so the pending partial
-// indexes are proved. A caller's lead scope (ADR 0076 V6: a reminder is visible exactly when its lead is) reads
+// indexes are proved. "My reminders" is two reads, not one OR: the ones assigned to the member (mine_assigned) and the ones held
+// for them while their assignee has left (mine_held), each one seek in due order on its own partial index, merged by the adapter
+// (an OR of the two would sort the member's whole book). A caller's lead scope (ADR 0076 V6: a reminder is visible exactly when its lead is) reads
 // one seek per lead owner, below (the owner projected onto the reminder), and is checked again on the lead itself.
 const filter = `
   AND  state = 'pending'
   AND  (sqlc.narg('owner')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('owner')::uuid)
-  AND  (sqlc.narg('mine')::uuid IS NULL
-        OR assigned_to_membership_id = sqlc.narg('mine')::uuid OR responsible_membership_id = sqlc.narg('mine')::uuid)
+  AND  (sqlc.narg('mine_assigned')::uuid IS NULL OR assigned_to_membership_id = sqlc.narg('mine_assigned')::uuid)
+  AND  (sqlc.narg('mine_held')::uuid IS NULL OR responsible_membership_id = sqlc.narg('mine_held')::uuid)
   AND  (sqlc.narg('types')::text[] IS NULL OR type = ANY(sqlc.narg('types')::text[]))
   AND  (sqlc.narg('lead_ids')::uuid[] IS NULL OR lead_id = ANY(sqlc.narg('lead_ids')::uuid[]))
   AND  (sqlc.narg('due_from')::timestamptz IS NULL OR due_at >= sqlc.narg('due_from')::timestamptz)
