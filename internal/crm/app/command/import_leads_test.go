@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead/crmleadtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
@@ -272,4 +273,34 @@ func TestImportLeads_AKeyACustomerHasIsNotTaken(t *testing.T) {
 	again := r.commit(t, uuid.New(), command.ImportCustomerRow{Key: "17", Name: "Customer Seventeen"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateAlreadyThere}, states(again))
 	require.Equal(t, cust.Rows[0].ID, again.Rows[0].ID)
+}
+
+// A staff import (no importing member) of a lead whose owner is not a member yet keeps its next step on the lead
+// until the owner joins: the answer says so (next_step_waiting_for_owner), on a row with a note or a follow-up only.
+func TestImportLeads_StaffImportWithoutOwnerSaysTheStepWaits(t *testing.T) {
+	t.Parallel()
+	r := newLeadsRig()
+	r.h = r.h.WithOwners(owners{}, assignmenthistorytest.NewFakeRepository(), newTestHistoryID)
+	r.actor = bulkimport.Actor{OperatorPersonID: uuid.New()}
+	res := r.chunk(t, uuid.New(), false,
+		command.ImportLeadRow{Key: "S1", Name: "With Note", Notes: "call after Diwali", OwnerMobile: "9829011111"},
+		command.ImportLeadRow{Key: "S2", Name: "Plain", OwnerMobile: "9829022222"},
+		command.ImportLeadRow{Key: "S3", Name: "Follow Up", NextFollowUp: "2027-01-05"})
+	has := func(i int) bool {
+		for _, n := range res.Rows[i].Notes {
+			if n.Code == "next_step_waiting_for_owner" {
+				return true
+			}
+		}
+		return false
+	}
+	require.True(t, has(0), "a note waits for its owner")
+	require.False(t, has(1), "a row with no step says nothing")
+	require.True(t, has(2), "a follow-up waits too")
+	member := newLeadsRig()
+	member.h = member.h.WithOwners(owners{}, assignmenthistorytest.NewFakeRepository(), newTestHistoryID)
+	res = member.chunk(t, uuid.New(), false, command.ImportLeadRow{Key: "S1", Name: "With Note", Notes: "x", OwnerMobile: "9829011111"})
+	for _, n := range res.Rows[0].Notes {
+		require.NotEqual(t, "next_step_waiting_for_owner", n.Code, "a member import files the step itself")
+	}
 }

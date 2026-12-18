@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
@@ -191,6 +192,7 @@ func (h ImportLeadsHandler) decide(ctx context.Context, tenantID tenant.ID, auth
 	if err := h.settleOwners(ctx, tenantID, req.ImportID, func(i int) (string, string) { return rows[i].OwnerMobile, rows[i].OwnerEmail }, out, made, now); err != nil {
 		return nil, nil, nil, err
 	}
+	noteStepsWaiting(author, parsed, out)
 	if retry {
 		return out, made, nil, nil
 	}
@@ -256,4 +258,22 @@ func (h ImportLeadsHandler) clashPhones(ctx context.Context, tid tenant.ID, rows
 		delete(parsed, i)
 	}
 	return nil
+}
+
+// noteNextStepWaitingForOwner is the note of a lead whose note or follow-up waits for its owner: a staff import files the
+// step under no member, so it is written when the owner is given the lead.
+const noteNextStepWaitingForOwner = "next_step_waiting_for_owner"
+
+// noteStepsWaiting adds noteNextStepWaitingForOwner to each landed row of a staff import (no importing member) that
+// carries a note or a next follow-up and has no owner yet.
+func noteStepsWaiting(author bulkimport.Actor, parsed map[int]leadRow, out []bulkimport.Landed) {
+	if bulkimport.AuthorOf(author) != "" {
+		return
+	}
+	for i, l := range parsed {
+		if out[i].ID == "" || out[i].AssigneeMembershipID != "" || (l.state.PendingNote == "" && l.state.PendingFollowUpAt.IsZero()) {
+			continue
+		}
+		out[i].Notes = append(out[i].Notes, completeness.Note{Field: fieldNotes, Code: noteNextStepWaitingForOwner})
+	}
 }
