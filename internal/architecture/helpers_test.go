@@ -307,7 +307,7 @@ func hasArchTestDirective(lineText, directive string) bool {
 var generatedMarker = regexp.MustCompile(`^(//|--) Code generated .* DO NOT EDIT\.$`)
 
 // isGeneratedSource reports whether src is a generated file by Go's rule: a line that is exactly the marker, before the
-// package clause (a SQL file has none: anywhere in its leading comments). A hand-written file that quotes the words is not.
+// package clause or, in a SQL file (which has none), among its leading comments: the first line that is not blank or a comment ends the header. A hand-written file that quotes the words is not.
 func isGeneratedSource(src []byte) bool {
 	for line := range strings.SplitSeq(string(src), "\n") {
 		line = strings.TrimRight(line, "\r")
@@ -316,6 +316,9 @@ func isGeneratedSource(src []byte) bool {
 		}
 		if strings.HasPrefix(line, "package ") {
 			return false
+		}
+		if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "--") && !strings.HasPrefix(t, "/*") && !strings.HasPrefix(t, "*") {
+			return false // the first line of code (a SQL file has no package clause): the header is over
 		}
 	}
 	return false
