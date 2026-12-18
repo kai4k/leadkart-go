@@ -33,6 +33,8 @@ func seedGateTable(t *testing.T) {
 	seedBusyContacts(t, 1500)
 	seedMobileHolders(t, gateManyHolders, 6000)
 	seedMobileHolders(t, gateSixtyHolders, 60)
+	seedDominantCity(t, 160000)
+	seedDueBusyContacts(t, 1500)
 	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
 			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), 'verified', 'Margao Traders', '+9155' || lpad(g::text, 8, '0'), '403601', 'Margao', 'South Goa', 'Goa',
@@ -209,6 +211,31 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 		{"name search and callback_due", one(byName), query.ContactFilter{QName: "anil ph", CallbackDue: true}, true},
 		{"name search and created range", one(byName), query.ContactFilter{QName: "anil ph", From: day(6, 1), To: day(6, 2)}, true},
 		{"name search with every filter", one(byName), query.ContactFilter{QName: "anil ph", States: []string{"in_call"}, StateGeo: "Goa", City: "panaji", CallbackDue: true, From: wideFrom, To: wideTo}, true},
+
+		// the rows of the first fix wave as they were (the two value changes and the two removed name rows), kept beside the new ones
+		{"callback queue and state_geo (Goa)", one(byCallback), query.ContactFilter{StateGeo: "Goa"}, false},
+		{"callback queue and city (panaji)", one(byCallback), query.ContactFilter{City: "panaji"}, false},
+		{"callback queue and q name (anil ph)", one(byCallback), query.ContactFilter{QName: "anil ph"}, false},
+		{"callback queue and q rare name (zubin ag)", one(byCallback), query.ContactFilter{QName: "zubin ag"}, false},
+		{"callback queue with every filter and callback_due", one(byCallback), query.ContactFilter{States: []string{"busy"}, StateGeo: "Maharashtra", City: "pune", CallbackDue: true, From: wideFrom, To: wideTo, QName: "zzz"}, true},
+		{"callback queue and callback_due and q name", one(byCallback), query.ContactFilter{CallbackDue: true, QName: "zzz"}, true},
+
+		// a dominant city and geo state (about 70% of the table), a rare one and an absent one, each as the walk of the request
+		{"dominant city", created, query.ContactFilter{City: "mumbai"}, false},
+		{"dominant city and q name", created, query.ContactFilter{City: "mumbai", QName: "zzz"}, true},
+		{"dominant city and callback_due", created, query.ContactFilter{City: "mumbai", CallbackDue: true}, true},
+		{"dominant city and state", created, query.ContactFilter{City: "mumbai", States: []string{"new"}}, true},
+		{"dominant geo state", created, query.ContactFilter{StateGeo: "Maharashtra"}, false},
+		{"dominant geo state and q name", created, query.ContactFilter{StateGeo: "Maharashtra", QName: "zzz"}, true},
+		{"dominant geo state and callback_due", created, query.ContactFilter{StateGeo: "Maharashtra", CallbackDue: true}, true},
+		{"dominant geo state and a city that is not in it", created, query.ContactFilter{StateGeo: "Maharashtra", City: "panaji"}, true},
+		{"a rare city", created, query.ContactFilter{City: "margao"}, false},
+		{"an absent city", created, query.ContactFilter{City: "nowhere"}, false},
+		{"an absent city and q name", created, query.ContactFilter{City: "nowhere", QName: "zzz"}, false},
+		{"an absent geo state", created, query.ContactFilter{StateGeo: "Nowhere"}, false},
+		{"name search and dominant city", one(byName), query.ContactFilter{QName: "dominant", City: "mumbai"}, false},
+		{"name search and dominant geo state", one(byName), query.ContactFilter{QName: "dominant", StateGeo: "Maharashtra"}, false},
+		{"name search and callback_due over a dominant name", one(byName), query.ContactFilter{QName: "dominant", CallbackDue: true}, true},
 	}
 	var rows []pgtest.SortGateRow
 	for _, r := range requests {
@@ -257,4 +284,33 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 		Named: map[string]any{"ids": fiftyOneIDs}, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"unverified_contacts_pkey"},
 	})
 	pgtest.SortGate(t, conn.Conn(), rows)
+}
+
+// seedDominantCity writes n contacts of one dominant city (Mumbai, in Maharashtra): with the rest of the table, about 70% of the contacts
+// hold that city and that geo state, as one metro does in a supply queue. A walk that a planner could take through idx_uvc_created with the
+// city as a filter would then read 1/share times its budget in index rows. They are verified or rejected, created in 2024 (before the rest).
+func seedDominantCity(t *testing.T, n int) {
+	t.Helper()
+	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
+			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
+		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END, 'Dominant Traders', '+9144' || lpad(g::text, 8, '0'), '400001', 'Mumbai', 'Mumbai', 'Maharashtra',
+		       true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days', timestamptz '2024-01-01' + (g || ' minutes')::interval, gen_random_uuid()
+		FROM generate_series(1, $1::int) g`, n); err != nil {
+		t.Fatalf("seed the dominant city: %v", err)
+	}
+}
+
+// seedDueBusyContacts writes n busy contacts whose callback windows began long ago (hourly from 2025-06-01), so callback_due keeps more rows than
+// the scan budget: a walk of the callback queue under callback_due, with a residual that keeps nothing, spends its whole budget.
+func seedDueBusyContacts(t *testing.T, n int) {
+	t.Helper()
+	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
+			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id,
+			busy_callback_at, busy_callback_end_at)
+		SELECT gen_random_uuid(), 'busy', 'Due Contact', '+9133' || lpad(g::text, 8, '0'), '411001', 'Pune', 'Pune', 'Maharashtra', true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
+		       timestamptz '2025-02-01' + (g || ' minutes')::interval, gen_random_uuid(),
+		       timestamptz '2025-06-01' + ((g - 1) || ' hours')::interval, timestamptz '2025-06-01' + (g || ' hours')::interval
+		FROM generate_series(1, $1::int) g`, n); err != nil {
+		t.Fatalf("seed the due busy contacts: %v", err)
+	}
 }
