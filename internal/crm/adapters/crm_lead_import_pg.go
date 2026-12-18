@@ -62,6 +62,7 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		MedicineSystems: texts(), OrderValues: texts(), BuyTimelines: texts(), Gstins: texts(),
 		AddressLine1s: texts(), AddressLine2s: texts(), DrugLicenceNumbers: texts(), ContactPersons: texts(), ExtraProfiles: texts(),
 		PendingOwnerMobiles: texts(), PendingOwnerEmails: texts(),
+		LostReasons: texts(), ProductRanges: texts(), DosageForms: texts(), PendingNotes: texts(),
 	}
 	for _, l := range ls {
 		if err := importableLead(tenantID, l); err != nil {
@@ -110,19 +111,33 @@ func insertLeadsParams(tenantID tenant.ID, ls []*crmlead.CrmLead) (db.InsertCrmL
 		rows.AssignmentVersions = append(rows.AssignmentVersions, l.AssignmentVersion())
 		rows.PendingOwnerMobiles = append(rows.PendingOwnerMobiles, l.PendingOwner().Mobile)
 		rows.PendingOwnerEmails = append(rows.PendingOwnerEmails, l.PendingOwner().Email)
+		rows.LostAts = append(rows.LostAts, pgconv.PgTimestamp(l.LostAt()))
+		rows.LostByMembershipIds = append(rows.LostByMembershipIds, uuidParamOpt(l.LostByMembershipID()))
+		rows.LostReasons = append(rows.LostReasons, l.LostReason())
+		ranges, err := json.Marshal(nonNil(p.ProductRanges))
+		if err != nil {
+			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: marshal product ranges: %w", err)
+		}
+		forms, err := json.Marshal(nonNil(p.DosageForms))
+		if err != nil {
+			return db.InsertCrmLeadsParams{}, fmt.Errorf("crm lead repo: marshal dosage forms: %w", err)
+		}
+		rows.ProductRanges = append(rows.ProductRanges, string(ranges))
+		rows.DosageForms = append(rows.DosageForms, string(forms))
+		rows.PendingNotes = append(rows.PendingNotes, l.PendingNote())
+		rows.PendingFollowUpAts = append(rows.PendingFollowUpAts, pgconv.PgTimestamp(l.PendingFollowUpAt()))
 	}
 	return rows, nil
 }
 
-// importableLead refuses a lead the chunk statement would not store whole: of another tenant, with a
-// purchase, product ranges or dosage forms. A customer its import gave to its owner (lane OW) carries an
+// importableLead refuses a lead the chunk statement would not store whole: of another tenant, or with a
+// purchase. A customer its import gave to its owner (lane OW) carries an
 // assignee, stored with it.
 func importableLead(tenantID tenant.ID, l *crmlead.CrmLead) error {
-	p := l.Profile()
 	switch {
 	case l.TenantID() != tenantID:
 		return fmt.Errorf("crm lead repo: insert many: a lead of %s in the chunk of %s", l.TenantID(), tenantID)
-	case l.SourcePurchaseID() != "" || len(p.ProductRanges) > 0 || len(p.DosageForms) > 0:
+	case l.SourcePurchaseID() != "":
 		return fmt.Errorf("crm lead repo: insert many: lead %s carries what this path does not store", l.ID())
 	}
 	return nil
@@ -188,4 +203,12 @@ func (r *CrmLeadRepository) ListIDsBySourceKeys(ctx context.Context, tenantID te
 		return out, run(ctx, tx)
 	}
 	return out, r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// nonNil is s, or an empty slice for none: a JSON array, never null.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

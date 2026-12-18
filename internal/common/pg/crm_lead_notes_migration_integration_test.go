@@ -39,7 +39,7 @@ func TestCrmLeadNotesMigration_AppendOnly(t *testing.T) {
 		{"a key without its import", "23514", "chk_lead_notes_import_pair", []any{uuid.NewString(), tenant, lead, "x", by, "", nil, "L-9"}},
 		{"the same workbook row twice", "23505", "uq_lead_notes_import_source", []any{uuid.NewString(), tenant, lead, "again", by, "", imp, "L-1"}},
 		{"a note of no lead", "23503", "fk_lead_notes_lead", []any{uuid.NewString(), tenant, uuid.NewString(), "x", by, "", nil, nil}},
-		} {
+	} {
 		requireRefused(t, c.name, appInsertErr(ctx, t, conn, tenant, c.args), c.want, c.constraint)
 	}
 	// a company's note cannot hang on another company's lead: its own policy lets it write, the key refuses

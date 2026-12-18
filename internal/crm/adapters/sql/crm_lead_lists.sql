@@ -22,7 +22,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -90,7 +91,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -158,7 +160,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NOT NULL
@@ -227,7 +230,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NULL
@@ -296,7 +300,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NOT NULL
@@ -365,7 +370,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  last_contacted_at IS NULL
@@ -434,7 +440,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  next_follow_up_at IS NOT NULL
@@ -503,7 +510,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  next_follow_up_at IS NULL
@@ -572,7 +580,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -640,7 +649,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -708,7 +718,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  (sqlc.narg('stages')::text[] IS NULL OR stage = ANY(sqlc.narg('stages')::text[]))
@@ -776,7 +787,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  id IN (SELECT h.lead_id FROM crm.assignment_history h
@@ -846,7 +858,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  stage = 'converted'

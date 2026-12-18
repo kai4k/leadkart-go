@@ -224,11 +224,13 @@ type CrmCrmLead struct {
 	// When the lead was last called (the latest call log); NULL = never contacted. A projection written only by SetLeadLastContacted.
 	LastContactedAt pgtype.Timestamptz
 	// The earliest due time of the lead's pending reminders; NULL = none pending. A projection written only by RecomputeLeadNextFollowUp.
-	NextFollowUpAt  pgtype.Timestamptz
-	PhoneKey        *string
-	CityKey         *string
-	GstinKey        *string
-	TemperatureRank *int16
+	NextFollowUpAt    pgtype.Timestamptz
+	PhoneKey          *string
+	CityKey           *string
+	GstinKey          *string
+	TemperatureRank   *int16
+	PendingNote       *string
+	PendingFollowUpAt pgtype.Timestamptz
 }
 
 // LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.

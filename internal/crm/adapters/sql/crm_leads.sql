@@ -58,7 +58,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  id = $1;
 
@@ -78,7 +79,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE;
@@ -100,7 +102,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1;
 
@@ -270,8 +273,8 @@ WHERE  r.tenant_id = $1
 -- refused on a table with row-level security, and crm_leads has FORCE RLS (ADR 0080). An imported lead
 -- carries no events but Registered and, for a customer its import gave to the member it named
 -- (lane OW), Assigned: then its assignee, assignment instant and version travel too (NULL for none); a
--- customer still waiting on its owner carries the keys. No product ranges or dosage forms (the repository
--- refuses one that does); its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
+-- customer still waiting on its owner carries the keys. A leads-workbook lead also carries its lost instant, author and reason, its product ranges and dosage forms
+-- (JSON text arrays) and the note and next follow-up its row names; its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
 -- value travels as the array's neutral element and is stored NULL: '' for the nullable texts (phone,
 -- state code, the customer-profile columns), NULL for the uuids and the conversion instant.
 -- uq_crm_leads_tenant_manual_phone refuses a phone the company already holds (a present one only).
@@ -283,7 +286,8 @@ INSERT INTO crm.crm_leads (
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
     import_id, source_key, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id,
-    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email
+    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email,
+    lost_at, lost_by_membership_id, lost_reason, product_ranges, dosage_forms, pending_note, pending_follow_up_at
 )
 SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
@@ -293,7 +297,10 @@ SELECT u.id, sqlc.arg(tenant_id)::uuid, u.stage, u.temperature,
        NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
        u.import_id, NULLIF(u.source_key, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id,
-       u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, '')
+       u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, ''),
+       u.lost_at, u.lost_by_membership_id, u.lost_reason,
+       ARRAY(SELECT jsonb_array_elements_text(u.product_ranges::jsonb)), ARRAY(SELECT jsonb_array_elements_text(u.dosage_forms::jsonb)),
+       NULLIF(u.pending_note, ''), u.pending_follow_up_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(stages)::text[]) AS stage,
                unnest(sqlc.arg(temperatures)::text[]) AS temperature,
@@ -327,7 +334,14 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(assigned_ats)::timestamptz[]) AS assigned_at,
                unnest(sqlc.arg(assignment_versions)::bigint[]) AS assignment_version,
                unnest(sqlc.arg(pending_owner_mobiles)::text[]) AS pending_owner_mobile,
-               unnest(sqlc.arg(pending_owner_emails)::text[]) AS pending_owner_email) AS u;
+               unnest(sqlc.arg(pending_owner_emails)::text[]) AS pending_owner_email,
+               unnest(sqlc.arg(lost_ats)::timestamptz[]) AS lost_at,
+               unnest(sqlc.arg(lost_by_membership_ids)::uuid[]) AS lost_by_membership_id,
+               unnest(sqlc.arg(lost_reasons)::text[]) AS lost_reason,
+               unnest(sqlc.arg(product_ranges)::text[]) AS product_ranges,
+               unnest(sqlc.arg(dosage_forms)::text[]) AS dosage_forms,
+               unnest(sqlc.arg(pending_notes)::text[]) AS pending_note,
+               unnest(sqlc.arg(pending_follow_up_ats)::timestamptz[]) AS pending_follow_up_at) AS u;
 
 -- name: ListCrmLeadIDsBySourceKeys :many
 -- The keys among `keys` some customer of the company carries as the key an import landed it under (the
@@ -413,7 +427,8 @@ CROSS  JOIN LATERAL (
            profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -515,3 +530,22 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
   AND  phone_key <  (sqlc.arg('digits')::text || chr(1114111))
 ORDER  BY phone_key, id
 LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: ListImportedLeadsPendingStep :many
+-- The leads of an import chunk that still carry the next step their row named (a note and a follow-up date),
+-- with what the subscriber needs to turn it into a note and one reminder: the owner now, the stage, the
+-- import and key. Served by the primary key.
+SELECT id, assignee_membership_id, stage, created_by_membership_id, import_id, source_key,
+       pending_note, pending_follow_up_at
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = ANY(sqlc.arg('ids')::uuid[])
+  AND  (pending_note IS NOT NULL OR pending_follow_up_at IS NOT NULL);
+
+-- name: ClearImportedLeadPendingStep :execrows
+-- Forgets the next step a lead's row named, once the note and the reminder are written. Idempotent.
+UPDATE crm.crm_leads
+SET    pending_note = NULL, pending_follow_up_at = NULL
+WHERE  tenant_id = sqlc.arg('tenant_id')
+  AND  id = sqlc.arg('lead_id')
+  AND  (pending_note IS NOT NULL OR pending_follow_up_at IS NOT NULL);

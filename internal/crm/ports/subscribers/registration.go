@@ -49,7 +49,7 @@ func HeldRowsReleasedHandlers(sub *HeldRowsReleasedSubscriber) []cqrs.EventHandl
 	return []cqrs.EventHandler{messaging.ReplaySafe(cqrs.NewEventHandler(HandlerHeldRowsReleased, sub.Handle))}
 }
 
-// OwnerRelinkHandlers returns the cqrs handlers that give imported customers to their owner once that
+// OwnerRelinkHandlers returns the cqrs handlers that give imported customers and leads to their owner once that
 // member is in the company (lane OW). A nil subscriber registers none.
 func OwnerRelinkHandlers(sub *OwnerRelinkSubscriber) []cqrs.EventHandler {
 	if sub == nil {
@@ -63,6 +63,7 @@ func OwnerRelinkHandlers(sub *OwnerRelinkSubscriber) []cqrs.EventHandler {
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkProfile, sub.HandleProfileUpdated)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkReactivated, sub.HandleReactivated)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkCustomers, sub.HandleCustomersImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkLeads, sub.HandleLeadsImported)),
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerOwnerRelinkEmailChanged, sub.HandleEmailChanged)),
 	}
 }

@@ -75,7 +75,8 @@ const columns = `id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank`
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at`
 
 // sorts is the table of offered sorts (the key part of a statement name, direction, order columns, and the
 // nullable first column whose null rows are their own segment). The first is the default.

@@ -1,0 +1,108 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
+// package's shared testcontainer, whose startup is bounded in TestMain.
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:raw-sql-justified — seeds 60,000 leads in one statement as the schema owner and plans the SHIPPED
+// statement text of the imported slice (the partial index is the contract under test).
+
+package adapters_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+// A leads-workbook lead lands at its stage with its lost reason, product ranges, dosage forms and the next
+// step its row named; PendingSteps reads that step back and ClearStep forgets it, idempotently.
+func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
+	repo := importedLeadRepo(t)
+	ctx := t.Context()
+	tid := tenant.ID(ids.NewV7().String())
+	importID, member := uuid.New(), ids.NewV7().String()
+	due := time.Date(2027, 1, 5, 4, 30, 0, 0, time.UTC)
+	mk := func(key string, st crmlead.ImportedState, p crmlead.Profile) *crmlead.CrmLead {
+		l, err := crmlead.NewImportedLead(crmlead.ID(ids.NewV7().String()), tid, p, bulkimport.Origin{ImportID: importID, SourceKey: key}, st, member, uuid.Nil, importedAt)
+		require.NoError(t, err)
+		return l
+	}
+	live := mk("L1", crmlead.ImportedState{Stage: crmlead.StageNegotiation, Temperature: crmlead.TemperatureHot, PendingNote: "met at the fair", PendingFollowUpAt: due},
+		crmlead.Profile{ContactName: "Asha Pharma", ProductRanges: []string{"Cardiac", "Derma"}, DosageForms: []string{"Tablet"}})
+	lost := mk("L2", crmlead.ImportedState{Stage: crmlead.StageLost, Temperature: crmlead.TemperatureDead, LostReason: "bought elsewhere"}, crmlead.Profile{ContactName: "Gone Pharma"})
+	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{live, lost}))
+
+	got, err := repo.GetByID(ctx, tid, live.ID())
+	require.NoError(t, err)
+	require.Equal(t, crmlead.StageNegotiation, got.Stage())
+	require.Equal(t, crmlead.TemperatureHot, got.Temperature())
+	require.Equal(t, []string{"Cardiac", "Derma"}, got.Profile().ProductRanges)
+	require.Equal(t, []string{"Tablet"}, got.Profile().DosageForms)
+	gotLost, err := repo.GetByID(ctx, tid, lost.ID())
+	require.NoError(t, err)
+	require.Equal(t, crmlead.StageLost, gotLost.Stage())
+	require.Equal(t, "bought elsewhere", gotLost.LostReason())
+	require.Equal(t, member, gotLost.LostByMembershipID())
+	require.False(t, gotLost.LostAt().IsZero())
+
+	steps, err := repo.PendingSteps(ctx, tid, []string{live.ID().String(), lost.ID().String()})
+	require.NoError(t, err)
+	require.Len(t, steps, 1, "the lost lead named no step")
+	require.Equal(t, live.ID().String(), steps[0].LeadID)
+	require.Equal(t, "met at the fair", steps[0].Note)
+	require.True(t, due.Equal(steps[0].FollowUpAt))
+	require.Equal(t, member, steps[0].Importer)
+	require.Empty(t, steps[0].Owner)
+	require.Equal(t, importID, steps[0].ImportID)
+	require.Equal(t, "L1", steps[0].SourceKey)
+
+	require.NoError(t, repo.ClearStep(ctx, tid, live.ID().String()))
+	require.NoError(t, repo.ClearStep(ctx, tid, live.ID().String()), "forgetting twice is fine")
+	steps, err = repo.PendingSteps(ctx, tid, []string{live.ID().String()})
+	require.NoError(t, err)
+	require.Empty(t, steps)
+}
+
+// ?source=imported in a company of 60,000 purchased leads and a few imported ones reads the imported slice
+// through its own partial index (the ordinary statement; it no longer routes to the customers statement, which
+// holds converted leads only).
+func TestImportedLeadsRead_UsesItsPartialIndex(t *testing.T) {
+	ctx := t.Context()
+	owner := crmSeedOwner(t, "il")
+	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, import_id, source_key, operator_person_id, created_at)
+		SELECT gen_random_uuid(), md5('il' || (g % 6))::uuid,
+		       CASE WHEN g % 200 = 0 THEN 'interested' ELSE 'new' END, 'warm', 'Lead ' || g, '+9198' || lpad(g::text, 8, '0'),
+		       CASE WHEN g % 200 = 0 THEN NULL ELSE gen_random_uuid() END,
+		       CASE WHEN g % 200 = 0 THEN md5('ii' || (g % 6))::uuid END,
+		       CASE WHEN g % 200 = 0 THEN 'k' || g END,
+		       CASE WHEN g % 200 = 0 THEN md5('io')::uuid END,
+		       now() - (g || ' minutes')::interval
+		FROM generate_series(1, 60000) g`)
+	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, crmTail("il", 6), "crm.crm_leads")
+	_, err = owner.Exec(ctx, `ANALYZE crm.crm_leads`)
+	require.NoError(t, err)
+	var tenantID uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('il0')::uuid`).Scan(&tenantID))
+
+	st := pgtest.ShippedStatement(t, "sql/crm_lead_lists.sql", "ListCrmLeadsByCreatedDesc")
+	args := st.Args(t, nil, leadListNamed(tenantID, map[string]any{"source_set": true, "want_imported": true}))
+	tx, err := sharedPG.Pool().Begin(ctx)
+	require.NoError(t, err)
+	rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+	got, err := st.Plan(ctx, tx, args...)
+	require.NoError(t, tx.Rollback(ctx))
+	require.NoError(t, err)
+	read := pgtest.IndexNames(got)
+	require.Contains(t, read, "idx_crm_leads_tenant_imported_created")
+	require.NotContains(t, got, "Seq Scan", "the imported slice scans the whole table:\n%s", got)
+}

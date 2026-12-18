@@ -1,6 +1,7 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,9 @@ type CreateReminderCommand struct {
 	Type                    reminder.Type
 	DueAt                   time.Time
 	Notes                   string
+	// ID, when set, is the reminder's id: a caller that must be replay-safe derives it from what it creates (the
+	// imported lead's next follow-up), so a redelivery meets the primary key and creates nothing twice.
+	ID reminder.ID
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -157,7 +161,7 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 		// Built only once the lead is known to be in scope: a lead outside the
 		// caller's scope is a 404 whatever else is wrong with the request.
 		var err error
-		if r, err = buildReminder(h.newReminderID(), cmd, h.now()); err != nil {
+		if r, err = buildReminder(cmp.Or(cmd.ID, h.newReminderID()), cmd, h.now()); err != nil {
 			return fmt.Errorf("crm create_reminder: factory: %w", err)
 		}
 		r.ProjectLeadOwner(leadOwner)

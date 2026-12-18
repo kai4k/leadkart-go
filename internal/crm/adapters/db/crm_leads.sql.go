@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearImportedLeadPendingStep = `-- name: ClearImportedLeadPendingStep :execrows
+UPDATE crm.crm_leads
+SET    pending_note = NULL, pending_follow_up_at = NULL
+WHERE  tenant_id = $1
+  AND  id = $2
+  AND  (pending_note IS NOT NULL OR pending_follow_up_at IS NOT NULL)
+`
+
+type ClearImportedLeadPendingStepParams struct {
+	TenantID pgtype.UUID
+	LeadID   pgtype.UUID
+}
+
+// Forgets the next step a lead's row named, once the note and the reminder are written. Idempotent.
+func (q *Queries) ClearImportedLeadPendingStep(ctx context.Context, arg ClearImportedLeadPendingStepParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearImportedLeadPendingStep, arg.TenantID, arg.LeadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countCrmLeadsByStageForAssignee = `-- name: CountCrmLeadsByStageForAssignee :many
 SELECT stage, count(*)::bigint AS leads
 FROM   crm.crm_leads
@@ -136,7 +158,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  id = $1
 `
@@ -196,6 +219,8 @@ func (q *Queries) GetCrmLeadByID(ctx context.Context, id pgtype.UUID) (CrmCrmLea
 		&i.CityKey,
 		&i.GstinKey,
 		&i.TemperatureRank,
+		&i.PendingNote,
+		&i.PendingFollowUpAt,
 	)
 	return i, err
 }
@@ -214,7 +239,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  id = $1
 FOR UPDATE
@@ -277,6 +303,8 @@ func (q *Queries) GetCrmLeadByIDForUpdate(ctx context.Context, id pgtype.UUID) (
 		&i.CityKey,
 		&i.GstinKey,
 		&i.TemperatureRank,
+		&i.PendingNote,
+		&i.PendingFollowUpAt,
 	)
 	return i, err
 }
@@ -295,7 +323,8 @@ SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
        profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
        gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
        pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
 FROM   crm.crm_leads
 WHERE  source_purchase_id = $1
 `
@@ -358,6 +387,8 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 		&i.CityKey,
 		&i.GstinKey,
 		&i.TemperatureRank,
+		&i.PendingNote,
+		&i.PendingFollowUpAt,
 	)
 	return i, err
 }
@@ -577,7 +608,8 @@ INSERT INTO crm.crm_leads (
     gstin, address_line1, address_line2, drug_licence_numbers, contact_person, extra_profile,
     import_id, source_key, converted_at, converted_by_membership_id,
     created_at, created_by_membership_id, operator_person_id,
-    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email
+    assignee_membership_id, assigned_at, assignment_version, pending_owner_mobile, pending_owner_email,
+    lost_at, lost_by_membership_id, lost_reason, product_ranges, dosage_forms, pending_note, pending_follow_up_at
 )
 SELECT u.id, $1::uuid, u.stage, u.temperature,
        u.contact_name, NULLIF(u.phone_e164, ''), u.city, u.district, NULLIF(u.state_code, ''), u.pincode,
@@ -587,7 +619,10 @@ SELECT u.id, $1::uuid, u.stage, u.temperature,
        NULLIF(u.drug_licence_numbers, ''), NULLIF(u.contact_person, ''), u.extra_profile::jsonb,
        u.import_id, NULLIF(u.source_key, ''), u.converted_at, u.converted_by_membership_id,
        u.created_at, u.created_by_membership_id, u.operator_person_id,
-       u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, '')
+       u.assignee_membership_id, u.assigned_at, u.assignment_version, NULLIF(u.pending_owner_mobile, ''), NULLIF(u.pending_owner_email, ''),
+       u.lost_at, u.lost_by_membership_id, u.lost_reason,
+       ARRAY(SELECT jsonb_array_elements_text(u.product_ranges::jsonb)), ARRAY(SELECT jsonb_array_elements_text(u.dosage_forms::jsonb)),
+       NULLIF(u.pending_note, ''), u.pending_follow_up_at
 FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($3::text[]) AS stage,
                unnest($4::text[]) AS temperature,
@@ -621,7 +656,14 @@ FROM   (SELECT unnest($2::uuid[]) AS id,
                unnest($32::timestamptz[]) AS assigned_at,
                unnest($33::bigint[]) AS assignment_version,
                unnest($34::text[]) AS pending_owner_mobile,
-               unnest($35::text[]) AS pending_owner_email) AS u
+               unnest($35::text[]) AS pending_owner_email,
+               unnest($36::timestamptz[]) AS lost_at,
+               unnest($37::uuid[]) AS lost_by_membership_id,
+               unnest($38::text[]) AS lost_reason,
+               unnest($39::text[]) AS product_ranges,
+               unnest($40::text[]) AS dosage_forms,
+               unnest($41::text[]) AS pending_note,
+               unnest($42::timestamptz[]) AS pending_follow_up_at) AS u
 `
 
 type InsertCrmLeadsParams struct {
@@ -660,6 +702,13 @@ type InsertCrmLeadsParams struct {
 	AssignmentVersions       []int64
 	PendingOwnerMobiles      []string
 	PendingOwnerEmails       []string
+	LostAts                  []pgtype.Timestamptz
+	LostByMembershipIds      []pgtype.UUID
+	LostReasons              []string
+	ProductRanges            []string
+	DosageForms              []string
+	PendingNotes             []string
+	PendingFollowUpAts       []pgtype.Timestamptz
 }
 
 // The workbook importer's customers (crmlead.NewImported) through CrmLeadRepository.AddMany: one
@@ -667,8 +716,8 @@ type InsertCrmLeadsParams struct {
 // refused on a table with row-level security, and crm_leads has FORCE RLS (ADR 0080). An imported lead
 // carries no events but Registered and, for a customer its import gave to the member it named
 // (lane OW), Assigned: then its assignee, assignment instant and version travel too (NULL for none); a
-// customer still waiting on its owner carries the keys. No product ranges or dosage forms (the repository
-// refuses one that does); its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
+// customer still waiting on its owner carries the keys. A leads-workbook lead also carries its lost instant, author and reason, its product ranges and dosage forms
+// (JSON text arrays) and the note and next follow-up its row names; its extra profile (PAN, email) travels as JSON text, "{}" for none. A missing optional
 // value travels as the array's neutral element and is stored NULL: ” for the nullable texts (phone,
 // state code, the customer-profile columns), NULL for the uuids and the conversion instant.
 // uq_crm_leads_tenant_manual_phone refuses a phone the company already holds (a present one only).
@@ -709,6 +758,13 @@ func (q *Queries) InsertCrmLeads(ctx context.Context, arg InsertCrmLeadsParams) 
 		arg.AssignmentVersions,
 		arg.PendingOwnerMobiles,
 		arg.PendingOwnerEmails,
+		arg.LostAts,
+		arg.LostByMembershipIds,
+		arg.LostReasons,
+		arg.ProductRanges,
+		arg.DosageForms,
+		arg.PendingNotes,
+		arg.PendingFollowUpAts,
 	)
 	return err
 }
@@ -831,7 +887,7 @@ func (q *Queries) ListCrmLeadIDsBySourceKeys(ctx context.Context, arg ListCrmLea
 }
 
 const listCrmLeadsForUpdate = `-- name: ListCrmLeadsForUpdate :many
-SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank
+SELECT l.id, l.tenant_id, l.source_purchase_id, l.source_platform_lead_id, l.stage, l.temperature, l.contact_name, l.phone_e164, l.city, l.district, l.pincode, l.business_type, l.medicine_system, l.order_value, l.buy_timeline, l.has_drug_licence, l.has_gst, l.gst_verified, l.product_ranges, l.dosage_forms, l.extra_profile, l.assignee_membership_id, l.assigned_at, l.converted_at, l.converted_by_membership_id, l.lost_at, l.lost_by_membership_id, l.lost_reason, l.created_at, l.created_by_membership_id, l.assignment_version, l.profile_updated_at, l.profile_updated_by_membership_id, l.contact_name_key, l.state_code, l.gstin, l.address_line1, l.address_line2, l.drug_licence_numbers, l.contact_person, l.import_id, l.operator_person_id, l.source_key, l.pending_owner_mobile, l.pending_owner_email, l.last_contacted_at, l.next_follow_up_at, l.phone_key, l.city_key, l.gstin_key, l.temperature_rank, l.pending_note, l.pending_follow_up_at
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS id ORDER BY id) x
 CROSS  JOIN LATERAL (
     SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
@@ -847,7 +903,8 @@ CROSS  JOIN LATERAL (
            profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
            gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
            pending_owner_mobile, pending_owner_email,
-       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at
     FROM   crm.crm_leads ld
     WHERE  ld.id = x.id
     FOR    UPDATE) l
@@ -927,6 +984,65 @@ func (q *Queries) ListCrmLeadsForUpdate(ctx context.Context, arg ListCrmLeadsFor
 			&i.CityKey,
 			&i.GstinKey,
 			&i.TemperatureRank,
+			&i.PendingNote,
+			&i.PendingFollowUpAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listImportedLeadsPendingStep = `-- name: ListImportedLeadsPendingStep :many
+SELECT id, assignee_membership_id, stage, created_by_membership_id, import_id, source_key,
+       pending_note, pending_follow_up_at
+FROM   crm.crm_leads
+WHERE  tenant_id = $1
+  AND  id = ANY($2::uuid[])
+  AND  (pending_note IS NOT NULL OR pending_follow_up_at IS NOT NULL)
+`
+
+type ListImportedLeadsPendingStepParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+type ListImportedLeadsPendingStepRow struct {
+	ID                    pgtype.UUID
+	AssigneeMembershipID  pgtype.UUID
+	Stage                 string
+	CreatedByMembershipID pgtype.UUID
+	ImportID              pgtype.UUID
+	SourceKey             *string
+	PendingNote           *string
+	PendingFollowUpAt     pgtype.Timestamptz
+}
+
+// The leads of an import chunk that still carry the next step their row named (a note and a follow-up date),
+// with what the subscriber needs to turn it into a note and one reminder: the owner now, the stage, the
+// import and key. Served by the primary key.
+func (q *Queries) ListImportedLeadsPendingStep(ctx context.Context, arg ListImportedLeadsPendingStepParams) ([]ListImportedLeadsPendingStepRow, error) {
+	rows, err := q.db.Query(ctx, listImportedLeadsPendingStep, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListImportedLeadsPendingStepRow
+	for rows.Next() {
+		var i ListImportedLeadsPendingStepRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssigneeMembershipID,
+			&i.Stage,
+			&i.CreatedByMembershipID,
+			&i.ImportID,
+			&i.SourceKey,
+			&i.PendingNote,
+			&i.PendingFollowUpAt,
 		); err != nil {
 			return nil, err
 		}

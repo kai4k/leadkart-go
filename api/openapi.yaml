@@ -9401,6 +9401,100 @@ paths:
         '422': { description: "`inbox_payload_invalid`: the held payload is not a row of this kind; `errors` always names the member (`unknown_field`, `invalid`, or `payload: invalid`)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/leads/bulk:
+    post:
+      tags: [crm]
+      summary: Import leads in chunks, row by row (the Leads sheet of the leads workbook)
+      description: |
+        Leads workbook importer (`docs/import/leads-workbook-v1.md`, sheet Leads). CRM owns the `leads` kind: each row
+        lands as a lead of source `imported` at the stage and temperature it names (stage blank: `new`, temperature
+        blank: `warm`), carrying the import and the row's `source_key`. The chunk contract is the customers one
+        (`POST /crm/customers/bulk`): 1 to 500 rows under the 1 MiB body limit, a dry run first, `import_id` on every later
+        chunk, 200 `{import_id, results}` for a dry run and a commit alike, a row problem never refuses the chunk.
+
+        Every row ends in one state:
+        - `created` / `incomplete`: a lead (`incomplete` misses `phone`, `pincode`, `address`, `state_code` or `owner`;
+          `missing_fields` names each). Its owner is matched by `owner_mobile` or `owner_email`, never by name; nobody
+          holding them yet leaves the lead waiting for that member. A value that cannot be kept is left out with a note
+          (`invalid`, `too_long`). A lost row without `lost_reason` lands with the reason `Not given (imported)` and a
+          `defaulted` note on `lost_reason`.
+        - `already_there`: its source key was imported before (as a lead or a customer: one key space); skipped.
+        - `to_fix`: `reasons` say why; a commit holds the row in the Import inbox. `required` / `too_long` on
+          `source_key` or `name`; `duplicate_in_workbook`; `invalid` on `stage` or `temperature` (an unknown value);
+          `clashes_with` on `phone` (a lead of the company holds it, `record_id`, or an earlier row of the import,
+          `ref`): one phone is one lead.
+
+        `notes` becomes the lead's note and `next_follow_up` (`YYYY-MM-DD`, 10:00 of the company day, or
+        `YYYY-MM-DD HH:MM`) one reminder for the lead's owner (the importer when nobody owns it yet), written
+        asynchronously after the commit; a lost lead takes no reminder (`lead_terminal` note).
+
+        A commit is one transaction: its leads, the keys they claim, its to-fix rows held in the inbox and one
+        `crm.leads_imported.v1` event (the import log, `GET /imports?kind=leads`). `X-Command-Id` is required on a commit and
+        replays the stored 200 to a retry. Every chunk spends one token of the company's bulk import budget.
+
+        Gate `crm.leads.import` (admin tier). LeadKart staff import through an impersonation session.
+      parameters:
+        - name: X-Command-Id
+          in: header
+          required: false
+          description: The chunk's idempotency key (UUID). Required on a commit; a dry run may omit it.
+          schema: { type: string, format: uuid, minLength: 36, maxLength: 36 }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkImportLeadsRequest' }
+      responses:
+        '200':
+          description: Every row's outcome, in row order
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of an earlier chunk with the same `X-Command-Id`."
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkLandingAnswer' }
+        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: "`import_conflict`: a key or phone was taken under the commit; nothing was written", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/crm/leads/bulk/retry:
+    post:
+      tags: [crm]
+      summary: Land one held lead row of the Import inbox again
+      description: |
+        The retry of a leads row the Import inbox holds: CRM reads the held row at the `version` the caller read and lands its
+        payload under the row's import, as a one-row chunk (the rules of `POST /crm/leads/bulk`). It spends none of the
+        company's bulk budget. `X-Command-Id` is required. 404 `inbox_row_not_found`; 409 `inbox_row_closed`,
+        `version_conflict` or `import_conflict`; 422 `inbox_payload_invalid`.
+
+        Gate `crm.leads.import` (admin tier).
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkRetryRequest' }
+      responses:
+        '200':
+          description: The row's outcome
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkRetryAnswer' }
+        '400': { description: "`import_request_invalid` or `import_command_id_required`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: "`inbox_row_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`inbox_row_closed`, `version_conflict` or `import_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`inbox_payload_invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/crm/reminders:
     get:
       tags: [crm]
@@ -11933,7 +12027,7 @@ paths:
         `kind` is required (400 `invalid_filter` without it or for a value outside `ImportKind`); reading a kind
         needs that kind's import permission (`users`: `identity.users.import`; `suppliers`, `opening_payables`:
         `purchase.suppliers.import`; `products`, `batches`: `inventory.catalog.import`; `customers`:
-        `crm.customers.import`; `customer_accounts`, `opening_receivables`: `orders.customers.import`), else 403
+        `crm.customers.import`; `leads`, `lead_follow_ups`: `crm.leads.import`; `customer_accounts`, `opening_receivables`: `orders.customers.import`), else 403
         `forbidden`. The route admits a caller holding the import permission of any kind. LeadKart staff read a
         company's `users` log inside its operator scope (`X-Tenant-Id`) through the platform equivalents
         (`platform.users.create`, `platform.users.manage`); the workbook kinds have none: staff import and read them
@@ -11941,7 +12035,7 @@ paths:
 
         An import LeadKart staff ran reads `by_support: true` with no `actor_membership_id`; `operator_person_id` (the
         staff person) is answered to a platform operator only, never to the company (ADR 0076).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: kind
           in: query
@@ -11969,7 +12063,7 @@ paths:
       description: |
         One line of the import log (see `GET /imports`). Another company's import, and an import of a kind the caller
         may not read, are both 404 `import_not_found`: neither is the caller's to see.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import, platform.users.create, platform.users.manage]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import, platform.users.create, platform.users.manage]
       parameters:
         - name: importId
           in: path
@@ -11997,13 +12091,13 @@ paths:
         The Import inbox (ADR 0081): the rows a workbook import held to fix (`to_fix`), newest first, keyset-paginated
         (`cursor`, `page_size`) on the time each was held. `kind` (repeatable) keeps the rows of those workbook kinds; each
         needs that kind's import permission (`suppliers`, `opening_payables`: `purchase.suppliers.import`; `products`,
-        `batches`: `inventory.catalog.import`; `customers`: `crm.customers.import`; `customer_accounts`,
+        `batches`: `inventory.catalog.import`; `customers`: `crm.customers.import`; `leads`, `lead_follow_ups`: `crm.leads.import`; `customer_accounts`,
         `opening_receivables`: `orders.customers.import`), else 403
         `forbidden`. Without `kind` the list holds every kind the caller may import. `import_id` keeps one import's
         rows; `status` keeps `open` (the default), `resolved` or `dismissed` rows. The route admits a caller holding the
         import permission of any kind (the import log's gate, `GET /imports`), so a caller who may import only `users`
         reads an empty page; LeadKart staff read the inbox inside an impersonation session.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - name: kind
           in: query
@@ -12043,7 +12137,7 @@ paths:
         `waiting_for` names this row's kind and source key, of a kind the caller may import (a child of another kind is
         left out), the oldest 100 at most, with `waiting_children_total` counting them all. Another company's row,
         and a row of a kind the caller may not import, are both 404 `inbox_row_not_found`.
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XTenantId'
@@ -12075,7 +12169,7 @@ paths:
         409 `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when the row is resolved or
         dismissed; 409 `inbox_row_duplicate` when the edit makes it the same as another open row of the inbox
         (`twin_row_id` names that row). 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -12110,7 +12204,7 @@ paths:
         waiting for it, of any kind, stays open with the reason `parent_dismissed` (in chunks of at most 500 rows). 409
         `version_conflict` when `version` is not the row's; 409 `inbox_row_closed` when it is resolved or dismissed
         already. 200 is the row as `GET /imports/inbox/{rowId}` answers it (ADR 0074).
-      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, orders.customers.import]
+      x-required-permissions: [identity.users.import, purchase.suppliers.import, inventory.catalog.import, crm.customers.import, crm.leads.import, orders.customers.import]
       parameters:
         - $ref: '#/components/parameters/InboxRowId'
         - $ref: '#/components/parameters/XCommandId'
@@ -12897,12 +12991,12 @@ components:
 
     ImportKind:
       type: string
-      enum: [suppliers, products, batches, users, customers, customer_accounts, opening_receivables, opening_payables]
+      enum: [suppliers, products, batches, users, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables]
       description: "What an import creates: the closed list of bulk import kinds (`bulkimport.Kinds()`). One (sheet, kind) is one import: a Customers sheet makes a `customers` and a `customer_accounts` import, an Open bills sheet up to an `opening_receivables` and an `opening_payables` one."
 
     ImportRowKind:
       type: string
-      enum: [suppliers, products, batches, customers, customer_accounts, opening_receivables, opening_payables]
+      enum: [suppliers, products, batches, customers, leads, lead_follow_ups, customer_accounts, opening_receivables, opening_payables]
       description: "The import kinds that land row by row (`bulkimport` `Kind.LandsPerRow`): every `ImportKind` but `users`. A row of one of them that cannot land waits in the Import inbox; the inbox rows, their children, the inbox `kind` filter and data completeness `to_fix` name these."
 
     ImportStatus:
@@ -13983,6 +14077,56 @@ components:
         assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
         assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
         rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/CustomerImportRow' } }
+
+    LeadImportRow:
+      type: object
+      additionalProperties: false
+      description: |
+        One lead as the Leads sheet has it, for the `leads` kind (CRM, `POST /crm/leads/bulk`, permission `crm.leads.import`):
+        every value a string, parsed by Go. The profile members read as the customer's do (`CustomerImportRow`).
+      properties:
+        source_key: { type: string, description: "The exporter's stable key of the lead (at most 200 characters); required. Leads and customers share one key space." }
+        name: { type: string, description: "The lead's name (at most 200 characters); required." }
+        contact_person: { type: string }
+        phone: { type: string, description: "An Indian mobile, as people write it. One phone is one lead: a clash is `to_fix`." }
+        email: { type: string }
+        address_line1: { type: string }
+        address_line2: { type: string }
+        city: { type: string }
+        district: { type: string }
+        pincode: { type: string }
+        state: { type: string }
+        gstin: { type: string }
+        pan: { type: string }
+        drug_licence_numbers: { type: string }
+        has_drug_licence: { type: string, description: "Yes or No." }
+        has_gst: { type: string, description: "Yes or No." }
+        business_type: { type: string, description: "PCD or Third party." }
+        medicine_system: { type: string, description: "Allopathic or Ayurvedic." }
+        order_value: { type: string, description: "Below 5000, Upto 25000, Upto 50000 or Above 50000." }
+        buy_timeline: { type: string, description: "Within week, Within 15 days or Within month." }
+        product_ranges: { type: string, description: "Up to 20 values split by `;` or `,`." }
+        dosage_forms: { type: string, description: "Up to 20 values split by `;` or `,`." }
+        stage: { type: string, description: "new, contacted, interested, negotiation, converted or lost; blank is new; any other value is `to_fix` (`invalid`)." }
+        temperature: { type: string, description: "hot, warm, cold or dead; blank is warm; any other value is `to_fix` (`invalid`)." }
+        lost_reason: { type: string, description: "Of a lost lead; blank lands `Not given (imported)` with a `defaulted` note." }
+        next_follow_up: { type: string, description: "`YYYY-MM-DD` (10:00 of the company day) or `YYYY-MM-DD HH:MM`; becomes one reminder, none for a lost lead." }
+        notes: { type: string, description: "Becomes one note on the lead (at most 2000 characters)." }
+        owner_mobile: { type: string, description: "The owner by the mobile on their membership; matched as the customers' `owner_mobile`." }
+        owner_email: { type: string, description: "The owner by sign-in email; matched as the customers' `owner_email`." }
+
+    BulkImportLeadsRequest:
+      type: object
+      additionalProperties: false
+      required: [dry_run, file_name, last_chunk, rows]
+      properties:
+        dry_run: { type: boolean, description: "Each row's state only: nothing is written." }
+        import_id: { type: string, format: uuid, description: "Go's: minted on the first dry run and sent on every later chunk. A commit must send it." }
+        file_name: { type: string, minLength: 1, maxLength: 255, description: "The file the rows came from (trimmed)." }
+        last_chunk: { type: boolean, description: "This is the import's final chunk." }
+        assume_keys: { type: object, additionalProperties: { type: array, items: { type: string } }, description: "Dry runs only: per kind, the keys the run takes as landed; at most 1,500 in all." }
+        assume_taken: { $ref: '#/components/schemas/BulkAssumeTaken' }
+        rows: { type: array, minItems: 1, maxItems: 500, items: { $ref: '#/components/schemas/LeadImportRow' } }
 
     CustomerAccountImportRow:
       type: object

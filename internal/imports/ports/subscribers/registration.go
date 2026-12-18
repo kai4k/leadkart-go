@@ -80,5 +80,6 @@ func CRMHandlers(crm *CRMChunksSubscriber) []cqrs.EventHandler {
 	}
 	return []cqrs.EventHandler{
 		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerCustomersImported, crm.HandleCustomersImported)),
+		messaging.ReplaySafe(cqrs.NewEventHandler(HandlerLeadsImported, crm.HandleLeadsImported)),
 	}
 }

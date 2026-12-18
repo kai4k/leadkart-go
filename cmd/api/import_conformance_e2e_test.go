@@ -117,7 +117,8 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 	cascade := [][]cqrs.EventHandler{
 		inventorysubscribers.Handlers(nil, nil, nil, rig.inventory, nil, nil, nil),
 		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.relinks}, silentLogger())),
-		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger())),
+		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger()).WithLeads(*crm.Commands.ImportLeads)),
+		crmsubscribers.ImportedLeadStepsHandlers(newImportedLeadSteps(importPool)),                // the lead's note and reminder, as the worker runs them
 		ownerRelinkHandlers(newOwnerRelink(importPool), opts.ownerChunksOnly, &rig.ownerRelinked), // lane OW, as the worker runs it
 		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, silentLogger())),
 		purchasesubscribers.HeldRowsReleasedHandlers(purchasesubscribers.NewHeldRowsReleasedSubscriber(*apps.Purchase.Commands.ImportSuppliers, *apps.Purchase.Commands.ImportOpeningPayables, silentLogger())),

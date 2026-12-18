@@ -174,7 +174,6 @@ func TestCustomerLeadsRead_UsesItsPartialIndexUnderCustomAndGenericPlans(t *test
 		// "phone_e164 IS NULL" just as narrowly, and sorts that slice
 		{map[string]any{"missing": crmlead.FieldPhone}, [][]string{customers, {"idx_crm_leads_tenant_phone"}}},
 		{map[string]any{"missing": crmlead.FieldPincode}, [][]string{customers}},
-		{map[string]any{"source_set": true, "want_imported": true}, [][]string{customers}},
 	} {
 		named := leadListNamed(tenantID, tc.named)
 		args := st.Args(t, nil, named)

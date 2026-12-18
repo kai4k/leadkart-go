@@ -118,7 +118,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 		ImportProducts: &inventorycommand.ImportProductsHandler{}, ImportBatches: &inventorycommand.ImportBatchesHandler{}}}
 	inventoryports.AddRoutes(mux, log, inventory, verifier, validator)
 	// CRM serves its customers import only when wired (cmd/api): mounted wired, as in production
-	crm := crmapp.Application{Commands: crmapp.Commands{ImportCustomers: &crmcommand.ImportCustomersHandler{}}}
+	crm := crmapp.Application{Commands: crmapp.Commands{ImportCustomers: &crmcommand.ImportCustomersHandler{}, ImportLeads: &crmcommand.ImportLeadsHandler{}}}
 	crmports.AddRoutes(mux, log, crm, verifier, validator)
 	tasksports.AddRoutes(mux, log, tasksapp.Application{}, verifier, validator)
 	dispatchports.AddRoutes(mux, log, dispatchapp.Application{}, verifier, validator)

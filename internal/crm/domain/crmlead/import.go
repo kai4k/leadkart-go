@@ -47,6 +47,56 @@ func GapFields() []string {
 // adapter that stores a chunk batches its customers' events into one integration event. Returns
 // [ErrInvalid] (wrapped) on violation.
 func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+	st := ImportedState{Stage: StageConverted, Temperature: TemperatureWarm}
+	l, err := buildImported(id, tenantID, p, origin, st, createdByMembershipID, operator, now)
+	if err != nil {
+		return nil, err
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	return l, nil
+}
+
+// ImportedState is what a lead row of the leads workbook brings beyond the profile: where the lead stands, why
+// it was lost (a lost lead only), and the next step the row names, which waits on the lead until its import
+// event is taken in (a note and the next follow-up, [CrmLead.PendingNote], [CrmLead.PendingFollowUpAt]).
+type ImportedState struct {
+	Stage             Stage
+	Temperature       Temperature
+	LostReason        string
+	PendingNote       string
+	PendingFollowUpAt time.Time
+}
+
+// NewImportedLead constructs a lead a leads workbook import created: like [NewImported], at the stage and
+// temperature the row says (converted: converted at now; lost: lost at now, with the row's reason, which is
+// required). Returns [ErrInvalid] (wrapped) on violation.
+func NewImportedLead(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, st ImportedState, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+	l, err := buildImported(id, tenantID, p, origin, st, createdByMembershipID, operator, now)
+	if err != nil {
+		return nil, err
+	}
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	return l, nil
+}
+
+// buildImported is the validated imported lead the two factories share, before it records that it was registered.
+func buildImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin, st ImportedState, createdByMembershipID string, operator uuid.UUID, now time.Time) (*CrmLead, error) {
+	switch {
+	case !st.Stage.IsValid():
+		return nil, fmt.Errorf("%w: stage %q", ErrInvalid, st.Stage)
+	case !st.Temperature.IsValid():
+		return nil, fmt.Errorf("%w: temperature %q", ErrInvalid, st.Temperature)
+	case st.Stage == StageLost && strings.TrimSpace(st.LostReason) == "":
+		return nil, fmt.Errorf("%w: a lost lead carries its reason", ErrInvalid)
+	case st.Stage != StageLost && st.LostReason != "":
+		return nil, fmt.Errorf("%w: a reason belongs to a lost lead", ErrInvalid)
+	}
+	if err := textlimit.Bytes("reason", st.LostReason, lostReasonMax); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if err := textlimit.Bytes("pending_note", st.PendingNote, PendingNoteMax); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	if err := validateUUIDString("id", id.String()); err != nil {
 		return nil, err
 	}
@@ -67,19 +117,24 @@ func NewImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origin,
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
 	l := &CrmLead{
-		id:                      id,
-		tenantID:                tenantID,
-		profile:                 p,
-		stage:                   StageConverted,
-		temperature:             TemperatureWarm,
-		origin:                  &origin,
-		convertedAt:             now,
-		convertedByMembershipID: createdByMembershipID,
-		createdAt:               now,
-		createdByMembershipID:   createdByMembershipID,
-		operatorPersonID:        operator,
+		id:                    id,
+		tenantID:              tenantID,
+		profile:               p,
+		stage:                 st.Stage,
+		temperature:           st.Temperature,
+		origin:                &origin,
+		pendingNote:           st.PendingNote,
+		pendingFollowUpAt:     st.PendingFollowUpAt,
+		createdAt:             now,
+		createdByMembershipID: createdByMembershipID,
+		operatorPersonID:      operator,
 	}
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredImport, Origin: &origin, Stage: l.stage, At: now})
+	switch st.Stage {
+	case StageConverted:
+		l.convertedAt, l.convertedByMembershipID = now, createdByMembershipID
+	case StageLost:
+		l.lostAt, l.lostByMembershipID, l.lostReason = now, createdByMembershipID, st.LostReason
+	}
 	return l, nil
 }
 
@@ -190,3 +245,12 @@ func snapshotGSTIN(number string) string {
 	}
 	return n
 }
+
+// PendingNoteMax bounds the note an imported lead carries until its import event is taken in, in bytes.
+const PendingNoteMax = 2000
+
+// PendingNote is the note the lead's workbook row carried, waiting to become the lead's note; "" for none.
+func (l *CrmLead) PendingNote() string { return l.pendingNote }
+
+// PendingFollowUpAt is the next follow-up the lead's workbook row named, waiting to become a reminder; zero for none.
+func (l *CrmLead) PendingFollowUpAt() time.Time { return l.pendingFollowUpAt }

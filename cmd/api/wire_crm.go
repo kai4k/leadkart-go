@@ -44,6 +44,8 @@ func wireCrm(deps hostDeps) crmapp.Application {
 	assignLead := crmcommand.NewAssignLeadHandler(leads, history, reminders, tx, tree, now, newHistoryID)
 	importCustomers := crmcommand.NewImportCustomersHandler(tx, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7).
 		WithOwners(bridges.NewOwnerDirectory(tx), history, newHistoryID)
+	importLeads := crmcommand.NewImportLeadsHandler(tx, leads, leads, deps.HeldRows, crmadapters.NewOutboxEnqueuer(), now, newCrmLeadID, ids.NewV7).
+		WithOwners(bridges.NewOwnerDirectory(tx), history, newHistoryID)
 	return crmapp.Application{
 		// the team tier of the lead scope walks the reporting tree (ADR 0075, 0076); the same
 		// reader names who has left and who stands in for them
@@ -67,6 +69,7 @@ func wireCrm(deps hostDeps) crmapp.Application {
 			CancelReminder:        crmcommand.NewCancelReminderHandler(reminders, leads, now),
 			RescheduleReminder:    crmcommand.NewRescheduleReminderHandler(reminders, leads, now),
 			ImportCustomers:       &importCustomers,
+			ImportLeads:           &importLeads,
 		},
 		Queries: crmapp.Queries{
 			GetLead:       crmquery.NewGetLeadHandler(leads),

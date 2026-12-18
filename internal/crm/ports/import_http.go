@@ -20,6 +20,7 @@ import (
 // The bulk import route this module serves (design 2026-12-12 §4.9); [AddBulkRoutes] registers it by a
 // literal pattern, which the route gates scan.
 const customersBulkPath = "/api/v1/crm/customers/bulk"
+const leadsBulkPath = "/api/v1/crm/leads/bulk"
 
 // What a failed retry logs.
 const retryCustomersWhat = "crm: retry customers import row"
@@ -41,6 +42,11 @@ func AddBulkRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, budg
 	if h := a.Commands.ImportCustomers; h != nil {
 		mux.Handle("POST /api/v1/crm/customers/bulk", imp(handleImportCustomers(log, h, budget)))
 		mux.Handle("POST /api/v1/crm/customers/bulk/retry", imp(retryCustomers(log, h)))
+	}
+	leadsImp := authn.RequirePermission(verifier, validator, permission.IdentityPermissions.Crm.Leads.Import)
+	if h := a.Commands.ImportLeads; h != nil {
+		mux.Handle("POST /api/v1/crm/leads/bulk", leadsImp(handleImportLeads(log, h, budget)))
+		mux.Handle("POST /api/v1/crm/leads/bulk/retry", leadsImp(retryLeads(log, h)))
 	}
 }
 
@@ -68,5 +74,22 @@ func retryCustomers(log *slog.Logger, h *command.ImportCustomersHandler) http.Ha
 // BulkRoutes are the bulk import routes this module serves: cmd/api composes every module's into the
 // idempotency middleware's oversize answer.
 func BulkRoutes() []bulkimporthttp.Route {
-	return []bulkimporthttp.Route{{Kind: bulkimport.KindCustomers, Path: customersBulkPath}}
+	return []bulkimporthttp.Route{{Kind: bulkimport.KindCustomers, Path: customersBulkPath}, {Kind: bulkimport.KindLeads, Path: leadsBulkPath}}
+}
+
+// handleImportLeads is POST /api/v1/crm/leads/bulk: the per-row landing contract (bulkimporthttp.Handler), as
+// the customers route answers it; the leads it lands carry the stage, temperature and owner their rows name.
+func handleImportLeads(log *slog.Logger, h *command.ImportLeadsHandler, budget bulkimporthttp.Limiter) http.Handler {
+	return bulkimporthttp.Handler(log, "crm: import leads", authn.ImportCaller, budget,
+		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, req bulkimport.LandingRequest[command.ImportLeadRow], commandID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, command.ImportLeadsCommand{TenantID: tenant.ID(tid), Actor: actor, Request: req, CommandID: commandID})
+		})
+}
+
+// retryLeads is POST /api/v1/crm/leads/bulk/retry: the shared retry of a held row of the leads kind.
+func retryLeads(log *slog.Logger, h *command.ImportLeadsHandler) http.Handler {
+	return bulkimporthttp.RetryHandler(log, "crm: retry leads import row", authn.ImportCaller, authn.ImportableKinds,
+		func(ctx context.Context, tid tenancy.ID, actor bulkimport.Actor, retry *bulkimport.RetryOf, commandID uuid.UUID) (bulkimport.LandingResult, error) {
+			return h.Handle(ctx, command.ImportLeadsCommand{TenantID: tenant.ID(tid), Actor: actor, CommandID: commandID, Retry: retry})
+		})
 }

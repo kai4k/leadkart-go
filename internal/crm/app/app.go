@@ -73,6 +73,8 @@ type Commands struct {
 	// ImportCustomers is the customers kind of the workbook importer (D5); nil until the composition root wires it,
 	// and an unwired CRM serves no such route.
 	ImportCustomers *command.ImportCustomersHandler
+	// ImportLeads is the leads kind of the importer; nil until the composition root wires it.
+	ImportLeads *command.ImportLeadsHandler
 }
 
 // Queries aggregates all CRM query handlers. Read-side only — no state

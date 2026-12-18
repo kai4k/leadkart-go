@@ -46,13 +46,15 @@ const (
 	KindBatches            Kind = "batches"
 	KindUsers              Kind = "users"
 	KindCustomers          Kind = "customers"
+	KindLeads              Kind = "leads"
+	KindLeadFollowUps      Kind = "lead_follow_ups"
 	KindCustomerAccounts   Kind = "customer_accounts"
 	KindOpeningReceivables Kind = "opening_receivables"
 	KindOpeningPayables    Kind = "opening_payables"
 )
 
 var kinds = []Kind{
-	KindSuppliers, KindProducts, KindBatches, KindUsers, KindCustomers, KindCustomerAccounts,
+	KindSuppliers, KindProducts, KindBatches, KindUsers, KindCustomers, KindLeads, KindLeadFollowUps, KindCustomerAccounts,
 	KindOpeningReceivables, KindOpeningPayables,
 }
 

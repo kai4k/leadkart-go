@@ -110,11 +110,13 @@ func (i ID) String() string { return string(i) }
 // Field length caps. Mirror the CHECK constraints in migration
 // 20260602000001 so domain validation matches DB validation.
 const (
-	contactNameMin  = 1
-	contactNameMax  = 200
-	lostReasonMax   = 1000
-	mobileE164Regex = `^\+91[0-9]{10}$` // matches BRD §5 phone-format
-	pincodeRegex    = `^[1-9][0-9]{5}$` // canon: India-Post, first digit 1-9 (rejects 000000)
+	contactNameMin = 1
+	contactNameMax = 200
+	lostReasonMax  = 1000
+	// LostReasonMaxChars is the most characters of a lost reason an import keeps (the byte bound is 1000, 4 bytes a character at most).
+	LostReasonMaxChars = 250
+	mobileE164Regex    = `^\+91[0-9]{10}$` // matches BRD §5 phone-format
+	pincodeRegex       = `^[1-9][0-9]{5}$` // canon: India-Post, first digit 1-9 (rejects 000000)
 )
 
 // pincodePattern is the compiled India-Post pincode rule (BRD §A-B.1),
@@ -210,6 +212,9 @@ type CrmLead struct {
 	assignmentVersion int64
 	// pendingOwner is the owner an imported customer nobody owns waits for (lane OW); zero otherwise.
 	pendingOwner OwnerKeys
+	// pendingNote and pendingFollowUpAt are an imported lead's next step until its import event is taken in ([NewImportedLead]).
+	pendingNote       string
+	pendingFollowUpAt time.Time
 
 	// Lifecycle metadata.
 	convertedAt             time.Time
