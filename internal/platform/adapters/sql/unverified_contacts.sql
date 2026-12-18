@@ -60,7 +60,7 @@ WHERE  id = $1;
 -- a walk that kept two filters in its WHERE would have the index serve one and drop rows for the other under its LIMIT, and the budget
 -- would count rows that had passed, not rows read. The reader (the Go side of this file) chooses the walk: a mobile number
 -- walks idx_uvc_mobile_created, else a city idx_uvc_city_created, else a geo state idx_uvc_state_geo_created, else a state
--- idx_uvc_state_created_keyset (one walk per state), else idx_uvc_created; the callback queue walks idx_uvc_callback (the busy contacts with a
+-- idx_uvc_<state>_created (its partial index, one walk per state), else idx_uvc_created; the callback queue walks idx_uvc_callback (the busy contacts with a
 -- callback; callback_due is a range of that index); a name search walks idx_uvc_name_key on the prefix range, in name order. The selector
 -- `walk` is folded away by the custom plan. The walk stops after scan_budget index rows however few of them match (it reads one more, the
 -- look-ahead row, to know the index goes on; that row is neither returned nor part of the cursor); with no residual filter every row it reads is
