@@ -99,6 +99,7 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("request: %v", err)
 	}
+	requireCountIsNonFailedRows(t, "a request")
 	if err := f.update(func(l *platformlead.PlatformLead) error {
 		p, _ := l.Purchase(pid)
 		if p.State() != platformlead.PurchasePending || l.PurchaseCount() != 1 {
@@ -113,6 +114,7 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 	if got.PurchaseCount() != 0 {
 		t.Errorf("PurchaseCount after a failed purchase = %d, want 0", got.PurchaseCount())
 	}
+	requireCountIsNonFailedRows(t, "a failure")
 	// A failed purchase is kept and does not block the next request.
 	if err := f.update(func(l *platformlead.PlatformLead) error {
 		p, _ := l.Purchase(pid)
@@ -123,6 +125,7 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("request after a failed purchase: %v", err)
 	}
+	requireCountIsNonFailedRows(t, "a request after a failure")
 }
 
 func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
@@ -211,5 +214,20 @@ func TestPlatformLeadRepository_ListingChangeIsPublished(t *testing.T) {
 	types := platformEventTypes(fix.forwardAndWait(t, 2)) // the verified lead, then the listing change
 	if types[1] != "platform.lead_listing_changed.v1" {
 		t.Errorf("event types = %v, want the listing change last", types)
+	}
+}
+
+// requireCountIsNonFailedRows pins what the browse relies on to leave the purchases out of its exclusive arm: a lead's stored
+// purchase_count is exactly its stored purchases that are not failed (both are written in the one save of the lead, so no settled
+// state, and no read between two statements of a save, sees them apart).
+func requireCountIsNonFailedRows(t *testing.T, after string) {
+	t.Helper()
+	var count, rows int
+	if err := ownerConn(t).QueryRow(t.Context(), `SELECT pl.purchase_count, (SELECT count(*) FROM platform.lead_purchases lp WHERE lp.lead_id = pl.id AND lp.state <> 'failed')
+		FROM platform.platform_leads pl`).Scan(&count, &rows); err != nil {
+		t.Fatalf("read the count and the rows: %v", err)
+	}
+	if count != rows {
+		t.Errorf("after %s: purchase_count %d, non-failed purchases %d", after, count, rows)
 	}
 }

@@ -530,3 +530,49 @@ func TestFollowDoNotContact_AppliesOnlyNewerVersions(t *testing.T) {
 		}
 	})
 }
+
+// The browse leaves the purchases out of the exclusive arm because an open exclusive lead (a limit of one, a count below it)
+// has no non-failed purchase by anyone. That holds only while the count is exactly the lead's purchases that are not failed,
+// after every transition of the purchase saga: a request adds one of each, a confirmation neither, a failure takes both away.
+func TestPurchaseCount_IsTheNonFailedPurchasesAfterEveryTransition(t *testing.T) {
+	t.Parallel()
+	nonFailed := func(l *platformlead.PlatformLead) int {
+		n := 0
+		for _, p := range l.Purchases() {
+			if p.State() != platformlead.PurchaseFailed {
+				n++
+			}
+		}
+		return n
+	}
+	check := func(t *testing.T, l *platformlead.PlatformLead, after string) {
+		t.Helper()
+		if l.PurchaseCount() != nonFailed(l) {
+			t.Errorf("after %s: PurchaseCount %d, non-failed purchases %d", after, l.PurchaseCount(), nonFailed(l))
+		}
+	}
+	l := newLead(t)
+	check(t, l, "listing")
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	check(t, l, "a request")
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
+	check(t, l, "a second request")
+	if _, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a confirmation")
+	if _, err := l.ConfirmPurchase(purchaseP1, "paid", 100, now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a repeated confirmation")
+	if _, err := l.FailPurchase(purchaseP2, "allowance_exhausted", now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a failure")
+	if _, err := l.FailPurchase(purchaseP2, "allowance_exhausted", now); err != nil {
+		t.Fatal(err)
+	}
+	check(t, l, "a repeated failure")
+	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
+	check(t, l, "a request after a failure")
+}
