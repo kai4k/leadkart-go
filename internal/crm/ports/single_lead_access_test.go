@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	cmdquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/app/query/querytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
@@ -330,7 +331,7 @@ func TestReminders_FollowTheLeadsScopeNotTheRemindersAssignee(t *testing.T) {
 			}
 			return l.AssigneeMembershipID()
 		}
-		w.app.Queries.ListPendingReminders = cmdquery.NewListPendingRemindersHandler(w.reminders)
+		w.app.Queries.ListFollowUps = querytest.FollowUps(w.reminders, pinnedFollowUpNow, nil)
 		return w
 	}
 	t.Run("the reminded member outside the lead's scope", func(t *testing.T) {
@@ -456,5 +457,35 @@ func TestReminderCreate_BodyIDReachesTheCommandCanonical(t *testing.T) {
 	page, err := w.reminders.ListPagePending(t.Context(), tenant.ID(w.tenantID), reminder.PendingFilter{AssigneeMembershipID: w.other}, pagination.Cursor{}, 10)
 	if err != nil || len(page.Items) != 1 {
 		t.Fatalf("reminders assigned to the canonical id: %d (err %v), want 1", len(page.Items), err)
+	}
+}
+
+// Fix wave 2 F3: a lost lead takes no reminder: 409 lead_terminal, nothing created; a converted lead does.
+func TestCreateReminder_ALostLeadIsRefused409(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		end  func(l *crmlead.CrmLead, by string, at time.Time) error
+		want int
+	}{
+		"lost":      {func(l *crmlead.CrmLead, by string, at time.Time) error { return l.Lose(by, "gone", at) }, http.StatusConflict},
+		"converted": {func(l *crmlead.CrmLead, by string, at time.Time) error { return l.Convert(by, at) }, http.StatusCreated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newAccessWorld(t)
+			if err := w.leads.UpdateByID(t.Context(), tenant.ID(w.tenantID), crmlead.ID(w.leadID), func(l *crmlead.CrmLead) (bool, error) {
+				return true, tc.end(l, w.owner, time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rt := accessRoute{handler: func(w *accessWorld) http.Handler { return handleCreateReminder(silentLog(), w.app) }, body: `{"assigned_to_membership_id":"__OWNER__","due_at":"2030-01-01T00:00:00Z"}`, pathKey: "leadId"}
+			rec := rt.call(t, w, w.claims(w.owner))
+			if rec.Code != tc.want {
+				t.Fatalf("%d %s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+			if tc.want == http.StatusConflict && !strings.Contains(rec.Body.String(), `"`+errCodeLeadTerminal+`"`) {
+				t.Errorf("body %s lacks %s", rec.Body.String(), errCodeLeadTerminal)
+			}
+		})
 	}
 }

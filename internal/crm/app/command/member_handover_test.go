@@ -31,7 +31,7 @@ type handoverReads struct {
 }
 
 func (r *handoverReads) leadsOf(ctx context.Context, member string) []*crmlead.CrmLead {
-	page, _ := r.w.leads.ListPage(ctx, testTenantID, crmlead.ListFilter{AssigneeMembershipID: member}, pagination.Cursor{}, 200)
+	page, _ := r.w.leads.ListPage(ctx, testTenantID, crmlead.ListFilter{Owner: crmlead.OwnerFilter{Restricted: true, Members: []string{member}}}, pagination.Cursor{}, 200)
 	return page.Items
 }
 

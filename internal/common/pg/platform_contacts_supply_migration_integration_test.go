@@ -6,6 +6,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ const (
 // Down removes them all, and the Up runs again.
 func TestMigration_ContactsSupplyAddsTheMarkAndTheListIndexes(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

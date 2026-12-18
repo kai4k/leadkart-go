@@ -67,11 +67,15 @@ WHERE  membership_id = sqlc.arg(membership_id);
 -- each company (one device per login, ADR 0079 amendment fix round 1, I1) with the stamp of the
 -- login of their membership there, as one read. One row per session; a person with none is one
 -- row with a NULL session. The stamp is NULL when the membership is gone or has no login; a
--- person who may not sign in is answered by is_active / is_globally_suspended.
+-- person who may not sign in is answered by is_active / is_globally_suspended. holds_second_factor: the
+-- person holds a live (confirmed, unrevoked) second factor (round 2 item 3; uq_mfa_factors_live_person),
+-- in the same statement, so the scope gate reads it at no second round trip.
 SELECT p.is_active,
        p.is_globally_suspended,
        (s.value #>> '{}')::uuid AS session_id,
-       l.security_stamp
+       l.security_stamp,
+       EXISTS (SELECT 1 FROM identity.mfa_factors f
+               WHERE  f.person_id = p.id AND f.revoked_at IS NULL AND f.confirmed_at IS NOT NULL) AS holds_second_factor
 FROM   identity.persons p
 LEFT   JOIN LATERAL jsonb_each(p.current_sessions) AS s ON true
 LEFT   JOIN identity.tenant_memberships m ON m.person_id = p.id AND m.tenant_id = s.key::uuid

@@ -6,6 +6,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ var browseMasksDroppedIndexes = []string{"idx_pl_verified_keyset", "idx_pl_state
 // indexes back and removes the columns, and the Up runs again.
 func TestMigration_BrowseMasksAddsColumnsAndDropsUnusedIndexes(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

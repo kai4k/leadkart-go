@@ -78,7 +78,7 @@ func startPostgres(t *testing.T) string {
 // applyMigrations runs `goose up` against dsn using the repo's migrations dir.
 func applyMigrations(t *testing.T, dsn string) {
 	t.Helper()
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -144,6 +144,11 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"member_handover_retries", // 20261130010007 (each re-send of a stored plan / ADR 0077, LVR-I4)
 		"email_change_requests",   // 20261203020002 (a member's sign-in email change and its decision / ADR 0078)
 		"membership_logins",       // 20261209000001 (the login of one membership: a login is (company, email) / ADR 0079 amendment)
+		"impersonation_sessions",  // 20261220020003 (an operator's impersonation session, ended never deleted / production lane Task 12)
+		"mfa_factors",             // 20261220020005 (a person's TOTP factor, the secret sealed / production lane Task 13)
+		"mfa_recovery_codes",      // 20261220020005 (its single-use recovery codes, HMAC only / production lane Task 13)
+		"mfa_challenges",          // 20261220020005 (a sign-in challenge's strikes and single use / review sec2 M-1, M-8)
+		"mfa_attempt_budgets",     // 20261220020005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -612,6 +617,13 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"inventory.stock_requests": {"SELECT", "INSERT"},
 		// An application of credit is never rewritten or deleted: an undo is a reversal row (ADR 0071, apply credit).
 		"purchase.credit_applications": {"SELECT", "INSERT"},
+		// An impersonation session is ended, never deleted (production lane Task 12).
+		"identity.impersonation_sessions": {"SELECT", "INSERT", "UPDATE"},
+		// A second factor is revoked and a recovery code spent or replaced, never deleted (production lane Task 13).
+		"identity.mfa_factors":         {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_recovery_codes":  {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_challenges":      {"SELECT", "INSERT", "UPDATE"},
+		"identity.mfa_attempt_budgets": {"SELECT", "INSERT", "UPDATE"},
 		// A receipt is cancelled, never deleted; an application of customer credit, an advance refund and an order's cancel
 		// settlement are never rewritten or deleted (ADR 0071, apply credit).
 		"orders.receipts":                 {"SELECT", "INSERT", "UPDATE"},
@@ -777,7 +789,7 @@ func TestAppRoleGrantsMigration_DownThenUpIsIdempotent(t *testing.T) {
 	if !usage() {
 		t.Fatal("grants missing after up")
 	}
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1233,7 +1245,7 @@ func TestLoginPhantomFailuresMigration_UpDownUpAndGrants(t *testing.T) {
 		t.Fatalf("start-up privilege check with the new table: %v", err)
 	}
 
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1288,7 +1300,7 @@ func TestPersonsDropEmailLinkColumnsMigration_UpDownUp(t *testing.T) {
 		t.Fatalf("start-up privilege check without the columns: %v", err)
 	}
 
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1344,7 +1356,7 @@ func TestRefreshTokensClientBindingMigration_UpDownUpAndGrants(t *testing.T) {
 		t.Fatalf("start-up privilege check with the new columns: %v", err)
 	}
 
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}
@@ -1390,7 +1402,7 @@ func TestDeadLetterReplayMigration_DownGivesBackWhatUpTookAway(t *testing.T) {
 	if writes() {
 		t.Fatal("after up the application role still holds UPDATE or DELETE on common.dead_letter")
 	}
-	gdb, err := goose.OpenDBWithDriver("pgx", dsn)
+	gdb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}

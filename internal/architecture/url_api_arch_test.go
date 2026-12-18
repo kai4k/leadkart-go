@@ -281,6 +281,10 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"email":             true, // singleton sub-resource: a person's one sign-in email, replaced by PUT (ADR 0078), like /manager
 		"search":            true,
 		"login":             true,
+		"mfa":               true, // uncountable: the second factor of a sign-in (staff two-step sign-in), like /login
+		"enrolment":         true, // singleton sub-resource: the one factor being set up (staff two-step sign-in)
+		"confirmation":      true, // verb-as-resource: confirming the factor being set up, like /email-confirmation
+		"step-up":           true, // verb-as-resource: giving the second factor again in a session (staff two-step sign-in)
 		"logout":            true,
 		"refresh":           true,
 		"register":          true,
@@ -314,10 +318,11 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"revoke":      true,
 		// Tasks work-item state-transition sub-actions per Stripe canon
 		// (POST /work-items/{id}/start). BRD §6.8 state machine.
-		"start":     true,
-		"complete":  true,
-		"reassign":  true,
-		"dashboard": true,
+		"start":      true,
+		"complete":   true,
+		"reassign":   true,
+		"reschedule": true, // verb: move a pending reminder to a later time (crm), like assign and cancel
+		"dashboard":  true,
 		// Dispatch consignment-note state-transition sub-actions per Stripe
 		// canon (POST /consignment-notes/{id}/dispatch). BRD §6.6 state
 		// machine (pending → dispatched → in_transit → delivered | failed).

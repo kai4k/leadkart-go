@@ -50,7 +50,7 @@ type Page[T any] struct { // arch-test:bare-any-generic — pure container; T ne
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
-// CursorVersion is the version every cursor this API issues carries (ADR 00NN, cursor v2). A cursor
+// CursorVersion is the version every cursor this API issues carries (ADR 0089, cursor v2). A cursor
 // of another version (one issued before the deploy that shipped v2 has none) is ErrInvalidCursor:
 // pre-launch there is no compatibility shim, the web restarts the list from its first page.
 const CursorVersion uint8 = 2
@@ -215,6 +215,8 @@ func decode(s, key string, kind ValueKind, validID func(string) bool) (Cursor, e
 		return Cursor{}, fmt.Errorf("%w: id", ErrInvalidCursor)
 	case c.Text != nil && len(*c.Text) > MaxCursorText:
 		return Cursor{}, fmt.Errorf("%w: text value over %d bytes", ErrInvalidCursor, MaxCursorText)
+	case c.Text != nil && strings.ContainsRune(*c.Text, 0):
+		return Cursor{}, fmt.Errorf("%w: text value holds the NUL character", ErrInvalidCursor) // Postgres refuses it (22021): a tampered cursor is a 400, never a 500
 	}
 	if err := checkValues(&c, kind, key == ""); err != nil {
 		return Cursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)

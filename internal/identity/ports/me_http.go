@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
+	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -96,6 +97,7 @@ func handleGetCapabilities(log *slog.Logger, a app.Application) http.Handler {
 			dto.Impersonation = impersonationContext(r.Context(), log, a, c.Act.SessionID, tenant.ID(c.TenantID))
 		} else {
 			dto.Companies = myCompanies(r.Context(), log, a, person.ID(c.Subject), refreshtoken.FamilyID(c.FamilyID))
+			dto.Mfa = myMfa(r.Context(), log, a, c)
 		}
 
 		// Enrichment via the cached query handler — populates email +
@@ -186,5 +188,20 @@ func myCompanies(ctx context.Context, log *slog.Logger, a app.Application, who p
 	for i, c := range companies {
 		out[i] = companyOption(c.MembershipID, c.TenantID, c.DisplayName)
 	}
+	return out
+}
+
+// myMfa is the caller's second factor and the session's last step-up (staff two-step sign-in). On a
+// read failure it fails closed (review sec2 M-2, logged): a staff session reads as required, so the
+// BFF asks its step-up; the routes that need a factor decide again.
+func myMfa(ctx context.Context, log *slog.Logger, a app.Application, c *jwt.Claims) CapabilitiesMfaDto {
+	out := CapabilitiesMfaDto{StepUpAt: timeOrNil(c.StepUpTime())}
+	v, err := a.Queries.MfaStatus.Handle(ctx, query.MfaStatusQuery{PersonID: person.ID(c.Subject), Platform: c.IsPlatform})
+	if err != nil {
+		log.ErrorContext(ctx, "capabilities: mfa status unavailable, answering required", "err", err)
+		out.Required = c.IsPlatform
+		return out
+	}
+	out.Required, out.Enrolled = v.Required, v.Enrolled
 	return out
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // fakePersonReader is a controllable [adapters.PersonStampReader].
@@ -259,6 +260,32 @@ func TestSecurityStampValidator_IsFresh_EachCompanysSessionAgainstItsOwnStamp(t 
 	}
 }
 
+// TestSecurityStampValidator_HoldsSecondFactor_ReadsTheGuardsBit (round 2 item 3): the cached guard also
+// says whether the person holds a live second factor, and it survives the cache (L2 is JSON), so the
+// scope gate asks a holder for a step-up from the entry the stamp check just read.
+func TestSecurityStampValidator_HoldsSecondFactor_ReadsTheGuardsBit(t *testing.T) {
+	t.Parallel()
+	for _, holds := range []bool{true, false} {
+		pid := person.ID("01999999-5555-7000-8000-000000000017")
+		store := miniredis.RunT(t)
+		cli := redis.NewClient(&redis.Options{Addr: store.Addr()})
+		t.Cleanup(func() { _ = cli.Close() })
+		hc, err := cache.New(cache.Config{L1MaxItems: 10, L2: cli, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(hc.Close)
+		reader := guardsReader{id: pid, guard: adapters.SessionGuard{Sessions: map[string]string{testSession1: testStamp1}, SecondFactor: holds}}
+		v := adapters.NewSecurityStampValidator(adapters.NewSecurityStampCache(hc, reader))
+		for _, pass := range []string{"miss", "hit"} {
+			held, err := v.HoldsSecondFactor(t.Context(), pid.String())
+			if err != nil || held != holds {
+				t.Fatalf("holds=%v, %s: held=%v err=%v", holds, pass, held, err)
+			}
+		}
+	}
+}
+
 // guardsReader answers one fixed guard.
 type guardsReader struct {
 	id    person.ID
@@ -318,7 +345,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	pid := person.ID("01999999-7777-7000-8000-000000000007")
 	fx := newHybridFixture(t, pid, testStamp1)
 	clock := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return clock })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return clock })
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store)
 	sess, err := impersonation.NewSession("op-1", "tenant-1", "audit: investigating ticket 1", 30*time.Minute, clock)
 	if err != nil {
@@ -361,7 +388,7 @@ func TestSecurityStampValidator_IsSessionLive(t *testing.T) {
 	if err := store.Add(t.Context(), sess); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if _, err := store.Remove(t.Context(), sess.ID()); err != nil {
+	if _, err := store.Remove(t.Context(), sess.ID(), impersonation.EndStampRotated); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if live(sess.ID(), "op-1", tenant.ID("tenant-1")) {
@@ -421,13 +448,13 @@ func TestSecurityStampValidator_IsSessionLive_AStoreFailureIsNeverLive(t *testin
 
 // Review AUD N-2: when the request gate finds an impersonation token dead because its operator's
 // stamp rotated or the operator signed in elsewhere, the validator ends the session: it is taken out
-// of the store and reported ended, with the reason, exactly once.
+// of the store and ended through the ender, with the reason, exactly once (sec1 I3).
 func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	pid := person.ID("01999999-4444-7000-8000-000000000004")
 	fx := newHybridFixture(t, pid, testStamp1)
 	now := time.Date(2026, 5, 7, 12, 0, 0, 0, time.UTC)
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return now })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return now })
 	sess, err := impersonation.NewSession(pid.String(), "tenant-1", "diagnostic: legitimate audit reason here", time.Hour, now)
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
@@ -439,8 +466,13 @@ func TestSecurityStampValidator_EndSessionTakesItOnceAndSaysWhy(t *testing.T) {
 	}
 	var ended []end
 	v := adapters.NewSecurityStampValidator(fx.stamps).WithImpersonationSessions(store).
-		WithImplicitEnds(func(_ context.Context, s impersonation.Session, why impersonation.EndReason) {
+		WithSessionEnder(func(ctx context.Context, id string, why impersonation.EndReason) (bool, error) {
+			s, err := store.Remove(ctx, id, why)
+			if err != nil {
+				return false, nil
+			}
 			ended = append(ended, end{s.ID(), why})
+			return true, nil
 		})
 	v.EndSession(t.Context(), sess.ID(), impersonation.EndStampRotated)
 	v.EndSession(t.Context(), sess.ID(), impersonation.EndSignedInElsewhere)

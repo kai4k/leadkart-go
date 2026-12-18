@@ -29,7 +29,7 @@ func TestE2E_CrmManualLead_CreateEditPoolAndSource(t *testing.T) {
 		f.assignRole(t, owner.AccessToken, m.membershipID, f.roleIDByName(t, owner.AccessToken, roleName))
 		return m, f.loginToken(t, m.email, m.password)
 	}
-	manager, managerTok := mk("mgr", role.SystemRoles.Tenant.SalesManager)
+	_, managerTok := mk("mgr", role.SystemRoles.Tenant.SalesManager)
 	rep, repTok := mk("rep", role.SystemRoles.Tenant.SalesExecutive)
 	_, otherTok := mk("other", role.SystemRoles.Tenant.SalesExecutive)
 
@@ -99,14 +99,14 @@ func TestE2E_CrmManualLead_CreateEditPoolAndSource(t *testing.T) {
 		}
 		return out
 	}
-	if got := ids(managerTok, "?unassigned=true"); !slices.Equal(got, []string{pool}) {
+	if got := ids(managerTok, "?owner=none"); !slices.Equal(got, []string{pool}) {
 		t.Errorf("the manager's pool = %v, want exactly the pool lead %s", got, pool)
 	}
-	if got := ids(repTok, "?unassigned=true"); len(got) != 0 {
+	if got := ids(repTok, "?owner=none"); len(got) != 0 {
 		t.Errorf("a sales executive's pool = %v, want nothing (no crm.leads.read_unassigned)", got)
 	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads?unassigned=true&assignee="+manager.membershipID, managerTok, nil); r.status != http.StatusBadRequest {
-		t.Errorf("unassigned with assignee: %d %s, want 400 invalid_filter", r.status, r.body)
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads?unassigned=true", managerTok, nil); r.status != http.StatusBadRequest {
+		t.Errorf("the old unassigned param: %d %s, want 400 invalid_filter", r.status, r.body)
 	}
 	// the seeded pool lead carries no purchase id either, so both are hand-entered leads
 	if got := ids(owner.AccessToken, "?source=manual"); !slices.Contains(got, created.ID) || !slices.Contains(got, pool) {

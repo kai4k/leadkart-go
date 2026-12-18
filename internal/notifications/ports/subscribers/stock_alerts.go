@@ -75,7 +75,7 @@ func (h *StockAlertSubscriber) HandleExpiring(ctx context.Context, evt *inventor
 	return h.notify(ctx, tenant.ID(evt.TenantIDClaim.String()), command.CreateNotificationCommand{
 		Category: notification.CategoryStockExpiring, Title: title, Body: body,
 		SourceModule: "inventory", SourceEntityType: SourceBatchExpiryTier,
-		SourceEntityID: fmt.Sprintf("%s:%d", evt.BatchID, evt.TierDays),
+		SourceEntityID: fmt.Sprintf("%s:%d:%s", evt.BatchID, evt.TierDays, evt.LastSellableDay.UTC().Format(time.DateOnly)), // the day is the scanner's ledger key too: a policy change moves it
 		DeepLink:       "/inventory/batches/" + evt.BatchID.String(),
 	})
 }

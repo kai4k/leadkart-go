@@ -67,6 +67,13 @@ var ErrInvalid = errs.New(errs.KindInvalidInput, "reminder", "invalid reminder")
 // Conflict.
 var ErrConflict = errs.New(errs.KindConflict, "reminder", "reminder is in a terminal state")
 
+// ErrNotPending is returned by [Reminder.Reschedule] for a sent or cancelled reminder: history stays as it was
+// (409 `reminder_not_pending`).
+var ErrNotPending = errs.New(errs.KindConflict, "reminder", "reminder is not pending")
+
+// ErrDueInPast is returned by [Reminder.Reschedule] when the new time is not after now (422 `due_in_past`).
+var ErrDueInPast = errs.New(errs.KindInvalidInput, "reminder", "the new time must be in the future")
+
 // ID is the reminder primary key — UUIDv7 string for B-tree locality.
 type ID string
 
@@ -113,6 +120,9 @@ type Reminder struct {
 
 	dueAt time.Time
 	notes string
+	// dueNotifiedAt is when the due notice for the CURRENT due time was raised; zero while it has not been. A
+	// reschedule clears it: the reminder notifies again at its new time.
+	dueNotifiedAt time.Time
 
 	// Terminal-state metadata.
 	sentAt                   time.Time
@@ -122,6 +132,11 @@ type Reminder struct {
 	cancelReason             string
 
 	createdAt time.Time
+
+	// leadOwner is the owner of the reminder's lead, carried to the store for the follow-ups worklist's read model
+	// (empty = the pool). A projection, not reminder state: no rule of this aggregate reads or decides on it, and a
+	// reminder loaded from the store does not carry it back.
+	leadOwner string
 
 	events []Event
 }
@@ -285,6 +300,7 @@ type Snapshot struct {
 	CancelledAt              time.Time
 	CancelledByMembershipID  string
 	CancelReason             string
+	DueNotifiedAt            time.Time
 	CreatedAt                time.Time
 }
 
@@ -309,11 +325,20 @@ func UnmarshalFromDB(s Snapshot) *Reminder {
 		cancelledAt:              s.CancelledAt,
 		cancelledByMembershipID:  s.CancelledByMembershipID,
 		cancelReason:             s.CancelReason,
+		dueNotifiedAt:            s.DueNotifiedAt,
 		createdAt:                s.CreatedAt,
 	}
 }
 
 // ----- Getters --------------------------------------------------------------
+
+// ProjectLeadOwner records, before the reminder is first stored, who owns its lead (empty: nobody), for the read
+// model only.
+func (r *Reminder) ProjectLeadOwner(owner string) { r.leadOwner = owner }
+
+// LeadOwnerProjection is the owner [Reminder.ProjectLeadOwner] recorded, for the store to write; the aggregate
+// itself never reads it.
+func (r *Reminder) LeadOwnerProjection() string { return r.leadOwner }
 
 // ID returns the reminder primary key.
 func (r *Reminder) ID() ID { return r.id }
@@ -350,6 +375,9 @@ func (r *Reminder) DueAt() time.Time { return r.dueAt }
 
 // Notes returns the optional free-text notes.
 func (r *Reminder) Notes() string { return r.notes }
+
+// DueNotifiedAt returns when the due notice for the current due time was raised; zero while it has not been.
+func (r *Reminder) DueNotifiedAt() time.Time { return r.dueNotifiedAt }
 
 // SentAt returns the terminal-Sent timestamp; zero when not in
 // [StateSent].
@@ -442,6 +470,12 @@ func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now
 	if r.assignedToMembershipID == to {
 		return nil // already there: nothing moved, nothing to record
 	}
+	// A handover moves the reminder as it stands, on purpose (owner ruling, plan W3 lists 3 fix wave 1, M1):
+	//   - one already overdue is in the new owner's follow-ups and Home count at once, because both read the pending
+	//     reminders of the owner, not a notice;
+	//   - dueNotifiedAt is left alone, so a due notice already raised is not raised again for the new owner: a handover of
+	//     hundreds raises no hundreds of notices (the handover has its own single notice, to the new owner).
+	// A reminder not yet due still raises its one notice, to whoever holds it then.
 	previous := r.assignedToMembershipID
 	r.assignedToMembershipID, r.responsibleMembershipID = to, "" // the new assignee is accountable: the stand-in is over
 	r.recordEvent(ReassignedEvent{
@@ -450,6 +484,65 @@ func (r *Reminder) ReassignAs(to, by, actOperatorID, reason, batchID string, now
 		Reason: reason, BatchID: batchID, At: now.UTC(),
 	})
 	return nil
+}
+
+// Reschedule moves a PENDING reminder to a later time (`to` must be after now), optionally replacing its
+// note, and re-arms its due notice: the reminder notifies again at the new time. Rescheduling to the time it
+// already has changes nothing and raises nothing. A sent or cancelled reminder is history: [ErrNotPending].
+func (r *Reminder) Reschedule(to time.Time, notes *string, by string, now time.Time) error {
+	if err := validateUUIDString("rescheduled-by membership id", strings.TrimSpace(by)); err != nil {
+		return err
+	}
+	if now.IsZero() {
+		return fmt.Errorf("%w: now required", ErrInvalid)
+	}
+	if r.state.IsTerminal() {
+		return fmt.Errorf("%w: state=%s; reschedule not allowed", ErrNotPending, r.state)
+	}
+	if to.IsZero() {
+		return fmt.Errorf("%w: due time required", ErrInvalid)
+	}
+	if !to.After(now) {
+		return ErrDueInPast
+	}
+	if notes != nil {
+		if err := textlimit.Chars("notes", *notes, notesMaxLen); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	to = to.UTC()
+	changed := !to.Equal(r.dueAt)
+	if notes != nil && *notes != r.notes {
+		r.notes, changed = *notes, true
+	}
+	if !changed {
+		return nil
+	}
+	from := r.dueAt
+	r.dueAt = to
+	if !to.Equal(from) {
+		r.dueNotifiedAt = time.Time{}
+	}
+	r.recordEvent(RescheduledEvent{ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID, FromDueAt: from, ToDueAt: to, By: by, At: now.UTC()})
+	return nil
+}
+
+// DueNoticeLead is how long before its due time a reminder's notice is raised.
+const DueNoticeLead = 10 * time.Minute
+
+// MarkDueNotified records that the due notice for the current due time was raised, raises it ([DueEvent]) and
+// reports whether this call did: false for a reminder that is not pending, is not due within [DueNoticeLead] of
+// now (a reschedule moved it since a scan listed it) or was already marked, so a second runner raises nothing.
+func (r *Reminder) MarkDueNotified(now time.Time) bool {
+	if r.state != StatePending || !r.dueNotifiedAt.IsZero() || r.dueAt.After(now.Add(DueNoticeLead)) {
+		return false
+	}
+	r.dueNotifiedAt = now.UTC()
+	r.recordEvent(DueEvent{
+		ReminderID: r.id, TenantID: r.tenantID, LeadID: r.leadID,
+		AssignedTo: r.assignedToMembershipID, Responsible: r.responsibleMembershipID, Type: r.rtype, DueAt: r.dueAt, At: now.UTC(),
+	})
+	return true
 }
 
 // requirePending refuses a change to a sent or cancelled reminder: history stays as it was.

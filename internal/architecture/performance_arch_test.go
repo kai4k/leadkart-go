@@ -355,8 +355,8 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// Bounded by ADR 0040 — uses per-category `limit` param, not cursor.
 		"handleSearch":        "omni-search per-category cap via `limit` query param (ADR 0040 cache-key-explosion prevention)",
 		"handleSearchMembers": "member picker: a top-N typeahead capped at 20 by SearchMembersHandler (no cursor; the caller types a narrower query)",
-		// Bounded by per-process in-memory store size; admin operator surface.
-		"handleListImpersonationSessions": "active impersonation sessions bounded by in-memory store size",
+		// Bounded by the operator's open sessions (four hours at most each); admin operator surface.
+		"handleListImpersonationSessions": "an operator's open impersonation sessions: each ends within four hours",
 		// Bounded by per-tenant role count (small N + soft cap by domain).
 		// Bounded by domain: a company holds at most commercesettings.MaxGSTRates rates.
 		"handleListScheduleClasses":    "a company drug schedule class list is capped at commercepolicy.MaxScheduleClasses (ADR 0070); the list is part of the policy and read whole",
@@ -394,7 +394,7 @@ var listHandlerDirRE = regexp.MustCompile(`^internal/([a-z]+)/(app/query|ports)/
 //
 // A free function with no parameters is not a handler and is skipped: with no input it reads no
 // request and no store (package singletons are banned by TestArch_NoPackageSingletons), so it can
-// only build a fixed value: a module's list declarations, `ListSpecs()` (ADR 00NN). A method is
+// only build a fixed value: a module's list declarations, `ListSpecs()` (ADR 0089). A method is
 // always checked: its receiver is an input (`func (s *server) handleListAll() http.HandlerFunc`
 // reaches the store through `s`). Every real handler takes its dependencies or its request:
 // `(log, app.Application)` factories, `(ctx, tenant, ...)` readers, a receiver.

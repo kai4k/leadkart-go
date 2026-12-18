@@ -143,7 +143,11 @@ func (s Statement) GenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (str
 	for i, a := range args {
 		lits[i] = literal(a)
 	}
-	raw, explainErr := explainUnderSavepoint(ctx, tx, "EXPLAIN (FORMAT JSON) EXECUTE "+prep+"("+strings.Join(lits, ", ")+")")
+	execute := "EXPLAIN (FORMAT JSON) EXECUTE " + prep
+	if len(lits) > 0 { // EXECUTE of a statement without parameters takes no parentheses
+		execute += "(" + strings.Join(lits, ", ") + ")"
+	}
+	raw, explainErr := explainUnderSavepoint(ctx, tx, execute)
 	if _, err := tx.Exec(ctx, "DEALLOCATE "+prep); err != nil {
 		return "", errors.Join(explainErr, fmt.Errorf("pgtest: deallocate: %w", err))
 	}

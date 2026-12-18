@@ -72,6 +72,7 @@ var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 var recordKinds = map[string]string{
 	"lead":                           TargetLead,
 	"lead_batch":                     TargetLeadBatch,
+	"reminder":                       TargetLead,
 	"work_item":                      TargetWorkItem,
 	"order":                          TargetOrder,
 	"approval_request":               TargetApprovalRequest,
@@ -103,6 +104,8 @@ var pageKinds = map[string]string{
 	"email_changed":                  TargetAccount,
 	"email_change_denied":            TargetAccount,
 	"members_added":                  TargetTeam,
+	"mfa_reset":                      TargetAccount,
+	"mfa_recovery_code_used":         TargetAccount,
 }
 
 // TargetOf derives the target from a notification's source type and id; ok is false for a source the

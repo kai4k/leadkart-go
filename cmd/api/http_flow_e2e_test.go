@@ -12,6 +12,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -79,6 +80,9 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 	pool := startWiredPostgresForHTTP(t)
 
 	cfg := config.AppConfig{
+		// A test process: the ephemeral MFA key is allowed; the staff mode is optional, so no fixture
+		// operator is asked a second factor it was never given.
+		Env: config.EnvTest, Identity: config.IdentityConfig{StaffMfa: config.StaffMfaOptional},
 		JWT: config.JWTConfig{
 			KeyID:      "test-k1",
 			SigningKey: "0123456789abcdef0123456789abcdef",
@@ -191,6 +195,9 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 func TestHTTPFlow_LoginInvalidCredentials_Returns401(t *testing.T) {
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
+		// A test process: the ephemeral MFA key is allowed; the staff mode is optional, so no fixture
+		// operator is asked a second factor it was never given.
+		Env: config.EnvTest, Identity: config.IdentityConfig{StaffMfa: config.StaffMfaOptional},
 		JWT: config.JWTConfig{
 			KeyID:      "test-k1",
 			SigningKey: "0123456789abcdef0123456789abcdef",
@@ -289,7 +296,7 @@ func startWiredPostgresForHTTP(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("dsn: %v", err)
 	}
 
-	gooseDB, err := goose.OpenDBWithDriver("pgx", ownerDSN)
+	gooseDB, err := sql.Open("pgx", ownerDSN)
 	if err != nil {
 		t.Fatalf("goose open: %v", err)
 	}

@@ -6,6 +6,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ const (
 // the version and state it follows; its Down restores the contact columns and refuses while a mark is stored.
 func TestMigration_DoNotContactRegisterMovesTheMarkToTheNumber(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
+	"go.opentelemetry.io/otel"
 )
 
 // Migrate runs River's own up-migrations against pool. Idempotent: a no-op if
@@ -130,24 +131,42 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.Pool == nil {
 		return nil, errors.New("jobs: Pool required")
 	}
+	if cfg.Logger == nil {
+		return nil, errors.New("jobs: Logger required")
+	}
 	if cfg.Workers == nil {
 		return nil, errors.New("jobs: Workers required (call river.NewWorkers + AddWorker before NewClient)")
 	}
-	queues := cfg.Queues
-	if queues == nil {
-		queues = map[string]river.QueueConfig{
-			river.QueueDefault: {MaxWorkers: 10},
-		}
-	}
-	rcfg := &river.Config{
-		Queues:       queues,
-		Workers:      cfg.Workers,
-		PeriodicJobs: cfg.PeriodicJobs,
-		Logger:       cfg.Logger,
+	rcfg, err := riverConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
 	c, err := river.NewClient(riverpgxv5.New(cfg.Pool), rcfg)
 	if err != nil {
 		return nil, fmt.Errorf("jobs: river.NewClient: %w", err)
 	}
 	return c, nil
+}
+
+// riverConfig is the River configuration NewClient builds the client from: the queues (one default queue of ten
+// workers unless given), the workers and periodic jobs, the logger, and the error handler that counts failed
+// attempts and discards ([FailedCounterName], [DiscardedCounterName]); a test reads the installed handler here.
+func riverConfig(cfg Config) (*river.Config, error) {
+	queues := cfg.Queues
+	if queues == nil {
+		queues = map[string]river.QueueConfig{
+			river.QueueDefault: {MaxWorkers: 10},
+		}
+	}
+	errHandler, err := newErrorHandler(cfg.Logger, otel.Meter(jobsMeterName))
+	if err != nil {
+		return nil, err
+	}
+	return &river.Config{
+		Queues:       queues,
+		Workers:      cfg.Workers,
+		PeriodicJobs: cfg.PeriodicJobs,
+		Logger:       cfg.Logger,
+		ErrorHandler: errHandler,
+	}, nil
 }

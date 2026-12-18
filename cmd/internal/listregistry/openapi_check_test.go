@@ -19,7 +19,7 @@ import (
 // first; the parameter's x-view-sorts is the spec's ViewSorts; the operation's x-list-key is the key;
 // every filter key is a query parameter of the operation. Each operation with an x-list-key has a
 // routed spec, an operation with a `sort` query parameter has an x-list-key, and the document's
-// x-web-only-lists is the web-only keys in order. A routed operation takes the one shape ADR 00NN §1
+// x-web-only-lists is the web-only keys in order. A routed operation takes the one shape ADR 0089 §1
 // writes down (sort schema allOf [ListSort, {enum}], 400 ListQueryRefused), and those two components
 // exist exactly when an operation carries x-list-key.
 func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []*listquery.ListSpec) []string {
@@ -88,7 +88,7 @@ func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []*listquery.L
 		}
 		schema, _ := sortParam["schema"].(map[string]any)
 		if enum, shaped := listSortEnum(schema); !shaped {
-			out = append(out, fmt.Sprintf("%s: sort schema is not allOf [$ref '%s', {enum}], its default beside the allOf (ADR 00NN §1)", s.Key, listSortRef))
+			out = append(out, fmt.Sprintf("%s: sort schema is not allOf [$ref '%s', {enum}], its default beside the allOf (ADR 0089 §1)", s.Key, listSortRef))
 		} else if !slices.Equal(enum, sortValues(s)) {
 			out = append(out, fmt.Sprintf("%s: sort enum %v, want %v", s.Key, enum, sortValues(s)))
 		}
@@ -133,7 +133,7 @@ func checkAgainstOpenAPI(t *testing.T, doc []byte, specs, webOnly []*listquery.L
 	return out
 }
 
-// The shared list components (ADR 00NN §1): a list's sort parameter builds on ListSort and its 400 is
+// The shared list components (ADR 0089 §1): a list's sort parameter builds on ListSort and its 400 is
 // ListQueryRefused. They exist exactly when an operation carries x-list-key.
 const (
 	listSortRef         = "#/components/schemas/ListSort"
@@ -165,7 +165,7 @@ func listComponentProblems(root map[string]any, anyKeyed bool) []string {
 		name := strings.Join(parts, ".")
 		switch {
 		case anyKeyed && !present:
-			out = append(out, fmt.Sprintf("an operation carries x-list-key but %s is absent: the first list adds it (ADR 00NN §1)", name))
+			out = append(out, fmt.Sprintf("an operation carries x-list-key but %s is absent: the first list adds it (ADR 0089 §1)", name))
 		case !anyKeyed && present:
 			out = append(out, name+" is referenced by no list: no operation carries x-list-key")
 		}
@@ -260,7 +260,7 @@ func TestListSpecs_ASortParameterNeedsAListKey(t *testing.T) {
 }
 
 // Review M-6: the list components exist exactly when a list uses them, and every list operation uses
-// them in the one shape ADR 00NN §1 writes down. Each case edits the compliant fixture.
+// them in the one shape ADR 0089 §1 writes down. Each case edits the compliant fixture.
 func TestListSpecs_ListOperationsUseTheSharedComponents(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/listspec_openapi.yaml")

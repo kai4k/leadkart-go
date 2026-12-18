@@ -10,13 +10,13 @@ import (
 
 // ErrCodeInvalidCursor is the machine code of a cursor this list did not issue for the sort it is
 // replayed against (another sort, a cursor from before cursor v2, a tampered one): the web restarts
-// the list from its first page (ADR 00NN).
+// the list from its first page (ADR 0089).
 const ErrCodeInvalidCursor = "invalid_cursor"
 
 // messageInvalidCursor is the human text of [ErrCodeInvalidCursor].
 const messageInvalidCursor = "this page cursor is not one this list issued for this sort; start again from the first page"
 
-// ListQueryProblem answers a list query the shared grammar refused (ADR 00NN): a *listquery.Error is
+// ListQueryProblem answers a list query the shared grammar refused (ADR 0089): a *listquery.Error is
 // 400 with its own code and detail, a pagination.ErrInvalidCursor is 400 invalid_cursor; each answers
 // true. Anything else writes nothing and answers false: the caller's to answer (a 500), a
 // pagination.ErrCursorTooLong (the server minting a cursor over the cap), a

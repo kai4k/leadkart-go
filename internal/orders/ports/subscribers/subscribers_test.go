@@ -329,6 +329,35 @@ func TestConsignmentDelivered_ReplayAcks(t *testing.T) {
 	require.Equal(t, order.StateDelivered, f.orderState(t))
 }
 
+// TestConsignmentDelivered_RedeliveryIsANoOp (round 2, item 1): the handler is replay-safe because
+// a redelivery to an order already delivered, or later (complete), changes nothing and writes
+// nothing: one delivered transition (one outbox event, so one audit row) however often the event
+// arrives.
+func TestConsignmentDelivered_RedeliveryIsANoOp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	cn := uuid.New()
+	f.invoiceAndDispatchNote(t, cn.String())
+	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)))
+	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)), "a redelivery to a delivered order")
+	require.NoError(t, command.NewCompleteOrderHandler(f.orders, now).Handle(t.Context(), command.CompleteOrderCommand{
+		TenantID: f.tenantID, OrderID: f.orderID, TransitionedByMembership: f.actor,
+	}))
+	written := len(f.orders.DrainedEvents)
+
+	require.NoError(t, f.delivered.Handle(t.Context(), f.deliveredEvent(cn)), "a redelivery to a completed order")
+
+	require.Equal(t, order.StateComplete, f.orderState(t), "a redelivery never steps the order back")
+	require.Len(t, f.orders.DrainedEvents, written, "a redelivery writes nothing")
+	delivered := 0
+	for _, e := range f.orders.DrainedEvents {
+		if a, ok := e.(order.AdvancedEvent); ok && a.NewState == order.StateDelivered {
+			delivered++
+		}
+	}
+	require.Equal(t, 1, delivered, "one delivered transition, audited once")
+}
+
 func (f *fixture) cancelledEvent(priorState order.State, reason string) *integrationevents.OrderCancelledV1 {
 	return &integrationevents.OrderCancelledV1{
 		OrderID:               f.orderID.String(),

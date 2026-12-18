@@ -26,7 +26,7 @@ func TestMoveLeadWorkItems_OpenTasksOfTheLeadFollowIt(t *testing.T) {
 	add := func(assignee, leadID string, mutate func(*workitem.WorkItem)) workitem.ID {
 		id := workitem.ID(uuid.NewString())
 		w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
-			ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+			ID: id, TenantID: tid, Type: workitem.TypeFollowUp, Title: "Callback",
 			AssignedToMembershipID: assignee, AssignedByMembershipID: assignee, CreatedByMembershipID: assignee,
 			DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: leadID,
 			Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
@@ -79,7 +79,7 @@ func TestMoveLeadWorkItems_TheOldRepLosesTheTaskWithTheLead(t *testing.T) {
 	repo := workitemtest.NewFakeRepository()
 	id := workitem.ID(uuid.NewString())
 	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
-		ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+		ID: id, TenantID: tid, Type: workitem.TypeFollowUp, Title: "Callback",
 		AssignedToMembershipID: oldRep, AssignedByMembershipID: oldRep, CreatedByMembershipID: oldRep,
 		DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: lead,
 		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
@@ -114,7 +114,7 @@ func TestMoveLeadWorkItems_AStaleEventNeverMovesATaskBackwards(t *testing.T) {
 	repo := workitemtest.NewFakeRepository()
 	id := workitem.ID(uuid.NewString())
 	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
-		ID: id, TenantID: tid, Type: workitem.TypeCallbackReminder, Title: "Callback",
+		ID: id, TenantID: tid, Type: workitem.TypeFollowUp, Title: "Callback",
 		AssignedToMembershipID: a, AssignedByMembershipID: a, CreatedByMembershipID: a,
 		DueAt: fixedNow.Add(time.Hour), Now: fixedNow, LeadID: lead,
 		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
@@ -145,25 +145,4 @@ func TestMoveLeadWorkItems_FirstAssignmentMovesNothing(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Zero(t, out.Moved)
-}
-
-func TestAutoCreate_RecordsTheLeadOnTheTask(t *testing.T) {
-	t.Parallel()
-	repo := workitemtest.NewFakeRepository()
-	tid, lead, by := tenant.ID(uuid.NewString()), uuid.NewString(), uuid.NewString()
-	wid := workitem.ID(uuid.NewString())
-	_, err := command.NewAutoCreateFromCallLogHandler(repo, func() time.Time { return fixedNow }, func() workitem.ID { return wid }).
-		Handle(t.Context(), command.AutoCreateFromCallLogCommand{
-			TenantID: tid, CallLogID: uuid.NewString(), LoggedByMembershipID: by, CallbackAt: fixedNow.Add(time.Hour), LeadID: lead,
-		})
-	require.NoError(t, err)
-	require.Equal(t, lead, repo.ByID[wid].LeadID())
-
-	wid2 := workitem.ID(uuid.NewString())
-	_, err = command.NewAutoCreateFollowUpHandler(repo, func() time.Time { return fixedNow }, func() workitem.ID { return wid2 }).
-		Handle(t.Context(), command.AutoCreateFollowUpCommand{
-			TenantID: tid, LeadID: lead, ConvertedByMembershipID: by, DueAt: fixedNow.Add(time.Hour),
-		})
-	require.NoError(t, err)
-	require.Equal(t, lead, repo.ByID[wid2].LeadID())
 }

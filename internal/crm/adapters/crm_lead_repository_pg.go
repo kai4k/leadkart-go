@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
@@ -236,195 +234,6 @@ func (r *CrmLeadRepository) updateOnTx(
 		return mapPhoneTaken(err)
 	}
 	return drainLeadEvents(ctx, tx, l)
-}
-
-// ListPage satisfies [crmlead.Repository] — cursor-paginated list per
-// ADR 0038. GUC bound from the explicit tenantID parameter (TDL canon
-// per ADR 0062).
-func (r *CrmLeadRepository) ListPage(
-	ctx context.Context,
-	tenantID tenant.ID,
-	filter crmlead.ListFilter,
-	cursor pagination.Cursor,
-	pageSize int,
-) (pagination.Page[*crmlead.CrmLead], error) {
-	clamped := pagination.ClampPageSize(pageSize)
-	tid, err := uuid.Parse(tenantID.String())
-	if err != nil {
-		return pagination.Page[*crmlead.CrmLead]{}, fmt.Errorf("crm lead repo: parse tenant id %q: %w", tenantID, err)
-	}
-
-	var rows []db.CrmCrmLead
-	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		got, err := r.queryPage(ctx, r.q.WithTx(tx), pgconv.PgUUID(tid), filter, cursor, int32(clamped)+1) //nolint:gosec // clamped ≤ 200 by ClampPageSize; +1 is the peek-one-extra row of ADR 0038
-		if err != nil {
-			return fmt.Errorf("crm lead repo: list page: %w", err)
-		}
-		rows = got
-		return nil
-	})
-	if err != nil {
-		return pagination.Page[*crmlead.CrmLead]{}, err
-	}
-
-	hasMore := false
-	if len(rows) > clamped {
-		hasMore = true
-		rows = rows[:clamped]
-	}
-	items := make([]*crmlead.CrmLead, 0, len(rows))
-	for _, row := range rows {
-		hydrated, hErr := rowToLead(row)
-		if hErr != nil {
-			return pagination.Page[*crmlead.CrmLead]{}, hErr
-		}
-		items = append(items, hydrated)
-	}
-	next := ""
-	if hasMore && len(items) > 0 {
-		last := items[len(items)-1]
-		token, err := pagination.Encode(pagination.Cursor{SortValue: last.CreatedAt(), ID: last.ID().String()})
-		if err != nil {
-			return pagination.Page[*crmlead.CrmLead]{}, err
-		}
-		next = token
-	}
-	return pagination.Page[*crmlead.CrmLead]{
-		Items:      items,
-		HasMore:    hasMore,
-		NextCursor: next,
-	}, nil
-}
-
-// queryPage runs the list statement the filter calls for: the pool and the manual slice have
-// statements of their own so their partial indexes serve them under any plan (see
-// ListUnassignedCrmLeadsPage, ListManualCrmLeadsPage).
-func (r *CrmLeadRepository) queryPage(ctx context.Context, q *db.Queries, tenant pgtype.UUID, f crmlead.ListFilter, cursor pagination.Cursor, limit int32) ([]db.CrmCrmLead, error) {
-	purchasedOnly, manualOnly, importedOnly := f.Source == crmlead.SourcePurchased, f.Source == crmlead.SourceManual, f.Source == crmlead.SourceImported
-	if f.BatchID != "" {
-		batch, err := uuid.Parse(f.BatchID)
-		if err != nil {
-			return nil, fmt.Errorf("crm lead repo: parse batch id %q: %w", f.BatchID, err)
-		}
-		return q.ListBatchCrmLeadsPage(ctx, db.ListBatchCrmLeadsPageParams{
-			TenantID:        tenant,
-			BatchID:         pgconv.PgUUID(batch),
-			PageSize:        limit,
-			ProductRanges:   nullableTextArray(f.ProductRanges),
-			DosageForms:     nullableTextArray(f.DosageForms),
-			Stage:           pgconv.ZeroToNil(f.Stage.String()),
-			Stages:          stagesParam(f.Stages),
-			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
-			City:            pgconv.ZeroToNil(f.City),
-			Pincode:         pgconv.ZeroToNil(f.Pincode),
-			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
-			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
-			NameQuery:       nameQueryPattern(f.NameQuery),
-			Missing:         f.Missing,
-			PurchasedOnly:   purchasedOnly,
-			ManualOnly:      manualOnly,
-			ImportedOnly:    importedOnly,
-			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
-			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
-			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
-			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
-			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
-			CursorID:        uuidParamOpt(cursor.ID),
-		})
-	}
-	if manualOnly && !f.UnassignedOnly {
-		return q.ListManualCrmLeadsPage(ctx, db.ListManualCrmLeadsPageParams{
-			TenantID:        tenant,
-			PageSize:        limit,
-			ProductRanges:   nullableTextArray(f.ProductRanges),
-			DosageForms:     nullableTextArray(f.DosageForms),
-			Stage:           pgconv.ZeroToNil(f.Stage.String()),
-			Stages:          stagesParam(f.Stages),
-			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
-			City:            pgconv.ZeroToNil(f.City),
-			Pincode:         pgconv.ZeroToNil(f.Pincode),
-			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
-			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
-			NameQuery:       nameQueryPattern(f.NameQuery),
-			Missing:         f.Missing,
-			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
-			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
-			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
-			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
-			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
-			CursorID:        uuidParamOpt(cursor.ID),
-		})
-	}
-	if f.UnassignedOnly {
-		return q.ListUnassignedCrmLeadsPage(ctx, db.ListUnassignedCrmLeadsPageParams{
-			TenantID:        tenant,
-			PageSize:        limit,
-			ProductRanges:   nullableTextArray(f.ProductRanges),
-			DosageForms:     nullableTextArray(f.DosageForms),
-			Stage:           pgconv.ZeroToNil(f.Stage.String()),
-			Stages:          stagesParam(f.Stages),
-			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
-			City:            pgconv.ZeroToNil(f.City),
-			Pincode:         pgconv.ZeroToNil(f.Pincode),
-			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
-			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
-			NameQuery:       nameQueryPattern(f.NameQuery),
-			Missing:         f.Missing,
-			PurchasedOnly:   purchasedOnly,
-			ManualOnly:      manualOnly,
-			ImportedOnly:    importedOnly,
-			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
-			CursorID:        uuidParamOpt(cursor.ID),
-		})
-	}
-	if f.Missing != "" || importedOnly {
-		// the customers (converted leads) through their own partial index; the pool and ?source=manual
-		// went to their own statements above
-		return q.ListCustomerCrmLeadsPage(ctx, db.ListCustomerCrmLeadsPageParams{
-			TenantID:        tenant,
-			PageSize:        limit,
-			ProductRanges:   nullableTextArray(f.ProductRanges),
-			DosageForms:     nullableTextArray(f.DosageForms),
-			Stage:           pgconv.ZeroToNil(f.Stage.String()),
-			Stages:          stagesParam(f.Stages),
-			Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
-			City:            pgconv.ZeroToNil(f.City),
-			Pincode:         pgconv.ZeroToNil(f.Pincode),
-			BusinessType:    pgconv.ZeroToNil(f.BusinessType),
-			MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
-			NameQuery:       nameQueryPattern(f.NameQuery),
-			Missing:         f.Missing,
-			PurchasedOnly:   purchasedOnly,
-			ImportedOnly:    importedOnly,
-			Assignee:        uuidParamOpt(f.AssigneeMembershipID),
-			SelfAssignees:   uuidArrayOpt(f.SelfFilter),
-			SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
-			AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
-			CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
-			CursorID:        uuidParamOpt(cursor.ID),
-		})
-	}
-	return q.ListCrmLeadsPage(ctx, db.ListCrmLeadsPageParams{
-		TenantID:        tenant,
-		PageSize:        limit,
-		ProductRanges:   nullableTextArray(f.ProductRanges),
-		DosageForms:     nullableTextArray(f.DosageForms),
-		Stage:           pgconv.ZeroToNil(f.Stage.String()),
-		Stages:          stagesParam(f.Stages),
-		Temperature:     pgconv.ZeroToNil(f.Temperature.String()),
-		City:            pgconv.ZeroToNil(f.City),
-		Pincode:         pgconv.ZeroToNil(f.Pincode),
-		BusinessType:    pgconv.ZeroToNil(f.BusinessType),
-		MedicineSystem:  pgconv.ZeroToNil(f.MedicineSystem),
-		NameQuery:       nameQueryPattern(f.NameQuery),
-		PurchasedOnly:   purchasedOnly,
-		Assignee:        uuidParamOpt(f.AssigneeMembershipID),
-		SelfAssignees:   uuidArrayOpt(f.SelfFilter),
-		SelfUnassigned:  slices.Contains(f.SelfFilter, crmlead.UnassignedPool),
-		AssigneeIn:      uuidArrayOpt(f.AssigneeIn),
-		CursorCreatedAt: pgconv.PgTimestamp(cursor.SortValue),
-		CursorID:        uuidParamOpt(cursor.ID),
-	})
 }
 
 // ----- Helpers --------------------------------------------------------------
@@ -731,15 +540,4 @@ func stagesParam(s []crmlead.Stage) []string {
 		out[i] = st.String()
 	}
 	return out
-}
-
-// nameQueryPattern wraps the caller-supplied name in `%pat%` so the
-// ILIKE filter lights up the GIN trgm index. Empty / whitespace input
-// returns nil (no filter).
-func nameQueryPattern(raw string) *string {
-	if raw == "" {
-		return nil
-	}
-	p := "%" + raw + "%"
-	return &p
 }

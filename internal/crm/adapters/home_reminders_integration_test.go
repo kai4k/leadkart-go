@@ -74,7 +74,7 @@ func TestHomeReminders_Agenda_IsTheCallersPendingReminders_DueByTheEndOfToday(t 
 }
 
 // seedRealisticReminders fills a company the way a real one looks: 2,000 customer leads and
-// thirty members with 300 reminders each over a year (one in ten still pending), beside twenty
+// forty members with 400 reminders each (a quarter still pending, due from two months ago to a month ahead; the rest sent over the year), beside twenty
 // other companies of 200 leads and 600 reminders, as the schema owner, and gathers the planner
 // statistics as the owner does (the application role does not own the tables, and PostgreSQL then
 // skips its ANALYZE with only a warning). The rows go away with the test. It returns one member
@@ -85,7 +85,7 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	companies := `(SELECT $1::uuid AS id, 2000 AS leads, 30 AS members UNION ALL SELECT md5('ho' || k)::uuid, 200, 2 FROM generate_series(1, 20) k)`
+	companies := `(SELECT $1::uuid AS id, 2000 AS leads, 40 AS members UNION ALL SELECT md5('ho' || k)::uuid, 200, 2 FROM generate_series(1, 20) k)`
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, city, created_at)
@@ -94,11 +94,12 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 		`INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, notes,
 		                           sent_at, marked_sent_by_membership_id, created_at)
 		 SELECT gen_random_uuid(), c.id, md5('hl' || c.id || (1 + (g * 7) % c.leads))::uuid, md5('hm' || c.id || m)::uuid, md5('hm' || c.id || m)::uuid,
-		        'manual', CASE WHEN g % 10 = 0 THEN 'pending' ELSE 'sent' END,
-		        $2::timestamptz - interval '330 days' + g * interval '1 day 2 hours', 'call',
-		        CASE WHEN g % 10 <> 0 THEN $2::timestamptz - interval '1 day' END, CASE WHEN g % 10 <> 0 THEN md5('hm' || c.id || m)::uuid END,
+		        'manual', CASE WHEN g % 4 = 0 THEN 'pending' ELSE 'sent' END,
+		        CASE WHEN g % 4 = 0 THEN $2::timestamptz - interval '60 days' + (g / 4) * interval '21 hours 36 minutes'
+		             ELSE $2::timestamptz - interval '330 days' + g * interval '19 hours' END, 'call',
+		        CASE WHEN g % 4 <> 0 THEN $2::timestamptz - interval '1 day' END, CASE WHEN g % 4 <> 0 THEN md5('hm' || c.id || m)::uuid END,
 		        $2::timestamptz - interval '400 days'
-		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.members) m CROSS JOIN LATERAL generate_series(1, 300) g`,
+		 FROM ` + companies + ` c CROSS JOIN LATERAL generate_series(1, c.members) m CROSS JOIN LATERAL generate_series(1, 400) g`,
 	} {
 		var args []any
 		if strings.Contains(stmt, "$1") {
@@ -122,7 +123,8 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 	return me
 }
 
-// The Home statements as the application runs them, under RLS, planned custom and generic on a
+// The Home statements as the application runs them, under RLS, planned custom (the mode the Home reader ships: JoinTxPgxTenantCustomPlans; a generic plan prices a
+// bound company at the average one, where the company-wide follow-ups index ties the caller's) on a
 // realistic company beside a long tail of one-lead companies (review RG1-I4; lane CR): each is served
 // by its own index exactly, no `enable_*` switch is set, and a sequential scan fails. The caller's
 // reminders walk the partial idx_crm_reminders_pending_assignee_due (their own open backlog) with the
@@ -155,8 +157,7 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 			t.Parallel()
 			st := pgtest.ShippedStatement(t, "sql/home_reminders.sql", g.name)
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
-				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
-				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(t.Context(), tx, st.Args(t, nil, named)...) },
+				"custom": func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },
 			} {
 				tx, berr := pool.Begin(t.Context())
 				require.NoError(t, berr)

@@ -1,0 +1,3 @@
+package x_test
+
+func open(dsn string) { db, _ := sql.Open("pgx", dsn); _ = db; _ = pg.EnsureGooseDialect() }

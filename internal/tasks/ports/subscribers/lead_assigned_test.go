@@ -24,7 +24,7 @@ func TestLeadAssigned_MovesTheLeadsOpenTasksAndIgnoresAFirstAssignment(t *testin
 	tid, lead, from, to, by := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	wid := workitem.ID(uuid.NewString())
 	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
-		ID: wid, TenantID: tenant.ID(tid.String()), Type: workitem.TypeCallbackReminder, Title: "Callback",
+		ID: wid, TenantID: tenant.ID(tid.String()), Type: workitem.TypeFollowUp, Title: "Callback",
 		AssignedToMembershipID: from.String(), AssignedByMembershipID: from.String(), CreatedByMembershipID: from.String(),
 		DueAt: now.Add(time.Hour), Now: now, LeadID: lead.String(),
 		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},
@@ -52,7 +52,7 @@ func TestWorkItemAssigned_StaffMoveHasNoActor(t *testing.T) {
 	tid, lead, from, to, operator := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	wid := workitem.ID(uuid.NewString())
 	w, err := workitem.NewAutoCreated(workitem.AutoCreateParams{
-		ID: wid, TenantID: tenant.ID(tid.String()), Type: workitem.TypeCallbackReminder, Title: "Callback",
+		ID: wid, TenantID: tenant.ID(tid.String()), Type: workitem.TypeFollowUp, Title: "Callback",
 		AssignedToMembershipID: from.String(), AssignedByMembershipID: from.String(), CreatedByMembershipID: from.String(),
 		DueAt: now.Add(time.Hour), Now: now, LeadID: lead.String(),
 		Source: workitem.Source{Module: "crm", EntityType: "call_log", EntityID: uuid.NewString()},

@@ -43,7 +43,7 @@ import (
 //     the planner prefers index over seq scan).
 //  3. Set RLS GUC to the test tenant.
 //  4. Run EXPLAIN (FORMAT JSON) on the same keyset query the
-//     ListCrmLeadsPage sqlc query emits.
+//     ListCrmLeadsByCreatedDesc sqlc query emits.
 //  5. Assert the plan contains "Index Scan" referencing the
 //     expected composite index.
 //
@@ -100,7 +100,7 @@ func TestKeysetCrmLeadsPage_UsesIndexUnderRLS(t *testing.T) {
 	// Bind the test tenant's GUC so RLS admits rows.
 	rlstest.SetSessionTenant(t, ctx, dbtx, tenantUUID.String())
 
-	// The same predicate shape sqlc emits in ListCrmLeadsPage —
+	// The same predicate shape sqlc emits in ListCrmLeadsByCreatedDesc —
 	// stage filter narrows to a partial-index path against
 	// idx_crm_leads_tenant_stage_created. First-page sentinel cursor
 	// admits every row.
@@ -132,8 +132,10 @@ func TestKeysetCrmLeadsPage_UsesIndexUnderRLS(t *testing.T) {
 	if !strings.Contains(planText, "Index Scan") {
 		t.Errorf("expected plan to contain \"Index Scan\"; got:\n%s", planText)
 	}
-	if !strings.Contains(planText, "idx_crm_leads_tenant_stage_created") {
-		t.Errorf("expected plan to reference idx_crm_leads_tenant_stage_created; got:\n%s", planText)
+	// the stage index, or the company-wide created index (migration 20261221010003) the sort adds: both walk
+	// the keyset in order, and which one is cheaper depends on how many stages the company has
+	if !strings.Contains(planText, "idx_crm_leads_tenant_stage_created") && !strings.Contains(planText, "idx_crm_leads_tenant_created") {
+		t.Errorf("expected plan to reference idx_crm_leads_tenant_stage_created or idx_crm_leads_tenant_created; got:\n%s", planText)
 	}
 	// Bonus: Seq Scan on crm_leads would be a regression.
 	if strings.Contains(planText, `"Node Type": "Seq Scan"`) &&

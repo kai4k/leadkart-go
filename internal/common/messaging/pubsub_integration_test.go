@@ -118,7 +118,7 @@ func TestRouter_AStuckHandlerDoesNotStopDeliveryForOtherCompanies(t *testing.T) 
 		Subscriber: bus, Publisher: bus, Logger: log,
 		IdempotencyInbox: messaging.NewIdempotentReceiver(pool),
 		AuditWriter:      audit.NewWriter(pool, log, time.Now),
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, log, time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, log, time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry:            retry,
 		HandlerTimeout:   attemptTimeout,

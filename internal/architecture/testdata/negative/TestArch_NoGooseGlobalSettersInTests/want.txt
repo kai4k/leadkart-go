@@ -1,0 +1,2 @@
+internal/x/opens_test.go.txt:goose.OpenDBWithDriver
+internal/x/opens_test.go.txt:goose.SetDialect

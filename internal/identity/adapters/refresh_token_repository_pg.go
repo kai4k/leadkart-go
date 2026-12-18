@@ -261,6 +261,8 @@ func insertFamilyRow(ctx context.Context, q *db.Queries, f *refreshtoken.Family)
 		RevokeReason:        pgconv.ZeroToNil(f.RevokeReason()),
 		ProvenMembershipIds: ids,
 		ProvenStamps:        stamps,
+		MfaAt:               pgconv.PgTimestamp(f.MfaAt()),
+		StepUpAt:            pgconv.PgTimestamp(f.StepUpAt()),
 	})
 	if err != nil {
 		return fmt.Errorf("refresh token repo: insert family: %w", err)
@@ -278,6 +280,7 @@ func persistFamilyState(ctx context.Context, q *db.Queries, f *refreshtoken.Fami
 		LastUsedAt:   pgconv.PgRequiredTimestamp(f.LastUsedAt()),
 		RevokedAt:    pgconv.PgTimestamp(f.RevokedAt()),
 		RevokeReason: pgconv.ZeroToNil(f.RevokeReason()),
+		StepUpAt:     pgconv.PgTimestamp(f.StepUpAt()),
 	})
 	if err != nil {
 		return fmt.Errorf("refresh token repo: update family: %w", err)
@@ -449,6 +452,8 @@ func hydrateFamily(ctx context.Context, q *db.Queries, row db.IdentityRefreshTok
 		RevokeReason: revokeReason,
 		Tokens:       tokenSnaps,
 		Proven:       provenFromPg(row.ProvenMembershipIds, row.ProvenStamps),
+		MfaAt:        pgconv.TimeFromPg(row.MfaAt),
+		StepUpAt:     pgconv.TimeFromPg(row.StepUpAt),
 	}), nil
 }
 

@@ -262,7 +262,7 @@ func TestArch_NoUUIDGenerationInDomain(t *testing.T) {
 	allowList := []string{
 		"internal/identity/domain/refreshtoken/family.go",   // Token children minted inside the Family aggregate (sub-entity composition)
 		"internal/identity/domain/person/credential.go",     // Reset-token + email-change-token (sub-VO mint inside credential rotation)
-		"internal/identity/domain/impersonation/session.go", // Session ID minted via factory inside the aggregate (in-memory store; ADR 0051)
+		"internal/identity/domain/impersonation/session.go", // Session ID minted via factory inside the aggregate (ADR 0051)
 	}
 
 	type violation struct {

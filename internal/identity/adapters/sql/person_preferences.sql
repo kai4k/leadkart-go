@@ -2,16 +2,16 @@
 
 -- name: InsertPersonPreferences :exec
 INSERT INTO identity.person_preferences (
-    person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+    person_id, palette, mode, dock, auto_hide_dock, density, transparency, shortcuts, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
 
 -- name: GetPersonPreferences :one
-SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at
+SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at, shortcuts
 FROM   identity.person_preferences
 WHERE  person_id = $1;
 
 -- name: GetPersonPreferencesForUpdate :one
-SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at
+SELECT person_id, palette, mode, dock, auto_hide_dock, density, transparency, updated_at, shortcuts
 FROM   identity.person_preferences
 WHERE  person_id = $1
 FOR UPDATE;
@@ -24,5 +24,6 @@ UPDATE identity.person_preferences SET
     auto_hide_dock = $5,
     density        = $6,
     transparency   = $7,
-    updated_at     = $8
+    shortcuts      = $8,
+    updated_at     = $9
 WHERE person_id = $1;

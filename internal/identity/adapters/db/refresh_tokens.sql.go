@@ -59,7 +59,7 @@ func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (
 const getRefreshTokenFamilyByID = `-- name: GetRefreshTokenFamilyByID :one
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  id = $1
 `
@@ -78,6 +78,8 @@ func (q *Queries) GetRefreshTokenFamilyByID(ctx context.Context, id pgtype.UUID)
 		&i.RevokeReason,
 		&i.ProvenMembershipIds,
 		&i.ProvenStamps,
+		&i.MfaAt,
+		&i.StepUpAt,
 	)
 	return i, err
 }
@@ -85,7 +87,7 @@ func (q *Queries) GetRefreshTokenFamilyByID(ctx context.Context, id pgtype.UUID)
 const getRefreshTokenFamilyByIDForUpdate = `-- name: GetRefreshTokenFamilyByIDForUpdate :one
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -113,6 +115,8 @@ func (q *Queries) GetRefreshTokenFamilyByIDForUpdate(ctx context.Context, id pgt
 		&i.RevokeReason,
 		&i.ProvenMembershipIds,
 		&i.ProvenStamps,
+		&i.MfaAt,
+		&i.StepUpAt,
 	)
 	return i, err
 }
@@ -122,8 +126,8 @@ const insertRefreshTokenFamily = `-- name: InsertRefreshTokenFamily :exec
 INSERT INTO identity.refresh_token_families (
     id, person_id, tenant_id, device_label,
     created_at, last_used_at, revoked_at, revoke_reason,
-    proven_membership_ids, proven_stamps
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    proven_membership_ids, proven_stamps, mfa_at, step_up_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertRefreshTokenFamilyParams struct {
@@ -137,6 +141,8 @@ type InsertRefreshTokenFamilyParams struct {
 	RevokeReason        *string
 	ProvenMembershipIds []pgtype.UUID
 	ProvenStamps        []pgtype.UUID
+	MfaAt               pgtype.Timestamptz
+	StepUpAt            pgtype.Timestamptz
 }
 
 // Refresh-token queries — both family and child-token tables are non-RLS
@@ -155,6 +161,8 @@ func (q *Queries) InsertRefreshTokenFamily(ctx context.Context, arg InsertRefres
 		arg.RevokeReason,
 		arg.ProvenMembershipIds,
 		arg.ProvenStamps,
+		arg.MfaAt,
+		arg.StepUpAt,
 	)
 	return err
 }
@@ -162,7 +170,7 @@ func (q *Queries) InsertRefreshTokenFamily(ctx context.Context, arg InsertRefres
 const listActiveFamiliesForPerson = `-- name: ListActiveFamiliesForPerson :many
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  person_id  = $1
   AND  revoked_at IS NULL
@@ -193,6 +201,8 @@ func (q *Queries) ListActiveFamiliesForPerson(ctx context.Context, personID pgty
 			&i.RevokeReason,
 			&i.ProvenMembershipIds,
 			&i.ProvenStamps,
+			&i.MfaAt,
+			&i.StepUpAt,
 		); err != nil {
 			return nil, err
 		}
@@ -207,7 +217,7 @@ func (q *Queries) ListActiveFamiliesForPerson(ctx context.Context, personID pgty
 const listActiveFamiliesForTenant = `-- name: ListActiveFamiliesForTenant :many
 SELECT id, person_id, tenant_id, device_label,
        created_at, last_used_at, revoked_at, revoke_reason,
-       proven_membership_ids, proven_stamps
+       proven_membership_ids, proven_stamps, mfa_at, step_up_at
 FROM   identity.refresh_token_families
 WHERE  tenant_id  = $1
   AND  revoked_at IS NULL
@@ -246,6 +256,8 @@ func (q *Queries) ListActiveFamiliesForTenant(ctx context.Context, arg ListActiv
 			&i.RevokeReason,
 			&i.ProvenMembershipIds,
 			&i.ProvenStamps,
+			&i.MfaAt,
+			&i.StepUpAt,
 		); err != nil {
 			return nil, err
 		}
@@ -301,7 +313,8 @@ const updateRefreshTokenFamily = `-- name: UpdateRefreshTokenFamily :exec
 UPDATE identity.refresh_token_families
 SET    last_used_at  = $2,
        revoked_at    = $3,
-       revoke_reason = $4
+       revoke_reason = $4,
+       step_up_at    = $5
 WHERE  id = $1
 `
 
@@ -310,16 +323,19 @@ type UpdateRefreshTokenFamilyParams struct {
 	LastUsedAt   pgtype.Timestamptz
 	RevokedAt    pgtype.Timestamptz
 	RevokeReason *string
+	StepUpAt     pgtype.Timestamptz
 }
 
 // Persists family-level mutable state: last_used_at on every rotate;
-// revoked_at + revoke_reason on Revoke or reuse-detected.
+// revoked_at + revoke_reason on Revoke or reuse-detected; step_up_at on a step-up
+// (production lane Task 15). mfa_at is written once, at insert.
 func (q *Queries) UpdateRefreshTokenFamily(ctx context.Context, arg UpdateRefreshTokenFamilyParams) error {
 	_, err := q.db.Exec(ctx, updateRefreshTokenFamily,
 		arg.ID,
 		arg.LastUsedAt,
 		arg.RevokedAt,
 		arg.RevokeReason,
+		arg.StepUpAt,
 	)
 	return err
 }

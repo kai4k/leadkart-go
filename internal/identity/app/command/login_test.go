@@ -27,6 +27,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
@@ -81,8 +82,10 @@ type fakeAuthRouter struct {
 	tenantStatus tenant.Status
 	// more are further memberships of a person, by email (ADR 0079: Active in several
 	// companies); names and statuses name a company and override tenantStatus for it.
-	more     map[email.Address][]*membership.Membership
-	names    map[tenant.ID]string
+	more  map[email.Address][]*membership.Membership
+	names map[tenant.ID]string
+	// slugs name a company's slug (the platform company's staff sign in with a second factor).
+	slugs    map[tenant.ID]string
 	statuses map[tenant.ID]tenant.Status
 	// logins are the memberships' logins (ADR 0079 amendment: a login is (company, email)); the
 	// rig's login handler reads the same fake.
@@ -253,7 +256,7 @@ func (f *fakeAuthRouter) ResolveByEmail(ctx context.Context, e email.Address) (*
 			continue
 		}
 		c := signin.Candidate{
-			Company: signin.Company{MembershipID: m.ID(), TenantID: m.TenantID(), DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID())},
+			Company: signin.Company{MembershipID: m.ID(), TenantID: m.TenantID(), Slug: f.slugs[m.TenantID()], DisplayName: f.names[m.TenantID()], TenantStatus: f.status(m.TenantID())},
 			Active:  m.Status() == membership.StatusActive,
 		}
 		if l, err := f.credentials().GetByID(ctx, m.ID()); err == nil && l.PersonID() == row.p.ID() {
@@ -342,6 +345,8 @@ type wiredLoginRig struct {
 	roles       *roletest.FakeRepository
 	logins      *logintest.FakeRepository
 	issuer      *jwt.Issuer
+	// clock is the rig's time (testNow until a test moves it).
+	clock *time.Time
 }
 
 // newLoginRig wires a full LoginHandler over per-aggregate fakes + a
@@ -349,13 +354,21 @@ type wiredLoginRig struct {
 // fakes via the returned struct's repo handles before calling Handle.
 func newLoginRig(t *testing.T) wiredLoginRig {
 	t.Helper()
+	return newLoginRigOver(t, fakeUoW{})
+}
+
+// newLoginRigOver is newLoginRig over the unit of work given.
+func newLoginRigOver(t *testing.T, uow pg.UnitOfWork) wiredLoginRig {
+	t.Helper()
 
 	dummy, err := argon2.Hash("dummy-handler-unit-test")
 	if err != nil {
 		t.Fatalf("dummyHash: %v", err)
 	}
 
-	now := func() time.Time { return testNow }
+	clock := new(time.Time)
+	*clock = testNow
+	now := func() time.Time { return *clock }
 	issuer, err := jwt.NewIssuer(loginTestSigningKey, nil, now)
 	if err != nil {
 		t.Fatalf("jwt.NewIssuer: %v", err)
@@ -382,11 +395,11 @@ func newLoginRig(t *testing.T) wiredLoginRig {
 
 	h := command.NewLoginHandler(
 		router, logins, families, tenants, persons, resolver, issuer,
-		now, 14*24*time.Hour, 14*24*time.Hour, dummy, mintFamilyID, newFakePhantomLockout(), fakeUoW{},
+		now, 14*24*time.Hour, 14*24*time.Hour, dummy, mintFamilyID, newFakePhantomLockout(), uow,
 	)
 	return wiredLoginRig{
 		handler: h, router: router, families: families, tenants: tenants,
-		persons: persons, memberships: memberships, roles: roles, logins: logins, issuer: issuer,
+		persons: persons, memberships: memberships, roles: roles, logins: logins, issuer: issuer, clock: clock,
 	}
 }
 

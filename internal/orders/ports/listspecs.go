@@ -2,7 +2,7 @@ package ports
 
 import "github.com/leadkart/leadkart-go/internal/common/listquery"
 
-// ListSpecs are the orders module's lists in the one list-key namespace (ADR 00NN, list sort and
+// ListSpecs are the orders module's lists in the one list-key namespace (ADR 0089, list sort and
 // filter): each list's key, route, offered sorts, view sorts, filters and saved-view page keys, plus
 // any report it serves ("reports.<kebab-key>"). cmd/internal/listregistry assembles every module's;
 // TestListSpecs_MatchOpenAPISortEnums holds each routed one to its OpenAPI operation. Each spec is

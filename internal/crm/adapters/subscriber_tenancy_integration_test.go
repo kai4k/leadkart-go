@@ -69,7 +69,7 @@ func wireCrmRouter(t *testing.T, pool *pgxpool.Pool) (*gochannel.GoChannel, func
 		Logger:           silentLog(),
 		IdempotencyInbox: receiver,
 		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(pool, silentLog(), time.Now, nil),
 		CloseTimeout:     3 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,

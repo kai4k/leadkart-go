@@ -5,6 +5,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ const notesCustomerLeadMigration = 20261127200003
 // lead is refused, one with a lead is accepted, and Down then Up is clean.
 func TestMigration_DispatchNotesCustomerLead(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

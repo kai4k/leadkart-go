@@ -26,7 +26,7 @@
 //	SeesUnassigned()         may the caller see leads with no assignee (CRM, V5)
 //	MayAssignTo(member)      is member an eligible assignment target for this caller (W5)
 //	LeadFilter()             the assignees a list is limited to (restricted false: no filter)
-//	Narrow(requested, unassigned) a list's owner filter intersected with the scope (ADR 00NN)
+//	Narrow(requested, unassigned) a list's owner filter intersected with the scope (ADR 0089)
 //	LeadVerdict / SeesLead   a single-lead check, decided by the scope alone or from the lead's assignee
 //
 // The zero Scope sees nothing, so a scope that was never resolved cannot leak. A
@@ -172,7 +172,7 @@ func (s Scope) LeadFilter() (members []string, restricted bool) {
 	return slices.Clone(s.members), true
 }
 
-// Narrow intersects a list's owner filter with the scope (ADR 00NN, list sort and filter). requested is
+// Narrow intersects a list's owner filter with the scope (ADR 0089, list sort and filter). requested is
 // the union the caller built: the `owner` values and the `team` member's subtree it read through its
 // TeamReader (leavers included, H4); unassigned is `owner=none`.
 //

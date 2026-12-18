@@ -70,6 +70,9 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	t.Helper()
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
+		// A test process: the ephemeral MFA key is allowed; the staff mode is optional, so no fixture
+		// operator is asked a second factor it was never given.
+		Env: config.EnvTest, Identity: config.IdentityConfig{StaffMfa: config.StaffMfaOptional},
 		JWT: config.JWTConfig{
 			KeyID:      "test-k1",
 			SigningKey: "0123456789abcdef0123456789abcdef",

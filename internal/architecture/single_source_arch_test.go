@@ -435,9 +435,8 @@ func TestArch_StatusComparisonsUseTypedConst(t *testing.T) {
 //
 // Deliberately NOT flagged (domain-specific transformers that legitimately
 // stay in the adapter): uuidParamOpt (parses a wire string → pgtype.UUID, so
-// its param is string, not uuid.UUID); nameQueryPattern (wraps %…% then
-// returns &local, not &param); nullableTextArray ([]string → []string). The
-// shapes above exclude all three by construction.
+// its param is string, not uuid.UUID); nullableTextArray ([]string → []string). The
+// shapes above exclude both by construction.
 //
 // Scope: production — conversion helpers are production adapter code; a
 // converter declared in an adapter _test.go is test scaffolding, not a

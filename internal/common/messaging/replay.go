@@ -3,8 +3,10 @@ package messaging
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
@@ -109,20 +111,32 @@ func (r *DeadLetterReplayer) ReplayDueFor(ctx context.Context, now time.Time, li
 	if err != nil {
 		return 0, fmt.Errorf("messaging: select due dead letters: %w", err)
 	}
+	due, err := collectDue(rows)
+	if err != nil {
+		return 0, err
+	}
+	return r.replayAll(ctx, due, now)
+}
+
+// collectDue reads and closes rows of [dueReplay].
+func collectDue(rows pgx.Rows) ([]dueReplay, error) {
+	defer rows.Close()
 	var due []dueReplay
 	for rows.Next() {
 		var d dueReplay
 		if err := rows.Scan(&d.id, &d.topic, &d.handler, &d.msgID, &d.payload, &d.meta); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("messaging: scan due dead letter: %w", err)
+			return nil, fmt.Errorf("messaging: scan due dead letter: %w", err)
 		}
 		due = append(due, d)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("messaging: select due dead letters: %w", err)
+		return nil, fmt.Errorf("messaging: select due dead letters: %w", err)
 	}
+	return due, nil
+}
 
+// replayAll replays each of due, one transaction each, and answers how many it put back on the outbox.
+func (r *DeadLetterReplayer) replayAll(ctx context.Context, due []dueReplay, now time.Time) (int, error) {
 	replayed := 0
 	for _, d := range due {
 		ok, err := r.replayOne(ctx, d, now)
@@ -200,4 +214,41 @@ func replayTarget(handlerName string) message.HandlerMiddleware {
 			return h(msg)
 		}
 	}
+}
+
+// ErrNotReplaySafe refuses to replay a dead letter of a handler its module did not mark with [ReplaySafe].
+var ErrNotReplaySafe = errors.New("messaging: the handler is not marked replay-safe: its dead letters wait for a person")
+
+// requestedReplayQuery picks the dead letters of one handler and message that no replay of their own covers
+// yet: whatever reason they failed for, whenever, however many times the job already replayed the pair.
+const requestedReplayQuery = `
+SELECT d.id, d.topic, d.handler_name, d.message_id, d.payload, d.metadata
+FROM   common.dead_letter d
+WHERE  d.handler_name = $1
+AND    d.message_id = $2
+AND    NOT EXISTS (SELECT 1 FROM common.dead_letter_replay r WHERE r.dead_letter_id = d.id)
+ORDER  BY d.dead_lettered_at, d.id`
+
+// ReplayNow is a person's request (the runbook's `replay-dead-letter`) to deliver message messageID again
+// to handler handlerName, a handler marked replay-safe, whatever the dead letter's reason (a bug fixed since,
+// a refused write now allowed) and without the job's backoff and cap. Each dead letter of the pair that has no
+// replay yet is one transaction like the job's (the replay row and the outbox row commit together; the
+// inbox keeps a late success from running the handler twice), and answers how many were replayed. Any other
+// handler is [ErrNotReplaySafe].
+func (r *DeadLetterReplayer) ReplayNow(ctx context.Context, now time.Time, handlerName, messageID string) (int, error) {
+	if handlerName == "" || !slices.Contains(r.replaySafe, handlerName) {
+		return 0, fmt.Errorf("%w (%q)", ErrNotReplaySafe, handlerName)
+	}
+	if messageID == "" {
+		return 0, errors.New("messaging: replay needs the dead letter's message id")
+	}
+	rows, err := r.pool.Query(ctx, requestedReplayQuery, handlerName, messageID)
+	if err != nil {
+		return 0, fmt.Errorf("messaging: select the dead letter to replay: %w", err)
+	}
+	due, err := collectDue(rows)
+	if err != nil {
+		return 0, err
+	}
+	return r.replayAll(ctx, due, now)
 }

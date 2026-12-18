@@ -373,12 +373,11 @@ func impersonationEndEvents(t *testing.T, pool *pgxpool.Pool, sessionID string) 
 	return out
 }
 
-// Review AUD N-2, N2-4: a session the process ends itself leaves its end event with the reason, written
-// by the janitor, never by the request. The operator changes their password (the stamp rotates); the
-// session's token is refused at its next use, and that refusal takes the session out and queues its
-// end: no event yet. The janitor's tick writes one identity.impersonation_ended.v1, end_reason
-// stamp_rotated, with the operator's Super Admin flag the session kept. Using the token again ends
-// nothing more.
+// Review AUD N-2, N2-4, review prodB sec1 I3: a session the process ends itself leaves its end event
+// with the reason, in the same transaction that ends it. The operator changes their password (the
+// stamp rotates); the session's token is refused at its next use, and that refusal ends the session
+// at once: one identity.impersonation_ended.v1, end_reason stamp_rotated, with the operator's Super
+// Admin flag the session kept, no janitor tick needed. Using the token again ends nothing more.
 func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	company := f.registerAndLogin(t, "auditimplicitend")
@@ -392,17 +391,13 @@ func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.
 
 	f.wantStatus(t, "the operator changes their password", f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", op,
 		ports.ChangePasswordRequest{CurrentPassword: "Correct-Horse-Battery-9!" + operatorID[len(operatorID)-12:], NewPassword: "Another-Horse-Battery-7!e5"}), http.StatusNoContent)
-	for range 2 {
+	for use := range 2 {
 		f.wantStatus(t, "the session's token after the rotation", f.authedJSON(t, http.MethodGet, "/api/v1/crm/leads", session.AccessToken, nil), http.StatusUnauthorized)
-	}
-	if early := impersonationEndEvents(t, f.Pool, session.SessionID); len(early) != 0 {
-		t.Fatalf("the refused request wrote %+v, want the end queued for the janitor", early)
-	}
-	f.janitor.tick(t.Context())
-	ended := impersonationEndEvents(t, f.Pool, session.SessionID)
-	if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndStampRotated) || ended[0]["operator_is_super_user"] != true ||
-		ended[0]["target_tenant_id"] != company.TenantID {
-		t.Fatalf("end events = %+v, want one, stamp_rotated, flagged", ended)
+		ended := impersonationEndEvents(t, f.Pool, session.SessionID)
+		if len(ended) != 1 || ended[0]["end_reason"] != string(impersonation.EndStampRotated) || ended[0]["operator_is_super_user"] != true ||
+			ended[0]["target_tenant_id"] != company.TenantID {
+			t.Fatalf("after refused use %d end events = %+v, want one, stamp_rotated, flagged", use+1, ended)
+		}
 	}
 }
 

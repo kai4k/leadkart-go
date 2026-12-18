@@ -20,6 +20,11 @@ import (
 )
 
 // Agenda satisfies the Home's ReminderReader port.
+//
+// It plans custom (JoinTxPgxTenantCustomPlans): the three statements are served by the caller's own
+// index, and a generic plan prices a bound company at the average one (about three reminders beside a
+// long tail of small companies), where the company-wide index ties the caller's and, read in due order,
+// walks every member's pending reminders to find the caller's (measured: 2,680 rows for a count of 67).
 func (h *HomeFacts) Agenda(ctx context.Context, tenantID tenancy.ID, membershipID string, now, dayEnd, cutoff time.Time, rows int) (homefacts.Agenda, error) {
 	tid, err := uuid.Parse(string(tenantID))
 	if err != nil {
@@ -32,7 +37,7 @@ func (h *HomeFacts) Agenda(ctx context.Context, tenantID tenancy.ID, membershipI
 	pgTenant, pgWho := pgconv.PgUUID(tid), pgconv.PgUUID(who)
 	end := pgconv.PgRequiredTimestamp(dayEnd)
 	var out homefacts.Agenda
-	err = h.tx.JoinTxPgxTenant(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
+	err = h.tx.JoinTxPgxTenantCustomPlans(ctx, string(tenantID), func(ctx context.Context, tx pgx.Tx) error {
 		q := h.q.WithTx(tx)
 		c, qerr := q.HomeReminderCounts(ctx, db.HomeReminderCountsParams{
 			TenantID: pgTenant, Assignee: pgWho, DayEnd: end, Cutoff: pgconv.PgRequiredTimestamp(cutoff),

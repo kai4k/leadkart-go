@@ -4,6 +4,7 @@
 package main
 
 import (
+	crand "crypto/rand"
 	"fmt"
 	"log/slog"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permissionrequest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
@@ -58,6 +60,10 @@ type identityWiring struct {
 	// ArgonGate bounds concurrent Argon2id work for every command that hashes or
 	// verifies a password (exposed so a wiring test can saturate it).
 	ArgonGate *argon2.Gate
+	// MfaFactors is the second-factor store (exposed so the e2e harness can seed a factor).
+	MfaFactors *adapters.MfaRepositoryPG
+	// MfaBox seals a seeded factor under the wiring's keyring (the e2e harness).
+	MfaBox *adapters.MfaSecretBox
 }
 
 // ----- Identity wiring -------------------------------------------------------
@@ -127,17 +133,16 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	persons.WithEvictionTelemetry(slog.Default(), otel.Meter("leadkart/identity"))
 	// One impersonation session store serves the session commands AND the request
 	// gate (ADR 0069 D2): an impersonation token is live only while its session is.
-	// v0.2 ships in-memory (single-process / integration-test fit); production
-	// multi-replica drops in a Redis-backed implementation behind the same
-	// [impersonation.Store] interface - composition root change only.
-	impersonationStore := adapters.NewImpersonationInMemoryStore(now)
+	// It lives in Postgres (identity.impersonation_sessions): a session survives a
+	// deploy and is the same on every replica.
+	impersonationStore := adapters.NewImpersonationStorePG(pool, tx, now)
 	// A session the process ends itself (it expired; the operator's stamp rotated; the operator signed
-	// in elsewhere) leaves identity.impersonation_ended.v1 with that reason, written by the janitor
-	// alone (review AUD N-2, N2-4): the gate takes the session out at once and queues its end; no
-	// request path writes the event. main runs the janitor with the server.
-	janitor := newImpersonationJanitor(impersonationStore, command.NewImpersonationEndRecorder(tx, adapters.NewOutboxEnqueuer(), now),
-		slog.Default(), otel.Meter("leadkart/identity"))
-	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore).WithImplicitEnds(janitor.enqueue)
+	// in elsewhere) is taken out and leaves identity.impersonation_ended.v1 with that reason in one
+	// transaction (review AUD N-2, sec1 I3): the gate ends a dead operator's session at once, the janitor
+	// the expired ones every interval; main runs the janitor with the server.
+	impersonationEnder := command.NewImpersonationEnder(tx, impersonationStore, adapters.NewOutboxEnqueuer(), now)
+	janitor := newImpersonationJanitor(impersonationStore, impersonationEnder, slog.Default())
+	stampValidator := adapters.NewSecurityStampValidator(stampCache).WithImpersonationSessions(impersonationStore).WithSessionEnder(impersonationEnder.End)
 
 	previous := make([]jwt.SigningKey, len(cfg.JWT.PreviousKeys))
 	for i, p := range cfg.JWT.PreviousKeys {
@@ -221,6 +226,21 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	phantomLockout := adapters.NewPhantomLockoutRepository(pool, tx, lockoutKey)
 	tokenAttempts := newTokenAttemptLimiters(cfg.RateLimit)
 	login := command.NewLoginHandler(authRouter, logins, families, tenants, persons, permResolver, issuer, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, dummyHash, newFamilyID, phantomLockout, tx).WithArgonGate(argonGate)
+	mfaBox, err := mfaSecretBox(cfg)
+	if err != nil {
+		return identityWiring{}, err
+	}
+	// every writer of the second factor goes through the repository wrapped with the guard eviction (round 3, M-F)
+	mfaStore := adapters.NewMfaRepositoryPG(pool, tx)
+	mfaFactors := mfa.WithLivenessHook(mfaStore, adapters.GuardEvictionHook(stampCache))
+	mfaRequired := staffMfaRequired(cfg)
+	mfaCodes := adapters.NewMfaCodeCountsPG(pool, tx)
+	login = login.WithMfa(command.MfaSettings{
+		Factors: mfaFactors, Box: mfaBox, Required: mfaRequired,
+		Events: adapters.NewOutboxEnqueuer(), Attempts: adapters.NewMfaAttemptBudgetPG(pool, tx, mfaAttemptLimit(cfg.RateLimit)), Codes: mfaCodes, Strikes: adapters.NewMfaChallengeStrikesPG(pool, tx),
+		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
+		Log: slog.Default(), RequestID: httpmw.CorrelationIDFromContext,
+	})
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -231,6 +251,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		Janitor:        janitor,
 		Families:       families,
 		Persons:        persons,
+		MfaFactors:     mfaStore,
+		MfaBox:         mfaBox,
 		App: app.Application{
 			Commands: app.Commands{
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, logins, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
@@ -239,13 +261,21 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
 				// ADR 0079: a signed-in person moves their one session to another company, on the
 				// same per-person company_choice budget.
-				SwitchCompany:     login.NewSwitchCompany(tokenAttempts.companyChoice),
-				Refresh:           command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
-				Logout:            command.NewLogoutHandler(families, persons, tx, now),
-				SavePreferences:   command.NewSavePreferencesHandler(preferences, now),
-				ChangePassword:    command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
-				RevokeSession:     command.NewRevokeSessionHandler(families, persons, tx, now),
-				RevokeAllSessions: command.NewRevokeAllSessionsHandler(families, persons, tx, now),
+				SwitchCompany:         login.NewSwitchCompany(tokenAttempts.companyChoice),
+				MfaLogin:              login.NewMfaLogin(),
+				MfaEnrolment:          login.NewMfaEnrolment(),
+				MfaEnrolmentConfirm:   login.NewMfaEnrolmentConfirm(),
+				StepUp:                login.NewStepUp(),
+				MeMfaEnrolment:        login.NewMeMfaEnrolment(),
+				MeMfaEnrolmentConfirm: login.NewMeMfaEnrolmentConfirm(),
+				MfaRecoveryCodes:      login.NewMfaRecoveryCodes(),
+				MfaReset:              command.NewMfaResetHandler(personChangeGuard, memberships, logins, families, mfaFactors, mfaCodes, adapters.NewOutboxEnqueuer(), now).WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
+				Refresh:               command.NewRefreshHandler(families, persons, logins, memberships, tenants, permResolver, issuer, tokenAttempts.refresh, now, cfg.Refresh.AbsoluteTTL, cfg.Refresh.SlidingTTL, cfg.Refresh.GraceWindow, successorKey),
+				Logout:                command.NewLogoutHandler(families, persons, tx, now),
+				SavePreferences:       command.NewSavePreferencesHandler(preferences, now),
+				ChangePassword:        command.NewChangePasswordHandler(persons, logins, families, tenants, tx, breachChecker, changePasswordAttempts, now).WithArgonGate(argonGate),
+				RevokeSession:         command.NewRevokeSessionHandler(families, persons, tx, now),
+				RevokeAllSessions:     command.NewRevokeAllSessionsHandler(families, persons, tx, now),
 
 				UpdateTenantProfile:            command.NewUpdateTenantProfileHandler(tenants, now),
 				UpdateTenantStatutory:          command.NewUpdateTenantStatutoryHandler(tenants, now),
@@ -292,8 +322,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				LiftPersonGlobalSuspension: command.NewLiftPersonGlobalSuspensionHandler(persons, now),
 				UpdatePersonProfile:        command.NewUpdatePersonProfileHandler(persons, now),
 
-				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), tenants, issuer, now),
-				EndImpersonationSession:    command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
+				CreateImpersonationSession: command.NewCreateImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), tenants, issuer, now).
+					WithStepUp(command.StepUpGate{Factors: mfaFactors, Required: mfaRequired}),
+				EndImpersonationSession: command.NewEndImpersonationSessionHandler(impersonationStore, tx, adapters.NewOutboxEnqueuer(), now),
 
 				// Permission-elevation approval workflow (ADR 0055).
 				RequestPermissionElevation: command.NewRequestPermissionElevationHandler(permissionRequests, memberships, now, newPermissionRequestID),
@@ -326,6 +357,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				CompanyChoices: query.NewCompanyChoicesHandler(issuer, authRouter, tokenAttempts.companyChoice),
 				GetMyCompanies: query.NewGetMyCompaniesHandler(authRouter, families),
 				GetPreferences: query.NewGetPreferencesHandler(preferences),
+				MfaStatus:      query.NewMfaStatusHandler(mfaFactors, mfaRequired),
 				GetCapabilities: query.NewCachedGetCapabilitiesHandler(
 					query.NewGetCapabilitiesHandler(persons, memberships, roles),
 					hybridCache,
@@ -391,4 +423,52 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 			},
 		},
 	}, nil
+}
+
+// mfaSecretBox builds the MFA keyring box (config Identity.MfaKeys, the front key seals). Production
+// requires the keyring (config.Validate); only development and test may run with an empty one, which gets a random key of this process,
+// with a WARN: every factor enrolled under it is unreadable after a restart.
+func mfaSecretBox(cfg config.AppConfig) (*adapters.MfaSecretBox, error) {
+	ring, err := cfg.Identity.MfaKeyring()
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]adapters.MfaKey, len(ring))
+	for i, k := range ring {
+		keys[i] = adapters.MfaKey{ID: k.ID, Secret: k.Key}
+	}
+	if len(keys) == 0 {
+		if !config.EphemeralMfaKeyAllowed(cfg.Env) {
+			return nil, config.ErrMissingMfaKeys
+		}
+		slog.Warn("LEADKART_IDENTITY__MFA_KEYS is not set: second factors are sealed under a random key of this process and are lost at restart. Required in production.")
+		key := make([]byte, 32)
+		if _, err := crand.Read(key); err != nil {
+			return nil, fmt.Errorf("mfa: ephemeral key: %w", err)
+		}
+		keys = []adapters.MfaKey{{ID: "ephemeral", Secret: key}}
+	}
+	box, err := adapters.NewMfaSecretBox(keys)
+	if err != nil {
+		return nil, fmt.Errorf("mfa secret box: %w", err)
+	}
+	return box, nil
+}
+
+// staffMfaRequired reads the staff MFA mode failing closed (review sec2 M-3): only the exact value
+// "optional" relaxes it; an empty or unknown value is required, never optional.
+func staffMfaRequired(cfg config.AppConfig) bool {
+	return cfg.Identity.StaffMfa != config.StaffMfaOptional
+}
+
+// mfaAttemptLimit is the per-person budget of the second-factor routes (RateLimit.Mfa), kept in
+// identity.mfa_attempt_budgets so every replica spends one budget (round 2 item 2); a challenge's own
+// code attempts are counted on its row (identity.mfa_challenges, review sec2 M-1). Partial test configs
+// take the default; Validate guarantees it in production.
+func mfaAttemptLimit(rl config.RateLimitConfig) adapters.MfaAttemptLimit {
+	l := rl.Mfa
+	if l.Burst == 0 {
+		l = config.Defaults().RateLimit.Mfa
+	}
+	return adapters.MfaAttemptLimit{PerMinute: l.PerMinute, Burst: l.Burst}
 }

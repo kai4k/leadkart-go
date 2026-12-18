@@ -7,9 +7,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
-	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // G2o B1: LeadKart staff never impersonate inside LeadKart's own tenant; they act there directly.
@@ -29,7 +29,7 @@ func TestCreateImpersonationSession_RefusesThePlatformTenant(t *testing.T) {
 		t.Fatalf("Activate: %v", err)
 	}
 	_ = tenants.Add(t.Context(), tn) // arch-test:ignore-err - test fixture setup
-	store := adapters.NewImpersonationInMemoryStore(func() time.Time { return testNow })
+	store := identitytest.NewImpersonationMemoryStore(func() time.Time { return testNow })
 	h := command.NewCreateImpersonationSessionHandler(store, fakeUoW{}, &sentEvents{}, tenants, newImpersonationIssuer(t), func() time.Time { return testNow })
 
 	res, err := h.Handle(t.Context(), command.CreateImpersonationSessionCommand{

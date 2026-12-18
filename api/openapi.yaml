@@ -238,7 +238,7 @@ tags:
 security:
   - BearerAuth: []
 
-# The keys of the lists with no Go list route (ADR 00NN, list sort and filter): registered by key alone in
+# The keys of the lists with no Go list route (ADR 0089, list sort and filter): registered by key alone in
 # cmd/internal/listregistry, so saved views and the web's generated contract know every list key.
 # TestListSpecs_MatchOpenAPISortEnums holds this array to the registry's web-only lists, in order.
 x-web-only-lists: [targets.targets, notifications.inbox]
@@ -337,6 +337,14 @@ paths:
             reveals a company, and `companies` lists only those whose password this sign-in
             proved. A password that proves one such company signs straight in (`200`).
 
+            `mfa_required` / `mfa_enrolment_required` (staff two-step sign-in, ADR staff-two-step):
+            the password was CORRECT and the person must give a second factor first (a person with
+            a factor is always asked; with `staff_mfa = required` a staff member with none enrols).
+            Asked before any company choice. The body (`MfaChallengeProblem`) carries `mfa_token`
+            (valid 5 minutes) and `expires_at`; send them to `POST /api/v1/auth/login/mfa` or,
+            to enrol, `POST /api/v1/auth/login/mfa/enrolment` then `.../enrolment/confirmation`.
+            The attempt stays counted until the factor is given.
+
             `membership_switched_off` (review M7, 2026-12-08): the password was CORRECT for no
             Active membership's login but for at least one switched-off (Inactive) one's: that
             company switched their sign-in off. Answered only after the password was verified,
@@ -345,6 +353,10 @@ paths:
             admin. A person who only left companies stays `401 invalid_credentials`.
             The three extensions are on `ErrorResponse` (every error answer references it);
             `CompanyChoiceRequiredProblem` is the same body with them required.
+          headers:
+            Cache-Control:
+              description: On the answers that carry a token (`company_choice_required`, `mfa_required`, `mfa_enrolment_required`); absent on the others.
+              schema: { type: string, enum: [no-store] }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -487,6 +499,319 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceBusy' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa:
+    post:
+      tags: [auth]
+      summary: Answer a sign-in's MFA challenge with a code
+      security: []
+      description: |
+        Staff two-step sign-in (ADR staff-two-step). Takes the `mfa_token` of a `403 mfa_required`
+        login and a `code`: a TOTP code (six digits) or one of the person's recovery codes
+        (`xxxxx-xxxxx`; case, spaces and the dash ignored). Go tells them apart by format. A right
+        code goes on exactly as a password-only sign-in: one company answers `200 LoginResponse`
+        (with `must_change_password`), several answer `403 company_choice_required`. The access
+        token's `amr` is `["pwd","otp"]`. A recovery code is spent (the person is told in their
+        inbox). An auth write: no `X-Command-Id` replay capture (the answer holds tokens).
+
+        The password's attempt stays counted while the factor is asked, and each code attempt is
+        counted like a password attempt on the same 10-try sign-in lockout (15 minutes); a right code
+        clears the count. Wrong codes are also counted per PERSON, across their companies, sign-in and
+        step-up, authenticator and recovery codes, with no time window: every tenth wrong code in a row
+        locks the codes (`423`) for 15 minutes, then 30, then an hour, doubling up to 24 hours, and the
+        person is told once per lock. While locked no code is checked, a right one included. Only a right
+        code, or LeadKart staff resetting the factor, takes that count back to zero: neither waiting
+        nor a password change or reset does. `attempts_left` is the fewer tries of the two counts.
+        `POST /api/v1/auth/login` never reports the code lock: a right password answers `mfa_required`.
+        A right code that ends five or more wrong ones no lock told also tells the person, with how many.
+        One challenge allows five code attempts, then `401 mfa_challenge_expired`. A challenge out of date
+        (the person signed in since, their password changed or their factor was reset) is
+        `401 mfa_challenge_expired` too: its code is neither checked nor counted. `mfa_token` is opaque.
+        Limited per PERSON (`rate_limit.mfa`, default 6/min burst 10).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: Tokens issued (one company).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: |
+            `mfa_code_invalid` with `attempts_left` (a wrong code, counted toward the lockout), or
+            `mfa_challenge_expired` (the token is malformed, expired, spent or stale: sign in again).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: |
+            `company_choice_required` (`CompanyChoiceRequiredProblem`) for a person whose password
+            proved several companies; else as the login after the password: `account_suspended`,
+            `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.
+          headers:
+            Cache-Control:
+              description: On `company_choice_required`, which carries a token; absent on the others.
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The person''s codes are locked, or the sign-in is (the 10-try sign-in lockout, which codes share); a code is not checked meanwhile. Retry-After carries the seconds until a code may be tried.'
+          headers:
+            Retry-After:
+              description: Seconds until a code may be tried again.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa/enrolment:
+    post:
+      tags: [auth]
+      summary: The authenticator secret of a sign-in's enrolment challenge
+      security: []
+      description: |
+        Takes the `mfa_token` of a `403 mfa_enrolment_required` login (a staff member with no
+        factor, `staff_mfa = required`) and answers the challenge's unconfirmed factor: its base32
+        `secret` and `otpauth_uri` (the QR code). Created on the first call, the SAME factor on every
+        later call with that token (a reload shows the same QR); an unconfirmed factor of an earlier
+        challenge is revoked. An auth write: no `X-Command-Id` replay capture (the answer holds the
+        secret). Limited per PERSON (`rate_limit.mfa`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaTokenRequest' }
+      responses:
+        '200':
+          description: The factor's secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSecretResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: '`mfa_challenge_expired`: the token is malformed, expired or not an enrolment challenge, or the person enrolled meanwhile. Sign in again.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/login/mfa/enrolment/confirmation:
+    post:
+      tags: [auth]
+      summary: Confirm a sign-in enrolment with the first code
+      security: []
+      description: |
+        The first TOTP code of the challenge's factor confirms it. One `200`: always the ten
+        `recovery_codes` (shown once; never stored plain), plus exactly one of `session` (the login
+        session, with `must_change_password`) or `company_choice` (send its token to
+        `POST /api/v1/auth/login/company`). Never codes without a continuation, never a continuation
+        without codes. A wrong code is `401 mfa_code_invalid {attempts_left}`, counted like
+        `POST /api/v1/auth/login/mfa`. An auth write: no `X-Command-Id` replay capture.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: Factor confirmed; recovery codes and the continuation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaEnrolmentConfirmationResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: '`mfa_code_invalid` with `attempts_left`, or `mfa_challenge_expired`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '403':
+          description: 'As the login after the password: `account_suspended`, `temporary_password_expired`, `tenant_suspended`, `tenant_not_active`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked (the 10-try sign-in lockout, which codes share); Retry-After carries the seconds until it unlocks.'
+          headers:
+            Retry-After:
+              description: Seconds until the account unlocks.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceBusy' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/auth/step-up:
+    post:
+      tags: [auth]
+      summary: Step up with a second-factor code (staff two-step sign-in)
+      description: |
+        Production lane Task 15, ADR staff-two-step. The code of the caller's confirmed factor (TOTP or
+        a recovery code) records a step-up on the session: the answer is the session's access token
+        again with `step_up_at`, expiring when the presented one did (no refresh token; every refresh
+        carries `step_up_at`). Starting impersonation needs a step-up in the last 5 minutes; every
+        request into another company needs one in the last 8 hours (`403 step_up_required`).
+        A wrong code is `403 mfa_code_invalid` with `attempts_left` and NO `WWW-Authenticate` (never
+        refresh and replay it); it counts toward the session login's 10-try lockout and toward the
+        person's own count of wrong codes, the one `POST /api/v1/auth/login/mfa` counts on: every tenth
+        wrong code in a row locks the codes (`423`) for 15 minutes, doubling up to 24 hours, and neither
+        waiting nor a password change or reset takes the count back, only a right code or a factor reset.
+        A right code that ends five or more wrong ones no lock told tells the person, with how many.
+        Refused to an impersonation token. Never captured for `X-Command-Id` replay (its answer is a
+        token).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeOnlyRequest' }
+      responses:
+        '200':
+          description: The access token with `step_up_at`.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_code_invalid` with `attempts_left` (no `WWW-Authenticate`), `mfa_not_offered` (no confirmed factor), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The person''s codes are locked, or the sign-in is (the 10-try lockout codes share); a code is not checked meanwhile. Retry-After carries the seconds until a code may be tried.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa:
+    get:
+      tags: [auth]
+      summary: The caller's second factor
+      description: |
+        `required`: the staff mode requires a factor of the caller (a member of LeadKart's own company
+        with `staff_mfa = required`); `enrolled`: they hold a confirmed one, since `confirmed_at`;
+        `recovery_codes_left`: its live recovery codes. Refused to an impersonation token.
+      responses:
+        '200':
+          description: The second factor.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeMfaResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`impersonation_not_allowed`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/auth/me/mfa/enrolment:
+    post:
+      tags: [auth]
+      summary: Start replacing the held second factor (staff only)
+      description: |
+        Self-enrolment is a replacement, offered only to LeadKart staff (an Active member of the
+        platform company) who hold a confirmed factor. Anyone else is `403 mfa_not_offered`: a company
+        member is never offered a factor, and staff without one enrol at sign-in. It needs a step-up in
+        the last 5 minutes proven with the held factor, by a TOTP code or a recovery code (`403
+        step_up_required`). The answer is a pending factor's `{secret, otpauth_uri}` for the
+        authenticator app. The held factor stays live, and keeps signing in, until the replacement is
+        confirmed, so an abandoned replacement changes nothing; starting again replaces the earlier
+        pending one. Confirm with `.../enrolment/confirmation`. `Cache-Control: no-store`; never
+        captured for replay (the answer is a secret).
+      responses:
+        '200':
+          description: The secret, shown once.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaSecretResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_not_offered` (not staff, or no factor held), `step_up_required` or `impersonation_not_allowed`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa/enrolment/confirmation:
+    post:
+      tags: [auth]
+      summary: Confirm the replacement factor (staff only)
+      description: |
+        The first code of the caller's pending replacement confirms it. In the same transaction the
+        held factor and its recovery codes end; the answer is ten new recovery codes, shown once, and
+        NO token: this session is unchanged and keeps its `step_up_at` (pre-flight F-B4), every other
+        session of the person ends, and the person is sent a security notice. Like the start, it needs
+        a step-up in the last 5 minutes proven with the held factor (`403 step_up_required`). A wrong
+        code is `403 mfa_code_invalid` with `attempts_left` and no `WWW-Authenticate`; it counts toward
+        the session login's lockout, and the held factor is untouched. Never captured for replay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeOnlyRequest' }
+      responses:
+        '200':
+          description: The recovery codes.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`mfa_code_invalid` with `attempts_left`, `step_up_required`, `mfa_not_offered` (no replacement waiting for confirmation), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '423':
+          description: 'The sign-in is locked; Retry-After carries the seconds until it unlocks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/me/mfa/recovery-codes:
+    post:
+      tags: [auth]
+      summary: Replace the recovery codes
+      description: |
+        Ten new recovery codes for the caller's confirmed factor; every earlier one stops working. Needs
+        a step-up in the last 5 minutes (`403 step_up_required`); no body. Never captured for replay.
+      responses:
+        '200':
+          description: The recovery codes, shown once.
+          headers:
+            Cache-Control: { schema: { type: string, enum: [no-store] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`step_up_required`, `mfa_not_offered` (no confirmed factor), or `impersonation_not_allowed`.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /api/v1/auth/company-switches:
     post:
@@ -2860,6 +3185,54 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/platform/persons/{personId}/mfa-resets:
+    post:
+      tags: [platform]
+      summary: Reset a person's second factor (LeadKart staff)
+      description: |
+        A lost phone. Revokes the person's factor and its recovery codes, rotates every login's stamp
+        and ends every session of the person, in one step; the next sign-in enrols again where the
+        mode asks. The person is told in their inbox (`account_security`). Requires
+        `platform.users.manage`; never the caller's own person; another staff member's factor is a
+        super user's only. Replays through `X-Command-Id`.
+      x-required-permissions: [platform.users.manage]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/PersonId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaResetRequest' }
+      responses:
+        '200':
+          description: The person, as `GET /platform/persons/{personId}` returns it (`mfa_enrolled` false)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PersonDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403':
+          description: "`forbidden`, `self_modification_forbidden`, `insufficient_rank`, or `impersonation_not_allowed`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '404':
+          description: "`person_not_found`"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: "`mfa_not_enrolled`: the person holds no second factor"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`validation_failed` with `errors.reason: [length]` (10 to 500 characters)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/platform/email-change-requests:
     get:
       tags: [platform]
@@ -3103,7 +3476,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CreateImpersonationSessionResponse' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403':
+          description: '`forbidden`, or `step_up_required`: the operator holds a second factor (or the staff mode is required) and their last step-up is over 5 minutes old; step up (`POST /auth/step-up`) and retry. Asked last, after the target and reason checks.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '404':
           description: Target tenant not found
           content:
@@ -5102,113 +5479,137 @@ paths:
         '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
-      summary: List CRM leads (cursor-paginated, filterable)
+      x-list-key: crm.leads
+      summary: List CRM leads (cursor-paginated, filterable, sortable)
       description: |
-        Returns a cursor-paginated page of CRM leads in the caller's tenant.
+        Returns a cursor-paginated page of CRM leads in the caller's tenant, in the order `sort` names
+        (the shared list grammar, ADR 0089). Repeatable filters (`stage`, `temperature`, `source`, `city`,
+        `district`, `state`, `pincode`, `business_type`, `medicine_system`) OR their values within one
+        parameter; different parameters AND. `product_range` and `dosage_form` (also repeatable) are the
+        exception: they match leads holding ALL the values named, never any of them. `name`, `phone` and `gstin` are
+        search boxes: at most one of them per request (400 `invalid_filter`). `name` is a case-insensitive
+        prefix of the contact name; `phone` takes the digits typed: ten digits are an exact match on the
+        number, fewer a prefix of it; `gstin` is the full 15 characters. Date params are `YYYY-MM-DD`
+        civil dates on the company's business day, inclusive at both ends.
 
-        Filters (all optional): stage, temperature, assignee, city, pincode,
-        business_type, medicine_system, name (pg_trgm partial match),
-        product_range (repeatable — AND semantics on text[] GIN), dosage_form
-        (repeatable).
+        `follow_up` buckets the lead's next pending reminder: `overdue` (due before today), `today`,
+        `week` (today through six days on) and `none` (no pending reminder). `not_contacted_since` keeps
+        the leads last contacted before that date, and those never contacted.
 
-        Lead scope (ADR 0075), by permission: callers with neither `crm.leads.read_team`
-        nor `crm.leads.read_all` see only leads assigned to themselves; `crm.leads.read_team`
-        adds everyone under the caller in the reporting hierarchy; `crm.leads.read_all`
-        (or `tenant.admin`, operator reach) sees the full tenant set. `?assignee=` outside
-        the caller's scope is 403 `forbidden`. A lead outside it is 404 on the detail.
-        The team includes members who have left and everyone under them (ADR 0076 H4).
-        `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5), which
-        the holder may assign (within the assignment target rule).
+        Owner: `owner` (repeatable member id, or `none` for the unassigned pool) and `team` (a member:
+        the leads of everyone under them, the member included) are a union, narrowed by the caller's
+        lead scope (ADR 0075): an owner outside the scope is an empty page, never 403. Nothing asked is
+        the caller's own scope. The old `assignee` and `unassigned` params are gone: sending either is 400
+        `invalid_filter`. `crm.leads.read_unassigned` adds the pool of leads with no assignee yet (V5).
+
+        Sorts: `created`, `last_contacted`, `next_follow_up`, `name` and `temperature`; a nullable sort
+        (`last_contacted`, `next_follow_up`) puts leads with no value in one block (never-contacted
+        first on `last_contacted:asc`, last on `:desc`; no reminder last on `next_follow_up:asc`). The
+        pool, manual, missing and handover views offer `created:desc` only (400 `sort_not_offered`
+        otherwise). A cursor belongs to the sort that issued it (400 `invalid_cursor` otherwise).
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc', 'created:asc', 'last_contacted:desc', 'last_contacted:asc', 'next_follow_up:asc', 'name:asc', 'name:desc', 'temperature:desc']
+            default: 'created:desc'
+          x-view-sorts:
+            unassigned: ['created:desc']
+            manual: ['created:desc']
+            missing: ['created:desc']
+            handover: ['created:desc']
         - name: stage
           in: query
-          required: false
-          schema: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] }
+          schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }
         - name: temperature
           in: query
-          required: false
-          schema: { type: string, enum: [hot, warm, cold, dead] }
-        - name: assignee
+          schema: { type: array, items: { type: string, enum: [hot, warm, cold, dead] } }
+        - name: source
           in: query
-          required: false
+          description: "Where the lead came from (LB-2). `purchased`: minted from a marketplace purchase; `imported`: by a workbook import; `manual`: entered by hand."
+          schema: { type: array, items: { type: string, enum: [purchased, manual, imported] } }
+        - name: city
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: district
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: state
+          in: query
+          description: A GST state code (`GstStateCode`).
+          schema: { type: array, items: { type: string } }
+        - name: pincode
+          in: query
+          schema: { type: array, items: { type: string, pattern: '^[1-9][0-9]{5}$' } }
+        - name: business_type
+          in: query
+          schema: { type: array, items: { type: string, enum: [PCD, ThirdParty] } }
+        - name: medicine_system
+          in: query
+          schema: { type: array, items: { type: string, enum: [Allopathic, Ayurvedic] } }
+        - name: product_range
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: dosage_form
+          in: query
+          schema: { type: array, items: { type: string } }
+        - name: name
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: phone
+          in: query
+          schema: { type: string }
+        - name: gstin
+          in: query
+          schema: { type: string, minLength: 15, maxLength: 15 }
+        - { name: created_from, in: query, schema: { type: string, format: date } }
+        - { name: created_to, in: query, schema: { type: string, format: date } }
+        - { name: converted_from, in: query, schema: { type: string, format: date } }
+        - { name: converted_to, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_from, in: query, schema: { type: string, format: date } }
+        - { name: last_contacted_to, in: query, schema: { type: string, format: date } }
+        - { name: not_contacted_since, in: query, schema: { type: string, format: date } }
+        - name: follow_up
+          in: query
+          schema: { type: string, enum: [overdue, today, week, none] }
+        - { name: has_phone, in: query, schema: { type: boolean } }
+        - { name: has_gst, in: query, schema: { type: boolean } }
+        - { name: has_drug_licence, in: query, schema: { type: boolean } }
+        - name: owner
+          in: query
+          description: A member id, or `none` for the unassigned pool; repeatable.
+          schema: { type: array, items: { type: string } }
+        - name: team
+          in: query
+          description: A member id; the leads of that member and everyone under them.
           schema: { type: string, format: uuid }
         - name: assignee_status
           in: query
-          required: false
           schema: { type: string, enum: [left] }
           description: |
             `left` is the handover queue (ADR 0076): the leads held by members who have
             left, within the caller's scope (every leaver of the company for an all-scope
-            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400.
-        - name: unassigned
-          in: query
-          required: false
-          schema: { type: boolean }
-          description: |
-            `true` lists only leads with no assignee (the pool, LB-1), filtered in SQL before the
-            keyset page is cut, newest first. A caller without `crm.leads.read_unassigned` (or an
-            all-scope read) gets an empty page, never another member's leads. Cannot be combined
-            with `assignee` or `assignee_status` (400 `invalid_filter`); a value that is not a
-            boolean is 400 `invalid_filter`. `false` is no filter.
+            caller, the leavers of the team for a team lead, none otherwise). Any other value is 400
+            `invalid_assignee_status`. Not with `owner=none`.
         - name: handover
           in: query
-          required: false
           schema: { type: string, format: uuid }
           description: |
             The id of a handover (a leaver's `UserDto.handover.id`) or of a bulk call (its
             `batch_id`): lists the leads that batch moved, "the book X left", wherever they sit
             now, within the caller's scope (ADR 0077). Combines with the other filters; not with
-            `unassigned` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
-        - name: source
-          in: query
-          required: false
-          schema: { type: string, enum: [purchased, manual, imported] }
-          description: |
-            Where the lead came from (LB-2): `purchased` leads were minted from a marketplace
-            purchase, `imported` ones by a workbook import, `manual` ones were entered by hand.
-            Any other value is 400 `invalid_source`.
+            `owner=none` (400 `invalid_filter`); not a UUID is 400 `invalid_filter`.
         - name: missing
           in: query
-          required: false
           schema: { type: string, enum: [phone, pincode, address, state_code, owner] }
           description: |
             Keeps the customers (leads at stage `converted`) missing this field (a gap
             `missing_fields` names). Any other value is 400 `invalid_missing_filter`.
-        - name: city
-          in: query
-          required: false
-          schema: { type: string }
-        - name: pincode
-          in: query
-          required: false
-          schema: { type: string }
-        - name: business_type
-          in: query
-          required: false
-          schema: { type: string, enum: [PCD, ThirdParty] }
-        - name: medicine_system
-          in: query
-          required: false
-          schema: { type: string, enum: [Allopathic, Ayurvedic] }
-        - name: name
-          in: query
-          required: false
-          schema: { type: string }
-          description: 'pg_trgm partial-match on contact_name'
-        - name: product_range
-          in: query
-          required: false
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
-        - name: dosage_form
-          in: query
-          required: false
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -5217,7 +5618,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListLeadsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -5655,7 +6056,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`notes_too_long` — over 4000 bytes; `notes_invalid_characters` — the notes hold the NUL character (U+0000); `missing_field` — the lead has no phone: the body names it (`missing{kind, record_id, record_name, field, action}`), fill the phone first; `invalid_callback_window` — one of the two callback times alone, or the end not after the start", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/crm/leads/{leadId}/convert:
     post:
@@ -5762,7 +6163,7 @@ paths:
         - name: type
           in: query
           required: false
-          schema: { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+          schema: { type: string, enum: [manual, follow_up, custom] }
         - name: priority
           in: query
           required: false
@@ -7947,6 +8348,98 @@ paths:
         '404': { description: "`lead_not_found` (not there, or outside the caller's lead scope)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/imports/{importId}/credit-application-proposals:
+    get:
+      tags: [orders]
+      summary: Preview an import's credits applied oldest first, per customer
+      description: |
+        Apply credit 3 (owner 2026-12-14, "Cut-over of imported credits"). For one committed opening-balances import
+        (`importId`, the id its openings carry), proposes per customer the import's credits set oldest first against the
+        same import's opening bills of that customer. A credit is an opening of the import that owes below zero (an
+        `on_account` opening, or a bill or difference below zero), ordered by `(bill_date, id)`; a bill is an opening of
+        the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first rule (due date, bill
+        date, id). LeadKart invoices and the credits of other imports are never read. Each credit is one application
+        batch; the proposal is never written here. `fingerprint` is the state read: the confirm
+        (`POST .../credit-applications`) carries it back and applies only the customers that have not moved since. The fingerprint covers only the customers with a line. Documents dated after the company business day are left out (they can never be applied) and their credit counts in `totals.credit_left_paise`.
+        `parties` lists only customers with at least one line; `totals.parties` counts them; `totals.credits` is the
+        credits a line draws on, `totals.bills_settled` the bills a line settles (wholly or in part), and
+        `totals.credit_left_paise` the import's credit that stays on account after the proposal (every customer, those
+        with no line included: the web offers "Apply credit" on them). An import with nothing to apply answers 200 with
+        no party. The caller's lead scope narrows the customers (ADR 0075): a customer outside it is neither proposed
+        nor part of the fingerprint. Unknown import (no opening of it in the company) 404 `import_not_found`; an id that
+        is no UUID 400 `invalid_id`. Gate `orders.payments.read`.
+      x-required-permissions: [orders.payments.read]
+      parameters:
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportCreditPreviewDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/imports/{importId}/credit-applications:
+    post:
+      tags: [orders]
+      summary: Apply an import's credits oldest first for every customer
+      description: |
+        Apply credit 3. Confirms the preview of `GET .../credit-application-proposals`: the body carries its
+        `fingerprint`. Each customer of the import is applied in its own transaction under the customer's money lock: its
+        credits and bills of the import are read again under the lock, and only a customer whose state is the one the
+        fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
+        of the credit's and its latest bill's `bill_date`, by the confirmer (a member, or LeadKart support inside an
+        impersonation session: `created_by_support`). A credit against more than 100 bills is written as several batches of
+        at most 100 in the same transaction. Every customer of the fingerprint that the caller may see is applied, listed in
+        `skipped`, or counted in `remaining_parties`. A customer that moved since the preview (a receipt against one of its
+        bills, a new bill or credit), or proposes nothing now (its bill was paid), is not written and is listed in `skipped`
+        with reason `changed`; one whose write failed or was refused rolled back alone and is listed with reason `failed`;
+        every other customer stands. A customer with a proposal that the fingerprint did not cover is ignored, not listed:
+        the next preview offers it. Documents dated after the company business day are left out of the proposal and so of
+        the fingerprint. A person previews again to have a skipped customer proposed afresh.
+        **Time budget.** No new customer is started after 6 seconds (the BFF gives up at 10): the answer is 200 with
+        `remaining_parties` (the customers not reached) and `next_fingerprint` (the fingerprint reduced to them, with the
+        digests the person saw): confirm again with it until both are absent. At least one customer is tried, so each
+        confirm makes progress. A follow-up with `next_fingerprint` can answer 409 `nothing_to_apply` when the rest was settled
+        by someone else meanwhile: treat it as finished. After a confirm whose answer was lost, a retry lists the customers it
+        already wrote as `changed`. A request cancelled or aborted mid-run is an error, never a 200: nothing is stored under the
+        command id, customers already written stand, and a retry carries on. `applications` counts the entries written (one
+        per credit and bill it settled). The caller's lead scope narrows the customers (ADR 0075). Idempotent on `X-Command-Id`: a replay answers
+        the stored 200; a second command id for the same fingerprint finds nothing left to apply. Refusals: a fingerprint
+        that is not a preview's 422 `validation_failed` with `errors.fingerprint = [required | invalid]`; an import the
+        company has no opening of 404 `import_not_found`; nothing to propose (every credit applied, or none has a bill)
+        409 `nothing_to_apply`. Gate `orders.payments.record`.
+      x-required-permissions: [orders.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyImportCreditsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was written and who was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplyImportCreditsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`nothing_to_apply`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.fingerprint = [required | invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/credit-applications/{applicationId}/reversals:
     post:
       tags: [orders]
@@ -9182,7 +9675,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/TenantNotActive' }
+        '409':
+          description: "`lead_terminal` — the lead is lost: a lost lead takes no reminder (a converted lead does); or `tenant_not_active` — the company is suspended"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422':
           description: "`invalid_due_at` — due_at missing or invalid; `notes_too_long` — notes over 2000 characters (it used to be reported as `invalid_due_at`); `notes_invalid_characters` — the notes hold the NUL character (U+0000)"
           content:
@@ -9288,28 +9785,58 @@ paths:
   /api/v1/crm/reminders:
     get:
       tags: [crm]
-      summary: List pending reminders (cursor-paginated)
+      x-list-key: crm.follow_ups
+      summary: The follow-ups worklist (pending reminders, cursor-paginated, filterable, sortable)
       description: |
-        Returns a cursor-paginated page of pending reminders in the
-        caller's tenant, sorted by `due_at` ASC (overdue first,
-        upcoming after). Filters: `type`, `assignee`, `lead_id`.
+        Returns a cursor-paginated page of pending reminders in the caller's tenant, in the order `sort`
+        names (default `due:asc`: overdue first), each row naming its lead (`lead_name`, `lead_phone_e164`,
+        `lead_city`). `due` buckets on the company's business day: `overdue` is before now, `today` from now
+        to the end of the day, `upcoming` after it; `due_from` / `due_to` are inclusive civil dates on that
+        day. `owner` (repeatable) and `team` name the member a reminder reminds (the reminder's
+        `assigned_to`), `owner=none` is refused `invalid_filter`; `phone` and `name` find the lead (one at a
+        time) and answer `422 search_too_broad` when they name more than 500 leads. `assignee` is gone:
+        `400 invalid_filter`.
 
-        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds
-        the reminders on leads in the caller's lead scope, whoever each reminds. The
-        reminder's own assignee (`assignee`) only narrows the list further; naming a
-        member outside the scope is not an error, it just finds nothing. The route
+        A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds the reminders on leads
+        in the caller's lead scope, whoever each reminds; every filter only narrows it further. The route
         honours `X-Tenant-Id` (reads only), so it can also answer the scope errors below.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['due:asc', 'due:desc']
+            default: 'due:asc'
+        - name: due
+          in: query
+          required: false
+          schema: { type: string, enum: [overdue, today, upcoming] }
+        - { name: due_from, in: query, schema: { type: string, format: date } }
+        - { name: due_to, in: query, schema: { type: string, format: date } }
         - name: type
           in: query
           required: false
-          schema: { type: string, enum: [callback, mature_lead, manual] }
-        - name: assignee
+          schema: { type: array, items: { type: string, enum: [callback, mature_lead, manual] } }
+        - name: owner
           in: query
-          required: false
+          description: A member id; repeatable. The member a reminder reminds.
+          schema: { type: array, items: { type: string, format: uuid } }
+        - name: team
+          in: query
+          description: A member id; the reminders of that member and everyone under them.
           schema: { type: string, format: uuid }
+        - name: phone
+          in: query
+          description: The lead's number, whole or its first 4 to 9 digits, as typed.
+          schema: { type: string }
+        - name: name
+          in: query
+          description: The lead's name starts with this.
+          schema: { type: string, minLength: 1, maxLength: 200 }
         - name: responsible
           in: query
           required: false
@@ -9331,7 +9858,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListRemindersResponse' }
-        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '422': { description: "`search_too_broad`: the `name` or `phone` search names more than 500 leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -9403,6 +9931,51 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/crm/reminders/{reminderId}/reschedule:
+    post:
+      tags: [crm]
+      summary: Move a pending reminder to a later time
+      description: |
+        Moves a PENDING reminder to `due_at` (which must be after now) and, when `notes` is present, replaces
+        its note; an absent `notes` keeps it. The reminder's due notice re-arms: it notifies again at the new
+        time. Rescheduling to the time it already has changes nothing and raises nothing. A sent or cancelled
+        reminder answers 409 `reminder_not_pending`. Emits `crm.reminder_rescheduled.v1`.
+        The answer (ADR 0074) is the reminder as its row in `GET /crm/reminders` (the lead's name, phone and
+        city included; there is no single-reminder GET).
+        A caller without `crm.leads.read_all` (and without operator reach) reaches only a reminder whose lead
+        is theirs to see; any other reminder answers 404 `reminder_not_found`, before any 409 or 422.
+      parameters:
+        - { $ref: '#/components/parameters/ReminderId' }
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RescheduleReminderRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The reminder, as a row of `GET /crm/reminders` returns it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReminderDto' }
+        '204': { description: "The write committed but the caller may not read the reminder (no `crm.leads.read`), or the follow-up read failed (ADR 0074)" }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: "`reminder_not_pending` — the reminder is sent or cancelled"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: "`due_in_past` — `due_at` is not after now; `invalid_due_at` — `due_at` missing; `notes_too_long`, `notes_invalid_characters` — the note"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
   /api/v1/notifications:
     get:
       tags: [notifications]
@@ -9430,7 +10003,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -11119,6 +11692,92 @@ paths:
         '422': { description: "`validation_failed` (`errors.reason: [required]`), `reason_too_long`, `reason_invalid_characters`, `invalid_payment`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/imports/{importId}/credit-application-proposals:
+    get:
+      tags: [purchase]
+      summary: Preview an import's supplier credits applied oldest first, per supplier
+      description: |
+        Apply credit 3 (owner 2026-12-14, "Cut-over of imported credits"). For one committed opening-balances import
+        (`importId`, the id its opening payables carry), proposes per supplier the import's credits set oldest first
+        against the same import's opening bills of that supplier. A credit is an opening payable of the import that owes
+        below zero (an `on_account` opening, or a bill or difference below zero), ordered by `(bill_date, id)`; a bill is
+        an opening payable of the import of kind `bill` or `difference` that owes at least 1, settled by the oldest-first
+        rule (due date, bill date, id). Bills, payments and the credits of other imports are never read. Each credit is
+        one application batch; the proposal is never written here. `fingerprint` is the state read: the confirm
+        (`POST .../credit-applications`) carries it back and applies only the suppliers that have not moved since. The fingerprint covers only the suppliers with a line. Documents dated after the business day are left out and their credit counts in `totals.credit_left_paise`. The
+        answer has the shape of the orders preview (`ImportCreditPreviewDto`, `party_id` a supplier). `parties` lists only
+        suppliers with at least one line; `totals.credit_left_paise` is the import's credit that stays on account after
+        the proposal, every supplier included. An import with nothing to apply answers 200 with no party. Payables are
+        company-wide by permission (Purchase has no record scope): every supplier of the import is covered. Unknown import
+        404 `import_not_found`; an id that is no UUID 400 `invalid_id`. Gate `purchase.payments.read`.
+      x-required-permissions: [purchase.payments.read]
+      parameters:
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The proposal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportCreditPreviewDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/purchase/imports/{importId}/credit-applications:
+    post:
+      tags: [purchase]
+      summary: Apply an import's supplier credits oldest first for every supplier
+      description: |
+        Apply credit 3. Confirms the preview of `GET .../credit-application-proposals`: the body carries its
+        `fingerprint`. Each supplier of the import is applied in its own transaction under the supplier's money lock: its
+        credits and bills of the import are read again under the lock, and only a supplier whose state is the one the
+        fingerprint read is written, one application batch per credit (source `opening`, the credit's id), dated the later
+        of the credit's and its latest bill's `bill_date` and never after the company's business day, by the confirmer (a
+        member, or LeadKart support inside an impersonation session). A supplier that moved since the preview (a payment
+        against one of its bills, a new bill or credit), or proposes nothing now, is listed in `skipped` with reason
+        `changed`; one whose write failed or was refused rolled back alone and is listed with reason `failed`; every other
+        supplier stands. A supplier with a proposal that the fingerprint did not cover is ignored, not listed. Documents
+        dated after the business day are left out of the proposal and the fingerprint. A credit against more than 100 bills
+        is written as several batches of at most 100. Every supplier of the fingerprint is applied, listed in `skipped` or
+        counted in `remaining_parties`. **Time budget:** no new supplier is started after 6 seconds (the BFF gives up at
+        10): the answer is 200 with `remaining_parties` and `next_fingerprint` (the fingerprint reduced to the suppliers not
+        reached): confirm again with it until both are absent; at least one supplier is tried each time. A follow-up can answer
+        409 `nothing_to_apply` when the rest was settled by someone else meanwhile (treat it as finished); after a confirm whose
+        answer was lost, a retry lists the suppliers it already wrote as `changed`. A cancelled or
+        aborted request is an error, never a 200: nothing is stored under the command id and a retry carries on.
+        `applications` counts entries written. Idempotent on `X-Command-Id`. Refusals: a fingerprint that is not a preview's 422
+        `validation_failed` with
+        `errors.fingerprint = [required | invalid]`; an unknown import 404 `import_not_found`; nothing to propose 409
+        `nothing_to_apply`. Gate `purchase.payments.record`.
+      x-required-permissions: [purchase.payments.record]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: importId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplyImportCreditsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: What was written and who was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApplyImportCreditsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { description: "`import_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`nothing_to_apply`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.fingerprint = [required | invalid]`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/purchase/credit-applications:
     post:
       tags: [purchase]
@@ -11894,7 +12553,7 @@ components:
       required: false
       schema: { type: string }
       description: |
-        Opaque keyset cursor (version 2, ADR 00NN): it names the sort it was issued for. Omit for the first page.
+        Opaque keyset cursor (version 2, ADR 0089): it names the sort it was issued for. Omit for the first page.
         A cursor of another sort, from before cursor v2 or tampered with is 400 `invalid_cursor`: restart the
         list from its first page.
     PageSize:
@@ -12115,23 +12774,13 @@ components:
         scope, ADR 0076), or the follow-up read failed after the commit (logged; the client refetches
         if it can). Never an error: a committed write is never answered with a non-2xx. The web reads
         the status once: 200/201 carries the body, 204 means refetch if the caller can.
-    BadRequest:
-      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 00NN, list sort and filter, §1)."
+    ListQueryRefused:
+      description: "A list query the shared grammar refused (ADR 0089, list sort and filter): `invalid_filter`, `invalid_sort`, `sort_not_offered`, `invalid_cursor`, `invalid_page_size`, `too_many_values` (more than 25 values of one repeated filter), `invalid_<field>_from`, `invalid_<field>_to` and `invalid_<field>_range` (a date range that is unreadable or ends before it starts), `invalid_<field>_min`, `invalid_<field>_max` (an amount range), `phone_query_too_short`, `search_query_too_short` and `search_query_too_long`. The body is an ErrorResponse."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
-    ListQueryRefused:
-      description: |
-        A list query the shared grammar refused (ADR 00NN, list sort and filter); `error` is the code, `detail` the
-        sentence. `invalid_sort`: a `sort` value the list does not offer, or `sort` sent more than once (`detail`
-        lists the offered values, comma-separated, in the list's order). `sort_not_offered`: an offered sort the
-        view or filter excludes (its `x-view-sorts`; `detail` names the view). `too_many_values`: more than 25
-        distinct values of one repeated filter. `invalid_filter`: a filter value the list does not take
-        (`owner=none` beside another owner or a team included). `invalid_<f>_from`, `invalid_<f>_to`,
-        `invalid_<f>_range`: a date range that is not `YYYY-MM-DD` or ends before it starts. `invalid_<f>_min`,
-        `invalid_<f>_max`, `invalid_<f>_range`: an amount range that is not whole non-negative paise or whose max
-        is below its min. `phone_query_too_short` (fewer than 4 digits), `search_query_too_short`,
-        `search_query_too_long`; `invalid_cursor`, `invalid_page_size`.
+    BadRequest:
+      description: "Malformed request (invalid body, bad param shape). On a list: `invalid_cursor`, and `invalid_page_size` when `page_size` is not a positive integer. A list that adopted the shared grammar answers its own 400 with that grammar's codes (ADR 0089, list sort and filter, §1)."
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -12339,6 +12988,10 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    ListSort:
+      type: string
+      description: "A list sort as `key` or `key:dir` (`asc` | `desc`); the keys a list offers are the enum on its `sort` parameter."
+      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
     # ===== Errors ======================================================
     StatusCounts:
       type: object
@@ -12403,7 +13056,9 @@ components:
           type: integer
           minimum: 0
           description: |
-            Only on `401 invalid_credentials` of the login: how many more wrong passwords may be
+            On `mfa_code_invalid`: how many more wrong second-factor codes may be tried before a `423`,
+            the fewer of what the sign-in lockout and the person's count of wrong codes leave.
+            On `401 invalid_credentials` of the login: how many more wrong passwords may be
             tried before the account pauses (`423`). Present on EVERY `401 invalid_credentials`
             of the login, for every address, with the same countdown. A right password that
             cannot become a session (no active membership, the credential changed meanwhile)
@@ -12427,6 +13082,7 @@ components:
         period: { type: string, example: '2026-12', description: 'Only on `409 target_version_conflict` of the two `PUT /sales-targets` saves: the month of the stale plan.' }
         product_id: { type: string, format: uuid, description: 'Only on `422 product_inactive` of the two `PUT /sales-targets` saves: the product line to remove.' }
         company_choice_token: { type: string, description: 'Only on `403 company_choice_required` of the login (ADR 0079): opaque, valid 5 minutes, for this person only; never an access token.' }
+        mfa_token: { type: string, description: 'Only on `403 mfa_required` / `mfa_enrolment_required` of the login: opaque, valid 5 minutes, for this person only; never an access token.' }
         expires_at: { type: string, format: date-time, description: 'Only on `403 company_choice_required` of the login: UTC expiry of `company_choice_token`.' }
         companies:
           type: array
@@ -12910,6 +13566,110 @@ components:
           type: string
           description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
 
+    MfaCode:
+      type: string
+      description: 'A TOTP code (six digits) or a recovery code (`xxxxx-xxxxx`; case, spaces and the dash ignored). Go tells them apart by format.'
+      anyOf:
+        - { pattern: '^[0-9]{6}$' }
+        - { pattern: '^[a-z2-7]{5}-?[a-z2-7]{5}$' }
+
+    MfaCodeRequest:
+      type: object
+      required: [mfa_token, code]
+      properties:
+        mfa_token: { type: string, description: 'The `mfa_token` of the login''s `403 mfa_required` / `mfa_enrolment_required`.' }
+        code: { $ref: '#/components/schemas/MfaCode' }
+
+    MfaTokenRequest:
+      type: object
+      required: [mfa_token]
+      properties:
+        mfa_token: { type: string }
+
+    MfaSecretResponse:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret: { type: string, description: 'The TOTP secret, base32 without padding, for typing in.' }
+        otpauth_uri: { type: string, description: 'otpauth://totp/LeadKart:<email>?secret=…&issuer=LeadKart&algorithm=SHA1&digits=6&period=30 (the QR code).' }
+
+    MfaChallengeProblem:
+      description: The `403 mfa_required` / `mfa_enrolment_required` body of the login — `ErrorResponse` with `mfa_token` and `expires_at`.
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [mfa_token, expires_at]
+
+    CompanyChoiceDto:
+      type: object
+      required: [company_choice_token, expires_at, companies]
+      properties:
+        company_choice_token: { type: string }
+        expires_at: { type: string, format: date-time }
+        companies:
+          type: array
+          items: { $ref: '#/components/schemas/CompanyOptionDto' }
+
+    MfaEnrolmentConfirmationResponse:
+      type: object
+      required: [recovery_codes]
+      description: Always the ten recovery codes, plus exactly one of `session` or `company_choice`.
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string, pattern: '^[a-z2-7]{5}-[a-z2-7]{5}$' }
+        session: { $ref: '#/components/schemas/LoginResponse' }
+        company_choice: { $ref: '#/components/schemas/CompanyChoiceDto' }
+
+    MfaCodeOnlyRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { $ref: '#/components/schemas/MfaCode' }
+
+    StepUpResponse:
+      type: object
+      required: [access_token, access_token_expires_at, token_type]
+      properties:
+        access_token: { type: string }
+        access_token_expires_at: { type: string, format: date-time }
+        token_type: { type: string, enum: [Bearer] }
+
+    MeMfaResponse:
+      type: object
+      required: [required, enrolled, confirmed_at, recovery_codes_left]
+      properties:
+        required: { type: boolean }
+        enrolled: { type: boolean }
+        confirmed_at: { type: string, format: date-time, nullable: true }
+        recovery_codes_left: { type: integer, minimum: 0 }
+
+    RecoveryCodesResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items: { type: string }
+
+    MfaResetRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 10, maxLength: 500 }
+
+    CapabilitiesMfa:
+      type: object
+      required: [required, enrolled, step_up_at]
+      properties:
+        required: { type: boolean, description: 'The staff mode requires a factor of the caller.' }
+        enrolled: { type: boolean, description: 'The caller holds a confirmed factor.' }
+        step_up_at: { type: string, format: date-time, nullable: true, description: "The session's last step-up (null: none)." }
+
     SwitchCompanyRequest:
       type: object
       required: [membership_id]
@@ -13030,7 +13790,7 @@ components:
     PreferencesRequest:
       type: object
       description: The PUT body, a full replace (every key required).
-      required: [palette, mode, dock, auto_hide_dock, density, transparency]
+      required: [palette, mode, dock, auto_hide_dock, density, transparency, shortcuts]
       properties:
         palette:        { type: string, enum: [iris, ocean, coral, emerald] }
         mode:           { type: string, enum: [light, dark, auto] }
@@ -13038,6 +13798,7 @@ components:
         auto_hide_dock: { type: boolean }
         density:        { type: string, enum: [comfortable, compact] }
         transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
+        shortcuts:      { type: boolean, description: 'Single-key shortcuts on or off; on by default.' }
 
     PreferencesDto:
       description: |
@@ -13057,7 +13818,7 @@ components:
 
     CapabilitiesDto:
       type: object
-      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies]
+      required: [person_id, membership_id, tenant_id, tenant_slug, is_platform, is_super_user, must_change_password, permissions, effective_permissions, roles, rank, tier, password_policy, companies, mfa]
       properties:
         person_id:     { type: string, format: uuid }
         membership_id: { type: string, format: uuid }
@@ -13095,6 +13856,9 @@ components:
           description: 'Band of `rank`: owner 0; admin 1-10; manager 11-20; team_lead 21-30; user 31-99.'
         password_policy:
           $ref: '#/components/schemas/PasswordRulesDto'
+        mfa:
+          $ref: '#/components/schemas/CapabilitiesMfa'
+          description: The caller's second factor and the session's last step-up (staff two-step sign-in); an impersonation token reads false, false, null.
         companies:
           type: array
           items: { $ref: '#/components/schemas/CompanyOptionDto' }
@@ -14095,7 +14859,7 @@ components:
     # ===== Platform ====================================================
     PersonDto:
       type: object
-      required: [id, email, first_name, last_name, is_active, is_globally_suspended, created_at]
+      required: [id, email, first_name, last_name, is_active, is_globally_suspended, created_at, mfa_enrolled]
       properties:
         id:                       { type: string, format: uuid }
         email:                    { type: string }
@@ -14106,6 +14870,7 @@ components:
         global_suspension_reason: { type: string }
         globally_suspended_at:    { type: string, format: date-time }
         created_at:               { type: string, format: date-time }
+        mfa_enrolled:             { type: boolean, description: 'The person holds a confirmed second factor.' }
 
     ListAllTenantsResponse:
       type: object
@@ -14435,6 +15200,8 @@ components:
       description: |
         A customer (a lead at stage `converted`) a workbook import created (`source` `imported`) may be INCOMPLETE: `phone_e164` is then null, and `missing_fields` names each gap with the actions it blocks (no `phone` blocks calling, `POST /crm/leads/{leadId}/calls` answers 422 `missing_field`; no `pincode` or `address` blocks dispatch; no `state_code` blocks quoting and invoicing). A lead at ANY stage names the gaps its actions enforce, since calling, quoting, invoicing and dispatch refuse on them at any stage (an order's customer need not be converted); `GET /crm/leads?missing=` and the counts keep the customers (stage `converted`) only. The PATCH fills a gap; a lead that has a phone keeps one.
       properties:
+        last_contacted_at:           { type: string, format: date-time, description: "The latest logged call; absent when never contacted." }
+        next_follow_up_at:           { type: string, format: date-time, description: "The earliest pending reminder; absent when none." }
         id:                          { type: string, format: uuid }
         tenant_id:                   { type: string, format: uuid }
         source:                      { type: string, enum: [purchased, manual, imported], description: '`purchased` when the lead was minted from a marketplace purchase (source_purchase_id is set), `imported` when a workbook import created it (import_id is set), else `manual` (LB-2)' }
@@ -14542,13 +15309,14 @@ components:
 
     ListLeadsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/CrmLeadDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: "The sort the page is in, as `key:dir`; its cursor belongs to it." }
 
     AssignLeadRequest:
       type: object
@@ -14750,6 +15518,8 @@ components:
           type: string
           enum: [connected, no_answer, busy, wrong_number, not_interested, interested, callback_requested, converted, other]
         notes: { type: string }
+        callback_window_start_at: { type: string, format: date-time, description: "The window the contact asked to be called back in (RFC 3339). Both or neither; the end after the start, else 422 `invalid_callback_window`. A window makes the lead's one callback reminder, due at the start." }
+        callback_window_end_at: { type: string, format: date-time }
 
     LogCallResponse:
       type: object
@@ -14777,17 +15547,21 @@ components:
         cancelled_at:                  { type: string, format: date-time }
         cancelled_by_membership_id:    { type: string, format: uuid }
         cancel_reason:                 { type: string }
+        lead_name:                     { type: string, description: 'The lead the reminder belongs to; named by the follow-ups list and a reschedule' }
+        lead_phone_e164:               { type: string }
+        lead_city:                     { type: string }
         created_at:                    { type: string, format: date-time }
 
     ListRemindersResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/ReminderDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: "The order the page is in, as the request's sort" }
 
     CreateReminderRequest:
       type: object
@@ -14808,6 +15582,13 @@ components:
       required: [reason]
       properties:
         reason: { type: string }
+
+    RescheduleReminderRequest:
+      type: object
+      required: [due_at]
+      properties:
+        due_at: { type: string, format: date-time, description: "The new time; must be after now" }
+        notes:  { type: string, description: "Replaces the reminder's note when present; absent keeps it" }
 
     VerifyUnverifiedContactResponse:
       type: object
@@ -15165,17 +15946,6 @@ components:
         ends_on:         { type: string, format: date, nullable: true, description: "Complimentary only; not before today (IST)." }
         daily_cap:       { type: integer, nullable: true, minimum: 1, maximum: 1000000, description: "Complimentary only." }
         reason:          { type: string, minLength: 1, maxLength: 500 }
-
-    ListSort:
-      type: string
-      pattern: '^[a-z][a-z0-9_]*(:(asc|desc))?$'
-      description: |
-        A list's sort (ADR 00NN, list sort and filter): `<key>:<dir>`, `dir` `asc` or `desc`; `<key>` alone is the key's
-        first offered direction; omitted is the list's default (the first value of its `sort` enum). Each list
-        offers a closed set, its `sort` parameter's `enum`; a view served by its own statement offers only its
-        `x-view-sorts` entry. The tiebreak is always the id, in the sort's direction. The list answers the sort it
-        applied as `sort`. Filters are repeated parameters (`stage=new&stage=won`, at most 25 values); date ranges
-        `<f>_from` and `<f>_to` (`YYYY-MM-DD`, inclusive); amount ranges `<f>_min` and `<f>_max` (paise).
 
     BulkImportSuppliersRequest:
       type: object
@@ -15594,7 +16364,7 @@ components:
       properties:
         id:                        { type: string, format: uuid }
         tenant_id:                 { type: string, format: uuid }
-        type:                      { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+        type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
         state:                     { type: string, enum: [pending, in_progress, completed, overdue, cancelled] }
         title:                     { type: string }
@@ -15627,7 +16397,7 @@ components:
       type: object
       required: [type, title, assigned_to_membership_id, due_at]
       properties:
-        type:                      { type: string, enum: [manual, callback_reminder, reorder_reminder, follow_up, custom] }
+        type:                      { type: string, enum: [manual, follow_up, custom] }
         priority:                  { type: string, enum: [low, medium, high, urgent] }
         title:                     { type: string, minLength: 1, maxLength: 200 }
         description:               { type: string }
@@ -16820,6 +17590,75 @@ components:
               date: { type: string, format: date, description: 'A receipt''s `received_on`, an opening''s bill date, an invoice''s business day of issue.' }
               available_paise: { type: integer, format: int64, minimum: 1, description: 'What it still holds to apply.' }
 
+    ImportCreditPreviewDto:
+      type: object
+      additionalProperties: false
+      required: [fingerprint, totals, parties]
+      properties:
+        fingerprint: { type: string, description: 'The state the proposal read (`v1.` and base64url). Send it back unchanged to the confirm.' }
+        totals:
+          type: object
+          additionalProperties: false
+          required: [parties, credits, bills_settled, amount_paise, credit_left_paise]
+          properties:
+            parties: { type: integer, description: 'Customers with at least one line.' }
+            credits: { type: integer, description: 'Credits a line draws on (one application batch each).' }
+            bills_settled: { type: integer, description: 'Bills a line settles, wholly or in part.' }
+            amount_paise: { type: integer, format: int64 }
+            credit_left_paise: { type: integer, format: int64, description: 'The import''s credit that stays on account after the proposal, every customer.' }
+        parties:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [party_id, party_name, amount_paise, credit_left_paise, lines]
+            properties:
+              party_id: { type: string, format: uuid }
+              party_name: { type: string }
+              amount_paise: { type: integer, format: int64 }
+              credit_left_paise: { type: integer, format: int64 }
+              lines:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [source_id, source_number, target_id, target_number, target_due_on, amount_paise]
+                  properties:
+                    source_id: { type: string, format: uuid }
+                    source_number: { type: string, description: 'The credit''s own number (maybe empty).' }
+                    target_id: { type: string, format: uuid }
+                    target_number: { type: string, description: 'The bill''s own number (maybe empty).' }
+                    target_due_on: { type: string, format: date }
+                    amount_paise: { type: integer, format: int64, minimum: 1 }
+
+    ApplyImportCreditsRequest:
+      type: object
+      additionalProperties: false
+      required: [fingerprint]
+      properties:
+        fingerprint: { type: string, description: 'The `fingerprint` of the preview the person confirmed.' }
+
+    ApplyImportCreditsResponse:
+      type: object
+      additionalProperties: false
+      required: [applied_parties, applications, amount_paise, skipped]
+      properties:
+        applied_parties: { type: integer }
+        applications: { type: integer, description: 'Entries written: one per credit and bill it settled.' }
+        amount_paise: { type: integer, format: int64 }
+        remaining_parties: { type: integer, minimum: 1, description: 'Present when the run used its time budget: the parties not reached. Confirm again with next_fingerprint.' }
+        next_fingerprint: { type: string, description: 'Present with remaining_parties: the fingerprint reduced to the parties not reached, with the digests the person saw.' }
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [party_id, party_name, reason]
+            properties:
+              party_id: { type: string, format: uuid }
+              party_name: { type: string }
+              reason: { type: string, enum: [changed, failed], description: '`changed`: it moved since the preview (or is new); `failed`: its write failed or was refused and rolled back.' }
+
     OrderEffectDto:
       type: object
       required: [status]
@@ -17517,7 +18356,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }

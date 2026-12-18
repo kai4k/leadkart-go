@@ -8,8 +8,11 @@ package subscribers
 // TestEverySourceTypeHasATarget fails on one the target list does not know (review GOR-M8), so a new
 // subscriber never silently ships notices without a page.
 const (
-	SourceLead                 = "lead"
-	SourceLeadBatch            = "lead_batch"
+	SourceLead      = "lead"
+	SourceLeadBatch = "lead_batch"
+	// SourceReminder is a due follow-up; its source id opens with the lead (the notice opens the lead), then the
+	// reminder and its due time.
+	SourceReminder             = "reminder"
 	SourceWorkItem             = "work_item"
 	SourceOrder                = "order"
 	SourceTargetPlan           = "target_plan"
@@ -46,12 +49,24 @@ const (
 	// SourceMemberSignedInElsewhere is a member's login signing in on another device and ending its earlier
 	// session, told to that company (one device per login); the source id opens with the membership.
 	SourceMemberSignedInElsewhere = "member_signed_in_elsewhere"
+	// SourceMfaReset and SourceMfaRecoveryCodeUsed are the security notices of the staff two-step
+	// sign-in, told to the person (their account page).
+	SourceMfaReset            = "mfa_reset"
+	SourceMfaRecoveryCodeUsed = "mfa_recovery_code_used"
+	// SourceMfaCodeLockout, SourceMfaReplaced and SourceMfaRecoveryCodesRegenerated are the notices of a
+	// lock on the second-factor codes and of the person's own factor changes (review sec2
+	// I-3, M-10).
+	SourceMfaCodeLockout              = "mfa_code_lockout"
+	SourceMfaReplaced                 = "mfa_replaced"
+	SourceMfaRecoveryCodesRegenerated = "mfa_recovery_codes_regenerated"
+	// SourceMfaWrongCodes is the notice of wrong codes that set no lock (round 5, F1b).
+	SourceMfaWrongCodes = "mfa_wrong_codes"
 )
 
 // SourceTypes is every source type the subscribers write.
 func SourceTypes() []string {
 	return []string{
-		SourceLead, SourceLeadBatch, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
+		SourceLead, SourceLeadBatch, SourceReminder, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
 		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
 		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,

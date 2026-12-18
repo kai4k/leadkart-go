@@ -221,6 +221,14 @@ type CrmCrmLead struct {
 	SourceKey          *string
 	PendingOwnerMobile *string
 	PendingOwnerEmail  *string
+	// When the lead was last called (the latest call log); NULL = never contacted. A projection written only by SetLeadLastContacted.
+	LastContactedAt pgtype.Timestamptz
+	// The earliest due time of the lead's pending reminders; NULL = none pending. A projection written only by RecomputeLeadNextFollowUp.
+	NextFollowUpAt  pgtype.Timestamptz
+	PhoneKey        *string
+	CityKey         *string
+	GstinKey        *string
+	TemperatureRank *int16
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -243,6 +251,8 @@ type CrmReminder struct {
 	CreatedAt                pgtype.Timestamptz
 	// The assignee's nearest active manager while the assignee has left (ADR 0076 L4); NULL while the assignee is active. Cleared when the reminder follows its lead to a new assignee.
 	ResponsibleMembershipID pgtype.UUID
+	DueNotifiedAt           pgtype.Timestamptz
+	LeadOwnerMembershipID   pgtype.UUID
 }
 
 // ADR 0076 W7. Append-only: one row per move of a reminder to a lead's new assignee. Never updated, never deleted.
@@ -345,6 +355,19 @@ type IdentityEmailChangeRequest struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
+// A platform operator's impersonation session (ADR 0045, 0069 D2). Ended once (ended_at, end_reason), never deleted. Platform scope only.
+type IdentityImpersonationSession struct {
+	ID                pgtype.UUID
+	OperatorPersonID  pgtype.UUID
+	TargetTenantID    pgtype.UUID
+	Reason            string
+	OperatorSuperUser bool
+	CreatedAt         pgtype.Timestamptz
+	ExpiresAt         pgtype.Timestamptz
+	EndedAt           pgtype.Timestamptz
+	EndReason         *string
+}
+
 // Failed-login counter for addresses with no usable account. key = HMAC-SHA-256(server key, canonical email): never an email. Same atomic statement shape as identity.persons lockout. Purged by identity.login_phantom_purge. ADR 0068 D12.
 type IdentityLoginPhantomFailure struct {
 	Key          []byte
@@ -430,6 +453,50 @@ type IdentityMembershipPermissionOverride struct {
 	ExpiresAt pgtype.Timestamptz
 }
 
+// A person's budget of the MFA routes (GCRA theoretical arrival time) and the lockout of their second-factor codes, shared by every replica. Kept, never deleted. Platform scope only.
+type IdentityMfaAttemptBudget struct {
+	PersonID        pgtype.UUID
+	Tat             pgtype.Timestamptz
+	FailedCodes     int32
+	CodeLockedUntil pgtype.Timestamptz
+}
+
+// A sign-in challenge's code attempts (shared by every replica) and its single use. Kept, never deleted. Platform scope only.
+type IdentityMfaChallenge struct {
+	Jti       string
+	PersonID  pgtype.UUID
+	ExpiresAt pgtype.Timestamptz
+	Strikes   int32
+	SpentAt   pgtype.Timestamptz
+}
+
+// A person's TOTP second factor; the secret sealed (AES-256-GCM, key_id, bound to the factor and person). One live (confirmed) and one pending factor per person; revoked, never deleted. Platform scope only.
+type IdentityMfaFactor struct {
+	ID                   pgtype.UUID
+	PersonID             pgtype.UUID
+	Kind                 string
+	SecretCiphertext     []byte
+	KeyID                string
+	EnrolmentChallengeID *string
+	CreatedAt            pgtype.Timestamptz
+	ConfirmedAt          pgtype.Timestamptz
+	LastUsedStep         *int64
+	RevokedAt            pgtype.Timestamptz
+	RevokeReason         string
+	RevokedByPersonID    pgtype.UUID
+}
+
+// A factor's single-use recovery codes, only as HMAC-SHA256 under the MFA key key_id. Spent or replaced once, never deleted.
+type IdentityMfaRecoveryCode struct {
+	ID        pgtype.UUID
+	FactorID  pgtype.UUID
+	CodeHmac  []byte
+	KeyID     string
+	CreatedAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+	RevokedAt pgtype.Timestamptz
+}
+
 // ADR 0055 — permission-elevation approval workflow. Stores Requested → Approved/Denied/Cancelled history; approved grants land on identity.membership_permission_overrides with expires_at bounded.
 type IdentityPermissionRequest struct {
 	ID                    pgtype.UUID
@@ -475,6 +542,7 @@ type IdentityPersonPreference struct {
 	Density      string
 	Transparency string
 	UpdatedAt    pgtype.Timestamptz
+	Shortcuts    bool
 }
 
 // Per-handler inbox dedup. (message_id, handler_name) PK guarantees at-most-once-per-handler delivery.
@@ -514,6 +582,8 @@ type IdentityRefreshTokenFamily struct {
 	ProvenMembershipIds []pgtype.UUID
 	// The security stamp of each proven membership when it was proved, in the same order: a switch is refused once the stamp moved.
 	ProvenStamps []pgtype.UUID
+	MfaAt        pgtype.Timestamptz
+	StepUpAt     pgtype.Timestamptz
 }
 
 // ADR 0076 L12. Append-only: one row per manager change of a member (previous and new manager, who, why, when). Never updated, never deleted.

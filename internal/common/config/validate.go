@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"math"
@@ -73,6 +74,9 @@ func Validate(cfg AppConfig) error {
 	if err := validateLockoutKey(cfg); err != nil {
 		return err
 	}
+	if err := validateMfa(cfg); err != nil {
+		return err
+	}
 	if ttl := cfg.Identity.TemporaryPasswordTTL; ttl <= 0 || ttl > MaxTemporaryPasswordTTL {
 		return fmt.Errorf("config: Identity.TemporaryPasswordTTL must be > 0 and at most %v (got %v)", MaxTemporaryPasswordTTL, ttl)
 	}
@@ -92,7 +96,7 @@ func ValidateWorker(cfg AppConfig) error { return validateShared(cfg) }
 func validateLockoutKey(cfg AppConfig) error {
 	raw := strings.TrimSpace(cfg.Identity.LockoutKey)
 	if raw == "" {
-		if cfg.Env == "production" {
+		if cfg.ProductionLike() {
 			return ErrMissingLockoutKey
 		}
 		return nil
@@ -112,6 +116,36 @@ func validateLockoutKey(cfg AppConfig) error {
 	}
 	if sameSecret(raw, b, cfg.JWT.SigningKey) {
 		return errors.New("config: Identity.LockoutKey must differ from JWT.SigningKey (a dedicated secret is the point)")
+	}
+	return nil
+}
+
+// validateMfa: the staff MFA mode is required or optional, production refuses optional and needs the
+// keyring; a keyring given anywhere must parse.
+func validateMfa(cfg AppConfig) error {
+	switch cfg.Identity.StaffMfa {
+	case StaffMfaRequired:
+	case StaffMfaOptional:
+		if cfg.ProductionLike() {
+			return errors.New("config: Identity.StaffMfa must be required in staging and production (optional is for the dev stack and the e2e harness)")
+		}
+	default:
+		return fmt.Errorf("config: Identity.StaffMfa must be %q or %q (got %q)", StaffMfaRequired, StaffMfaOptional, cfg.Identity.StaffMfa)
+	}
+	keys, err := cfg.Identity.MfaKeyring()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 && cfg.ProductionLike() {
+		return ErrMissingMfaKeys
+	}
+	if !EphemeralMfaKeyAllowed(cfg.Env) {
+		devBytes, _ := decodeBase64Any(devMfaKey) // the committed constant always decodes
+		for _, k := range keys {
+			if strings.HasPrefix(k.ID, devMfaKeyIDPrefix) || subtle.ConstantTimeCompare(k.Key, devBytes) == 1 {
+				return fmt.Errorf("config: Identity.MfaKeys holds the dev stack's committed key (id %q): refused outside %s and %s", k.ID, EnvDevelopment, EnvTest)
+			}
+		}
 	}
 	return nil
 }
@@ -136,6 +170,9 @@ func sameSecret(lockoutRaw string, lockout []byte, jwtKey string) bool {
 }
 
 func validateShared(cfg AppConfig) error {
+	if err := validateEnv(cfg.Env); err != nil {
+		return err
+	}
 	if strings.TrimSpace(cfg.Postgres.DSN) == "" {
 		return ErrMissingPostgres
 	}
@@ -253,7 +290,7 @@ func validateHTTP(cfg AppConfig) error {
 	if err != nil {
 		return fmt.Errorf("config: HTTP.TrustedProxies: %w", err)
 	}
-	if cfg.Env == "production" {
+	if cfg.ProductionLike() {
 		if len(trusted) == 0 && !strings.EqualFold(strings.TrimSpace(cfg.HTTP.TrustedProxies), httpmw.NoTrustedProxies) {
 			return errors.New("config: HTTP.TrustedProxies is required in production: set LEADKART_HTTP__TRUSTED_PROXIES to the address or CIDR of the BFF / ingress in front of the API, or to \"none\" if the API is directly exposed")
 		}
@@ -279,6 +316,7 @@ func validateHTTP(cfg AppConfig) error {
 		{"create_user", cfg.RateLimit.CreateUser},
 		{"user_activation", cfg.RateLimit.UserActivation},
 		{"company_choice", cfg.RateLimit.CompanyChoice},
+		{"mfa", cfg.RateLimit.Mfa},
 		{"bulk_import", cfg.RateLimit.BulkImport},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
@@ -393,4 +431,13 @@ func validateConnectionString(s, name string) error {
 		return fmt.Errorf("%w: %s contains a placeholder marker", ErrPlaceholderSecret, name)
 	}
 	return nil
+}
+
+// validateEnv refuses an Env outside the closed set (review sec1 M1), case-sensitive.
+func validateEnv(env string) error {
+	switch env {
+	case EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
+		return nil
+	}
+	return fmt.Errorf("config: Env must be exactly one of %q, %q, %q or %q (got %q)", EnvDevelopment, EnvTest, EnvStaging, EnvProduction, env)
 }

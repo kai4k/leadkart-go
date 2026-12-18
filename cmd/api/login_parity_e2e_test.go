@@ -74,6 +74,9 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	cfg.JWT = config.JWTConfig{KeyID: "test-k1", SigningKey: "0123456789abcdef0123456789abcdef"}
 	cfg.HTTP.TrustedProxies = "127.0.0.0/8"
 	cfg.RateLimit.Login = config.RouteLimit{PerMinute: 60000, Burst: 1000}
+	// The Go e2e harness runs staff MFA optional (spec "Two-step sign-in: order and modes"): a person
+	// with a factor is asked, nobody is forced to enrol; the enrolment tests set required.
+	cfg.Identity.StaffMfa = config.StaffMfaOptional
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -94,7 +97,7 @@ func newE2EChainFixtureWith(t *testing.T, mutate func(*config.AppConfig),
 	if inventoryOf != nil {
 		inventory = inventoryOf(pool)
 	}
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport), withRouteIndex(routes))...)))
+	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), inventory, crm, wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), orders, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, append(opts, withBulkImports(wiring.BulkImport), withRouteIndex(routes), withStepUpWindow(cfg.Identity.StaffMfa == config.StaffMfaRequired, wiring.StampValidator.HoldsSecondFactor))...)))
 	t.Cleanup(srv.Close)
 	return e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}, wiring
 }

@@ -5,6 +5,7 @@ package pg_test
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ const returnToMakerMigration = 20261124000004
 // still run (review L3) and it must not delete a ledger row (ADR 0071). Up again is clean.
 func TestMigration_ReturnToMakerDownWorksOnData(t *testing.T) {
 	dsn := startPostgres(t)
-	db, err := goose.OpenDBWithDriver("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

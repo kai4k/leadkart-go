@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ func validBaseConfig() config.AppConfig {
 	c.Redis.Addr = "localhost:6379"
 	c.JWT.KeyID = "k1"
 	c.JWT.SigningKey = validJWTKey
+	c.Identity.MfaKeys = validMfaKeys
 	return c
 }
 
@@ -346,8 +348,8 @@ func TestValidate_ProductionRequiresATrustedProxyDecision(t *testing.T) {
 			t.Errorf("production TrustedProxies=%q: err = %v, want a TrustedProxies error", in, err)
 		}
 	}
-	// Outside production the wide dev-runbook range and the empty list stay valid.
-	for _, env := range []string{"dev", "staging"} {
+	// Outside production and staging the wide dev-runbook range and the empty list stay valid.
+	for _, env := range []string{config.EnvDevelopment, config.EnvTest} {
 		c := validBaseConfig()
 		c.Env = env
 		for _, in := range []string{"", "172.16.0.0/12,192.168.0.0/16,127.0.0.1/32,::1/128", "8.8.8.8"} {
@@ -595,4 +597,209 @@ func TestValidate_LockoutKeyIsNotTheJWTKeyInAnotherEncoding(t *testing.T) {
 			t.Fatalf("independent keys: %v", err)
 		}
 	})
+}
+
+// Two random 32-byte MFA keys, the first in front.
+const validMfaKeys = "k2:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,k1:Vb7mXc2NqR8sLt4WzYa1Ke6Jd0Hf9Gp3Ui5OwEnTlQc="
+
+func prodConfig() config.AppConfig {
+	c := validBaseConfig()
+	c.Env = "production"
+	c.HTTP.TrustedProxies = "none"
+	c.Identity.LockoutKey = validLockoutKey
+	return c
+}
+
+// Spec call 8: production runs every staff member on two steps; optional is the dev stack's and the
+// Go e2e harness's only.
+func TestConfig_ProductionRefusesOptionalStaffMfa(t *testing.T) {
+	t.Parallel()
+	if err := config.Validate(prodConfig()); err != nil {
+		t.Fatalf("a valid production config: %v", err)
+	}
+	c := prodConfig()
+	c.Identity.StaffMfa = "optional"
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+		t.Fatalf("production with optional staff MFA: %v, want a StaffMfa refusal", err)
+	}
+	c.Env = "development"
+	if err := config.Validate(c); err != nil {
+		t.Fatalf("development with optional staff MFA: %v", err)
+	}
+	c.Identity.StaffMfa = "sometimes"
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+		t.Fatalf("an unknown mode: %v, want a StaffMfa refusal", err)
+	}
+}
+
+func TestConfig_ProductionNeedsMfaKeys(t *testing.T) {
+	t.Parallel()
+	c := prodConfig()
+	c.Identity.MfaKeys = ""
+	if err := config.Validate(c); !errors.Is(err, config.ErrMissingMfaKeys) {
+		t.Fatalf("production without MFA keys: %v, want ErrMissingMfaKeys", err)
+	}
+	for name, bad := range map[string]string{
+		"no id":        ":3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"no key":       "k1:",
+		"not base64":   "k1:!!!not-base64-at-all!!!",
+		"short":        "k1:c2hvcnQ=",
+		"repeated id":  "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,k1:Vb7mXc2NqR8sLt4WzYa1Ke6Jd0Hf9Gp3Ui5OwEnTlQc=",
+		"low entropy":  "k1:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=",
+		"placeholder":  "k1:CHANGE_ME_CHANGE_ME_CHANGE_ME_CHANGE_ME_CHANGE_ME",
+		"empty member": "k1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=,,",
+	} {
+		c := prodConfig()
+		c.Identity.MfaKeys = bad
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "MfaKeys") {
+			t.Errorf("%s: %v, want an MfaKeys refusal", name, err)
+		}
+	}
+	keys, err := prodConfig().Identity.MfaKeyring()
+	if err != nil || len(keys) != 2 || keys[0].ID != "k2" || len(keys[0].Key) != 32 || keys[1].ID != "k1" {
+		t.Fatalf("MfaKeyring = %+v, %v; want k2 then k1, 32 bytes each", keys, err)
+	}
+	dev := validBaseConfig()
+	dev.Identity.MfaKeys = ""
+	if err := config.Validate(dev); err != nil {
+		t.Fatalf("development without MFA keys: %v", err)
+	}
+}
+
+// Review sec1 M1: the environment is a closed set, matched exactly; anything else refuses to start,
+// so a typo can never relax a production gate.
+func TestConfig_EnvIsAClosedSet(t *testing.T) {
+	t.Parallel()
+	for _, env := range []string{config.EnvDevelopment, config.EnvTest} {
+		c := validBaseConfig()
+		c.Env = env
+		if err := config.Validate(c); err != nil {
+			t.Errorf("Env %q: %v", env, err)
+		}
+	}
+	for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+		c := prodConfig()
+		c.Env = env
+		if err := config.Validate(c); err != nil {
+			t.Errorf("Env %q with production settings: %v", env, err)
+		}
+	}
+	for _, env := range []string{"", "dev", "prod", "Production", "PRODUCTION", "stage", " production", "testing"} {
+		c := prodConfig()
+		c.Env = env
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "Env") {
+			t.Errorf("Env %q: %v, want an Env refusal", env, err)
+		}
+		if err := config.ValidateWorker(c); err == nil || !strings.Contains(err.Error(), "Env") {
+			t.Errorf("worker Env %q: %v, want an Env refusal", env, err)
+		}
+	}
+	if got := config.Defaults().Env; got != config.EnvDevelopment {
+		t.Fatalf("default Env %q, want %q", got, config.EnvDevelopment)
+	}
+}
+
+// Review sec1 M1: staging runs production data under production controls, so it takes every gate
+// production does.
+func TestConfig_StagingTakesEveryProductionGate(t *testing.T) {
+	t.Parallel()
+	staging := func() config.AppConfig {
+		c := prodConfig()
+		c.Env = config.EnvStaging
+		return c
+	}
+	c := staging()
+	c.Identity.StaffMfa = config.StaffMfaOptional
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+		t.Errorf("staging with optional staff MFA: %v, want a StaffMfa refusal", err)
+	}
+	c = staging()
+	c.Identity.MfaKeys = ""
+	if err := config.Validate(c); !errors.Is(err, config.ErrMissingMfaKeys) {
+		t.Errorf("staging without MFA keys: %v, want ErrMissingMfaKeys", err)
+	}
+	c = staging()
+	c.Identity.LockoutKey = ""
+	if err := config.Validate(c); !errors.Is(err, config.ErrMissingLockoutKey) {
+		t.Errorf("staging without a lockout key: %v, want ErrMissingLockoutKey", err)
+	}
+	c = staging()
+	c.HTTP.TrustedProxies = ""
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "TrustedProxies") {
+		t.Errorf("staging without trusted proxies: %v, want a TrustedProxies refusal", err)
+	}
+	if !staging().ProductionLike() || !prodConfig().ProductionLike() || validBaseConfig().ProductionLike() {
+		t.Fatal("ProductionLike: want staging and production only")
+	}
+}
+
+// Review sec1 M1/M2: the MFA key committed for the dev stack is refused outside development and
+// test, by its id and by its value, so a copied dev key never seals a real factor.
+func TestConfig_DevMfaKeyRefusedOutsideDevelopment(t *testing.T) {
+	t.Parallel()
+	const devKey = "J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE="
+	for name, keys := range map[string]string{
+		"the dev id":             "dev1:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"any dev id":             "devstack:3q8wQ4Hn0p5Zb1xVfYcLr9sTt2uKjMa6dEgWiOoPhSk=",
+		"the dev key renamed":    "k9:" + devKey,
+		"the dev key, not front": validMfaKeys + ",k0:" + devKey,
+	} {
+		for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+			c := prodConfig()
+			c.Env = env
+			c.Identity.MfaKeys = keys
+			if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "MfaKeys") {
+				t.Errorf("%s in %s: %v, want an MfaKeys refusal", name, env, err)
+			}
+		}
+		for _, env := range []string{config.EnvDevelopment, config.EnvTest} {
+			c := validBaseConfig()
+			c.Env = env
+			c.Identity.MfaKeys = keys
+			if err := config.Validate(c); err != nil {
+				t.Errorf("%s in %s: %v", name, env, err)
+			}
+		}
+	}
+	if config.EphemeralMfaKeyAllowed(config.EnvStaging) || config.EphemeralMfaKeyAllowed(config.EnvProduction) ||
+		!config.EphemeralMfaKeyAllowed(config.EnvDevelopment) || !config.EphemeralMfaKeyAllowed(config.EnvTest) {
+		t.Fatal("EphemeralMfaKeyAllowed: want development and test only")
+	}
+}
+
+// Round 3, M-A: the committed dev key is refused by its decoded bytes, whichever base64 form writes it
+// (standard or URL, padded or not), never by its text.
+func TestConfig_DevMfaKeyRefusedInEveryBase64Encoding(t *testing.T) {
+	t.Parallel()
+	const devKey = "J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE="
+	raw, err := base64.StdEncoding.DecodeString(devKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, enc := range map[string]*base64.Encoding{
+		"standard": base64.StdEncoding, "raw standard": base64.RawStdEncoding,
+		"URL": base64.URLEncoding, "raw URL": base64.RawURLEncoding,
+	} {
+		for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+			c := prodConfig()
+			c.Env = env
+			c.Identity.MfaKeys = "k9:" + enc.EncodeToString(raw)
+			if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "MfaKeys") {
+				t.Errorf("the dev key as %s base64 in %s: %v, want an MfaKeys refusal", name, env, err)
+			}
+		}
+	}
+}
+
+// Round 3, M-B: the raw keyring string is a secret like the signing and lockout keys: it carries the
+// `secret` tag of the repo's convention.
+func TestIdentityConfig_MfaKeysCarriesTheSecretTag(t *testing.T) {
+	t.Parallel()
+	f, ok := reflect.TypeFor[config.IdentityConfig]().FieldByName("MfaKeys")
+	if !ok {
+		t.Fatal("IdentityConfig has no MfaKeys")
+	}
+	if got := f.Tag.Get("secret"); got != "strong" {
+		t.Fatalf(`MfaKeys secret tag = %q, want "strong" (as LockoutKey and the signing keys)`, got)
+	}
 }

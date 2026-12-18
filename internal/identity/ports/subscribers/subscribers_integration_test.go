@@ -296,7 +296,7 @@ func wireRouter(t *testing.T, fx *fixture, log *slog.Logger) (*gochannel.GoChann
 		Logger:           silentLog(),
 		IdempotencyInbox: receiver,
 		AuditWriter:      auditW,
-		DeadLetters:      messaging.NewDeadLetterWriter(fx.pool, silentLog(), time.Now),
+		DeadLetters:      messaging.NewDeadLetterWriter(fx.pool, silentLog(), time.Now, nil),
 		CloseTimeout:     2 * time.Second,
 		Retry: messaging.RetryConfig{
 			MaxRetries:      1,

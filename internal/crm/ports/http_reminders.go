@@ -1,20 +1,19 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
-	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
@@ -70,6 +69,9 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 		case errors.Is(err, command.ErrLeadNotFound):
 			httpanswer.WriteProblem(w, http.StatusNotFound, errCodeLeadNotFound, "")
 			return
+		case errors.Is(err, command.ErrLeadTerminal):
+			httpanswer.WriteProblem(w, http.StatusConflict, errCodeLeadTerminal, "a lost lead takes no reminder")
+			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
 			return
@@ -82,104 +84,6 @@ func handleCreateReminder(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusCreated, CreateReminderResponse{ReminderID: out.ReminderID.String()})
-	})
-}
-
-// handleListReminders is GET /api/v1/crm/reminders. Cursor-paginated
-// pending reminders for the caller's tenant. Callers without
-// crm.leads.read_all see only their own assignee bucket per ADR 0060
-// + Auth0 read:any canon (mirrors the leads list rule).
-func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, ok := authn.ClaimsFromContext(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
-			return
-		}
-		tid := tenant.ID(effTenant)
-		params := r.URL.Query()
-		cursor, err := pagination.Decode(params.Get("cursor"))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
-			return
-		}
-		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
-		if !ok {
-			return
-		}
-		filter := reminder.PendingFilter{}
-		if t := strings.TrimSpace(params.Get("type")); t != "" {
-			parsed, perr := reminder.ParseType(t)
-			if perr != nil {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStage, perr.Error())
-				return
-			}
-			filter.Type = parsed
-		}
-		if assignee := params.Get("assignee"); assignee != "" {
-			canon, ok := authn.CanonicalID(assignee)
-			if !ok {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMembershipID, "assignee must be a UUID")
-				return
-			}
-			filter.AssigneeMembershipID = canon
-		}
-		if leadParam := params.Get("lead_id"); leadParam != "" {
-			canon, ok := authn.CanonicalID(leadParam)
-			if !ok {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidLeadID, "lead_id must be a UUID")
-				return
-			}
-			filter.LeadID = crmlead.ID(canon)
-		}
-
-		selfFilter, ok := scopeOr500(w, r, log, a)
-		if !ok {
-			return
-		}
-		var mine string
-		switch strings.TrimSpace(params.Get("responsible")) {
-		case "":
-		case "me":
-			// ADR 0076 L4: until a leaver's lead is reassigned, their reminders reach the nearest
-			// active manager: mine, plus those whose custody projection names me. The projection is
-			// refreshed when a member leaves (membership events) and by the hourly sweep, so this is
-			// one indexed read. The caller's lead scope, resolved once above, still applies.
-			mine = noAssignee
-			if canon, ok := authn.CanonicalID(c.MembershipID); ok {
-				mine = canon
-			}
-		default:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidResponsible, "responsible must be me")
-			return
-		}
-
-		// ?assignee= names the member a reminder REMINDS; the list is already narrowed to the
-		// reminders on the caller's leads (ADR 0076 V6), so it can only narrow further and there
-		// is nothing to probe: no 403.
-
-		page, err := a.Queries.ListPendingReminders.Handle(r.Context(), query.ListPendingRemindersQuery{
-			TenantID: tid, Cursor: cursor, PageSize: pageSize, Filter: filter, SelfFilter: selfFilter, Mine: mine,
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "crm: list reminders", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-			return
-		}
-		out := ListRemindersResponse{
-			Items:      make([]ReminderDto, 0, len(page.Items)),
-			HasMore:    page.HasMore,
-			NextCursor: page.NextCursor,
-		}
-		for _, rem := range page.Items {
-			out.Items = append(out.Items, reminderToDto(rem))
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 
@@ -297,5 +201,75 @@ func reminderToDto(v query.ReminderView) ReminderDto {
 		CancelledByMembershipID:  v.CancelledByMembershipID,
 		CancelReason:             v.CancelReason,
 		CreatedAt:                v.CreatedAt,
+		LeadName:                 v.LeadName,
+		LeadPhoneE164:            v.LeadPhoneE164,
+		LeadCity:                 v.LeadCity,
+	}
+}
+
+// handleRescheduleReminder is POST /api/v1/crm/reminders/{reminderId}/reschedule: a pending reminder moves to a later
+// time (its due notice re-arms) and the answer is the reminder as its row in the follow-ups list (ADR 0074).
+func handleRescheduleReminder(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		tid := tenant.ID(effTenant)
+		id, ok := parseReminderID(w, r)
+		if !ok {
+			return
+		}
+		c, ok := authn.ClaimsFromContext(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
+			return
+		}
+		var req RescheduleReminderRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBody, "request body is not valid JSON")
+			return
+		}
+		scope, ok := scopeOr500(w, r, log, a)
+		if !ok {
+			return
+		}
+		// a missing due_at is the domain's 422 too, answered after the scope check (404 first, ADR 0075)
+		err := a.Commands.RescheduleReminder.Handle(r.Context(), command.RescheduleReminderCommand{
+			TenantID: tid, ReminderID: id, RescheduledByMembershipID: c.MembershipID, DueAt: req.DueAt, Notes: req.Notes,
+			OnlyAssignedTo: scope,
+		})
+		httpanswer.Answer(w, r, httpanswer.Mutation[ReminderDto]{
+			Log: log, What: "crm: read reminder after reschedule", Status: http.StatusOK, Err: err,
+			MapErr: func(w http.ResponseWriter, err error) { mapRescheduleErr(w, log, r, err) },
+			MayRead: func(ctx context.Context) bool {
+				return authn.Satisfies(ctx, permission.IdentityPermissions.Crm.Leads.Read)
+			},
+			Read: func(ctx context.Context) (ReminderDto, error) {
+				v, err := a.Queries.GetFollowUp.Handle(ctx, query.GetFollowUpQuery{TenantID: tid, ReminderID: id, OnlyAssignedTo: scope})
+				return reminderToDto(v), err
+			},
+			Hidden:    func(err error) bool { return errors.Is(err, query.ErrFollowUpNotFound) },
+			WriteJSON: httpanswer.WriteJSON,
+		})
+	})
+}
+
+func mapRescheduleErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, command.ErrReminderNotFound):
+		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeReminderNotFound, "")
+	case errors.Is(err, command.ErrReminderNotPending):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeReminderNotPending, "")
+	case errors.Is(err, reminder.ErrDueInPast):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeDueInPast, "due_at must be after now")
+	case errors.Is(err, textlimit.ErrInvalid):
+		writeTooLong(w, err)
+	case errors.Is(err, reminder.ErrInvalid):
+		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeInvalidDueAt, err.Error())
+	default:
+		log.ErrorContext(r.Context(), "crm: reschedule reminder", "err", err)
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
 }
