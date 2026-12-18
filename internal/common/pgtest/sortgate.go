@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -115,8 +116,8 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		if sorts != row.WantSorts {
 			t.Errorf("SortGate %s: %s plan has %d Sort node(s), want %d:\n%s", row.Name, mode, sorts, row.WantSorts, plan)
 		}
-		if sorts > 0 && sorts == row.WantSorts && mode == Custom {
-			for _, f := range sortFindings(t, analyzeUnder(t, db, row.Tenant, row.Statement, args), row) {
+		if sorts > 0 && sorts == row.WantSorts {
+			for _, f := range readFindings(t, analyzeUnder(t, db, row.Tenant, mode, row.Statement, args), row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
 			}
 		}
@@ -147,9 +148,9 @@ func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Stat
 	return got
 }
 
-// analyzeUnder runs s under EXPLAIN (ANALYZE) in its own rolled-back transaction of db scoped to tenantID, so the
+// analyzeUnder runs s in mode under EXPLAIN (ANALYZE) in its own rolled-back transaction of db scoped to tenantID, so the
 // plan carries the rows each node really read.
-func analyzeUnder(t testing.TB, db Beginner, tenantID string, s Statement, args []any) string {
+func analyzeUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
@@ -159,7 +160,14 @@ func analyzeUnder(t testing.TB, db Beginner, tenantID string, s Statement, args 
 	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
 	var raw []byte
-	qerr := tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+s.SQL, args...).Scan(&raw)
+	var qerr error
+	if mode == Generic {
+		var text string
+		text, qerr = s.GenericAnalyze(ctx, tx, args...)
+		raw = []byte(text)
+	} else {
+		qerr = tx.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+s.SQL, args...).Scan(&raw)
+	}
 	if rerr := tx.Rollback(ctx); rerr != nil {
 		t.Fatalf("pgtest: analyze: rollback: %v", rerr)
 	}
@@ -181,24 +189,51 @@ func SortFindings(t testing.TB, plan string, row SortGateRow) []string {
 
 func sortFindings(t testing.TB, plan string, row SortGateRow) []string {
 	t.Helper()
+	root := ParsePlan(t, plan)
+	var out []string
+	var seq []string
+	root.Walk(func(n PlanNode) {
+		if n.NodeType == "Seq Scan" {
+			seq = append(seq, n.Relation)
+		}
+	})
+	if len(seq) > 0 { // once, whatever the number of scans
+		out = append(out, fmt.Sprintf("the plan has a Seq Scan (of %s)", strings.Join(seq, ", ")))
+	}
+	return append(out, readFindings(t, plan, row)...)
+}
+
+// readFindings is [SortFindings] without the Seq Scan check: the rows the scans under each Sort read against SortRows.
+func readFindings(t testing.TB, plan string, row SortGateRow) []string {
+	t.Helper()
 	var out []string
 	ParsePlan(t, plan).Walk(func(n PlanNode) {
-		switch n.NodeType {
-		case "Seq Scan":
-			out = append(out, fmt.Sprintf("the plan has a Seq Scan of %s", n.Relation))
-		case "Sort", "Incremental Sort":
-			var read float64
-			for _, c := range n.Plans {
-				c.Walk(func(s PlanNode) {
-					if strings.HasSuffix(s.NodeType, "Scan") && s.NodeType != "Bitmap Index Scan" { // the heap scan above it reports the rows
-						read += (s.ActualRows + s.RemovedByFilter + s.RemovedByRecheck) * max(s.ActualLoops, 1)
-					}
-				})
-			}
-			if read > float64(row.SortRows) {
-				out = append(out, fmt.Sprintf("the scans under a Sort read %.0f rows, over its bound of %d (%s)", read, row.SortRows, row.SortBound))
-			}
+		if n.NodeType != "Sort" && n.NodeType != "Incremental Sort" {
+			return
+		}
+		var read float64
+		for _, c := range n.Plans {
+			c.Walk(func(s PlanNode) {
+				if strings.HasSuffix(s.NodeType, "Scan") && s.NodeType != "Bitmap Index Scan" { // the heap scan above it reports the rows
+					read += rowsRead(s)
+				}
+			})
+		}
+		if read > float64(row.SortRows) {
+			out = append(out, fmt.Sprintf("the scans under a Sort read %.0f rows, over its bound of %d (%s)", read, row.SortRows, row.SortBound))
 		}
 	})
 	return out
+}
+
+// rowsRead is the most rows a scan can have read: its answered rows and the ones its filter and index recheck removed,
+// over all its loops. EXPLAIN reports each per loop, rounded to a whole number, so over several loops each of the three
+// may be half a row short per loop: the count adds that (an upper bound, never an under-count).
+func rowsRead(s PlanNode) float64 {
+	perLoop := s.ActualRows + s.RemovedByFilter + s.RemovedByRecheck
+	loops := max(s.ActualLoops, 1)
+	if loops > 1 {
+		perLoop += 1.5
+	}
+	return math.Ceil(perLoop * loops)
 }
