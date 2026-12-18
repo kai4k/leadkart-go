@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -240,5 +241,63 @@ func TestEdit_RefusedOntoAMarkedNumberAndOffAMarkedContactsNumber(t *testing.T) 
 	}
 	if got, _ := contacts.GetByID(t.Context(), other.ContactID); got.Form().MobileE164() != "+919800000032" {
 		t.Errorf("mobile = %s, want it unchanged after the refusal", got.Form().MobileE164())
+	}
+}
+
+// lockProbeRepo notes whether an update callback is running (the row is locked then) and counts plain reads.
+type lockProbeRepo struct {
+	unverifiedcontact.Repository
+	inUpdate bool
+	reads    int
+}
+
+func (r *lockProbeRepo) GetByID(ctx context.Context, id unverifiedcontact.ID) (*unverifiedcontact.UnverifiedContact, error) {
+	r.reads++
+	return r.Repository.GetByID(ctx, id)
+}
+
+func (r *lockProbeRepo) UpdateByID(ctx context.Context, id unverifiedcontact.ID, fn func(*unverifiedcontact.UnverifiedContact) (bool, error)) error {
+	return r.Repository.UpdateByID(ctx, id, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
+		r.inUpdate = true
+		defer func() { r.inUpdate = false }()
+		return fn(c)
+	})
+}
+
+// lockProbeClaimer records whether each claim ran while the row was locked.
+type lockProbeClaimer struct {
+	unverifiedcontact.MobileClaimer
+	repo   *lockProbeRepo
+	locked []bool
+}
+
+func (c *lockProbeClaimer) Claim(ctx context.Context, mobile string, except unverifiedcontact.ID) (*unverifiedcontact.Holder, bool, error) {
+	c.locked = append(c.locked, c.repo.inUpdate)
+	return c.MobileClaimer.Claim(ctx, mobile, except)
+}
+
+// The edit compares the mobile on the contact the lock returns and claims the new number inside the locked update, never on a
+// plain read made before it: two edits of one contact cannot both compare against the old number.
+func TestEdit_ComparesAndClaimsTheMobileInsideTheLockedUpdate(t *testing.T) {
+	t.Parallel()
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
+	create, reg := createHandler(contacts)
+	a, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "A", "+919800000041"), CreatedBy: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := &lockProbeRepo{Repository: contacts}
+	claimer := &lockProbeClaimer{MobileClaimer: reg, repo: repo}
+	edit := command.NewEditUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(contacts), repo, claimer, nowFunc)
+
+	if err := edit.Handle(t.Context(), command.EditUnverifiedContactCommand{ContactID: a.ContactID, Form: formWith(t, "A", "+919800000042"), EditedBy: agent}); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if repo.reads != 0 {
+		t.Errorf("plain reads = %d, want 0: the compare belongs to the locked update", repo.reads)
+	}
+	if len(claimer.locked) != 1 || !claimer.locked[0] {
+		t.Errorf("claims inside the lock = %v, want one, inside", claimer.locked)
 	}
 }

@@ -18,7 +18,7 @@ type EditUnverifiedContactCommand struct {
 	EditedBy  unverifiedcontact.MembershipID
 }
 
-// EditUnverifiedContactHandler edits a contact in one transaction. A changed mobile number is claimed first: a live contact
+// EditUnverifiedContactHandler edits a contact in one transaction. A changed mobile number is claimed inside the locked update: a live contact
 // or a lead holding it refuses the edit ([unverifiedcontact.ErrDuplicate]), and two edits onto one number cannot both pass.
 type EditUnverifiedContactHandler struct {
 	uow      pg.UnitOfWork
@@ -44,22 +44,23 @@ func NewEditUnverifiedContactHandler(
 func (h EditUnverifiedContactHandler) Handle(ctx context.Context, cmd EditUnverifiedContactCommand) error {
 	now := h.now()
 	err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
-		current, err := h.contacts.GetByID(ctx, cmd.ContactID)
-		if err != nil {
-			return err
-		}
-		if current.Form().MobileE164() != cmd.Form.MobileE164() && current.Editable() {
-			holder, _, err := h.mobiles.Claim(ctx, cmd.Form.MobileE164(), cmd.ContactID)
-			if err != nil {
-				return fmt.Errorf("claim mobile: %w", err)
-			}
-			if holder != nil {
-				return &unverifiedcontact.DuplicateError{Holder: *holder}
-			}
-		}
+		// The row is locked by the update; the mobile is compared and claimed on the contact as the lock sees it, so a
+		// concurrent edit cannot change the number between the read and the claim.
 		return h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
-			_, err := c.Edit(cmd.Form, cmd.EditedBy, now)
-			return err == nil, err
+			moved := c.Form().MobileE164() != cmd.Form.MobileE164()
+			if _, err := c.Edit(cmd.Form, cmd.EditedBy, now); err != nil {
+				return false, err
+			}
+			if moved {
+				holder, _, err := h.mobiles.Claim(ctx, cmd.Form.MobileE164(), cmd.ContactID)
+				if err != nil {
+					return false, fmt.Errorf("claim mobile: %w", err)
+				}
+				if holder != nil {
+					return false, &unverifiedcontact.DuplicateError{Holder: *holder}
+				}
+			}
+			return true, nil
 		})
 	})
 	if err != nil {
