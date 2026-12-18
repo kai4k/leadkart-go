@@ -65,3 +65,21 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND ((name, id) > (sqlc.arg(after_name)::text, sqlc.arg(after_id)::uuid)) IS TRUE
 ORDER BY name, id
 LIMIT sqlc.arg(page_limit);
+
+-- name: WalkItemsByNote :many
+-- A recursive seek walk of idx_sortgate_note: each step reads the next note after the previous one (LIMIT 1, no filter in the seek), so n
+-- steps read exactly n index entries.
+WITH RECURSIVE walk AS (
+    SELECT x.note, 1 AS n
+    FROM   (SELECT ''::text AS note OFFSET 0) c
+    CROSS  JOIN LATERAL (SELECT note FROM pgtest_sortgate.items WHERE note > c.note ORDER BY note LIMIT 1) x
+    UNION ALL
+    SELECT x.note, w.n + 1
+    FROM   walk w
+    CROSS  JOIN LATERAL (SELECT note FROM pgtest_sortgate.items WHERE note > w.note ORDER BY note LIMIT 1) x
+    WHERE  w.n < sqlc.arg(steps)::int
+)
+SELECT note, n FROM walk;
+
+-- name: CountItems :one
+SELECT count(*) FROM pgtest_sortgate.items;

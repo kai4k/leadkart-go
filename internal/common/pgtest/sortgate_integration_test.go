@@ -346,3 +346,28 @@ func TestScanFindings_CountsEveryScanAgainstTheBudget(t *testing.T) {
 		})
 	}
 }
+
+// ReadsUnder counts what the server says the execution read: a walk of n recursive LIMIT 1 seeks reads exactly n index entries (the
+// index-only scan, whatever the rounding of EXPLAIN's per-loop averages), a whole-table count reads every tuple, and the row's budget is
+// judged on that number.
+func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	for _, steps := range []int32{1, 10, 333, 1001} {
+		plan, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": steps}))
+		if reads != int64(steps) {
+			t.Errorf("a walk of %d steps read %d, want %d:\n%s", steps, reads, steps, plan)
+		}
+	}
+	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
+	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, count, nil); reads < sortgateCompanies*sortgateRowsEach {
+		t.Errorf("a count of the table read %d, want at least its %d rows", reads, sortgateCompanies*sortgateRowsEach)
+	}
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, ScanAtLeast: 100}
+	for reads, wantFindings := range map[int64]int{99: 1, 100: 0, 101: 0, 102: 1} {
+		if got := pgtest.ScanReadFindings(reads, row); len(got) != wantFindings {
+			t.Errorf("%d reads under a budget of 100 (at least 100): findings %q, want %d", reads, got, wantFindings)
+		}
+	}
+}

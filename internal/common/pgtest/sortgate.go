@@ -61,7 +61,7 @@ type SortGateRow struct {
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
-	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows its scans may read in all, measured by EXPLAIN (ANALYZE)
+	// ScanBudget, when above 0, is the LIST SCAN BUDGET of the row's statement: the rows its scans may read in all, counted by the server (ReadsUnder: index entries and heap tuples, exact, from the transaction's own counters; the older plan-based reading, kept as ScanFindings, summed per-loop rounded averages), once, measured by EXPLAIN (ANALYZE)
 	// on the row's seed as the rows each scan answered plus the ones its filter and index recheck removed, over its loops. It must be the row's own
 	// `scan_budget` argument (the bound is read from the statement's arguments, never copied), and the walk may read one row more (the look-ahead
 	// row that says the index goes on). A row states it with a seed where a residual filter matches nothing, so the walk spends the whole budget:
@@ -233,7 +233,8 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			})
 		}
 		if row.ScanBudget > 0 || row.ScanAtLeast > 0 {
-			for _, f := range ScanFindings(t, AnalyzeUnder(t, db, row.Tenant, mode, row.Statement, args), row) {
+			_, reads := ReadsUnder(t, db, row.Tenant, mode, row.Statement, args)
+			for _, f := range ScanReadFindings(reads, row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
 			}
 		}
