@@ -116,8 +116,8 @@ var (
 	}
 )
 
-// UseCursorKeys sets the keyring [Encode] and [DecodeFor] use. cmd/api and cmd/worker call it once at
-// start with Pagination.CursorKeys; config.Validate requires the keys in staging and production.
+// UseCursorKeys sets the keyring [Encode] and [DecodeFor] use. cmd/api calls it once at start with Pagination.CursorKeys (the worker mints
+// and opens no cursor); config.Validate requires the keys in staging and production.
 func UseCursorKeys(ring []CursorKey) error {
 	s, err := NewSealer(ring)
 	if err != nil {

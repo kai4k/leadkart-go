@@ -34,7 +34,7 @@ func TestListPayments_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
 	require.True(t, page.HasMore)
-	cur, err := pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+	cur, err := pagination.DecodeBound(page.NextCursor, query.PaymentsCursorBind(tenant.ID("")), sort.String(), pagination.ValueTime)
 	require.NoError(t, err)
 	require.Equal(t, resume.ID, cur.ID)
 	require.True(t, cur.SortValue.Equal(resume.PaidOn))

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -65,3 +66,32 @@ func TestOrdersHTTP_ReceiptsListRefusesANameThatMatchesTooManyCustomers(t *testi
 }
 
 type ReceiptsReaderForTest = query.ReceiptListReader
+
+// Re-review m1: a receipts cursor is bound to the receipts list and the tenant it was issued for: the same cursor answers its own tenant's list and is
+// 400 invalid_cursor for another tenant's (and a cursor of the payments list, bound to another list key, is too).
+func TestOrdersHTTP_ReceiptsListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
+	t.Parallel()
+	mine, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
+	cursorFor := func(bind string) string {
+		token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString(), Bind: bind})
+		require.NoError(t, err)
+		return token
+	}
+	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
+		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(emptyReader{}, unusedLeadSource{})}}
+	for name, c := range map[string]struct {
+		bind string
+		code int
+	}{
+		"its own tenant's cursor":   {query.ReceiptsCursorBind(mine), http.StatusOK},
+		"another tenant's cursor":   {query.ReceiptsCursorBind(other), http.StatusBadRequest},
+		"another list's cursor":     {"purchase.supplier_payments|" + mine.String(), http.StatusBadRequest},
+		"a cursor bound to nothing": {"", http.StatusBadRequest},
+	} {
+		rec := routedAs(t, a, mine, wholeCompany(), http.MethodGet, "/api/v1/orders/receipts?cursor="+cursorFor(c.bind), "")
+		require.Equal(t, c.code, rec.Code, "%s: %s", name, rec.Body.String())
+		if c.code != http.StatusOK {
+			require.Contains(t, rec.Body.String(), "invalid_cursor", name)
+		}
+	}
+}

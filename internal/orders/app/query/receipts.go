@@ -196,12 +196,13 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
 	h.measure.record(ctx, "receipts", q.TenantID, q.Scope, restricted, len(leadIDs), started)
+	bind := ReceiptsCursorBind(q.TenantID)
 	var resume *pagination.Cursor
 	if scan.Resume != nil {
-		c := receiptCursor(q.Sort, *scan.Resume)
+		c := receiptCursor(q.Sort, *scan.Resume, bind)
 		resume = &c
 	}
-	page, err := pagination.BuildWalkPage(scan.Rows, size, resume, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r) })
+	page, err := pagination.BuildWalkPage(scan.Rows, size, resume, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r, bind) })
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
@@ -217,10 +218,17 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 	return pagination.Page[ReceiptRowView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }
 
+// ReceiptsListKey is the receipts list's key (the registered spec's, x-list-key).
+const ReceiptsListKey = "orders.receipts"
+
+// ReceiptsCursorBind is what the receipts list's cursors are bound to besides the sort: the list and the tenant, so a cursor of another list or tenant is
+// refused (invalid_cursor) instead of standing on a position of the wrong one.
+func ReceiptsCursorBind(tid tenant.ID) string { return ReceiptsListKey + "|" + tid.String() }
+
 // receiptCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
 // amount) beside its id.
-func receiptCursor(sort listquery.Sort, r ReceiptRow) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
+func receiptCursor(sort listquery.Sort, r ReceiptRow, bind string) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID, Bind: bind}
 	if sort.Key == "amount" {
 		c.Num = &r.AmountPaise
 	} else {

@@ -85,6 +85,17 @@ type Cursor struct {
 	Text      *string   `json:"t,omitzero"`
 	Null      bool      `json:"z,omitempty"`
 	ID        string    `json:"i"`
+	// Bind is what a list that binds its cursors adds to the sort the seal authenticates: its key and the tenant (never on the wire, never in the token).
+	// A cursor of another list or tenant then fails to open, instead of quietly standing on a position of the wrong list. [DecodeBound] takes it back.
+	Bind string `json:"-"`
+}
+
+// adOf is the text the seal authenticates: the bound list and tenant (if any) and the sort.
+func adOf(bind, key string) string {
+	if bind == "" {
+		return key
+	}
+	return bind + "\x1f" + key
 }
 
 // isZero reports a cursor that carries nothing: the first page.
@@ -146,7 +157,7 @@ func Encode(c Cursor) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pagination: encode cursor: %w", err)
 	}
-	return sealer().Seal(raw, c.Key)
+	return sealer().Seal(raw, adOf(c.Bind, c.Key))
 }
 
 // DecodeFor parses a cursor issued for the sort key ("<key>:<dir>", "" for a fixed order) whose
@@ -162,19 +173,25 @@ func Encode(c Cursor) (string, error) {
 // row always has Null set. The shape is checked here, once, for every
 // list, so no reader turns a tampered cursor into a 500 (review G5 RG2-M6).
 func DecodeFor(raw, key string, kind ValueKind) (Cursor, error) {
-	return decode(raw, key, kind, validUUID)
+	return decode(raw, "", key, kind, validUUID)
+}
+
+// DecodeBound is [DecodeFor] for a list whose cursors are bound to its key and the tenant (see [Cursor].Bind): the cursor opens only for the bind it was
+// issued with, so a cursor of another list or tenant is [ErrInvalidCursor].
+func DecodeBound(raw, bind, key string, kind ValueKind) (Cursor, error) {
+	return decode(raw, bind, key, kind, validUUID)
 }
 
 // Decode is [DecodeFor] for a list on its single fixed time order: DecodeFor(raw, "", ValueTime.Nullable()).
 // A cursor of an id alone is the null segment of that order (a product's batches, no expiry).
 func Decode(s string) (Cursor, error) {
-	return DecodeFor(s, "", ValueTime.Nullable())
+	return decode(s, "", "", ValueTime.Nullable(), validUUID)
 }
 
 // DecodeSequence is [Decode] for a list keyed by a version number instead of a UUID (the company
 // settings history): the id must be a positive integer.
 func DecodeSequence(s string) (Cursor, error) {
-	return decode(s, "", ValueTime.Nullable(), func(id string) bool {
+	return decode(s, "", "", ValueTime.Nullable(), func(id string) bool {
 		n, err := strconv.ParseInt(id, 10, 64)
 		return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
 	})
@@ -185,14 +202,14 @@ func validUUID(id string) bool {
 	return err == nil && u.String() == id
 }
 
-func decode(s, key string, kind ValueKind, validID func(string) bool) (Cursor, error) {
+func decode(s, bind, key string, kind ValueKind, validID func(string) bool) (Cursor, error) {
 	if s == "" {
 		return Cursor{}, nil
 	}
 	if echo, err := base64.RawURLEncoding.DecodeString(s); err == nil && (string(echo) == "{}" || string(echo) == `{"v":2}`) {
 		return Cursor{}, nil // the empty object a client may echo (it holds nothing to seal): the first page
 	}
-	raw, err := sealer().Open(s, key)
+	raw, err := sealer().Open(s, adOf(bind, key))
 	if err != nil {
 		return Cursor{}, err
 	}
@@ -224,6 +241,7 @@ func decode(s, key string, kind ValueKind, validID func(string) bool) (Cursor, e
 	if err := checkValues(&c, kind, key == ""); err != nil {
 		return Cursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)
 	}
+	c.Bind = bind
 	return c, nil
 }
 

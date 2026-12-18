@@ -110,7 +110,7 @@ const (
 )
 
 // parseReceiptsQuery reads the receipts list's query through its registered spec; a refusal is answered (400) and false.
-func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request) (query.ListReceiptsPageQuery, bool) {
+func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request, tid tenant.ID) (query.ListReceiptsPageQuery, bool) {
 	q := r.URL.Query()
 	fail := func(err error) (query.ListReceiptsPageQuery, bool) {
 		if !httpanswer.ListQueryProblem(w, err) {
@@ -122,7 +122,7 @@ func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request
 	if err != nil {
 		return fail(err)
 	}
-	cursor, err := pagination.DecodeFor(q.Get("cursor"), opt.Sort.String(), opt.Kind)
+	cursor, err := pagination.DecodeBound(q.Get("cursor"), query.ReceiptsCursorBind(tid), opt.Sort.String(), opt.Kind)
 	if err != nil {
 		return fail(err)
 	}
@@ -167,7 +167,7 @@ func handleListReceipts(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		lq, ok := parseReceiptsQuery(w, log, r)
+		lq, ok := parseReceiptsQuery(w, log, r, tid)
 		if !ok {
 			return
 		}

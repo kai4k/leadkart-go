@@ -114,3 +114,26 @@ func TestNewSealer_RefusesAWeakRing(t *testing.T) {
 		require.NotErrorIs(t, err, pagination.ErrInvalidCursor, name)
 	}
 }
+
+// Re-review m1: a list that binds its cursors (the list's key and the tenant) refuses a cursor of another list, another tenant, or none: the
+// bound text is part of what the seal authenticates, beside the sort.
+func TestDecodeBound_RefusesACursorOfAnotherListOrTenant(t *testing.T) {
+	t.Parallel()
+	id := cursorID
+	num := ptr(int64(500))
+	token, err := pagination.Encode(pagination.Cursor{Key: "amount:desc", Num: num, ID: id, Bind: "orders.receipts|tenant-a"})
+	require.NoError(t, err)
+
+	got, err := pagination.DecodeBound(token, "orders.receipts|tenant-a", "amount:desc", pagination.ValueNum)
+	require.NoError(t, err, "the list and tenant it was issued for")
+	require.Equal(t, id, got.ID)
+
+	for name, bind := range map[string]string{"another list": "purchase.payments|tenant-a", "another tenant": "orders.receipts|tenant-b", "none": ""} {
+		_, err := pagination.DecodeBound(token, bind, "amount:desc", pagination.ValueNum)
+		require.ErrorIs(t, err, pagination.ErrInvalidCursor, name)
+	}
+	_, err = pagination.DecodeFor(token, "amount:desc", pagination.ValueNum)
+	require.ErrorIs(t, err, pagination.ErrInvalidCursor, "a bound cursor does not open unbound")
+	_, err = pagination.DecodeBound(token, "orders.receipts|tenant-a", "amount:asc", pagination.ValueNum)
+	require.ErrorIs(t, err, pagination.ErrInvalidCursor, "and the sort still binds")
+}
