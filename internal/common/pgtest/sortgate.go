@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -123,18 +124,18 @@ func (r SortGateRow) sortBound() (int, error) {
 	case r.Search != nil:
 		s := r.Search
 		if s.Arms < 1 || s.Parties < 0 || s.Parties > s.MaxParties {
-			return 0, fmt.Errorf("Search wants at least 1 arm and 0..%d parties (Arms %d, Parties %d)", s.MaxParties, s.Arms, s.Parties)
+			return 0, fmt.Errorf("the search bound wants at least 1 arm and 0..%d parties (Arms %d, Parties %d)", s.MaxParties, s.Arms, s.Parties)
 		}
 		for key, want := range map[string]int{"scan_cap": s.ScanCap, "key_limit": s.KeyLimit} {
 			got, ok := r.Named[key]
-			if !ok || fmt.Sprint(got) != fmt.Sprint(want) || want < 1 {
-				return 0, fmt.Errorf("Search %s %d is not the row's %s argument (%v): the bound is read from the statement's own arguments", key, want, key, got)
+			if !ok || fmt.Sprint(got) != strconv.Itoa(want) || want < 1 {
+				return 0, fmt.Errorf("the search bound %s %d is not the row's %s argument (%v): the bound is read from the statement's own arguments", key, want, key, got)
 			}
 		}
 		page := SortRowsCeiling
 		if rl, ok := r.Named["row_limit"]; ok {
 			if _, err := fmt.Sscan(fmt.Sprint(rl), &page); err != nil || page < 1 {
-				return 0, fmt.Errorf("Search row_limit %v is not a number of rows", rl)
+				return 0, fmt.Errorf("the search bound row_limit %v is not a number of rows", rl)
 			}
 		}
 		return s.Arms*(s.ScanCap+s.KeyLimit) + s.Parties*page, nil

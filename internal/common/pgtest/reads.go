@@ -4,6 +4,7 @@ package pgtest
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -148,7 +149,7 @@ func ScanReadFindings(r Reading, row SortGateRow) []string {
 	reads := r.Reads
 	var out []string
 	if row.ScanBudget > 0 {
-		if got, ok := row.Named["scan_budget"]; !ok || fmt.Sprint(got) != fmt.Sprint(row.ScanBudget) {
+		if got, ok := row.Named["scan_budget"]; !ok || fmt.Sprint(got) != strconv.Itoa(row.ScanBudget) {
 			return []string{fmt.Sprintf("ScanBudget %d is not the row's scan_budget argument (%v): the bound is read from the statement's own arguments", row.ScanBudget, got)}
 		}
 	}
