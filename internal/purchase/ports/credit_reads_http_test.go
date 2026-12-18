@@ -300,10 +300,7 @@ func TestPurchaseHTTP_PaymentListParsesItsQuery(t *testing.T) {
 }
 
 // tooBroadPayments names more suppliers than a list may filter by, or refuses on its own keys.
-type tooBroadPayments struct {
-	capturingPayments
-	manySuppliers bool
-}
+type tooBroadPayments struct{ manySuppliers bool }
 
 func (c tooBroadPayments) SupplierIDsByName(_ context.Context, _ tenant.ID, _ string, limit int) ([]string, error) {
 	if !c.manySuppliers {
