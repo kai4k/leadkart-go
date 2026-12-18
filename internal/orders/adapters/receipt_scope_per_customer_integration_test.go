@@ -9,6 +9,7 @@ package adapters_test
 import (
 	"context"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
@@ -35,6 +36,11 @@ type statementTracer struct {
 var statementNameRE = regexp.MustCompile(`-- name: (\w+)`)
 
 func (s *statementTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(data.SQL)), "begin") {
+		s.mu.Lock()
+		s.names = append(s.names, "BEGIN "+strings.ToLower(strings.TrimSpace(data.SQL)))
+		s.mu.Unlock()
+	}
 	if m := statementNameRE.FindStringSubmatch(data.SQL); m != nil {
 		s.mu.Lock()
 		s.names = append(s.names, m[1])
@@ -94,10 +100,18 @@ func TestReceiptList_AScopeIsAlwaysReadPerCustomer_WhateverTheCompanyHolds(t *te
 			got, lerr := reader.ListReceiptsPage(ctx, tenant.ID(tid.String()), query.ReceiptFilter{RestrictToLeads: true, LeadIDs: scope}, sort, pagination.Cursor{}, 50)
 			require.NoError(t, lerr)
 			require.Len(t, got, 50, "%d customers, %s", customers, sort)
+			begun := false
 			for _, name := range tracer.take() {
+				if strings.HasPrefix(name, "BEGIN ") {
+					begun = true
+					require.Contains(t, name, "repeatable read", "%d customers, %s: the chunks of a scoped read are one snapshot", customers, sort)
+					require.Contains(t, name, "read only", "%d customers, %s", customers, sort)
+					continue
+				}
 				require.Regexp(t, `^(ListReceiptCustomersOfScope|ListReceiptsOfCustomersBy(Date|Amount)(Asc|Desc))$`, name,
 					"%d customers, %s: a scoped read runs the scope's reduction and the per-customer walk, nothing of the company's", customers, sort)
 			}
+			require.True(t, begun, "%d customers, %s: the read began its transaction", customers, sort)
 		}
 	}
 }

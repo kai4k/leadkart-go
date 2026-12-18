@@ -139,7 +139,7 @@ const (
 
 // ScopeWalkMaxCustomers is the most customers one statement walks: the walk is a seek per customer and step, so its cost grows with them
 // (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100 customers, 4.8 ms at 200, 9.3 ms at 400, 46 to 69 ms at
-// 800 to 2,000). A scope past it is read in chunks of this many customers, the chunks merged. A scoped read is always per
+// 800 to 2,000). A scope past it is read in chunks of this many customers, the chunks merged in one snapshot. A scoped read is always per
 // customer (ADR 0089 section 6): the work is the scope's paying customers, never the company's receipts.
 const ScopeWalkMaxCustomers = 200
 
@@ -178,7 +178,12 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 	if read == readCustomers && len(a.leads) == 0 {
 		return out, nil
 	}
-	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+	// a scope is read in several statements (its reduction, then a walk per chunk): one snapshot, so no page shows a receipt committed between them
+	join := r.tx.JoinTxPgxTenantCustomPlans
+	if read == readScope {
+		join = r.tx.JoinTxPgxTenantSnapshot
+	}
+	err = join(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
 		if read == readScope {
 			if serr := scopeRead(ctx, q, &a); serr != nil {
