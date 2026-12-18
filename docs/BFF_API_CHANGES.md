@@ -1659,6 +1659,17 @@ All of it is platform staff only: `platform.unverified_contacts.manage` on a pla
 - **The response names its `view`** (`browse`, `name`, `number`): use it to pick the sort menu instead of parsing `q`. `sort=callback_at:asc` with a `state` filter that leaves out `busy` is `400 sort_not_offered` (the queue lists busy contacts): drop the callback sort from the menu while a state filter without busy is set.
 - **The detail lists at most 50 other holders of the number** (`duplicates`, oldest first) and sets `duplicates_more` when there are more: show "and more" beside the list.
 
+## 5az. Supplier payments and receipts: a scan budget, no `search_too_broad` for a text that starts many numbers (branch `feat/lf-sb`, 2026-12-18; LIST SCAN BUDGET)
+
+`GET /api/v1/purchase/payments` and `GET /api/v1/orders/receipts` (OpenAPI is the contract; this is what the web must do). The sorts offered, the filters and the cursor's shape are unchanged; what changed is how far one request reads.
+
+- **A page may be short, even empty, with `has_more: true`.** One request walks at most 1,000 index rows in all, however few the filters keep. A status that is not rare, a method, a date range on the amount sort, a typed text, a rep's lead scope (receipts) or a supplier's text all keep rows from that walk, so a sparse one can spend a budget with no match. When the read ends before the page fills, the page holds what it found and `next_cursor` stands on the last row it SCANNED. An empty page with `has_more: true` is **not the end**: keep asking with `next_cursor` while `has_more` is true (same rule and same "Searching" / **Keep searching** states as 5ay: continue automatically up to five requests in a row, then offer the button). "No payments / receipts match" is only an empty page with `has_more: false`.
+- **`400 search_too_broad` is gone from the receipts list**, and from the payments list for a text that starts many numbers or references: a text that starts 100,000 numbers answers its first page. A complete number (`RCT-1000`) is still found: it is one more row of the walk, reached by the same continuation. Remove any "type more of it" copy tied to a number or reference prefix.
+- **What stays refused.** Payments: `400 search_too_broad` for a text that starts more than 50 supplier names (the names are resolved first, by a bounded read). Receipts: `400 customer_query_too_broad` for a text that starts more than 200 customer names. Both are the name resolution, not the walk: the web keeps its copy for them.
+- **A rep's or a team's scope no longer costs a page per customer.** Receipts read the caller's customers as a filter of one walk, so a sparse scope (few paying customers among many) reads short pages and continues; a scope of nobody, or a `customer_lead_id` outside the scope, is an empty page with `has_more: false`.
+- **The cursor is opaque** and belongs to the sort that issued it (a cursor of another sort is `400 invalid_cursor`); a cursor the walk issued from a scanned-but-unmatched row is valid for the same filters only, as before. A page that fills is cut and cursored exactly as before.
+- **Ordering is unchanged:** date or amount in the requested direction, ties by id; the rows of a short page are in that order, and so are the pages.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
