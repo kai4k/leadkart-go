@@ -54,7 +54,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		params := r.URL.Query()
-		cursor, err := pagination.Decode(params.Get("cursor"))
+		cursor, err := pagination.Decode(params.Get("cursor"), pagination.BindTenant(pagination.ListNotificationsInbox, tid))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
 			return

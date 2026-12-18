@@ -21,7 +21,7 @@ import (
 // parseFollowUps reads a GET /api/v1/crm/reminders query through the sealed follow-ups spec. The caller's own
 // lead scope, `responsible=me` and the paging are the handler's. Every refusal is a *listquery.Error, a
 // pagination.ErrInvalidCursor or a *filterRefusal (answered like the leads list's).
-func parseFollowUps(q url.Values) (query.ListFollowUpsQuery, error) {
+func parseFollowUps(q url.Values, tid tenant.ID) (query.ListFollowUpsQuery, error) {
 	var out query.ListFollowUpsQuery
 	if _, ok := q["assignee"]; ok {
 		return out, refusal(listquery.CodeInvalidFilter, "assignee is not a filter any more: use owner and team")
@@ -67,7 +67,7 @@ func parseFollowUps(q url.Values) (query.ListFollowUpsQuery, error) {
 		return out, err
 	}
 	out.Sort = opt.Sort
-	out.Cursor, err = pagination.DecodeFor(q.Get("cursor"), out.Sort.String(), opt.Kind)
+	out.Cursor, err = pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListCrmFollowUps, tid), out.Sort.String(), opt.Kind)
 	return out, err
 }
 
@@ -91,7 +91,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		req, err := parseFollowUps(params)
+		req, err := parseFollowUps(params, tenant.ID(effTenant))
 		if err != nil {
 			if fr, ok := errors.AsType[*filterRefusal](err); ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, fr.code, fr.msg)

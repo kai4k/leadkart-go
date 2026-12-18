@@ -38,7 +38,7 @@ func (w *ownerWorld) walkFollowUps(t *testing.T, f reminder.FollowUpFilter, sort
 		if !page.HasMore {
 			return got
 		}
-		cursor, err = pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+		cursor, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListCrmFollowUps, w.tid), sort.String(), pagination.ValueTime)
 		require.NoError(t, err)
 	}
 	require.Fail(t, "the cursor never ends")

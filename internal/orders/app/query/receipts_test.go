@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -426,18 +427,16 @@ func TestListReceiptsPage_SortFiltersAndSearch(t *testing.T) {
 
 	page, err := h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), Sort: date, PageSize: 2})
 	require.NoError(t, err)
-	byDate, err := pagination.DecodeBound(page.NextCursor, query.ReceiptsCursorBind(tid), "date:desc", pagination.ValueTime)
-	require.NoError(t, err)
+	byDate := bindtest.OpensFor(t, page.NextCursor, query.ReceiptsCursorBind(tid), "date:desc", pagination.ValueTime)
 	require.Equal(t, rows[1].ID, byDate.ID)
 	require.Equal(t, day(8), byDate.SortValue, "the last row's date")
 	require.Equal(t, date, reader.askedSort)
 
 	page, err = h.Handle(t.Context(), query.ListReceiptsPageQuery{TenantID: tid, Scope: leadscope.All(), Sort: amount, PageSize: 2})
 	require.NoError(t, err)
-	byAmount, err := pagination.DecodeBound(page.NextCursor, query.ReceiptsCursorBind(tid), "amount:asc", pagination.ValueNum)
-	require.NoError(t, err)
+	byAmount := bindtest.OpensFor(t, page.NextCursor, query.ReceiptsCursorBind(tid), "amount:asc", pagination.ValueNum)
 	require.EqualValues(t, 500, *byAmount.Num, "the last row's amount")
-	_, err = pagination.DecodeBound(page.NextCursor, query.ReceiptsCursorBind(tid), "date:desc", pagination.ValueTime)
+	_, err = pagination.DecodeFor(page.NextCursor, query.ReceiptsCursorBind(tid), "date:desc", pagination.ValueTime)
 	require.ErrorIs(t, err, pagination.ErrInvalidCursor, "a cursor is for the sort it was issued for")
 
 	from, to := day(1), day(31)
@@ -504,8 +503,7 @@ func TestListReceiptsPage_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) 
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
 	require.True(t, page.HasMore)
-	cur, err := pagination.DecodeBound(page.NextCursor, query.ReceiptsCursorBind(tenant.ID(scopeTenant)), sort.String(), pagination.ValueNum)
-	require.NoError(t, err)
+	cur := bindtest.OpensFor(t, page.NextCursor, query.ReceiptsCursorBind(tenant.ID(scopeTenant)), sort.String(), pagination.ValueNum)
 	require.Equal(t, resume.ID, cur.ID)
 	require.NotNil(t, cur.Num)
 	require.EqualValues(t, 4_200, *cur.Num)

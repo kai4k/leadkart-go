@@ -89,7 +89,7 @@ func handleGetPersonByEmail(log *slog.Logger, a app.Application) http.Handler {
 func handleListAllTenants(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindPlatform(pagination.ListIdentityTenants))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "cursor failed to decode; retry without it to fetch first page")
 			return

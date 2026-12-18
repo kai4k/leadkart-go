@@ -235,7 +235,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 	if err := nameOverriders(ctx, h.members, q.TenantID, rows); err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
-	page, err := pagination.BuildPage(rows, size, func(v OrderView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersOrders, q.TenantID), func(v OrderView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
 	if err != nil {
@@ -306,7 +306,7 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 	if err := h.customers.nameQuotations(ctx, q.TenantID, rows); err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
-	page, err := pagination.BuildPage(rows, size, func(v QuotationView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersQuotations, q.TenantID), func(v QuotationView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
 	if err != nil {

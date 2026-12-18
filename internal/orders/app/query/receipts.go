@@ -199,10 +199,10 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 	bind := ReceiptsCursorBind(q.TenantID)
 	var resume *pagination.Cursor
 	if scan.Resume != nil {
-		c := receiptCursor(q.Sort, *scan.Resume, bind)
+		c := receiptCursor(q.Sort, *scan.Resume)
 		resume = &c
 	}
-	page, err := pagination.BuildWalkPage(scan.Rows, size, resume, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r, bind) })
+	page, err := pagination.BuildWalkPage(scan.Rows, size, resume, bind, func(r ReceiptRow) pagination.Cursor { return receiptCursor(q.Sort, r) })
 	if err != nil {
 		return pagination.Page[ReceiptRowView]{}, fmt.Errorf("orders list_receipts: %w", err)
 	}
@@ -218,17 +218,16 @@ func (h ListReceiptsPageHandler) Handle(ctx context.Context, q ListReceiptsPageQ
 	return pagination.Page[ReceiptRowView]{Items: views, HasMore: page.HasMore, NextCursor: page.NextCursor}, nil
 }
 
-// ReceiptsListKey is the receipts list's key (the registered spec's, x-list-key).
-const ReceiptsListKey = "orders.receipts"
-
 // ReceiptsCursorBind is what the receipts list's cursors are bound to besides the sort: the list and the tenant, so a cursor of another list or tenant is
 // refused (invalid_cursor) instead of standing on a position of the wrong one.
-func ReceiptsCursorBind(tid tenant.ID) string { return ReceiptsListKey + "|" + tid.String() }
+func ReceiptsCursorBind(tid tenant.ID) pagination.Binding {
+	return pagination.BindTenant(pagination.ListOrdersReceipts, tid)
+}
 
 // receiptCursor is the cursor of the page's last row: the sort it was issued for and that row's value of it (its date, or its
 // amount) beside its id.
-func receiptCursor(sort listquery.Sort, r ReceiptRow, bind string) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: r.ID, Bind: bind}
+func receiptCursor(sort listquery.Sort, r ReceiptRow) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: r.ID}
 	if sort.Key == "amount" {
 		c.Num = &r.AmountPaise
 	} else {

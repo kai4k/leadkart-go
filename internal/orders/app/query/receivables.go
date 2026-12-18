@@ -223,7 +223,7 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 	if err := fillReceivableCustomers(ctx, h.customers, q.TenantID, rows); err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
-	page, err := pagination.BuildPage(rows, size, func(v ReceivableView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersReceivables, q.TenantID), func(v ReceivableView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.DueOn, ID: v.DocumentID}
 	})
 	if err != nil {

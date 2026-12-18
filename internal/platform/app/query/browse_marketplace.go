@@ -108,7 +108,7 @@ func (h BrowseMarketplaceHandler) Handle(ctx context.Context, q BrowseMarketplac
 	if err != nil {
 		return pagination.Page[MarketplaceLead]{}, fmt.Errorf("browse marketplace: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(l MarketplaceLead) pagination.Cursor { return browseCursor(q.Sort, l) })
+	return pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListPlatformMarketplaceLeads, q.TenantID), func(l MarketplaceLead) pagination.Cursor { return browseCursor(q.Sort, l) })
 }
 
 // browseCursor is the cursor standing on l under sort: the value the sort orders by (a rank and a time for the order value).

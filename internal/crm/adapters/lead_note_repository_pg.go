@@ -96,7 +96,7 @@ func (r *LeadNoteRepository) ListPageByLead(ctx context.Context, tenantID tenant
 	if err != nil {
 		return pagination.Page[*leadnote.LeadNote]{}, fmt.Errorf("crm lead note repo: %w", err)
 	}
-	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize,
+	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize, pagination.ListCrmLeadNotes,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmLeadNote, error) {
 			return r.q.WithTx(tx).ListLeadNotesPageByLead(ctx, db.ListLeadNotesPageByLeadParams{
 				TenantID: tid, LeadID: lid,

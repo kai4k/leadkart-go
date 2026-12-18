@@ -62,7 +62,7 @@ func TestListContacts_CursorStandsOnTheSortValue(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || !page.HasMore {
 		t.Fatalf("page = %d items, more=%v, err=%v; want 2 and more", len(page.Items), page.HasMore, err)
 	}
-	c, err := pagination.DecodeBound(page.NextCursor, query.ContactsCursorBind, byCreated.String(), pagination.ValueTime)
+	c, err := pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), byCreated.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(rows[1].CreatedAt) {
 		t.Errorf("cursor = %v, %v; want the second row's creation time", c.SortValue, err)
 	}
@@ -72,7 +72,7 @@ func TestListContacts_CursorStandsOnTheSortValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err = pagination.DecodeBound(page.NextCursor, query.ContactsCursorBind, byCallback.String(), pagination.ValueTime)
+	c, err = pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), byCallback.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(later) {
 		t.Errorf("callback cursor = %v, %v; want the second row's callback time", c.SortValue, err)
 	}
@@ -112,7 +112,7 @@ func TestListContactCalls_CursorStandsOnLoggedAt(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || !page.HasMore {
 		t.Fatalf("page = %d, more=%v, err=%v", len(page.Items), page.HasMore, err)
 	}
-	c, err := pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+	c, err := pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformContactCalls), sort.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(calls[1].LoggedAt) {
 		t.Errorf("cursor = %v, %v; want the second call's time", c.SortValue, err)
 	}
@@ -147,7 +147,7 @@ func TestListContacts_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
 			if !c.wantMore {
 				return
 			}
-			cur, err := pagination.DecodeBound(page.NextCursor, query.ContactsCursorBind, byCreated.String(), pagination.ValueTime)
+			cur, err := pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), byCreated.String(), pagination.ValueTime)
 			if err != nil || !cur.SortValue.Equal(c.wantAt) || cur.ID != c.wantID {
 				t.Errorf("cursor = %v %q, %v; want %v %q", cur.SortValue, cur.ID, err, c.wantAt, c.wantID)
 			}
@@ -169,7 +169,7 @@ func TestListContacts_CursorStandsOnTheWalkKeyNotTheReReadRow(t *testing.T) {
 	if err != nil || !page.HasMore {
 		t.Fatalf("page = %+v, %v", page, err)
 	}
-	cur, err := pagination.DecodeBound(page.NextCursor, query.ContactsCursorBind, byCallback.String(), pagination.ValueTime)
+	cur, err := pagination.DecodeFor(page.NextCursor, pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts), byCallback.String(), pagination.ValueTime)
 	if err != nil || !cur.SortValue.Equal(walked) || cur.ID != rows[1].ID {
 		t.Errorf("cursor = %v %q, %v; want the walk's key %v %q", cur.SortValue, cur.ID, err, walked, rows[1].ID)
 	}

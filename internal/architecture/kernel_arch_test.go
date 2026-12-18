@@ -71,6 +71,7 @@ var kernelProtocols = map[string]string{
 var kernelSubstrate = map[string]string{
 	"pg":                      "transactor",
 	"pg/rlstest":              "test helper",
+	"pagination/bindtest":     "test helper: the foreign-cursor check every bound list owes",
 	"pgconv":                  "pgtype conversions",
 	"pgtest":                  "test container",
 	"messaging":               "Watermill wrapper",

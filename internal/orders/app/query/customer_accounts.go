@@ -149,7 +149,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 		func(v *CustomerAccountRow, k leadcontact.Contact) { v.CustomerName = k.Name }); err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
-	page, err := pagination.BuildPage(rows, size, func(v CustomerAccountRow) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, q.TenantID), func(v CustomerAccountRow) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.SortDueOn, ID: v.CustomerLeadID}
 	})
 	if err != nil {

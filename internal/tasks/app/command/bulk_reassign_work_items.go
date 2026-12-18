@@ -147,7 +147,7 @@ func (h BulkReassignWorkItemsHandler) selectWorkItems(ctx context.Context, cmd B
 		}
 		filter.AlsoAssignedBy = v.AssignedBy
 	}
-	return bulktransfer.Pick(cmd.WorkItemIDs, cmd.Limit,
+	return bulktransfer.Pick(cmd.WorkItemIDs, cmd.Limit, pagination.BindTenant(pagination.ListTasksWorkItems, cmd.TenantID),
 		func(cursor pagination.Cursor) (pagination.Page[*workitem.WorkItem], error) {
 			return h.repo.ListPage(ctx, cmd.TenantID, filter, cursor, pagination.MaxPageSize)
 		},

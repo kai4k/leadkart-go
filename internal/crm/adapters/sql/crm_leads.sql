@@ -569,3 +569,24 @@ CROSS  JOIN LATERAL (SELECT ld.id, ld.tenant_id, ld.assignee_membership_id, ld.c
                      WHERE  ld.id = x.id
                      LIMIT  1) l
 WHERE  l.tenant_id = sqlc.arg('tenant_id')::uuid;
+
+-- name: ListCrmLeadsByIDs :many
+-- The leads of a page by the ids a walk matched (the caller orders them): the tenant is the company's own.
+SELECT id, tenant_id, source_purchase_id, source_platform_lead_id,
+       stage, temperature,
+       contact_name, phone_e164, city, district, pincode,
+       business_type, medicine_system, order_value, buy_timeline,
+       has_drug_licence, has_gst, gst_verified,
+       product_ranges, dosage_forms, extra_profile,
+       assignee_membership_id, assigned_at,
+       converted_at, converted_by_membership_id,
+       lost_at, lost_by_membership_id, lost_reason,
+       created_at, created_by_membership_id, assignment_version,
+       profile_updated_at, profile_updated_by_membership_id, contact_name_key, state_code,
+       gstin, address_line1, address_line2, drug_licence_numbers, contact_person, import_id, operator_person_id, source_key,
+       pending_owner_mobile, pending_owner_email,
+       last_contacted_at, next_follow_up_at, phone_key, city_key, gstin_key, temperature_rank,
+       pending_note, pending_follow_up_at, import_kind, imported_assignee_membership_id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  id = ANY(sqlc.arg('ids')::uuid[]);

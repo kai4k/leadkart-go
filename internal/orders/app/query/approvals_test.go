@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -103,4 +104,22 @@ func TestApprovals_NeverTheCallersOwn(t *testing.T) {
 
 	require.Equal(t, []string{"team"}, w.box(t, query.BoxToDecide))
 	require.Equal(t, []string{"own"}, w.box(t, query.BoxMine))
+}
+
+// The two boxes of the approvals list are two lists to a cursor: a page of the decide box hands out a cursor of the decide box, which the caller's
+// own box does not open.
+func TestApprovals_EachBoxMintsItsOwnCursor(t *testing.T) {
+	t.Parallel()
+	w := newApprovalsWorld(t)
+	w.request(t, "0197a2c0-0000-7000-8000-00000000000a", "rep-a", 50, w.limit)
+	w.request(t, "0197a2c0-0000-7000-8000-00000000000b", "rep-b", 50, w.limit)
+	page, err := query.NewListApprovalsHandler(w.reads).Handle(t.Context(), query.ListApprovalsQuery{
+		TenantID: w.tid, Caller: w.caller, Box: query.BoxToDecide, Kind: approval.KindDiscount, PageSize: 1,
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, page.NextCursor)
+	_, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersApprovalsToDecide, w.tid))
+	require.NoError(t, err)
+	_, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersApprovalsMine, w.tid))
+	require.Error(t, err)
 }

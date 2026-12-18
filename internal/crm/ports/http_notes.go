@@ -3,6 +3,7 @@ package ports
 import (
 	"encoding/json"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"log/slog"
 	"net/http"
 
@@ -64,7 +65,7 @@ func handleAddLeadNote(log *slog.Logger, a app.Application) http.Handler {
 // who wrote it (a member who has left included). It follows the lead's scope.
 func handleListLeadNotes(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a)
+		tid, id, cursor, pageSize, ok := historyRequest(w, r, log, a, pagination.ListCrmLeadNotes)
 		if !ok {
 			return
 		}

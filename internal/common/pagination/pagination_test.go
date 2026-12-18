@@ -41,7 +41,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 		t.Fatal("encode returned empty token for non-zero cursor")
 	}
 
-	decoded, err := pagination.Decode(token)
+	decoded, err := pagination.Decode(token, pagination.TestBinding)
 	if err != nil {
 		t.Fatalf("decode round-trip: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestEncodeEmptyCursor(t *testing.T) {
 func TestDecodeEmptyString(t *testing.T) {
 	t.Parallel()
 
-	c, err := pagination.Decode("")
+	c, err := pagination.Decode("", pagination.TestBinding)
 	if err != nil {
 		t.Fatalf("decode empty: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestDecodeRejectsGarbage(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := pagination.Decode(tc.input)
+			_, err := pagination.Decode(tc.input, pagination.TestBinding)
 			if err == nil {
 				t.Fatal("expected error decoding garbage; got nil")
 			}
@@ -126,13 +126,13 @@ func TestDecodeRejectsATamperedCursor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := pagination.Decode(input); !errors.Is(err, pagination.ErrInvalidCursor) {
+			if _, err := pagination.Decode(input, pagination.TestBinding); !errors.Is(err, pagination.ErrInvalidCursor) {
 				t.Fatalf("Decode(%s) error = %v, want ErrInvalidCursor", name, err)
 			}
 		})
 	}
 	ok := pagination.Cursor{SortValue: at, ID: "019234ab-cd56-7890-abcd-ef0123456789"}
-	if got, err := pagination.Decode(encode(t, ok)); err != nil || got.ID != ok.ID {
+	if got, err := pagination.Decode(encode(t, ok), pagination.TestBinding); err != nil || got.ID != ok.ID {
 		t.Fatalf("a cursor this API issued: %+v, %v", got, err)
 	}
 }
@@ -142,15 +142,15 @@ func TestDecodeRejectsATamperedCursor(t *testing.T) {
 func TestDecodeSequence(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 5, 18, 12, 34, 56, 0, time.UTC)
-	got, err := pagination.DecodeSequence(encode(t, pagination.Cursor{SortValue: at, ID: "12"}))
+	got, err := pagination.DecodeSequence(encode(t, pagination.Cursor{SortValue: at, ID: "12"}), pagination.TestBinding)
 	if err != nil || got.ID != "12" {
 		t.Fatalf("version cursor: %+v, %v", got, err)
 	}
-	if c, err := pagination.DecodeSequence(""); err != nil || c.ID != "" {
+	if c, err := pagination.DecodeSequence("", pagination.TestBinding); err != nil || c.ID != "" {
 		t.Fatalf("empty: %+v, %v", c, err)
 	}
 	for _, id := range []string{"0", "-3", "x", "019234ab-cd56-7890-abcd-ef0123456789"} {
-		if _, err := pagination.DecodeSequence(encode(t, pagination.Cursor{SortValue: at, ID: id})); !errors.Is(err, pagination.ErrInvalidCursor) {
+		if _, err := pagination.DecodeSequence(encode(t, pagination.Cursor{SortValue: at, ID: id}), pagination.TestBinding); !errors.Is(err, pagination.ErrInvalidCursor) {
 			t.Errorf("DecodeSequence(id %q) error = %v, want ErrInvalidCursor", id, err)
 		}
 	}
@@ -222,7 +222,7 @@ func TestBuildPage_FullPageDetectsMore(t *testing.T) {
 	// Cursor must point at the LAST item of the returned page (item 5),
 	// not the peek row (item 6) — that's what makes "give me the next page"
 	// correctly continue from after item 5.
-	decoded, err := pagination.Decode(page.NextCursor)
+	decoded, err := pagination.Decode(page.NextCursor, pagination.TestBinding)
 	if err != nil {
 		t.Fatalf("decode next_cursor: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestCursorWithoutASortValue_CarriesNoDate(t *testing.T) {
 	if err != nil || raw != `{"v":2,"i":"`+id+`"}` {
 		t.Fatalf("token = %s, %v; want an id alone", raw, err)
 	}
-	got, err := pagination.Decode(token)
+	got, err := pagination.Decode(token, pagination.TestBinding)
 	if err != nil || got.ID != id || !got.SortValue.IsZero() {
 		t.Fatalf("Decode = %+v, %v", got, err)
 	}

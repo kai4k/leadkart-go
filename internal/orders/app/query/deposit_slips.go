@@ -76,7 +76,7 @@ func (h ListDepositSlipsPageHandler) Handle(ctx context.Context, q ListDepositSl
 	if err != nil {
 		return pagination.Page[DepositSlipView]{}, fmt.Errorf("orders list_deposit_slips: %w", err)
 	}
-	page, err := pagination.BuildPage(rows, size, func(v DepositSlipView) pagination.Cursor {
+	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersDepositSlips, q.TenantID), func(v DepositSlipView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
 	})
 	if err != nil {

@@ -35,7 +35,7 @@ func TestListClosedLeadReminders_NewestClosedFirstAndKeysetPaged(t *testing.T) {
 	if first.Items[0].State != "cancelled" || first.Items[0].CancelReason != "no longer needed" {
 		t.Errorf("the view must carry how it closed: %+v", first.Items[0])
 	}
-	cursor, err := pagination.Decode(first.NextCursor)
+	cursor, err := pagination.Decode(first.NextCursor, pagination.BindTenant(pagination.ListCrmClosedReminders, testTenantID))
 	if err != nil {
 		t.Fatal(err)
 	}

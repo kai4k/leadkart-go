@@ -6,10 +6,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -63,9 +65,8 @@ func handleListEntitlements(log *slog.Logger, a app.Application) http.Handler {
 			listFault(w, r, log, err)
 			return
 		}
-		cursor, err := pagination.DecodeFor(q.Get("cursor"), sort.Sort.String(), sort.Kind)
-		if err != nil {
-			listFault(w, r, log, err)
+		cursor, ok := decodeListCursor(w, r, log, q, pagination.BindPlatform(pagination.ListPlatformEntitlements), sort)
+		if !ok {
 			return
 		}
 		pageSize, ok := parsePageSize(w, r)
@@ -88,6 +89,16 @@ func handleListEntitlements(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// decodeListCursor decodes the list's ?cursor= under its binding and its sort; a cursor that does not open is answered here (ok false).
+func decodeListCursor(w http.ResponseWriter, r *http.Request, log *slog.Logger, q url.Values, bind pagination.Binding, sort listquery.SortOption) (pagination.Cursor, bool) {
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), bind, sort.Sort.String(), sort.Kind)
+	if err != nil {
+		listFault(w, r, log, err)
+		return pagination.Cursor{}, false
+	}
+	return cursor, true
 }
 
 // listFault answers a refused list query, or logs and answers 500 for a fault of the handler's own.

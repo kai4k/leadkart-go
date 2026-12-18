@@ -113,7 +113,7 @@ func (h ListContactCallsHandler) Handle(ctx context.Context, q ListContactCallsQ
 	if err != nil {
 		return pagination.Page[ContactCall]{}, fmt.Errorf("list contact calls: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(c ContactCall) pagination.Cursor {
+	return pagination.BuildPage(rows, size, pagination.BindPlatform(pagination.ListPlatformContactCalls), func(c ContactCall) pagination.Cursor {
 		return pagination.Cursor{Key: q.Sort.String(), SortValue: c.LoggedAt, ID: c.ID}
 	})
 }

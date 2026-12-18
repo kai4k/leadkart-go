@@ -44,7 +44,9 @@ func TestReminderDueScan_TwoRunnersNotifyOnce(t *testing.T) {
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	lead := f.lead(t, ctx)
 	assignee := ids.NewV7().String()
-	now := time.Now().UTC()
+	// the test's own clock, years before any other test's reminders: the scan lists every company's reminders in due order under one limit, so a
+	// shared container's earlier-due rows must not be able to fill it before these are read
+	now := time.Date(2001, 5, 6, 7, 8, 9, 0, time.UTC)
 	mk := func(due time.Time) reminder.ID {
 		r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), f.tid, lead, assignee, assignee, due, "call", due.Add(-time.Hour))
 		require.NoError(t, err)
@@ -69,7 +71,7 @@ func TestReminderDueScan_TwoRunnersNotifyOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
-			w := jobs.NewReminderDueScanWorker(both, f.reminders, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now)
+			w := jobs.NewReminderDueScanWorker(both, f.reminders, slog.New(slog.NewTextHandler(io.Discard, nil)), func() time.Time { return now })
 			require.NoError(t, w.Work(t.Context(), &river.Job[jobs.ReminderDueScanJob]{}))
 		})
 	}

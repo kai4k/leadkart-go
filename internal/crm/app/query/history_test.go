@@ -55,7 +55,7 @@ func TestListAssignmentHistory_NewestFirstPagedAndKeepsLeavers(t *testing.T) {
 	if page.Items[1].BatchID != batch || page.Items[1].PreviousAssignee != leaver || page.Items[1].AssignedBy != mgr {
 		t.Fatalf("the leaver's move is not fully visible: %+v", page.Items[1])
 	}
-	cursor, err := pagination.Decode(page.NextCursor)
+	cursor, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListCrmAssignmentHistory, testTenantID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestListCallLogs_NewestFirstPaged(t *testing.T) {
 	if len(page.Items) != 2 || !page.HasMore || !page.Items[0].LoggedAt.After(page.Items[1].LoggedAt) || page.Items[0].LoggedBy != leaver {
 		t.Fatalf("first page %+v", page)
 	}
-	cursor, _ := pagination.Decode(page.NextCursor)
+	cursor, _ := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListCrmCallLogs, testTenantID))
 	rest, err := h.Handle(t.Context(), query.ListCallLogsQuery{TenantID: testTenantID, LeadID: leadIDA, PageSize: 2, Cursor: cursor})
 	if err != nil || len(rest.Items) != 1 || rest.HasMore {
 		t.Fatalf("second page %+v, %v", rest, err)

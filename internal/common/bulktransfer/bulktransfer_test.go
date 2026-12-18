@@ -48,11 +48,11 @@ func TestLimit(t *testing.T) {
 func TestPick_NamedIDsAreDeduplicatedAndBounded(t *testing.T) {
 	t.Parallel()
 	ids, remaining, err := bulktransfer.Pick[string, int](
-		[]string{"a", "a", "b"}, 5, nil, nil)
+		[]string{"a", "a", "b"}, 5, pagination.BindTenant("bulktransfer.test", "t-1"), nil, nil)
 	if err != nil || remaining != 0 || len(ids) != 2 {
 		t.Fatalf("Pick = %v, %d, %v", ids, remaining, err)
 	}
-	_, _, err = bulktransfer.Pick[string, int]([]string{"a", "b", "c"}, 2, nil, nil)
+	_, _, err = bulktransfer.Pick[string, int]([]string{"a", "b", "c"}, 2, pagination.BindTenant("bulktransfer.test", "t-1"), nil, nil)
 	if !errors.Is(err, bulktransfer.ErrSelection) {
 		t.Fatalf("over the limit: %v", err)
 	}
@@ -60,6 +60,7 @@ func TestPick_NamedIDsAreDeduplicatedAndBounded(t *testing.T) {
 
 func TestPick_SourceMemberPagesAndCountsTheRest(t *testing.T) {
 	t.Parallel()
+	bind := pagination.BindTenant("bulktransfer.test", "t-1")
 	items := make([]int, 12)
 	for i := range items {
 		items[i] = i
@@ -72,7 +73,7 @@ func TestPick_SourceMemberPagesAndCountsTheRest(t *testing.T) {
 		end := min(start+5, len(items))
 		page := pagination.Page[int]{Items: items[start:end], HasMore: end < len(items)}
 		if page.HasMore {
-			next, err := pagination.Encode(pagination.Cursor{SortValue: time.Unix(int64(end), 0).UTC(), ID: fmt.Sprintf("00000000-0000-7000-8000-%012d", end)})
+			next, err := pagination.Encode(pagination.Cursor{SortValue: time.Unix(int64(end), 0).UTC(), ID: fmt.Sprintf("00000000-0000-7000-8000-%012d", end)}, bind)
 			if err != nil {
 				return pagination.Page[int]{}, err
 			}
@@ -82,11 +83,11 @@ func TestPick_SourceMemberPagesAndCountsTheRest(t *testing.T) {
 	}
 	even := func(i int) (int, bool) { return i, i%2 == 0 } // 0,2,4,6,8,10 qualify
 
-	ids, remaining, err := bulktransfer.Pick(nil, 4, list, even)
+	ids, remaining, err := bulktransfer.Pick(nil, 4, bind, list, even)
 	if err != nil || len(ids) != 4 || remaining != 2 {
 		t.Fatalf("Pick = %v, remaining %d, %v; want 4 ids and 2 remaining", ids, remaining, err)
 	}
-	ids, remaining, err = bulktransfer.Pick(nil, 10, list, even)
+	ids, remaining, err = bulktransfer.Pick(nil, 10, bind, list, even)
 	if err != nil || len(ids) != 6 || remaining != 0 {
 		t.Fatalf("Pick = %v, remaining %d, %v; want all 6", ids, remaining, err)
 	}

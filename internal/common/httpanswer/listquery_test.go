@@ -50,7 +50,7 @@ func TestListQueryProblem_AnswersCodeAndDetail(t *testing.T) {
 // invalid_cursor: the web restarts the list from its first page.
 func TestListQueryProblem_CursorIsInvalidCursor(t *testing.T) {
 	t.Parallel()
-	_, err := pagination.DecodeFor("not!!base64", "name:asc", pagination.ValueText)
+	_, err := pagination.DecodeFor("not!!base64", pagination.BindPlatform("httpanswer.test"), "name:asc", pagination.ValueText)
 	rec := httptest.NewRecorder()
 	require.True(t, httpanswer.ListQueryProblem(rec, err))
 	require.Equal(t, http.StatusBadRequest, rec.Code)

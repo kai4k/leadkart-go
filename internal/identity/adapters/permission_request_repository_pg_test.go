@@ -86,7 +86,7 @@ func TestPermissionRequestRepository_ListPendingInTenant_PendingOnlyNewestFirstK
 	if len(page.Items) != 2 || page.Items[0].ID() != newest.ID() || page.Items[1].ID() != middle.ID() || !page.HasMore {
 		t.Fatalf("first page = %v (has_more %v), want [newest, middle] and more", ids3(page), page.HasMore)
 	}
-	next, err := reqs.ListPendingInTenant(ctx, tn.ID(), "", 2, decodeCursor(t, page.NextCursor))
+	next, err := reqs.ListPendingInTenant(ctx, tn.ID(), "", 2, decodeCursor(t, pagination.BindTenant(pagination.ListIdentityPermissionRequests, tn.ID()), page.NextCursor))
 	if err != nil {
 		t.Fatalf("second page: %v", err)
 	}
@@ -109,9 +109,9 @@ func ids3(p pagination.Page[*permissionrequest.Request]) []string {
 	return out
 }
 
-func decodeCursor(t *testing.T, raw string) pagination.Cursor {
+func decodeCursor(t *testing.T, bind pagination.Binding, raw string) pagination.Cursor {
 	t.Helper()
-	c, err := pagination.Decode(raw)
+	c, err := pagination.Decode(raw, bind)
 	if err != nil {
 		t.Fatalf("decode cursor: %v", err)
 	}

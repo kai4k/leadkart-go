@@ -167,7 +167,7 @@ func TestPayables_PagesOverBillsAndOpeningsDueTheSameDay(t *testing.T) {
 			break
 		}
 		require.True(t, p.HasMore)
-		page.Cursor, err = pagination.Decode(p.NextCursor)
+		page.Cursor, err = pagination.Decode(p.NextCursor, pagination.BindTenant(pagination.ListPurchasePayables, b.tid))
 		require.NoError(t, err)
 	}
 	require.ElementsMatch(t, want, got, "each row once, none skipped")

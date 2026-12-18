@@ -85,13 +85,14 @@ func contactKey(v UnverifiedContactView, sortKey string) ContactResume {
 	return ContactResume{At: v.CreatedAt, ID: v.ID}
 }
 
-// ContactsCursorBind is what the unverified contacts list's cursors are bound to besides the sort: the list's key (the list is the platform's, no tenant), so a
-// cursor of another list is refused (invalid_cursor).
-const ContactsCursorBind = "platform.unverified_contacts"
+// contactsBind binds the unverified contacts list's cursors: its key (the list is the platform's, no tenant), so a cursor of another list is refused (invalid_cursor).
+func contactsBind() pagination.Binding {
+	return pagination.BindPlatform(pagination.ListPlatformUnverifiedContacts)
+}
 
 // Cursor is the cursor that resumes the sort after this key.
 func (k ContactResume) Cursor(sort listquery.Sort) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), SortValue: k.At, ID: k.ID, Bind: ContactsCursorBind}
+	c := pagination.Cursor{Key: sort.String(), SortValue: k.At, ID: k.ID}
 	if sort.Key == SortContactName {
 		c.Text = &k.Text
 	}
@@ -136,7 +137,7 @@ func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverif
 	}
 	if len(scan.Rows) <= size && scan.Resume != nil {
 		// the read stopped at its scan budget before the page filled: a short, even empty, page, and the walk goes on after the last key scanned
-		next, err := pagination.Encode(scan.Resume.Cursor(q.Sort))
+		next, err := pagination.Encode(scan.Resume.Cursor(q.Sort), contactsBind())
 		if err != nil {
 			return pagination.Page[UnverifiedContactView]{}, fmt.Errorf("list unverified contacts: %w", err)
 		}
@@ -146,7 +147,7 @@ func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverif
 	for _, k := range scan.Keys {
 		keys[k.ID] = k
 	}
-	return pagination.BuildPage(scan.Rows, size, func(v UnverifiedContactView) pagination.Cursor {
+	return pagination.BuildPage(scan.Rows, size, contactsBind(), func(v UnverifiedContactView) pagination.Cursor {
 		k, ok := keys[v.ID]
 		if !ok {
 			k = contactKey(v, q.Sort.Key)

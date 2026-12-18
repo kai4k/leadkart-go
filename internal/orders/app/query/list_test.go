@@ -7,11 +7,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
@@ -65,7 +67,7 @@ func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 	require.Equal(t, tenant.ID("t1"), r.gotTID)
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
-	cur, err := pagination.Decode(page.NextCursor)
+	cur, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersOrders, "t1"))
 	require.NoError(t, err)
 	require.Equal(t, "0190a000-0000-7000-8000-000000000001", cur.ID)
 }
@@ -150,7 +152,7 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 	t.Parallel()
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	r := &fakeQuotationReader{rows: []query.QuotationView{
-		{ID: "q-0", CreatedAt: base}, {ID: "q-1", CreatedAt: base.Add(-time.Hour)},
+		{ID: uuid.NewString(), CreatedAt: base}, {ID: uuid.NewString(), CreatedAt: base.Add(-time.Hour)},
 	}}
 	page, err := query.NewListQuotationsPageHandler(r, noLeads).Handle(t.Context(), query.ListQuotationsPageQuery{
 		TenantID: "t1", PageSize: 1, Filter: query.QuotationListFilter{State: "draft"}, Scope: leadscope.All(),
@@ -160,6 +162,7 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 	require.Equal(t, "draft", r.gotF.State)
 	require.Len(t, page.Items, 1)
 	require.True(t, page.HasMore)
+	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersQuotations, "t1"))
 }
 
 func TestListQuotationsPageHandler_RequiresTenant(t *testing.T) {

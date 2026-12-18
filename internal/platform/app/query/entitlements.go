@@ -80,7 +80,7 @@ func (h ListEntitlementsHandler) Handle(ctx context.Context, q ListEntitlementsQ
 	if err != nil {
 		return pagination.Page[EntitlementView]{}, fmt.Errorf("list entitlements: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(v EntitlementView) pagination.Cursor { return entitlementCursor(q.Sort, v) })
+	return pagination.BuildPage(rows, size, pagination.BindPlatform(pagination.ListPlatformEntitlements), func(v EntitlementView) pagination.Cursor { return entitlementCursor(q.Sort, v) })
 }
 
 // The sort keys of the entitlement list (its OpenAPI enum values are "<key>:<dir>").

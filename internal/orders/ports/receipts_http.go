@@ -122,7 +122,7 @@ func parseReceiptsQuery(w http.ResponseWriter, log *slog.Logger, r *http.Request
 	if err != nil {
 		return fail(err)
 	}
-	cursor, err := pagination.DecodeBound(q.Get("cursor"), query.ReceiptsCursorBind(tid), opt.Sort.String(), opt.Kind)
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), query.ReceiptsCursorBind(tid), opt.Sort.String(), opt.Kind)
 	if err != nil {
 		return fail(err)
 	}

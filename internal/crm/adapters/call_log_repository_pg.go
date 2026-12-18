@@ -120,7 +120,7 @@ func (r *CallLogRepository) ListPageByLead(ctx context.Context, tenantID tenant.
 	if err != nil {
 		return pagination.Page[*calllog.CallLog]{}, fmt.Errorf("crm call_log repo: %w", err)
 	}
-	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize,
+	return pg.KeysetPage(ctx, r.tx, tenancy.ID(tenantID), pageSize, pagination.ListCrmCallLogs,
 		func(ctx context.Context, tx pgx.Tx, limit int32) ([]db.CrmCallLog, error) {
 			return r.q.WithTx(tx).ListCallLogsPageByLead(ctx, db.ListCallLogsPageByLeadParams{
 				TenantID: tid, LeadID: lid,

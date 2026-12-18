@@ -160,7 +160,7 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 			views[i].ActorID = ""
 		}
 	}
-	page, err := pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
+	page, err := pagination.BuildPage(views, pageSize, pagination.BindTenant(pagination.ListIdentityAuditEvents, q.TenantID), func(v AuditEventView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
 	})
 	if err != nil {
@@ -253,7 +253,7 @@ func (h ListAuditEventsByUserHandler) Handle(ctx context.Context, q ListAuditEve
 	}
 
 	views := entriesToViews(entries)
-	page, err := pagination.BuildPage(views, pageSize, func(v AuditEventView) pagination.Cursor {
+	page, err := pagination.BuildPage(views, pageSize, pagination.BindPerson(pagination.ListIdentityMyAuditEvents, q.UserID), func(v AuditEventView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
 	})
 	if err != nil {
@@ -361,7 +361,7 @@ func (h ListPlatformAccessHandler) Handle(ctx context.Context, q ListPlatformAcc
 		}
 		views = append(views, v)
 	}
-	page, err := pagination.BuildPage(views, pageSize, func(v PlatformAccessView) pagination.Cursor {
+	page, err := pagination.BuildPage(views, pageSize, pagination.BindPlatform(pagination.ListIdentityPlatformAccess), func(v PlatformAccessView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
 	})
 	if err != nil {

@@ -82,7 +82,7 @@ func handleListInbox(log *slog.Logger, a app.Application) http.Handler {
 				return
 			}
 		}
-		cursor, err := pagination.Decode(q.Get("cursor"))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListImportsInbox, effTenant))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
 			return

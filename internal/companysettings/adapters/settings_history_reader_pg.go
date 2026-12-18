@@ -84,7 +84,7 @@ func (r *SettingsHistoryReader) ListHistory(ctx context.Context, tenantID tenant
 		}
 		items = append(items, e)
 	}
-	return pagination.BuildPage(items, pageSize, func(e query.HistoryEntry) pagination.Cursor {
+	return pagination.BuildPage(items, pageSize, pagination.BindTenant(pagination.ListCompanySettingsHistory, tenantID), func(e query.HistoryEntry) pagination.Cursor {
 		return pagination.Cursor{SortValue: e.ChangedAt, ID: strconv.FormatInt(e.Version, 10)}
 	})
 }

@@ -2,12 +2,13 @@ package query_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
@@ -17,8 +18,8 @@ type slipRows struct{ n int }
 
 func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	out := make([]query.DepositSlipView, 0, min(s.n, limit))
-	for i := range min(s.n, limit) {
-		out = append(out, query.DepositSlipView{ID: fmt.Sprintf("s-%d", i)})
+	for range min(s.n, limit) {
+		out = append(out, query.DepositSlipView{ID: uuid.NewString()})
 	}
 	return out, nil
 }
@@ -41,6 +42,7 @@ func TestListDepositSlipsPage_OneRowMoreMeansMore(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
+	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersDepositSlips, "t-1"))
 
 	page, err = query.NewListDepositSlipsPageHandler(slipRows{n: 0}).Handle(t.Context(), query.ListDepositSlipsPageQuery{TenantID: "t-1"})
 	require.NoError(t, err)
