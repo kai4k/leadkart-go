@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 )
 
@@ -21,19 +23,27 @@ JOIN   pg_namespace n ON n.oid = c.relnamespace
 WHERE  c.relkind IN ('r', 'p', 'i', 'm')
 AND    n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`
 
+// Reading is what [ReadsUnder] measured: the plan, the rows the execution read as the server counted them, and, when the statement carries its
+// own step count in a column, that count taken in the same transaction.
+type Reading struct {
+	Plan  string
+	Reads int64
+	Steps int64
+}
+
 // ReadsUnder runs s once as the company tenantID sees it, in a rolled-back transaction of db, and answers the plan EXPLAIN (ANALYZE) gave and
 // the index entries and heap tuples the statement's execution really read, from the transaction's own counters. Planning reads a few index
 // entries too (the planner probes an index's end for a range it cannot place in its histogram), so the plan alone is explained before and
 // after the execution and its reads taken off: what is answered is the execution's. The two plan-only explains must read the same (a
 // probe that killed a dead entry would make the second cheaper, and the subtraction wrong); when they differ the measurement fails.
 // A plan with a Gather or Gather Merge fails it too: the workers' reads are not in this transaction's counters.
-func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) (plan string, reads int64) {
+func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any, stepsColumn string) Reading {
 	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		t.Fatalf("pgtest: reads: begin: %v", err)
-		return "", 0
+		return Reading{}
 	}
 	defer func() {
 		if rerr := tx.Rollback(ctx); rerr != nil {
@@ -57,7 +67,8 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 		t.Fatalf("pgtest: reads: plan: %v", err)
 	}
 	planned := count()
-	if plan, err = analyze(ctx, tx, args...); err != nil {
+	plan, err := analyze(ctx, tx, args...)
+	if err != nil {
 		t.Fatalf("pgtest: reads: analyze: %v", err)
 	}
 	ran := count()
@@ -73,13 +84,62 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 	if parallel {
 		t.Errorf("pgtest: reads: the plan has a Gather: reads made by parallel workers are in their own backends' counters, not this transaction's, so the count would be the leader's share only; a list read is never parallel:\n%s", plan)
 	}
-	return plan, (ran - planned) - (planned - start)
+	r := Reading{Plan: plan, Reads: (ran - planned) - (planned - start)}
+	if stepsColumn != "" {
+		r.Steps = stepsOf(t, tx, s, args, stepsColumn)
+	}
+	return r
+}
+
+// stepsOf runs s in tx under a custom plan (the plan production runs) and answers the step count its rows carry in column.
+func stepsOf(t testing.TB, tx pgx.Tx, s Statement, args []any, column string) int64 {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan"); err != nil {
+		t.Fatalf("pgtest: steps: %v", err)
+	}
+	rows, err := tx.Query(ctx, s.SQL, args...)
+	if err != nil {
+		t.Fatalf("pgtest: steps: run: %v", err)
+	}
+	defer rows.Close()
+	at := -1
+	for i, d := range rows.FieldDescriptions() {
+		if d.Name == column {
+			at = i
+		}
+	}
+	if at < 0 {
+		t.Fatalf("pgtest: steps: the statement has no column %q", column)
+	}
+	var steps int64
+	for rows.Next() {
+		vals, err := rows.Values()
+		if err != nil {
+			t.Fatalf("pgtest: steps: read: %v", err)
+		}
+		var n int64
+		switch v := vals[at].(type) {
+		case int64:
+			n = v
+		case int32:
+			n = int64(v)
+		default:
+			t.Fatalf("pgtest: steps: column %q is %T, want an integer", column, vals[at])
+		}
+		steps = max(steps, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("pgtest: steps: read: %v", err)
+	}
+	return steps
 }
 
 // ScanReadFindings judges the rows a statement really read ([ReadsUnder]) against the row's list scan budget: at most the budget and the one
 // look-ahead row (and the dead entries the row says its seed left), and, when the row asks for the proof that its seed spends the budget, at
 // least ScanAtLeast. The row's `scan_budget` argument must be the budget it states.
-func ScanReadFindings(reads int64, row SortGateRow) []string {
+func ScanReadFindings(r Reading, row SortGateRow) []string {
+	reads := r.Reads
 	var out []string
 	if row.ScanBudget > 0 {
 		if got, ok := row.Named["scan_budget"]; !ok || fmt.Sprint(got) != fmt.Sprint(row.ScanBudget) {
@@ -88,6 +148,14 @@ func ScanReadFindings(reads int64, row SortGateRow) []string {
 	}
 	if row.ScanBudget > 0 && reads > int64(row.ScanBudget)+1+int64(row.DeadEntries) {
 		out = append(out, fmt.Sprintf("the statement read %d rows (index entries and heap tuples, counted by the server), over the scan budget of %d, its look-ahead row and the %d dead entries the seed left", reads, row.ScanBudget, row.DeadEntries))
+	}
+	if row.StepsColumn != "" {
+		if reads < r.Steps {
+			out = append(out, fmt.Sprintf("the statement read %d rows, fewer than the %d steps it says it walked: the count missed reads", reads, r.Steps))
+		}
+		if reads > r.Steps+int64(row.DeadEntries) {
+			out = append(out, fmt.Sprintf("the statement read %d rows for %d steps and %d dead entries the seed left: a step read more than one entry", reads, r.Steps, row.DeadEntries))
+		}
 	}
 	if row.ScanAtLeast > 0 && reads < int64(row.ScanAtLeast) {
 		out = append(out, fmt.Sprintf("the statement read %d rows, under the %d the seed must make it read (a seed too small to spend the budget proves nothing)", reads, row.ScanAtLeast))

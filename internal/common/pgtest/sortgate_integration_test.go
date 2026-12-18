@@ -316,25 +316,25 @@ func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
 	db := ownerConn(t)
 	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
 	for _, steps := range []int32{1, 10, 333, 1001} {
-		plan, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": steps}))
+		plan, reads := readsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": steps}))
 		if reads != int64(steps) {
 			t.Errorf("a walk of %d steps read %d, want %d:\n%s", steps, reads, steps, plan)
 		}
 	}
 	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
-	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, count, nil); reads < sortgateCompanies*sortgateRowsEach {
+	if _, reads := readsUnder(t, db, company, pgtest.Custom, count, nil); reads < sortgateCompanies*sortgateRowsEach {
 		t.Errorf("a count of the table read %d, want at least its %d rows", reads, sortgateCompanies*sortgateRowsEach)
 	}
 	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, ScanAtLeast: 100}
 	for reads, wantFindings := range map[int64]int{99: 1, 100: 0, 101: 0, 102: 1} {
-		if got := pgtest.ScanReadFindings(reads, row); len(got) != wantFindings {
+		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, row); len(got) != wantFindings {
 			t.Errorf("%d reads under a budget of 100 (at least 100): findings %q, want %d", reads, got, wantFindings)
 		}
 	}
 	dead := row
 	dead.DeadEntries = 7
 	for reads, wantFindings := range map[int64]int{108: 0, 109: 1} {
-		if got := pgtest.ScanReadFindings(reads, dead); len(got) != wantFindings {
+		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, dead); len(got) != wantFindings {
 			t.Errorf("%d reads under a budget of 100 with 7 dead entries: findings %q, want %d", reads, got, wantFindings)
 		}
 	}
@@ -354,7 +354,7 @@ func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
 	})
 	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
 	rec := &gateRecorder{TB: t}
-	plan, _ := pgtest.ReadsUnder(rec, db, company, pgtest.Custom, count, nil)
+	plan, _ := readsUnder(rec, db, company, pgtest.Custom, count, nil)
 	if !strings.Contains(plan, `"Gather"`) {
 		t.Fatalf("the setup did not force a parallel plan:\n%s", plan)
 	}
@@ -372,18 +372,18 @@ func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.
 	ctx := t.Context()
 
 	filtered := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNoteWithAFilterInTheSeek")
-	_, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, filtered, filtered.Args(t, nil, map[string]any{"steps": int32(100), "label": "8"}))
+	_, reads := readsUnder(t, db, company, pgtest.Custom, filtered, filtered.Args(t, nil, map[string]any{"steps": int32(100), "label": "8"}))
 	if reads <= 100 {
 		t.Errorf("100 steps with a filter in the seek read %d, want more than 100", reads)
 	}
 
 	probed := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "FirstItemsAfter")
-	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, probed, probed.Args(t, nil, map[string]any{"after": ""})); reads != 5 {
+	if _, reads := readsUnder(t, db, company, pgtest.Custom, probed, probed.Args(t, nil, map[string]any{"after": ""})); reads != 5 {
 		t.Errorf("a LIMIT 5 index read after a probed constant read %d, want exactly 5", reads)
 	}
 
 	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
-	if _, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, count, nil); reads != sortgateCompanies*sortgateRowsEach {
+	if _, reads := readsUnder(t, db, company, pgtest.Custom, count, nil); reads != sortgateCompanies*sortgateRowsEach {
 		t.Errorf("a count of the table read %d, want exactly %d", reads, sortgateCompanies*sortgateRowsEach)
 	}
 
@@ -394,8 +394,47 @@ func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.
 		_, _ = db.Exec(context.WithoutCancel(ctx), `RESET enable_indexscan; RESET enable_seqscan; RESET enable_indexonlyscan`)
 	})
 	bitmap := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ItemsOfACompany")
-	plan, reads := pgtest.ReadsUnder(t, db, company, pgtest.Custom, bitmap, bitmap.Args(t, nil, map[string]any{"tenant_id": company}))
+	plan, reads := readsUnder(t, db, company, pgtest.Custom, bitmap, bitmap.Args(t, nil, map[string]any{"tenant_id": company}))
 	if !strings.Contains(plan, "Bitmap Heap Scan") || reads != sortgateRowsEach {
 		t.Errorf("a bitmap scan of one company read %d, want its %d index entries (plan has a Bitmap Heap Scan: %v)", reads, sortgateRowsEach, strings.Contains(plan, "Bitmap Heap Scan"))
+	}
+}
+
+// readsUnder is [pgtest.ReadsUnder] for a statement that carries no step count: the plan and the reads.
+func readsUnder(t testing.TB, db pgtest.Beginner, tenantID string, mode pgtest.PlanMode, s pgtest.Statement, args []any) (string, int64) {
+	t.Helper()
+	r := pgtest.ReadsUnder(t, db, tenantID, mode, s, args, "")
+	return r.Plan, r.Reads
+}
+
+// A row that names its step column is held to steps <= reads <= steps + dead entries, from the one transaction's measurement: a walk that
+// read fewer entries than it says it stepped over (a missed count) or more (a filter inside the seek) is refused, and so is one that read
+// exactly its steps when the seed left dead ones only if the row says none.
+func TestReadsUnder_HoldsAWalkToItsOwnStepCount(t *testing.T) {
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	m := pgtest.ReadsUnder(t, db, company, pgtest.Custom, walk, walk.Args(t, nil, map[string]any{"steps": int32(50)}), "n")
+	if m.Reads != 50 || m.Steps != 50 {
+		t.Fatalf("a walk of 50 steps measured reads %d, steps %d, want 50 and 50", m.Reads, m.Steps)
+	}
+	row := pgtest.SortGateRow{Name: "r", StepsColumn: "n"}
+	for name, c := range map[string]struct {
+		r    pgtest.Reading
+		dead int
+		want int
+	}{
+		"exactly its steps":                {pgtest.Reading{Reads: 50, Steps: 50}, 0, 0},
+		"its steps and its dead entries":   {pgtest.Reading{Reads: 57, Steps: 50}, 7, 0},
+		"fewer dead entries than the seed": {pgtest.Reading{Reads: 53, Steps: 50}, 7, 0},
+		"a step that read two entries":     {pgtest.Reading{Reads: 100, Steps: 50}, 0, 1},
+		"more than the dead entries allow": {pgtest.Reading{Reads: 58, Steps: 50}, 7, 1},
+		"fewer reads than steps":           {pgtest.Reading{Reads: 49, Steps: 50}, 0, 1},
+	} {
+		r := row
+		r.DeadEntries = c.dead
+		if got := pgtest.ScanReadFindings(c.r, r); len(got) != c.want {
+			t.Errorf("%s: findings %q, want %d", name, got, c.want)
+		}
 	}
 }

@@ -74,6 +74,10 @@ type SortGateRow struct {
 	// as read though the walk's step counter, which counts live entries, cannot see them. A row states the exact number its seed made; the budget on
 	// live entries is judged by the statement itself (its own step count), and the server's count may exceed budget and look-ahead by this much and no more.
 	DeadEntries int
+	// StepsColumn names the output column in which the statement counts its own steps (the index entries a walk says it read, live ones). When
+	// set, the server's count must equal it plus the dead entries the seed left: steps <= reads <= steps + DeadEntries, so a seek that reads
+	// more than one entry per step (a filter inside it) fails on every row, not only on the rows that spend the budget.
+	StepsColumn string
 }
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
@@ -237,8 +241,7 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			})
 		}
 		if row.ScanBudget > 0 || row.ScanAtLeast > 0 {
-			_, reads := ReadsUnder(t, db, row.Tenant, mode, row.Statement, args)
-			for _, f := range ScanReadFindings(reads, row) {
+			for _, f := range ScanReadFindings(ReadsUnder(t, db, row.Tenant, mode, row.Statement, args, row.StepsColumn), row) {
 				t.Errorf("SortGate %s: %s", row.Name, f)
 			}
 		}
