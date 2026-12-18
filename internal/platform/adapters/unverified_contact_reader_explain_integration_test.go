@@ -94,6 +94,8 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 				want = []string{"idx_uvc_state_created_keyset"}
 			case f.name == "callback_due" && c.index == "idx_uvc_created": // the due callbacks are few: read from the callback index, sorted
 				want, sorts, bound = []string{"idx_uvc_callback"}, 1, "the busy contacts whose callback window began: a callback worklist, a small part of the queue, never the table"
+			case f.name == "city" && c.index == "idx_uvc_created": // one city: its own index, in order (a plain equality on city_key: the lower-cased city, as RLS lets only a leakproof qual be an index condition)
+				want = []string{"idx_uvc_city_created"}
 			case f.name == "state_geo" && c.index == "idx_uvc_created": // one state: its own index, in order
 				want = []string{"idx_uvc_state_geo_created"}
 			case f.name == "q mobile" && c.index == "idx_uvc_created":

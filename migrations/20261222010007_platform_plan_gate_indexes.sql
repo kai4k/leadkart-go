@@ -21,9 +21,13 @@ CREATE INDEX IF NOT EXISTS idx_pl_open_exclusive_slots
 ALTER TABLE platform.unverified_contacts
     ADD COLUMN IF NOT EXISTS contact_name_key text COLLATE "C" GENERATED ALWAYS AS (lower(contact_name)) STORED;
 CREATE INDEX IF NOT EXISTS idx_uvc_name_key ON platform.unverified_contacts (contact_name_key, id);
--- The console's city and state filters, in the created_at order: equality on the first column, then the sort. (A city is compared
--- lower-cased, so its index is on lower(city).)
-CREATE INDEX IF NOT EXISTS idx_uvc_city_created ON platform.unverified_contacts (lower(city), created_at, id);
+-- The console's city and state filters, in the created_at order: equality on the first column, then the sort. A city is compared
+-- lower-cased, and the comparison must be a plain column equality: the table is under row-level security, and a user qual that
+-- is not leakproof (lower() is not) is never an index condition, so an index on lower(city) is never read. city_key is the
+-- stored, lower-cased city, as contact_name_key is the name.
+ALTER TABLE platform.unverified_contacts
+    ADD COLUMN IF NOT EXISTS city_key text COLLATE "C" GENERATED ALWAYS AS (lower(city)) STORED;
+CREATE INDEX IF NOT EXISTS idx_uvc_city_created ON platform.unverified_contacts (city_key, created_at, id);
 CREATE INDEX IF NOT EXISTS idx_uvc_state_geo_created ON platform.unverified_contacts (state_geo, created_at, id);
 
 -- +goose StatementEnd
@@ -33,6 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_uvc_state_geo_created ON platform.unverified_cont
 
 DROP INDEX IF EXISTS platform.idx_uvc_state_geo_created;
 DROP INDEX IF EXISTS platform.idx_uvc_city_created;
+ALTER TABLE platform.unverified_contacts DROP COLUMN IF EXISTS city_key;
 DROP INDEX IF EXISTS platform.idx_uvc_name_key;
 ALTER TABLE platform.unverified_contacts DROP COLUMN IF EXISTS contact_name_key;
 DROP INDEX IF EXISTS platform.idx_pl_open_exclusive_slots;

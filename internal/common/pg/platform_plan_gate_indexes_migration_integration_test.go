@@ -43,7 +43,7 @@ func TestMigration_PlanGateIndexesAddTheNameKeyAndTheFilterIndexes(t *testing.T)
 		return n
 	}
 	column := func() int {
-		return count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'platform' AND table_name = 'unverified_contacts' AND column_name = 'contact_name_key'`)
+		return count(`SELECT count(*) FROM information_schema.columns WHERE table_schema = 'platform' AND table_name = 'unverified_contacts' AND column_name IN ('contact_name_key', 'city_key')`)
 	}
 	indexes := func() int {
 		return count(`SELECT count(*) FROM pg_indexes WHERE schemaname = 'platform' AND indexname IN ('idx_pl_open_exclusive_slots', 'idx_uvc_name_key', 'idx_uvc_city_created', 'idx_uvc_state_geo_created')`)
@@ -57,8 +57,8 @@ func TestMigration_PlanGateIndexesAddTheNameKeyAndTheFilterIndexes(t *testing.T)
 	if err := goose.UpToContext(ctx, db, dir, planGateIndexesMigration); err != nil {
 		t.Fatalf("up: %v", err)
 	}
-	if column() != 1 || indexes() != 4 {
-		t.Errorf("after the up: %d column, %d indexes; want 1 and 4", column(), indexes())
+	if column() != 2 || indexes() != 4 {
+		t.Errorf("after the up: %d column, %d indexes; want 2 and 4", column(), indexes())
 	}
 	// the key follows the name without being written
 	if _, err := db.ExecContext(ctx, `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
@@ -70,6 +70,10 @@ func TestMigration_PlanGateIndexesAddTheNameKeyAndTheFilterIndexes(t *testing.T)
 	var key string
 	if err := db.QueryRowContext(ctx, `SELECT contact_name_key FROM platform.unverified_contacts WHERE mobile_e164 = '+919811100901'`).Scan(&key); err != nil || key != "sharma pharma" {
 		t.Errorf("name key = %q (%v); want the lower-cased name", key, err)
+	}
+	var city string
+	if err := db.QueryRowContext(ctx, `SELECT city_key FROM platform.unverified_contacts WHERE mobile_e164 = '+919811100901'`).Scan(&city); err != nil || city != "pune" {
+		t.Errorf("city key = %q (%v); want the lower-cased city", city, err)
 	}
 	if err := goose.DownToContext(ctx, db, dir, planGateIndexesMigrationPrev); err != nil {
 		t.Fatalf("down: %v", err)

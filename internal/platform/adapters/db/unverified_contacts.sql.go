@@ -187,7 +187,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 `
@@ -232,6 +232,7 @@ func (q *Queries) GetUnverifiedContactByID(ctx context.Context, id pgtype.UUID) 
 		&i.DncSetAt,
 		&i.DncSetBy,
 		&i.ContactNameKey,
+		&i.CityKey,
 	)
 	return i, err
 }
@@ -246,7 +247,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE
@@ -294,6 +295,7 @@ func (q *Queries) GetUnverifiedContactByIDForUpdate(ctx context.Context, id pgty
 		&i.DncSetAt,
 		&i.DncSetBy,
 		&i.ContactNameKey,
+		&i.CityKey,
 	)
 	return i, err
 }
@@ -515,12 +517,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
 AND    ($4::text IS NULL OR state_geo = $4::text)
-AND    ($5::text IS NULL OR lower(city) = $5::text)
+AND    ($5::text IS NULL OR city_key = $5::text)
 AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
 AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
 AND    ($8::text IS NULL OR mobile_e164 = $8::text)
@@ -607,6 +609,7 @@ func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsBy
 			&i.DncSetAt,
 			&i.DncSetBy,
 			&i.ContactNameKey,
+			&i.CityKey,
 		); err != nil {
 			return nil, err
 		}
@@ -628,12 +631,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
 AND    ($4::text IS NULL OR state_geo = $4::text)
-AND    ($5::text IS NULL OR lower(city) = $5::text)
+AND    ($5::text IS NULL OR city_key = $5::text)
 AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
 AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
 AND    ($8::text IS NULL OR mobile_e164 = $8::text)
@@ -719,6 +722,7 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 			&i.DncSetAt,
 			&i.DncSetBy,
 			&i.ContactNameKey,
+			&i.CityKey,
 		); err != nil {
 			return nil, err
 		}
@@ -741,12 +745,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
 AND    ($4::text IS NULL OR state_geo = $4::text)
-AND    ($5::text IS NULL OR lower(city) = $5::text)
+AND    ($5::text IS NULL OR city_key = $5::text)
 AND    ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
 AND    ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
 AND    ($8::text IS NULL OR mobile_e164 = $8::text)
@@ -837,6 +841,7 @@ func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldest
 			&i.DncSetAt,
 			&i.DncSetBy,
 			&i.ContactNameKey,
+			&i.CityKey,
 		); err != nil {
 			return nil, err
 		}

@@ -1531,6 +1531,7 @@ type PlatformUnverifiedContact struct {
 	DncSetAt               pgtype.Timestamptz
 	DncSetBy               pgtype.UUID
 	ContactNameKey         *string
+	CityKey                *string
 }
 
 // Append-only call log. Each row immutable post-insert. Callback window populated when outcome=busy (auto-creates a Reminder downstream in Phase 2.2).

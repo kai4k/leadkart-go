@@ -53,7 +53,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1;
 
@@ -75,12 +75,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
 AND    (sqlc.narg(state_geo)::text IS NULL OR state_geo = sqlc.narg(state_geo)::text)
-AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
+AND    (sqlc.narg(city)::text IS NULL OR city_key = sqlc.narg(city)::text)
 AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
 AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
 AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
@@ -101,12 +101,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
 AND    (sqlc.narg(state_geo)::text IS NULL OR state_geo = sqlc.narg(state_geo)::text)
-AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
+AND    (sqlc.narg(city)::text IS NULL OR city_key = sqlc.narg(city)::text)
 AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
 AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
 AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
@@ -127,12 +127,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
 AND    (sqlc.narg(state_geo)::text IS NULL OR state_geo = sqlc.narg(state_geo)::text)
-AND    (sqlc.narg(city)::text IS NULL OR lower(city) = sqlc.narg(city)::text)
+AND    (sqlc.narg(city)::text IS NULL OR city_key = sqlc.narg(city)::text)
 AND    (sqlc.narg(from_at)::timestamptz IS NULL OR created_at >= sqlc.narg(from_at)::timestamptz)
 AND    (sqlc.narg(to_at)::timestamptz IS NULL OR created_at < sqlc.narg(to_at)::timestamptz)
 AND    (sqlc.narg(q_mobile)::text IS NULL OR mobile_e164 = sqlc.narg(q_mobile)::text)
@@ -228,7 +228,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key
+       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE;
