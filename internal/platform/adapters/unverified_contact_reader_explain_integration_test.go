@@ -73,6 +73,7 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 		{"created range", map[string]any{"from_at": time.Date(2025, 1, 3, 0, 0, 0, 0, time.UTC), "to_at": time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC)}},
 		{"q mobile", map[string]any{"q_mobile": "+918800000007"}},
 		{"q name", map[string]any{"q_name": "anil ph"}},
+		{"q rare name", map[string]any{"q_name": "zubin ag"}},
 		{"q name that matches nothing", map[string]any{"q_name": "zzz"}},
 	}
 	var rows []pgtest.SortGateRow
@@ -100,6 +101,8 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 				want = []string{"idx_uvc_state_geo_created"}
 			case f.name == "q mobile" && c.index == "idx_uvc_created":
 				want, sorts, bound = []string{"idx_uvc_mobile"}, 1, "the contacts that ever held one mobile number: the live one and the rejected ones before it, a handful"
+			case f.name == "q rare name" && c.index == "idx_uvc_created":
+				want, sorts, bound = []string{"idx_uvc_name_key"}, 1, "the contacts whose name starts with a prefix that few have (about ten of 20,500 here): the name index is in name order, so the created_at order needs its Sort, which the planner takes only while it estimates the prefix small (a common prefix walks idx_uvc_created in order, row anil ph); the Sort sees the prefix's matches, never the table"
 			case f.name == "q name that matches nothing" && c.index == "idx_uvc_created":
 				want, sorts, bound = []string{"idx_uvc_name_key"}, 1, "the contacts whose name starts with a prefix the planner finds nearly empty: a name that matches nothing reads no row (a prefix it finds common walks idx_uvc_created)"
 			}
@@ -310,7 +313,7 @@ func seedHandledContacts(t *testing.T, n int) {
 	if _, err := owner.Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
 			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END,
-		       (ARRAY['Anil','Rakesh','Meera','Sunita','Vikram'])[1 + g % 5] || ' ' || (ARRAY['Pharma','Traders','Medicos'])[1 + g % 3],
+		       CASE WHEN g % 1999 = 5 THEN 'Zubin Aggarwal' ELSE (ARRAY['Anil','Rakesh','Meera','Sunita','Vikram'])[1 + g % 5] || ' ' || (ARRAY['Pharma','Traders','Medicos'])[1 + g % 3] END,
 		       '+9188' || lpad(g::text, 8, '0'), '411001',
 		       (ARRAY['Pune','Panaji','Surat','Kochi','Amritsar','Delhi'])[1 + g % 6], 'Pune',
 		       (ARRAY['Maharashtra','Goa','Gujarat','Kerala','Punjab','Delhi'])[1 + g % 6], true, true, true, 'PCD', 'Allopathic', 'Upto25000', 'Within15Days',
