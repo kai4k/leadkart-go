@@ -43,6 +43,7 @@ type supplyRig struct {
 	tx       *pg.Transactor
 	contacts *adapters.UnverifiedContactRepository
 	mobiles  *adapters.MobileRegistry
+	numbers  *adapters.DoNotContactRepository
 	reader   *adapters.UnverifiedContactReader
 	create   command.CreateUnverifiedContactHandler
 	edit     command.EditUnverifiedContactHandler
@@ -55,7 +56,7 @@ func newSupplyRig(t *testing.T) supplyRig {
 	contacts := adapters.NewUnverifiedContactRepository(pool, tx)
 	mobiles := adapters.NewMobileRegistry(pool)
 	return supplyRig{
-		tx: tx, contacts: contacts, mobiles: mobiles, reader: adapters.NewUnverifiedContactReader(pool, tx),
+		tx: tx, contacts: contacts, mobiles: mobiles, numbers: adapters.NewDoNotContactRepository(pool, tx), reader: adapters.NewUnverifiedContactReader(pool, tx),
 		create: command.NewCreateUnverifiedContactHandler(tx, contacts, mobiles, nowUTC, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 		edit:   command.NewEditUnverifiedContactHandler(tx, contacts, mobiles, nowUTC),
 	}
@@ -205,7 +206,7 @@ func TestSupplyContact_DoNotContactAndEditPersist(t *testing.T) {
 	if err := rig.edit.Handle(t.Context(), command.EditUnverifiedContactCommand{ContactID: id, Form: contactForm(t, "After", "+919811100022"), EditedBy: agent}); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
-	if err := command.NewSetDoNotContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: true, Reason: "asked us to stop", By: agent}); err != nil {
+	if err := rig.setMark().Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: true, Reason: "asked us to stop", By: agent}); err != nil {
 		t.Fatalf("mark: %v", err)
 	}
 	d, err := rig.reader.GetContact(t.Context(), id)
@@ -235,8 +236,8 @@ func TestSupplyContact_DoNotContactAndEditPersist(t *testing.T) {
 
 var emptyCursor pagination.Cursor
 
-// Do-not-contact follows the number: a contact of any state that carries the mark refuses the claim, a rejection keeps the mark,
-// the contact itself may still claim its own number, and lifting the mark frees the number.
+// Do-not-contact follows the number: a number the register marks refuses every claim of it, a rejection keeps the mark, and
+// lifting the mark frees the number.
 func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
 	rig := newSupplyRig(t)
 	const mobile = "+919811100030"
@@ -244,7 +245,7 @@ func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
 	id := rig.created(t, "Asked", mobile)
 	setMark := func(on bool) {
 		t.Helper()
-		if err := command.NewSetDoNotContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: on, Reason: "asked us", By: agent}); err != nil {
+		if err := rig.setMark().Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: on, Reason: "asked us", By: agent}); err != nil {
 			t.Fatalf("mark %v: %v", on, err)
 		}
 	}
@@ -269,8 +270,9 @@ func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
 	if _, _, err := claim(""); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 		t.Errorf("claim after the marked contact was rejected = %v, want ErrDoNotContact: the mark stays on the number", err)
 	}
-	if _, _, err := claim(id); err != nil {
-		t.Errorf("the marked contact's own claim = %v, want it left out", err)
+	// the mark belongs to the number (the register), not to a contact: no claim of it is left out, the contact's own included
+	if _, _, err := claim(id); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("the marked contact's own claim = %v, want ErrDoNotContact: the mark belongs to the number", err)
 	}
 	setMark(false)
 	if h, warned, err := claim(""); err != nil || h != nil || !warned {
@@ -304,4 +306,9 @@ func TestMobileClaim_AVerifiedContactHoldsTheNumberBeforeItsLead(t *testing.T) {
 	if err != nil || h == nil || h.Kind != unverifiedcontact.HolderContact || h.State != "verified" || h.ID != id.String() {
 		t.Errorf("claim of a verified contact's number = %+v, %v; want the contact (verified) as holder", h, err)
 	}
+}
+
+// setMark is the mark handler over the real repositories.
+func (r supplyRig) setMark() command.SetDoNotContactHandler {
+	return command.NewSetDoNotContactHandler(r.tx, r.contacts, r.numbers, nowUTC)
 }

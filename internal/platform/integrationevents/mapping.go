@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
@@ -81,10 +82,11 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC:  e.At.UTC(),
 		}, nil
 
-	case unverifiedcontact.DoNotContactSetEvent:
+	case donotcontact.ChangedEvent:
 		return ContactDoNotContactSetV1{
-			ContactID:      e.ContactID.String(),
-			PlatformLeadID: e.PlatformLeadID,
+			ContactID:      e.ViaContactID.String(),
+			MobileE164:     e.Mobile,
+			Version:        e.Version,
 			On:             e.On,
 			Reason:         e.Reason,
 			ByMembershipID: e.By.String(),

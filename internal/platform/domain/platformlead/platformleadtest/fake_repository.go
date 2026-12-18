@@ -21,7 +21,10 @@
 package platformleadtest
 
 import (
+	"cmp"
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -197,3 +200,23 @@ func clone(v *platformlead.PlatformLead) *platformlead.PlatformLead {
 		CreatedAt:              v.CreatedAt(),
 	})
 }
+
+// LeadIDsByMobile implements [platformlead.MobileFinder]: the ids of the stored leads holding the number, oldest first.
+func (r *FakeRepository) LeadIDsByMobile(_ context.Context, mobile string) ([]platformlead.ID, error) {
+	var found []*platformlead.PlatformLead
+	for _, l := range r.Store {
+		if l.Form().MobileE164() == mobile {
+			found = append(found, l)
+		}
+	}
+	slices.SortFunc(found, func(a, b *platformlead.PlatformLead) int {
+		return cmp.Or(a.CreatedAt().Compare(b.CreatedAt()), strings.Compare(a.ID().String(), b.ID().String()))
+	})
+	out := make([]platformlead.ID, 0, len(found))
+	for _, l := range found {
+		out = append(out, l.ID())
+	}
+	return out, nil
+}
+
+var _ platformlead.MobileFinder = (*FakeRepository)(nil)

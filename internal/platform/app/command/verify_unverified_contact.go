@@ -138,6 +138,9 @@ func (h VerifyUnverifiedContactHandler) Handle(
 		lead, err := platformlead.NewFromUnverifiedContact(
 			leadID, cmd.ContactID, c.Form(), cmd.VerifiedBy, platformlead.Publish{
 				Tier: tier.Code, SaleLimit: tier.DefaultSaleLimit, BasePricePaisa: tier.BasePricePaisa, VerifiedVia: platformlead.ViaCall,
+				// the lead starts at the register's version the contact was verified at (read under the number's lock, off): it follows
+				// only the changes after it
+				DoNotContactVersion: c.DoNotContact().Version,
 			}, now,
 		)
 		if err != nil {

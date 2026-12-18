@@ -82,7 +82,7 @@ func (r *UnverifiedContactReader) ListContacts(
 				out = append(out, contactView(row))
 			}
 		}
-		return nil
+		return markViews(ctx, q, out)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("unverified contacts reader: list: %w", err)
@@ -111,6 +111,14 @@ func (r *UnverifiedContactReader) GetContact(ctx context.Context, id unverifiedc
 			return err
 		}
 		d = contactDetail(row)
+		mark, err := doNotContactOf(ctx, q, row.MobileE164)
+		if err != nil {
+			return err
+		}
+		d.DoNotContact = mark.On
+		if mark.Version > 0 { // a number never marked has no entry
+			d.DoNotContactMark = query.ContactDNC{On: mark.On, Reason: mark.Reason, SetAt: &mark.SetAt, SetByID: mark.SetBy.String()}
+		}
 		holders, err := q.ListMobileHolders(ctx, db.ListMobileHoldersParams{Mobile: row.MobileE164, ExceptID: pgconv.PgUUID(uid)})
 		if err != nil {
 			return err
@@ -186,7 +194,7 @@ func contactView(row db.PlatformUnverifiedContact) query.UnverifiedContactView {
 	return query.UnverifiedContactView{
 		ID: uuidStringIfValid(row.ID), State: row.State, ContactName: row.ContactName, MobileE164: row.MobileE164, City: row.City,
 		StateGeo: row.StateGeo, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedByMembershipID: uuidStringIfValid(row.CreatedByMembershipID),
-		DoNotContact: row.DoNotContact, CallbackAt: pgconv.TimePtrFromPg(row.BusyCallbackAt), CallbackEndAt: pgconv.TimePtrFromPg(row.BusyCallbackEndAt),
+		CallbackAt: pgconv.TimePtrFromPg(row.BusyCallbackAt), CallbackEndAt: pgconv.TimePtrFromPg(row.BusyCallbackEndAt),
 	}
 }
 
@@ -198,9 +206,6 @@ func contactDetail(row db.PlatformUnverifiedContact) query.ContactDetail {
 		ProductRanges: row.ProductRanges, DosageForms: row.DosageForms, OrderValue: row.OrderValue, BuyTimeline: row.BuyTimeline,
 		PlatformLeadID: uuidStringIfValid(row.PlatformLeadID), VerifiedAt: pgconv.TimePtrFromPg(row.VerifiedAt),
 		RejectedAt: pgconv.TimePtrFromPg(row.RejectedAt),
-		DoNotContactMark: query.ContactDNC{
-			On: row.DoNotContact, Reason: row.DncReason, SetAt: pgconv.TimePtrFromPg(row.DncSetAt), SetByID: uuidStringIfValid(row.DncSetBy),
-		},
 	}
 }
 
@@ -215,4 +220,28 @@ func compareContacts(a, b query.UnverifiedContactView, sort listquery.Sort) int 
 		return -c
 	}
 	return c
+}
+
+// markViews sets the do-not-contact flag of a page of contacts from the register, in one read of the numbers they hold (the
+// list statements stay one ordered walk of their index; the register is read by its primary key for the page only).
+func markViews(ctx context.Context, q *db.Queries, views []query.UnverifiedContactView) error {
+	if len(views) == 0 {
+		return nil
+	}
+	mobiles := make([]string, 0, len(views))
+	for _, v := range views {
+		mobiles = append(mobiles, v.MobileE164)
+	}
+	rows, err := q.ListDoNotContactNumbers(ctx, mobiles)
+	if err != nil {
+		return fmt.Errorf("do not contact numbers: %w", err)
+	}
+	marked := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		marked[row.MobileE164] = row.Marked
+	}
+	for i := range views {
+		views[i].DoNotContact = marked[views[i].MobileE164]
+	}
+	return nil
 }

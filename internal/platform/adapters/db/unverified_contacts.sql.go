@@ -22,43 +22,6 @@ func (q *Queries) CountContactCalls(ctx context.Context, contactID pgtype.UUID) 
 	return count, err
 }
 
-const findDoNotContactByMobile = `-- name: FindDoNotContactByMobile :many
-SELECT id
-FROM   platform.unverified_contacts
-WHERE  mobile_e164 = $1::text
-  AND  do_not_contact
-  AND  id <> $2::uuid
-LIMIT  1
-`
-
-type FindDoNotContactByMobileParams struct {
-	Mobile   string
-	ExceptID pgtype.UUID
-}
-
-// A contact of any state that carries the do-not-contact mark and holds this mobile number, other than the one given (the nil
-// uuid for none). The mark is the person's request about their phone, so it follows the number past a rejection; lifting it on
-// the contact that holds it frees the number. Served by idx_uvc_mobile.
-func (q *Queries) FindDoNotContactByMobile(ctx context.Context, arg FindDoNotContactByMobileParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, findDoNotContactByMobile, arg.Mobile, arg.ExceptID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.UUID
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const findLeadByMobile = `-- name: FindLeadByMobile :many
 SELECT id, listing_state, created_at
 FROM   platform.platform_leads
@@ -187,7 +150,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 `
@@ -227,10 +190,6 @@ func (q *Queries) GetUnverifiedContactByID(ctx context.Context, id pgtype.UUID) 
 		&i.VerifiedByMembershipID,
 		&i.RejectedAt,
 		&i.RejectedByMembershipID,
-		&i.DoNotContact,
-		&i.DncReason,
-		&i.DncSetAt,
-		&i.DncSetBy,
 		&i.ContactNameKey,
 		&i.CityKey,
 	)
@@ -247,7 +206,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE
@@ -290,10 +249,6 @@ func (q *Queries) GetUnverifiedContactByIDForUpdate(ctx context.Context, id pgty
 		&i.VerifiedByMembershipID,
 		&i.RejectedAt,
 		&i.RejectedByMembershipID,
-		&i.DoNotContact,
-		&i.DncReason,
-		&i.DncSetAt,
-		&i.DncSetBy,
 		&i.ContactNameKey,
 		&i.CityKey,
 	)
@@ -311,8 +266,7 @@ INSERT INTO platform.unverified_contacts (
     order_value, buy_timeline,
     created_at, created_by_membership_id,
     verified_at, verified_by_membership_id,
-    rejected_at, rejected_by_membership_id,
-    do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+    rejected_at, rejected_by_membership_id
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
@@ -322,8 +276,7 @@ INSERT INTO platform.unverified_contacts (
     $24, $25,
     $26, $27,
     $28, $29,
-    $30, $31,
-    $32, $33, $34, $35
+    $30, $31
 )
 `
 
@@ -359,10 +312,6 @@ type InsertUnverifiedContactParams struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
-	DoNotContact           bool
-	DncReason              string
-	DncSetAt               pgtype.Timestamptz
-	DncSetBy               pgtype.UUID
 }
 
 // Platform module — UnverifiedContact queries. Per ADR 0059.
@@ -399,10 +348,6 @@ func (q *Queries) InsertUnverifiedContact(ctx context.Context, arg InsertUnverif
 		arg.VerifiedByMembershipID,
 		arg.RejectedAt,
 		arg.RejectedByMembershipID,
-		arg.DoNotContact,
-		arg.DncReason,
-		arg.DncSetAt,
-		arg.DncSetBy,
 	)
 	return err
 }
@@ -517,7 +462,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
@@ -604,10 +549,6 @@ func (q *Queries) ListContactsByCallback(ctx context.Context, arg ListContactsBy
 			&i.VerifiedByMembershipID,
 			&i.RejectedAt,
 			&i.RejectedByMembershipID,
-			&i.DoNotContact,
-			&i.DncReason,
-			&i.DncSetAt,
-			&i.DncSetBy,
 			&i.ContactNameKey,
 			&i.CityKey,
 		); err != nil {
@@ -631,7 +572,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
@@ -717,10 +658,6 @@ func (q *Queries) ListContactsNewest(ctx context.Context, arg ListContactsNewest
 			&i.VerifiedByMembershipID,
 			&i.RejectedAt,
 			&i.RejectedByMembershipID,
-			&i.DoNotContact,
-			&i.DncReason,
-			&i.DncSetAt,
-			&i.DncSetBy,
 			&i.ContactNameKey,
 			&i.CityKey,
 		); err != nil {
@@ -745,7 +682,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  ($1::text IS NULL OR state = $1::text)
 AND    (NOT $2::boolean OR (state = 'busy' AND busy_callback_at <= $3::timestamptz))
@@ -836,10 +773,6 @@ func (q *Queries) ListContactsOldest(ctx context.Context, arg ListContactsOldest
 			&i.VerifiedByMembershipID,
 			&i.RejectedAt,
 			&i.RejectedByMembershipID,
-			&i.DoNotContact,
-			&i.DncReason,
-			&i.DncSetAt,
-			&i.DncSetBy,
 			&i.ContactNameKey,
 			&i.CityKey,
 		); err != nil {
@@ -926,8 +859,7 @@ UPDATE platform.unverified_contacts SET
     contact_name = $11, mobile_e164 = $12, email = $13, pincode = $14, city = $15, district = $16, state_geo = $17, street = $18,
     has_drug_licence = $19, has_gst = $20, gst_number = $21, has_pan = $22, pan_number = $23,
     business_type = $24, medicine_system = $25, product_ranges = $26, dosage_forms = $27,
-    order_value = $28, buy_timeline = $29,
-    do_not_contact = $30, dnc_reason = $31, dnc_set_at = $32, dnc_set_by = $33
+    order_value = $28, buy_timeline = $29
 WHERE id = $1
 `
 
@@ -961,10 +893,6 @@ type UpdateUnverifiedContactParams struct {
 	DosageForms            []string
 	OrderValue             string
 	BuyTimeline            string
-	DoNotContact           bool
-	DncReason              string
-	DncSetAt               pgtype.Timestamptz
-	DncSetBy               pgtype.UUID
 }
 
 func (q *Queries) UpdateUnverifiedContact(ctx context.Context, arg UpdateUnverifiedContactParams) error {
@@ -998,10 +926,6 @@ func (q *Queries) UpdateUnverifiedContact(ctx context.Context, arg UpdateUnverif
 		arg.DosageForms,
 		arg.OrderValue,
 		arg.BuyTimeline,
-		arg.DoNotContact,
-		arg.DncReason,
-		arg.DncSetAt,
-		arg.DncSetBy,
 	)
 	return err
 }

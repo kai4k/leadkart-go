@@ -1672,10 +1672,11 @@ orders.write_off_posted.v1 write_off_id string required
 platform.contact_do_not_contact_set.v1 $ object required
 platform.contact_do_not_contact_set.v1 by_membership_id string required
 platform.contact_do_not_contact_set.v1 contact_id string required
+platform.contact_do_not_contact_set.v1 mobile_e164 string required
 platform.contact_do_not_contact_set.v1 occurred_at_utc string required
 platform.contact_do_not_contact_set.v1 on boolean required
-platform.contact_do_not_contact_set.v1 platform_lead_id string optional
 platform.contact_do_not_contact_set.v1 reason string required
+platform.contact_do_not_contact_set.v1 version integer required
 platform.lead_entitlement_set.v1 $ object required
 platform.lead_entitlement_set.v1 allowance_total integer? optional
 platform.lead_entitlement_set.v1 daily_cap integer? optional

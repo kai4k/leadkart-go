@@ -236,6 +236,8 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 		MaskedPincode:          platformlead.MaskPincode(f.Pincode()),
 		SearchTokens:           l.SearchTokens(),
 		Version:                li.Version,
+		DncVersion:             li.DoNotContactVersion,
+		DncOn:                  li.DoNotContactOn,
 	})
 	if err != nil {
 		return fmt.Errorf("platform lead repo: insert: %w", err)
@@ -284,6 +286,8 @@ func updatePlatformLeadRow(ctx context.Context, q *db.Queries, l *platformlead.P
 		UnlistedReason:     li.UnlistedReason,
 		SearchTokens:       l.SearchTokens(),
 		Version:            li.Version,
+		DncVersion:         li.DoNotContactVersion,
+		DncOn:              li.DoNotContactOn,
 	})
 	if err != nil {
 		return fmt.Errorf("platform lead repo: update: %w", err)
@@ -401,6 +405,7 @@ func rowToPlatformLead(row db.GetPlatformLeadByIDRow, purchases []*platformlead.
 			PriceOverridePaisa: row.PriceOverridePaisa, PurchaseCount: int(row.PurchaseCount), CurrentPricePaisa: row.CurrentPricePaisa,
 			VerifiedVia: platformlead.VerifiedVia(row.VerifiedVia), LastVerifiedAt: pgconv.TimeFromPg(row.LastVerifiedAt),
 			Consent: consent, PublicNote: row.PublicNote, UnlistedReason: row.UnlistedReason, Version: row.Version,
+			DoNotContactVersion: row.DncVersion, DoNotContactOn: row.DncOn,
 		},
 		Purchases:              purchases,
 		VerifiedAt:             pgconv.TimeFromPg(row.VerifiedAt),
@@ -430,4 +435,24 @@ func nilIfEmptySlice(s []string) []string {
 		return nil
 	}
 	return s
+}
+
+// LeadIDsByMobile answers the ids of every lead that holds the number, oldest first: the leads that follow the number's
+// do-not-contact mark. It reads in its own platform transaction (the policy hides a lead nobody bought from any other scope).
+func (r *PlatformLeadRepository) LeadIDsByMobile(ctx context.Context, mobile string) ([]platformlead.ID, error) {
+	var out []platformlead.ID
+	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ListLeadIDsByMobile(ctx, mobile)
+		if err != nil {
+			return err
+		}
+		for _, id := range rows {
+			out = append(out, platformlead.ID(uuidStringIfValid(id)))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("platform lead repo: lead ids by mobile: %w", err)
+	}
+	return out, nil
 }

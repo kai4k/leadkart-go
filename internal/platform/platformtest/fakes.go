@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact/donotcontacttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -299,4 +300,13 @@ type FakeMobileRegistry = unverifiedcontacttest.FakeMobileRegistry
 // NewFakeMobileRegistry forwards to the canonical constructor.
 func NewFakeMobileRegistry(contacts *FakeUnverifiedContactRepository) *FakeMobileRegistry {
 	return unverifiedcontacttest.NewFakeMobileRegistry(contacts)
+}
+
+// FakeDoNotContactRepository aliases the canonical in-memory do-not-contact register.
+type FakeDoNotContactRepository = donotcontacttest.FakeRepository
+
+// NewFakeDoNotContactRepository answers the register the fake contacts read their mark from: the contacts and the register
+// are one store of marks, as the adapter's contacts read the register under the number's lock.
+func NewFakeDoNotContactRepository(contacts *FakeUnverifiedContactRepository) *FakeDoNotContactRepository {
+	return contacts.Numbers
 }

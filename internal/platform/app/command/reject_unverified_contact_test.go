@@ -113,12 +113,10 @@ func TestRejectUnverifiedContact_ANewContactMarkedDoNotContact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if err := c.ChangeDoNotContact(true, "asked us to stop calling", agentID, nowFunc()); err != nil {
-		t.Fatalf("seed mark: %v", err)
-	}
 	if err := contacts.Add(t.Context(), c); err != nil {
 		t.Fatalf("seed add: %v", err)
 	}
+	markNumber(t, contacts, cID, agentID)
 
 	h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
 	if err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: cID, Reason: "wrong number", RejectedBy: agentID}); err != nil {

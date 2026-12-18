@@ -25,12 +25,12 @@ func ownerConn(t *testing.T) *pgx.Conn {
 	return owner
 }
 
-// contactCopyColumns are the columns of a contact a bulk copy writes: every one but the generated name key, which Postgres
+// contactCopyColumns are the columns of a contact a bulk copy writes: every one but the generated name and city keys, which Postgres
 // computes.
 const contactCopyColumns = `id, state, rejection_reason, busy_callback_at, busy_callback_end_at, platform_lead_id, contact_name, mobile_e164, email,
 	pincode, city, district, state_geo, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system,
 	product_ranges, dosage_forms, order_value, buy_timeline, created_at, created_by_membership_id, verified_at, verified_by_membership_id,
-	rejected_at, rejected_by_membership_id, do_not_contact, dnc_reason, dnc_set_at, dnc_set_by`
+	rejected_at, rejected_by_membership_id`
 
 // bulkLeadStatements copy the one real contact and the one real lead n times: a tenth of the leads unlisted, three tenths
 // sold out, the rest with slots; prices, times, states, ranks, sale limits (an eighth exclusive, a quarter of five slots) and

@@ -10,8 +10,7 @@ INSERT INTO platform.unverified_contacts (
     order_value, buy_timeline,
     created_at, created_by_membership_id,
     verified_at, verified_by_membership_id,
-    rejected_at, rejected_by_membership_id,
-    do_not_contact, dnc_reason, dnc_set_at, dnc_set_by
+    rejected_at, rejected_by_membership_id
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6,
@@ -21,8 +20,7 @@ INSERT INTO platform.unverified_contacts (
     $24, $25,
     $26, $27,
     $28, $29,
-    $30, $31,
-    $32, $33, $34, $35
+    $30, $31
 );
 
 -- name: UpdateUnverifiedContact :exec
@@ -39,8 +37,7 @@ UPDATE platform.unverified_contacts SET
     contact_name = $11, mobile_e164 = $12, email = $13, pincode = $14, city = $15, district = $16, state_geo = $17, street = $18,
     has_drug_licence = $19, has_gst = $20, gst_number = $21, has_pan = $22, pan_number = $23,
     business_type = $24, medicine_system = $25, product_ranges = $26, dosage_forms = $27,
-    order_value = $28, buy_timeline = $29,
-    do_not_contact = $30, dnc_reason = $31, dnc_set_at = $32, dnc_set_by = $33
+    order_value = $28, buy_timeline = $29
 WHERE id = $1;
 
 -- name: GetUnverifiedContactByID :one
@@ -53,7 +50,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1;
 
@@ -75,7 +72,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
@@ -101,7 +98,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
@@ -127,7 +124,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  (sqlc.narg(state)::text IS NULL OR state = sqlc.narg(state)::text)
 AND    (NOT sqlc.arg(callback_due)::boolean OR (state = 'busy' AND busy_callback_at <= sqlc.arg(now_at)::timestamptz))
@@ -205,17 +202,6 @@ WHERE  mobile_e164 = sqlc.arg(mobile)::text
 ORDER  BY created_at, id
 LIMIT  1;
 
--- name: FindDoNotContactByMobile :many
--- A contact of any state that carries the do-not-contact mark and holds this mobile number, other than the one given (the nil
--- uuid for none). The mark is the person's request about their phone, so it follows the number past a rejection; lifting it on
--- the contact that holds it frees the number. Served by idx_uvc_mobile.
-SELECT id
-FROM   platform.unverified_contacts
-WHERE  mobile_e164 = sqlc.arg(mobile)::text
-  AND  do_not_contact
-  AND  id <> sqlc.arg(except_id)::uuid
-LIMIT  1;
-
 -- name: GetUnverifiedContactByIDForUpdate :one
 -- Row-locks the contact for a write: two writers of one contact queue here, so each decides (compares and claims a mobile
 -- number, applies a transition) on what the other left, never on a copy the other has made stale.
@@ -228,7 +214,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       do_not_contact, dnc_reason, dnc_set_at, dnc_set_by, contact_name_key, city_key
+       contact_name_key, city_key
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE;

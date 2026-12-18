@@ -1381,6 +1381,16 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
+// The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.
+type PlatformDoNotContactNumber struct {
+	MobileE164 string
+	Marked     bool
+	Reason     string
+	Version    int64
+	SetBy      pgtype.UUID
+	SetAt      pgtype.Timestamptz
+}
+
 // A company's marketplace account: wallet in paisa + the entitlement staff set (design w2-marketplace, call 2). One aggregate under one row lock. Tenant reads own row, writes are platform-scoped. Never deleted.
 type PlatformLeadAccount struct {
 	TenantID                 pgtype.UUID
@@ -1491,6 +1501,8 @@ type PlatformPlatformLead struct {
 	Version                int64
 	MaskedName             string
 	MaskedPincode          string
+	DncVersion             int64
+	DncOn                  bool
 }
 
 // Lead Agent work queue. Platform-only (no tenant). State machine: new → in_call → verified | rejected | busy. On verified, a platform_leads row is created in the same tx.
@@ -1526,10 +1538,6 @@ type PlatformUnverifiedContact struct {
 	VerifiedByMembershipID pgtype.UUID
 	RejectedAt             pgtype.Timestamptz
 	RejectedByMembershipID pgtype.UUID
-	DoNotContact           bool
-	DncReason              string
-	DncSetAt               pgtype.Timestamptz
-	DncSetBy               pgtype.UUID
 	ContactNameKey         *string
 	CityKey                *string
 }

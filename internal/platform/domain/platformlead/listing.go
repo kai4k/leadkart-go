@@ -67,6 +67,9 @@ type Publish struct {
 	VerifiedVia        VerifiedVia
 	Consent            *Consent
 	PublicNote         string
+	// DoNotContactVersion is the do-not-contact register's version the lead was verified at (the contact was not marked then): the
+	// lead follows only the changes newer than it.
+	DoNotContactVersion int64
 }
 
 // maxPublicNote bounds the note a company sees beside the lead.
@@ -86,6 +89,10 @@ type listing struct {
 	publicNote     string
 	unlistedReason string
 	version        int64
+
+	// the last do-not-contact change of the lead's number the lead applied (the register's version, and the state it set)
+	dncVersion int64
+	dncOn      bool
 }
 
 // ListingSnapshot is the persistence form of the listing facts.
@@ -102,6 +109,10 @@ type ListingSnapshot struct {
 	PublicNote         string
 	UnlistedReason     string
 	Version            int64
+
+	// DoNotContactVersion and DoNotContactOn: the last change of the number's mark the lead applied.
+	DoNotContactVersion int64
+	DoNotContactOn      bool
 }
 
 func newListing(p Publish, now time.Time) (listing, error) {
@@ -125,6 +136,7 @@ func newListing(p Publish, now time.Time) (listing, error) {
 	li := listing{
 		state: Listed, saleLimit: p.SaleLimit, basePrice: p.BasePricePaisa, override: cloneInt64(p.PriceOverridePaisa),
 		verifiedVia: p.VerifiedVia, lastVerifiedAt: now, consent: p.Consent, publicNote: strings.TrimSpace(p.PublicNote), version: 1,
+		dncVersion: p.DoNotContactVersion,
 	}
 	li.currentPrice = li.priceFor(0)
 	return li, nil
@@ -135,6 +147,7 @@ func listingFromSnapshot(s ListingSnapshot) listing {
 		state: s.State, saleLimit: s.SaleLimit, basePrice: s.BasePricePaisa, override: cloneInt64(s.PriceOverridePaisa),
 		purchaseCount: s.PurchaseCount, currentPrice: s.CurrentPricePaisa, verifiedVia: s.VerifiedVia,
 		lastVerifiedAt: s.LastVerifiedAt, consent: s.Consent, publicNote: s.PublicNote, unlistedReason: s.UnlistedReason, version: s.Version,
+		dncVersion: s.DoNotContactVersion, dncOn: s.DoNotContactOn,
 	}
 }
 
@@ -165,6 +178,7 @@ func (l *PlatformLead) Listing() ListingSnapshot {
 		State: li.state, SaleLimit: li.saleLimit, BasePricePaisa: li.basePrice, PriceOverridePaisa: cloneInt64(li.override),
 		PurchaseCount: li.purchaseCount, CurrentPricePaisa: li.currentPrice, VerifiedVia: li.verifiedVia,
 		LastVerifiedAt: li.lastVerifiedAt, Consent: li.consent, PublicNote: li.publicNote, UnlistedReason: li.unlistedReason, Version: li.version,
+		DoNotContactVersion: li.dncVersion, DoNotContactOn: li.dncOn,
 	}
 }
 
@@ -326,3 +340,25 @@ type ListingChangedEvent struct {
 }
 
 func (ListingChangedEvent) isPlatformLeadEvent() {}
+
+// UnlistedForDoNotContact is the reason a lead carries when its number's do-not-contact mark takes it off the marketplace.
+const UnlistedForDoNotContact = "do_not_contact"
+
+// FollowDoNotContact applies a change of the lead's number's do-not-contact mark, given the register's version after it. The
+// lead applies a change only when its version is newer than the last one it applied, so a late, repeated or out-of-order
+// delivery changes nothing (a stale "on" after a newer "off" never unlists the lead). Turning the mark on takes a listed lead off the
+// marketplace; turning it off lists nothing (a person relists, and relisting refuses while [PlatformLead.DoNotContactOn]). It
+// answers whether the change was newer, which is whether the row needs writing.
+func (l *PlatformLead) FollowDoNotContact(version int64, on bool, now time.Time) (applied bool, err error) {
+	if version <= l.listing.dncVersion {
+		return false, nil
+	}
+	l.listing.dncVersion, l.listing.dncOn = version, on
+	if on {
+		return true, l.Unlist(UnlistedForDoNotContact, now)
+	}
+	return true, nil
+}
+
+// DoNotContactOn reports whether the lead's own record of its number's mark is on: the last change it applied turned it on.
+func (l *PlatformLead) DoNotContactOn() bool { return l.listing.dncOn }

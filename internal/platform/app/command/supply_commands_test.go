@@ -10,6 +10,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/verificationcall"
 	"github.com/leadkart/leadkart-go/internal/platform/platformtest"
 )
 
@@ -144,7 +145,7 @@ func TestSetDoNotContact_SetsLiftsAndRefusesBlank(t *testing.T) {
 	contacts := platformtest.NewFakeUnverifiedContactRepository()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	id, _ := seedNewContact(t, contacts)
-	h := command.NewSetDoNotContactHandler(contacts, nowFunc)
+	h := setHandler(contacts)
 
 	if err := h.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: true, Reason: "asked us to stop", By: agent}); err != nil {
 		t.Fatal(err)
@@ -152,11 +153,11 @@ func TestSetDoNotContact_SetsLiftsAndRefusesBlank(t *testing.T) {
 	if c, _ := contacts.GetByID(t.Context(), id); !c.DoNotContact().On {
 		t.Error("mark = off, want on")
 	}
-	before := len(contacts.DrainedEvents)
+	before := len(contacts.Numbers.DrainedEvents)
 	if err := h.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: true, Reason: "again", By: agent}); err != nil {
 		t.Fatal(err)
 	}
-	if len(contacts.DrainedEvents) != before {
+	if len(contacts.Numbers.DrainedEvents) != before {
 		t.Error("setting the mark again recorded an event, want none")
 	}
 	if err := h.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: false, Reason: "they called back", By: agent}); err != nil {
@@ -185,7 +186,7 @@ func TestCreate_RefusedWhileAContactOnTheNumberCarriesTheMark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := command.NewSetDoNotContactHandler(contacts, nowFunc)
+	set := setHandler(contacts)
 	if err := set.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: first.ContactID, On: true, Reason: "asked us to stop", By: agent}); err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestEdit_RefusedOntoAMarkedNumberAndOffAMarkedContactsNumber(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := command.NewSetDoNotContactHandler(contacts, nowFunc)
+	set := setHandler(contacts)
 	if err := set.Handle(t.Context(), command.SetDoNotContactCommand{ContactID: marked.ContactID, On: true, Reason: "asked us to stop", By: agent}); err != nil {
 		t.Fatal(err)
 	}
@@ -299,5 +300,85 @@ func TestEdit_ComparesAndClaimsTheMobileInsideTheLockedUpdate(t *testing.T) {
 	}
 	if len(claimer.locked) != 1 || !claimer.locked[0] {
 		t.Errorf("claims inside the lock = %v, want one, inside", claimer.locked)
+	}
+}
+
+// setHandler is the mark handler over the fakes: the contacts and the register are one store of marks.
+func setHandler(contacts *platformtest.FakeUnverifiedContactRepository) command.SetDoNotContactHandler {
+	return command.NewSetDoNotContactHandler(platformtest.NewFakeUnitOfWork(contacts), contacts, platformtest.NewFakeDoNotContactRepository(contacts), nowFunc)
+}
+
+// markNumber marks the number of a stored contact as staff do, through the register.
+func markNumber(t *testing.T, contacts *platformtest.FakeUnverifiedContactRepository, id unverifiedcontact.ID, by unverifiedcontact.MembershipID) {
+	t.Helper()
+	if err := setHandler(contacts).Handle(t.Context(), command.SetDoNotContactCommand{ContactID: id, On: true, Reason: "asked us to stop", By: by}); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+}
+
+// The mark belongs to the number, not to the record staff marked it through. The review's sequence: X is created and rejected, Y
+// is created on the same number (a warning, not a refusal), staff mark X; a call on Y is refused (Y obeys the mark though it
+// was never marked itself), and so are its verification and its callback. Lifting the mark through X lets Y be called again.
+func TestSetDoNotContact_MarksTheNumberSoALiveTwinObeysIt(t *testing.T) {
+	t.Parallel()
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
+	create, _ := createHandler(contacts)
+	const mobile = "+919800000071"
+	x, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "X", mobile), CreatedBy: agent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.NewRejectUnverifiedContactHandler(contacts, nowFunc).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: x.ContactID, Reason: "wrong", RejectedBy: agent}); err != nil {
+		t.Fatal(err)
+	}
+	y, err := create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: formWith(t, "Y", mobile), CreatedBy: agent})
+	if err != nil || !y.PreviouslyRejected {
+		t.Fatalf("create Y = %+v, %v; want it allowed with the rejected warning", y, err)
+	}
+	markNumber(t, contacts, x.ContactID, agent)
+
+	calls := platformtest.NewFakeVerificationCallRepository()
+	logCall := command.NewLogVerificationCallHandler(platformtest.NewFakeUnitOfWork(contacts), calls, contacts, nowFunc,
+		func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) })
+	callY := func() error {
+		_, err := logCall.Handle(t.Context(), command.LogVerificationCallCommand{ContactID: y.ContactID, Outcome: verificationcall.OutcomeNoAnswer, LoggedBy: agent})
+		return err
+	}
+	if err := callY(); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Fatalf("a call on the live twin of a marked number = %v, want ErrDoNotContact", err)
+	}
+	if got, _ := contacts.GetByID(t.Context(), y.ContactID); !got.DoNotContact().On || got.State() != unverifiedcontact.StateNew {
+		t.Errorf("Y shows mark %v in state %s; want the number's mark on and the contact untouched", got.DoNotContact().On, got.State())
+	}
+	verify := command.NewVerifyUnverifiedContactHandler(platformtest.NewFakeUnitOfWork(contacts), contacts, platformtest.NewFakePlatformLeadRepository(),
+		platformtest.NewFakeTierReader(), platformtest.NewFakeOutbox(), nowFunc, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	if _, err := verify.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: y.ContactID, VerifiedBy: agent}); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+		t.Errorf("verify of the live twin of a marked number = %v, want ErrDoNotContact", err)
+	}
+
+	if err := setHandler(contacts).Handle(t.Context(), command.SetDoNotContactCommand{ContactID: x.ContactID, On: false, Reason: "they called us", By: agent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := callY(); err != nil {
+		t.Errorf("a call on Y after the lift = %v, want it allowed", err)
+	}
+	if got, want := len(contacts.Numbers.DrainedEvents), 2; got != want {
+		t.Errorf("register events = %d, want %d (mark and lift, each once)", got, want)
+	}
+}
+
+// Marking writes only the register: no contact is written, so no event but the register's is recorded for the mark.
+func TestSetDoNotContact_WritesOnlyTheRegister(t *testing.T) {
+	t.Parallel()
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	id, _ := seedNewContact(t, contacts)
+	before := len(contacts.DrainedEvents)
+	markNumber(t, contacts, id, unverifiedcontact.MembershipID(ids.NewV7().String()))
+	if len(contacts.DrainedEvents) != before {
+		t.Errorf("the mark wrote the contact: %d events, want %d", len(contacts.DrainedEvents), before)
+	}
+	if len(contacts.Numbers.DrainedEvents) != 1 {
+		t.Errorf("register events = %d, want 1", len(contacts.Numbers.DrainedEvents))
 	}
 }

@@ -133,12 +133,10 @@ func TestLogVerificationCall_RefusedWhileMarkedInEveryState(t *testing.T) {
 			if err := move(c, agentID); err != nil {
 				t.Fatalf("move: %v", err)
 			}
-			if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, nowFunc()); err != nil {
-				t.Fatalf("mark: %v", err)
-			}
 			if err := contacts.Add(t.Context(), c); err != nil {
 				t.Fatalf("seed add: %v", err)
 			}
+			markNumber(t, contacts, cID, agentID)
 			h := command.NewLogVerificationCallHandler(platformtest.NewFakeUnitOfWork(), calls, contacts, nowFunc, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) })
 			_, err = h.Handle(t.Context(), command.LogVerificationCallCommand{ContactID: cID, Outcome: verificationcall.OutcomeNoAnswer, LoggedBy: agentID})
 			if !errors.Is(err, unverifiedcontact.ErrDoNotContact) {

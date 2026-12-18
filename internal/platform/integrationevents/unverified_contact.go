@@ -44,13 +44,16 @@ func (UnverifiedContactEditedV1) Topic() string { return "platform.unverified_co
 // OccurredAt returns the domain timestamp.
 func (e UnverifiedContactEditedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// ContactDoNotContactSetV1 signals staff turned a contact's do-not-contact mark on or off. Platform-scoped. PlatformLeadID
-// is the contact's lead, empty while it has none; the subscriber that takes the lead off the marketplace acts on it when On.
+// ContactDoNotContactSetV1 signals staff turned a number's do-not-contact mark on or off, through ContactID (the contact they were
+// looking at). Platform-scoped. The mark belongs to the number, so the event names it (MobileE164, like the created event) and
+// carries the register's Version after the change: the subscriber that takes the number's leads off the marketplace applies the
+// event to a lead only when the version is newer than the last one the lead applied.
 type ContactDoNotContactSetV1 struct {
 	platformMarker
 
 	ContactID      string    `json:"contact_id"`
-	PlatformLeadID string    `json:"platform_lead_id,omitempty"`
+	MobileE164     string    `json:"mobile_e164"`
+	Version        int64     `json:"version"`
 	On             bool      `json:"on"`
 	Reason         string    `json:"reason"`
 	ByMembershipID string    `json:"by_membership_id"`

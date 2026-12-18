@@ -12,7 +12,7 @@ import (
 )
 
 const getPlatformLeadByID = `-- name: GetPlatformLeadByID :one
-SELECT id, source_contact_id, tier, sale_limit, listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason, version,
+SELECT id, source_contact_id, tier, sale_limit, listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason, version, dnc_version, dnc_on,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
        has_drug_licence, has_gst, gst_number, gst_verified, has_pan, pan_number,
        business_type, medicine_system, product_ranges, dosage_forms,
@@ -39,6 +39,8 @@ type GetPlatformLeadByIDRow struct {
 	PublicNote             string
 	UnlistedReason         string
 	Version                int64
+	DncVersion             int64
+	DncOn                  bool
 	ContactName            string
 	MobileE164             string
 	Email                  string
@@ -84,6 +86,8 @@ func (q *Queries) GetPlatformLeadByID(ctx context.Context, id pgtype.UUID) (GetP
 		&i.PublicNote,
 		&i.UnlistedReason,
 		&i.Version,
+		&i.DncVersion,
+		&i.DncOn,
 		&i.ContactName,
 		&i.MobileE164,
 		&i.Email,
@@ -112,7 +116,7 @@ func (q *Queries) GetPlatformLeadByID(ctx context.Context, id pgtype.UUID) (GetP
 }
 
 const getPlatformLeadByIDForUpdate = `-- name: GetPlatformLeadByIDForUpdate :one
-SELECT id, source_contact_id, tier, sale_limit, listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason, version,
+SELECT id, source_contact_id, tier, sale_limit, listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason, version, dnc_version, dnc_on,
        contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
        has_drug_licence, has_gst, gst_number, gst_verified, has_pan, pan_number,
        business_type, medicine_system, product_ranges, dosage_forms,
@@ -140,6 +144,8 @@ type GetPlatformLeadByIDForUpdateRow struct {
 	PublicNote             string
 	UnlistedReason         string
 	Version                int64
+	DncVersion             int64
+	DncOn                  bool
 	ContactName            string
 	MobileE164             string
 	Email                  string
@@ -187,6 +193,8 @@ func (q *Queries) GetPlatformLeadByIDForUpdate(ctx context.Context, id pgtype.UU
 		&i.PublicNote,
 		&i.UnlistedReason,
 		&i.Version,
+		&i.DncVersion,
+		&i.DncOn,
 		&i.ContactName,
 		&i.MobileE164,
 		&i.Email,
@@ -225,7 +233,8 @@ INSERT INTO platform.platform_leads (
     verified_at, verified_by_membership_id, created_at,
     listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa,
     order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note,
-    phone_key, search_tokens, version, masked_name, masked_pincode
+    phone_key, search_tokens, version, masked_name, masked_pincode,
+    dnc_version, dnc_on
 ) VALUES (
     $1, $2, $3, $4,
     $5, $6, $7, $8, $9, $10, $11, $12,
@@ -235,7 +244,8 @@ INSERT INTO platform.platform_leads (
     $25, $26, $27,
     $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37, $38,
-    $39, $40, $41, $42, $43
+    $39, $40, $41, $42, $43,
+    $44, $45
 )
 `
 
@@ -283,6 +293,8 @@ type InsertPlatformLeadParams struct {
 	Version                int64
 	MaskedName             string
 	MaskedPincode          string
+	DncVersion             int64
+	DncOn                  bool
 }
 
 // Platform module — PlatformLead queries. Per ADR 0059 + ADR 0065 (multi-buyer).
@@ -331,6 +343,8 @@ func (q *Queries) InsertPlatformLead(ctx context.Context, arg InsertPlatformLead
 		arg.Version,
 		arg.MaskedName,
 		arg.MaskedPincode,
+		arg.DncVersion,
+		arg.DncOn,
 	)
 	return err
 }
@@ -340,7 +354,8 @@ UPDATE platform.platform_leads SET
     tier = $2, sale_limit = $3, gst_verified = $4,
     listing_state = $5, base_price_paisa = $6, price_override_paisa = $7, purchase_count = $8,
     current_price_paisa = $9, last_verified_at = $10, verified_via = $11, consent_at = $12,
-    consent_asked_by = $13, public_note = $14, unlisted_reason = $15, search_tokens = $16, version = $17
+    consent_asked_by = $13, public_note = $14, unlisted_reason = $15, search_tokens = $16, version = $17,
+    dnc_version = $18, dnc_on = $19
 WHERE id = $1
 `
 
@@ -362,6 +377,8 @@ type UpdatePlatformLeadListingParams struct {
 	UnlistedReason     string
 	SearchTokens       []string
 	Version            int64
+	DncVersion         int64
+	DncOn              bool
 }
 
 // Every mutable column of the lead row: the listing facts, the slots held, the GST check. The version moves with it.
@@ -384,6 +401,8 @@ func (q *Queries) UpdatePlatformLeadListing(ctx context.Context, arg UpdatePlatf
 		arg.UnlistedReason,
 		arg.SearchTokens,
 		arg.Version,
+		arg.DncVersion,
+		arg.DncOn,
 	)
 	return err
 }

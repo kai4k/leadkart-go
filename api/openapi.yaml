@@ -3823,7 +3823,7 @@ paths:
       description: |
         No call is started, the contact cannot be verified or put on callback (409 `do_not_contact`), and its lead, if it has
         one, comes off the marketplace (event `platform.contact_do_not_contact_set.v1`; a purchase already made is untouched).
-        Marking a marked contact changes nothing. `200` answers the contact as `GET` does.
+        The mark belongs to the number: every contact and lead of it obeys (a lead follows by event version). Marking a marked number changes nothing. `200` answers the contact as `GET` does.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/PathID'

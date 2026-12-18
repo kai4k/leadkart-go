@@ -21,3 +21,9 @@ type Repository interface {
 	// (unsold OR purchased-by-this-tenant OR platform) gates visibility.
 	GetByID(ctx context.Context, id ID) (*PlatformLead, error)
 }
+
+// MobileFinder finds the leads that hold a mobile number: the leads that follow the number's do-not-contact mark.
+type MobileFinder interface {
+	// LeadIDsByMobile answers the ids of every lead holding the number, oldest first.
+	LeadIDsByMobile(ctx context.Context, mobile string) ([]ID, error)
+}

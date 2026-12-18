@@ -114,15 +114,20 @@ func TestEdit_OnlyOpenStates(t *testing.T) {
 	})
 }
 
+// markedContact is a contact whose number carries the mark in the register: the repository shows it to the contact when it loads.
+func markedContact(t *testing.T) *unverifiedcontact.UnverifiedContact {
+	t.Helper()
+	c := newContact(t)
+	c.SeeDoNotContact(unverifiedcontact.DoNotContact{On: true, Reason: "asked us to stop", SetAt: now, SetBy: agentID, Version: 1})
+	return c
+}
+
 func TestDoNotContact_BlocksCallsAndVerify(t *testing.T) {
 	t.Parallel()
 
 	t.Run("a new contact cannot be called", func(t *testing.T) {
 		t.Parallel()
-		c := newContact(t)
-		if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
-			t.Fatal(err)
-		}
+		c := markedContact(t)
 		if err := c.StartCall(now); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 			t.Errorf("StartCall = %v, want ErrDoNotContact", err)
 		}
@@ -133,14 +138,19 @@ func TestDoNotContact_BlocksCallsAndVerify(t *testing.T) {
 		if err := c.StartCall(now); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
-			t.Fatal(err)
-		}
+		c.SeeDoNotContact(unverifiedcontact.DoNotContact{On: true, Reason: "asked us to stop", SetAt: now, SetBy: agentID, Version: 1})
 		if err := c.MarkVerified("01900000-0000-7000-8000-0000000000a1", agentID, now); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 			t.Errorf("MarkVerified = %v, want ErrDoNotContact", err)
 		}
 		if err := c.MarkBusy(now.Add(time.Hour), now.Add(2*time.Hour), now); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 			t.Errorf("MarkBusy = %v, want ErrDoNotContact", err)
+		}
+	})
+	t.Run("a call is refused in any state while the number carries the mark", func(t *testing.T) {
+		t.Parallel()
+		c := markedContact(t)
+		if err := c.RefuseCall(); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
+			t.Errorf("RefuseCall = %v, want ErrDoNotContact", err)
 		}
 	})
 	t.Run("rejecting stays possible", func(t *testing.T) {
@@ -149,64 +159,17 @@ func TestDoNotContact_BlocksCallsAndVerify(t *testing.T) {
 		if err := c.StartCall(now); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
-			t.Fatal(err)
-		}
+		c.SeeDoNotContact(unverifiedcontact.DoNotContact{On: true, Reason: "asked us to stop", SetAt: now, SetBy: agentID, Version: 1})
 		if err := c.MarkRejected("do not contact", agentID, now); err != nil {
 			t.Errorf("MarkRejected = %v, want it allowed", err)
 		}
 	})
-	t.Run("lifting the mark allows calls again and records the lead", func(t *testing.T) {
+	t.Run("once the mark is off the contact can be called again", func(t *testing.T) {
 		t.Parallel()
-		c := newContact(t)
-		if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.ChangeDoNotContact(false, "they called back", agentID, now.Add(time.Minute)); err != nil {
-			t.Fatal(err)
-		}
+		c := markedContact(t)
+		c.SeeDoNotContact(unverifiedcontact.DoNotContact{On: false, Reason: "they called back", SetAt: now, SetBy: agentID, Version: 2})
 		if err := c.StartCall(now); err != nil {
 			t.Errorf("StartCall after lifting = %v, want it allowed", err)
-		}
-		evs := c.PullEvents()
-		if len(evs) != 3 { // set, lifted, call started
-			t.Errorf("events = %d, want 3", len(evs))
-		}
-	})
-	t.Run("setting the same mark twice records once; a reason is required", func(t *testing.T) {
-		t.Parallel()
-		c := newContact(t)
-		if err := c.ChangeDoNotContact(true, "x", agentID, now); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.ChangeDoNotContact(true, "y", agentID, now); err != nil {
-			t.Fatal(err)
-		}
-		if got := c.DoNotContact().Reason; got != "x" {
-			t.Errorf("reason = %q, want the first one kept", got)
-		}
-		if err := c.ChangeDoNotContact(false, "  ", agentID, now); !errors.Is(err, unverifiedcontact.ErrInvalid) {
-			t.Errorf("blank reason = %v, want ErrInvalid", err)
-		}
-	})
-	t.Run("a verified contact's mark carries its lead", func(t *testing.T) {
-		t.Parallel()
-		c := newContact(t)
-		if err := c.StartCall(now); err != nil {
-			t.Fatal(err)
-		}
-		const lead = "01900000-0000-7000-8000-0000000000a1"
-		if err := c.MarkVerified(lead, agentID, now); err != nil {
-			t.Fatal(err)
-		}
-		c.PullEvents()
-		if err := c.ChangeDoNotContact(true, "legal request", agentID, now); err != nil {
-			t.Fatal(err)
-		}
-		evs := c.PullEvents()
-		ev, ok := evs[0].(unverifiedcontact.DoNotContactSetEvent)
-		if len(evs) != 1 || !ok || ev.PlatformLeadID != lead || !ev.On {
-			t.Errorf("events = %#v, want one DoNotContactSetEvent naming the lead", evs)
 		}
 	})
 }
@@ -218,10 +181,7 @@ func TestMarkRejected_FromNewNeedsNoCall(t *testing.T) {
 			t.Parallel()
 			c := newContact(t)
 			if mark {
-				if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
-					t.Fatal(err)
-				}
-				c.PullEvents()
+				c = markedContact(t)
 			}
 			if err := c.MarkRejected("wrong number", agentID, now); err != nil {
 				t.Fatalf("MarkRejected from new = %v, want it allowed", err)
@@ -242,11 +202,7 @@ func TestMarkRejected_FromNewNeedsNoCall(t *testing.T) {
 
 func TestEdit_AMarkedContactKeepsItsNumber(t *testing.T) {
 	t.Parallel()
-	c := newContact(t)
-	if err := c.ChangeDoNotContact(true, "asked us to stop", agentID, now); err != nil {
-		t.Fatal(err)
-	}
-	c.PullEvents()
+	c := markedContact(t)
 	if _, err := c.Edit(formWithName(t, "Renamed Pharma", "+919876543211"), agentID, now); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 		t.Errorf("Edit to another number = %v, want ErrDoNotContact", err)
 	}

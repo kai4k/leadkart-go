@@ -92,8 +92,7 @@ func startLeadPurchaseSteps(t *testing.T, pool *pgxpool.Pool, steps ...string) {
 	ingest := crmsubscribers.NewPurchasedLeadIngestor(crmcommand.NewIngestPurchasedLeadHandler(crmLeads, time.Now,
 		func() crmlead.ID { return crmlead.ID(ids.NewV7().String()) }))
 	var handlers []cqrs.EventHandler
-	all := append(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewUnlistLeadWhileMarkedHandler(tx,
-		platformadapters.NewUnverifiedContactRepository(pool, tx), platformcommand.NewUnlistLeadHandler(leads, time.Now)))), crmsubscribers.Handlers(ingest, nil, nil)...)
+	all := append(platformsubscribers.Handlers(nil, nil, saga, platformsubscribers.NewUnlistLeadOnDoNotContact(platformcommand.NewFollowDoNotContactHandler(leads, leads, time.Now))), crmsubscribers.Handlers(ingest, nil, nil)...)
 	for _, h := range all {
 		if len(steps) == 0 || slices.Contains(steps, h.HandlerName()) {
 			handlers = append(handlers, h)

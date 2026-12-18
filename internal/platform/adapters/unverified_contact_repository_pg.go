@@ -105,7 +105,11 @@ func loadUnverifiedContact(ctx context.Context, q *db.Queries, id unverifiedcont
 		}
 		return nil, fmt.Errorf("unverified contact repo: get: %w", err)
 	}
-	return rowToUnverifiedContact(row)
+	mark, err := doNotContactOf(ctx, q, row.MobileE164)
+	if err != nil {
+		return nil, err
+	}
+	return rowToUnverifiedContact(row, mark)
 }
 
 func insertUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifiedcontact.UnverifiedContact) error {
@@ -150,10 +154,6 @@ func insertUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		VerifiedByMembershipID: pgUUIDOptStr(c.VerifiedByMembershipID().String()),
 		RejectedAt:             pgconv.PgTimestamp(c.RejectedAt()),
 		RejectedByMembershipID: pgUUIDOptStr(c.RejectedByMembershipID().String()),
-		DoNotContact:           c.DoNotContact().On,
-		DncReason:              c.DoNotContact().Reason,
-		DncSetAt:               pgconv.PgTimestamp(c.DoNotContact().SetAt),
-		DncSetBy:               pgUUIDOptStr(c.DoNotContact().SetBy.String()),
 	})
 	if err != nil {
 		return fmt.Errorf("unverified contact repo: insert: %w", err)
@@ -178,10 +178,6 @@ func updateUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		VerifiedByMembershipID: pgUUIDOptStr(c.VerifiedByMembershipID().String()),
 		RejectedAt:             pgconv.PgTimestamp(c.RejectedAt()),
 		RejectedByMembershipID: pgUUIDOptStr(c.RejectedByMembershipID().String()),
-		DoNotContact:           c.DoNotContact().On,
-		DncReason:              c.DoNotContact().Reason,
-		DncSetAt:               pgconv.PgTimestamp(c.DoNotContact().SetAt),
-		DncSetBy:               pgUUIDOptStr(c.DoNotContact().SetBy.String()),
 		ContactName:            f.ContactName(),
 		MobileE164:             f.MobileE164(),
 		Email:                  f.Email(),
@@ -208,7 +204,7 @@ func updateUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 	return nil
 }
 
-func rowToUnverifiedContact(row db.PlatformUnverifiedContact) (*unverifiedcontact.UnverifiedContact, error) {
+func rowToUnverifiedContact(row db.PlatformUnverifiedContact, mark unverifiedcontact.DoNotContact) (*unverifiedcontact.UnverifiedContact, error) {
 	form := leadform.UnmarshalFromDB(leadform.Input{
 		ContactName:    row.ContactName,
 		MobileE164:     row.MobileE164,
@@ -248,12 +244,7 @@ func rowToUnverifiedContact(row db.PlatformUnverifiedContact) (*unverifiedcontac
 		VerifiedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.VerifiedByMembershipID)),
 		RejectedAt:             pgconv.TimeFromPg(row.RejectedAt),
 		RejectedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.RejectedByMembershipID)),
-		DoNotContact: unverifiedcontact.DoNotContact{
-			On:     row.DoNotContact,
-			Reason: row.DncReason,
-			SetAt:  pgconv.TimeFromPg(row.DncSetAt),
-			SetBy:  unverifiedcontact.MembershipID(uuidStringIfValid(row.DncSetBy)),
-		},
+		DoNotContact:           mark,
 	}), nil
 }
 
@@ -315,5 +306,34 @@ func loadUnverifiedContactForUpdate(ctx context.Context, q *db.Queries, id unver
 		}
 		return nil, fmt.Errorf("unverified contact repo: get for update: %w", err)
 	}
-	return rowToUnverifiedContact(row)
+	// The number's lock, then the number's mark: a mark (which takes only the lock) waits for this transaction, so every guard the
+	// callback runs reads the mark as it will stand when the write commits.
+	if err := q.LockMobile(ctx, row.MobileE164); err != nil {
+		return nil, fmt.Errorf("unverified contact repo: lock mobile: %w", err)
+	}
+	mark, err := doNotContactOf(ctx, q, row.MobileE164)
+	if err != nil {
+		return nil, err
+	}
+	return rowToUnverifiedContact(row, mark)
+}
+
+// doNotContactOf reads the register's entry of a number as the contact shows it: off at version 0 when the number was never marked.
+func doNotContactOf(ctx context.Context, q *db.Queries, mobile string) (unverifiedcontact.DoNotContact, error) {
+	rows, err := q.FindDoNotContactNumber(ctx, mobile)
+	if err != nil {
+		return unverifiedcontact.DoNotContact{}, fmt.Errorf("unverified contact repo: do not contact: %w", err)
+	}
+	if len(rows) == 0 { // a number never marked has no row
+		return unverifiedcontact.DoNotContact{}, nil
+	}
+	return markOf(rows[0]), nil
+}
+
+// markOf maps a register row to the mark a contact shows.
+func markOf(row db.PlatformDoNotContactNumber) unverifiedcontact.DoNotContact {
+	return unverifiedcontact.DoNotContact{
+		On: row.Marked, Reason: row.Reason, SetAt: pgconv.TimeFromPg(row.SetAt),
+		SetBy: unverifiedcontact.MembershipID(uuidStringIfValid(row.SetBy)), Version: row.Version,
+	}
 }

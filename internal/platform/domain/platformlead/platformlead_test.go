@@ -471,3 +471,62 @@ func TestSearchTokens_AreTheWordsOfEachValue(t *testing.T) {
 		t.Errorf("words = %v", got)
 	}
 }
+
+func TestFollowDoNotContact_AppliesOnlyNewerVersions(t *testing.T) {
+	t.Parallel()
+	t.Run("on unlists; a newer off lists nothing; a stale on after the newer off does nothing", func(t *testing.T) {
+		t.Parallel()
+		l := newLead(t)
+		if applied, err := l.FollowDoNotContact(1, true, now); err != nil || !applied || l.ListingState() != platformlead.Unlisted || !l.DoNotContactOn() {
+			t.Fatalf("on v1: applied %v, state %s, own mark %v, err %v; want applied, unlisted, on", applied, l.ListingState(), l.DoNotContactOn(), err)
+		}
+		l.Relist(now) // a person relists (Task 15 will refuse it while the lead's own mark is on)
+		if applied, err := l.FollowDoNotContact(2, false, now); err != nil || !applied || l.DoNotContactOn() || l.ListingState() != platformlead.Listed {
+			t.Fatalf("off v2: applied %v, state %s, own mark %v, err %v; want applied, still listed, off", applied, l.ListingState(), l.DoNotContactOn(), err)
+		}
+		// the first "on" delivered again, late: version 1 is older than the 2 the lead applied
+		if applied, err := l.FollowDoNotContact(1, true, now); err != nil || applied || l.ListingState() != platformlead.Listed || l.DoNotContactOn() {
+			t.Errorf("stale on v1: applied %v, state %s, own mark %v, err %v; want nothing changed", applied, l.ListingState(), l.DoNotContactOn(), err)
+		}
+	})
+	t.Run("two events out of order end where the newest says", func(t *testing.T) {
+		t.Parallel()
+		l := newLead(t)
+		// off v2 arrives before on v1
+		if _, err := l.FollowDoNotContact(2, false, now); err != nil {
+			t.Fatal(err)
+		}
+		if applied, err := l.FollowDoNotContact(1, true, now); err != nil || applied {
+			t.Fatalf("on v1 after off v2: applied %v, err %v; want ignored", applied, err)
+		}
+		if l.ListingState() != platformlead.Listed || l.DoNotContactOn() {
+			t.Errorf("state %s, own mark %v; want listed and off (the newest change is the off)", l.ListingState(), l.DoNotContactOn())
+		}
+	})
+	t.Run("the same version twice is applied once", func(t *testing.T) {
+		t.Parallel()
+		l := newLead(t)
+		if applied, _ := l.FollowDoNotContact(3, true, now); !applied {
+			t.Fatal("first delivery not applied")
+		}
+		l.PullEvents()
+		if applied, err := l.FollowDoNotContact(3, true, now); err != nil || applied || len(l.PullEvents()) != 0 {
+			t.Errorf("replay: applied %v, err %v; want nothing applied and no event", applied, err)
+		}
+	})
+	t.Run("a lead published at version 4 ignores the changes up to 4", func(t *testing.T) {
+		t.Parallel()
+		pub := platformleadtest.Publish()
+		pub.DoNotContactVersion = 4
+		l, err := platformlead.NewFromUnverifiedContact(leadID, contactID, sampleForm(t), agentID, pub, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if applied, _ := l.FollowDoNotContact(3, true, now); applied || l.ListingState() != platformlead.Listed {
+			t.Errorf("an older on (v3) before the lead existed unlisted it or was applied")
+		}
+		if applied, _ := l.FollowDoNotContact(5, true, now); !applied || l.ListingState() != platformlead.Unlisted {
+			t.Errorf("on v5 = applied %v, state %s; want applied and unlisted", applied, l.ListingState())
+		}
+	})
+}
