@@ -17,12 +17,11 @@ type StalledState struct {
 	Retry string
 }
 
-// The registry is keyed by cause ([query.StallCause]): a producer is a DTO field of this package's dto.go, and a stall is asked through
+// StalledStates is every state the order and receipt reads call stalled. It is keyed by cause ([query.StallCause]): a producer is a DTO field of this package's dto.go, and a stall is asked through
 // query.stalled (stalled_causes_test.go refuses a direct SagaStalled call in orders), so a new cause with no state fails. What it cannot see (M8): the
 // purchase module (ports/convert.go) and dispatch call messaging.SagaStalled directly and have no registry, a DTO with another JSON name or in another
 // package is not scanned, and a new kind of wait that reuses an existing cause constant passes: the cause is the reviewer's call, the test only
 // proves that every declared cause has its route and its end-to-end scenario.
-// StalledStates is every state the order and receipt reads call stalled.
 var StalledStates = []StalledState{
 	{
 		Cause:     query.StallTokenPending,
