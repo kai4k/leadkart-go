@@ -5079,6 +5079,7 @@ paths:
             manual: ['created:desc']
             missing: ['created:desc']
             handover: ['created:desc']
+            imported: ['created:desc']
         - name: stage
           in: query
           schema: { type: array, items: { type: string, enum: [new, contacted, interested, negotiation, converted, lost] } }

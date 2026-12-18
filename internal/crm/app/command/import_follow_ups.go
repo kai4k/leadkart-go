@@ -206,7 +206,6 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 	}
 	parsed := make(map[int]parsedCall, len(rows))
 	leadOf := make(map[int]string, len(rows))
-	var keySet crmlead.OwnerKeySet
 	for i := range rows {
 		if out[i].State != "" {
 			continue
@@ -224,21 +223,10 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		}
 		out[i].Notes = p.noted
 		parsed[i], leadOf[i] = p, id
-		if p.by.keys.Mobile != "" {
-			keySet.Mobiles = append(keySet.Mobiles, p.by.keys.Mobile)
-		}
-		if p.by.keys.Email != "" {
-			keySet.Emails = append(keySet.Emails, p.by.keys.Email)
-		}
 	}
-	var matches OwnerMatches
-	if !keySet.IsEmpty() {
-		if h.members == nil {
-			return nil, nil, nil, nil, errOwnersNotWired
-		}
-		if matches, err = h.members.MembersByOwnerKeys(ctx, tenantID, keySet); err != nil {
-			return nil, nil, nil, nil, fmt.Errorf("import follow-ups: members: %w", err)
-		}
+	matches, err := h.matchMembers(ctx, tenantID, parsed)
+	if err != nil {
+		return nil, nil, nil, nil, err
 	}
 	importer := bulkimport.AuthorOf(actor)
 	var made []*calllog.CallLog
@@ -260,19 +248,12 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		}
 		out[i].Notes = append(out[i].Notes, p.by.notes...)
 		if mode != decideDry {
-			origin, err := bulkimport.NewOrigin(req.ImportID, rows[i].Key)
+			c, touch, err := h.fileCall(tenantID, req.ImportID, rows[i].Key, now, p, leadOf[i], by, byName)
 			if err != nil {
 				return nil, nil, nil, nil, fmt.Errorf("import follow-ups: row %d: %w", i, err)
 			}
-			c, err := calllog.NewImported(h.newID(), tenantID, crmlead.ID(leadOf[i]), p.outcome, p.notes, by, byName, origin.ImportID.String(), origin.SourceKey, p.at, now)
-			if err != nil {
-				return nil, nil, nil, nil, fmt.Errorf("import follow-ups: row %d: %w", i, err)
-			}
-			made = append(made, c)
+			made, touches = append(made, c), append(touches, touch...)
 			out[i].ID = c.ID().String()
-			if lid, err := uuid.Parse(leadOf[i]); err == nil {
-				touches = append(touches, integrationevents.FollowUpTouch{LeadID: lid, At: p.at})
-			}
 		}
 		out[i].State = bulkimport.StateCreated
 	}
@@ -284,6 +265,48 @@ func (h ImportFollowUpsHandler) decide(ctx context.Context, tenantID tenant.ID, 
 		return nil, nil, nil, nil, err
 	}
 	return out, made, touches, holds, nil
+}
+
+// matchMembers finds the members the parsed rows name as the caller, by mobile or email.
+func (h ImportFollowUpsHandler) matchMembers(ctx context.Context, tenantID tenant.ID, parsed map[int]parsedCall) (OwnerMatches, error) {
+	var keySet crmlead.OwnerKeySet
+	for _, p := range parsed {
+		if p.by.keys.Mobile != "" {
+			keySet.Mobiles = append(keySet.Mobiles, p.by.keys.Mobile)
+		}
+		if p.by.keys.Email != "" {
+			keySet.Emails = append(keySet.Emails, p.by.keys.Email)
+		}
+	}
+	if keySet.IsEmpty() {
+		return OwnerMatches{}, nil
+	}
+	if h.members == nil {
+		return OwnerMatches{}, errOwnersNotWired
+	}
+	m, err := h.members.MembersByOwnerKeys(ctx, tenantID, keySet)
+	if err != nil {
+		return OwnerMatches{}, fmt.Errorf("import follow-ups: members: %w", err)
+	}
+	return m, nil
+}
+
+// fileCall builds the call a landed row makes and the touch its lead gets (none when the lead id is not a UUID).
+func (h ImportFollowUpsHandler) fileCall(tenantID tenant.ID, importID uuid.UUID, key string, now time.Time, p parsedCall, leadID, by, byName string,
+) (*calllog.CallLog, []integrationevents.FollowUpTouch, error) {
+	origin, err := bulkimport.NewOrigin(importID, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := calllog.NewImported(h.newID(), tenantID, crmlead.ID(leadID), p.outcome, p.notes, by, byName, origin.ImportID.String(), origin.SourceKey, p.at, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	var touches []integrationevents.FollowUpTouch
+	if lid, err := uuid.Parse(leadID); err == nil {
+		touches = append(touches, integrationevents.FollowUpTouch{LeadID: lid, At: p.at})
+	}
+	return c, touches, nil
 }
 
 // parents resolves the lead keys the rows name: the leads that carry them, and on a dry run the keys the run assumes.
@@ -311,8 +334,8 @@ func normaliseFollowUp(r ImportFollowUpRow, now time.Time) (parsedCall, []bulkim
 	var p parsedCall
 	var reasons []bulkimport.Reason
 	s := strings.TrimSpace(r.CalledAt)
-	switch {
-	case s == "":
+	switch s {
+	case "":
 		reasons = append(reasons, bulkimport.Reason{Code: bulkimport.CodeRequired, Field: fieldCalledAt})
 	default:
 		at, ok := readCallTime(s)
