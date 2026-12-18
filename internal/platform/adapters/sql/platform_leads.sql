@@ -12,7 +12,7 @@ INSERT INTO platform.platform_leads (
     verified_at, verified_by_membership_id, created_at,
     listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa,
     order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note,
-    phone_key, search_tokens, version, masked_name, masked_pincode,
+    search_tokens, version, masked_name, masked_pincode,
     dnc_version, dnc_on
 ) VALUES (
     $1, $2, $3, $4,
@@ -23,8 +23,8 @@ INSERT INTO platform.platform_leads (
     $25, $26, $27,
     $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37, $38,
-    $39, $40, $41, $42, $43,
-    $44, $45
+    $39, $40, $41, $42,
+    $43, $44
 )
 ON CONFLICT DO NOTHING;
 

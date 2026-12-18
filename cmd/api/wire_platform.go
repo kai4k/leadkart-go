@@ -28,7 +28,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	mobiles := platformadapters.NewMobileRegistry(pool)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
-	leads := platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(platformadapters.NewPhoneKeyer(deps.PhoneKeySecret)))
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	accountReader := platformadapters.NewLeadAccountReader(pool, tx)

@@ -41,8 +41,6 @@ type hostDeps struct {
 	Cache *cache.HybridCache
 	// HeldRows is every per-row import kind's HeldRowReader, bound to the imports module's inbox.
 	HeldRows bridges.HeldRows
-	// PhoneKeySecret is the server secret the lead phone stand-ins derive from; empty keeps the phone key column NULL.
-	PhoneKeySecret []byte
 }
 
 // newHostDeps builds the host dependencies over one pool: its transactor is the one every module's

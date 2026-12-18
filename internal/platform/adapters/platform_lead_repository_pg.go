@@ -22,27 +22,14 @@ import (
 // PlatformLeadRepository is the pgx/sqlc implementation of
 // [platformlead.Repository].
 type PlatformLeadRepository struct {
-	pool  *pgxpool.Pool
-	tx    *pg.Transactor
-	q     *db.Queries
-	phone PhoneKeyer
-}
-
-// PlatformLeadOption configures the repository.
-type PlatformLeadOption func(*PlatformLeadRepository)
-
-// WithPhoneKeyer sets the keyer of the lead's phone stand-in (the column stays NULL without one).
-func WithPhoneKeyer(k PhoneKeyer) PlatformLeadOption {
-	return func(r *PlatformLeadRepository) { r.phone = k }
+	pool *pgxpool.Pool
+	tx   *pg.Transactor
+	q    *db.Queries
 }
 
 // NewPlatformLeadRepository wires the repository.
-func NewPlatformLeadRepository(pool *pgxpool.Pool, tx *pg.Transactor, opts ...PlatformLeadOption) *PlatformLeadRepository {
-	r := &PlatformLeadRepository{pool: pool, tx: tx, q: db.New(pool)}
-	for _, o := range opts {
-		o(r)
-	}
-	return r
+func NewPlatformLeadRepository(pool *pgxpool.Pool, tx *pg.Transactor) *PlatformLeadRepository {
+	return &PlatformLeadRepository{pool: pool, tx: tx, q: db.New(pool)}
 }
 
 // Add satisfies [platformlead.Repository].
@@ -237,7 +224,6 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 		ConsentAt:              consentAt,
 		ConsentAskedBy:         consentBy,
 		PublicNote:             li.PublicNote,
-		PhoneKey:               r.phone.Key(f.MobileE164()),
 		MaskedName:             platformlead.MaskName(f.ContactName()),
 		MaskedPincode:          platformlead.MaskPincode(f.Pincode()),
 		SearchTokens:           l.SearchTokens(),

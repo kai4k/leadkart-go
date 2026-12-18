@@ -1629,7 +1629,6 @@ type PlatformLeadPurchase struct {
 	ListPricePaisa        int64
 	FailureCode           string
 	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 	CrmLeadID             pgtype.UUID
 	CrmLinkedExisting     bool
 	ConfirmedAt           pgtype.Timestamptz
@@ -1689,7 +1688,6 @@ type PlatformPlatformLead struct {
 	ConsentAskedBy         pgtype.UUID
 	PublicNote             string
 	UnlistedReason         string
-	PhoneKey               []byte
 	SearchTokens           []string
 	Version                int64
 	MaskedName             string

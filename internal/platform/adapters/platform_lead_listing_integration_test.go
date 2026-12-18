@@ -38,7 +38,7 @@ func newLeadFixture(t *testing.T) leadFixture {
 	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
-	repo := adapters.NewPlatformLeadRepository(pool, tx, adapters.WithPhoneKeyer(adapters.NewPhoneKeyer([]byte("test-secret"))))
+	repo := adapters.NewPlatformLeadRepository(pool, tx)
 	id := seedPlatformLead(t, repo, adapters.NewUnverifiedContactRepository(pool, tx), tx)
 	return leadFixture{t: t, tx: tx, repo: repo, id: id}
 }
@@ -75,16 +75,15 @@ func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
 		t.Errorf("rank = %d", got.OrderValueRank())
 	}
 	var tokens []string
-	var keyLen int
 	err = f.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		p, _ := pg.TxFromContext(ctx)
-		return p.QueryRow(ctx, `SELECT search_tokens, coalesce(length(phone_key), 0) FROM platform.platform_leads WHERE id = $1`, f.id.String()).Scan(&tokens, &keyLen)
+		return p.QueryRow(ctx, `SELECT search_tokens FROM platform.platform_leads WHERE id = $1`, f.id.String()).Scan(&tokens)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tokens) != 3 || tokens[0] != "antibiotics" || keyLen != 32 {
-		t.Errorf("search tokens %v phone key length %d, want the lower-cased city, district, state and ranges and a 32-byte key", tokens, keyLen)
+	if len(tokens) != 3 || tokens[0] != "antibiotics" {
+		t.Errorf("search tokens %v, want the lower-cased city, district, state and ranges", tokens)
 	}
 }
 
