@@ -30,7 +30,7 @@ import (
 // and the detail of Y show the mark from the register.
 func TestDoNotContact_TheMarkOfARejectedContactReachesItsLiveTwin(t *testing.T) {
 	rig := newSupplyRig(t)
-	const mobile = "+919811100701"
+	mobile := uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	x := rig.created(t, "Xavier Pharma", mobile)
 	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: x, Reason: "wrong", RejectedBy: agent}); err != nil {
@@ -75,7 +75,7 @@ func TestDoNotContact_TheMarkOfARejectedContactReachesItsLiveTwin(t *testing.T) 
 // behind it (Postgres reports the second writer waiting on the lock); when the mark commits the create reads it and is refused.
 func TestDoNotContact_AMarkRacingACreateOfTheNumber(t *testing.T) {
 	rig := newSupplyRig(t)
-	const mobile = "+919811100702"
+	mobile := uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	x := rig.created(t, "Xavier Pharma", mobile)
 
