@@ -33,7 +33,7 @@ The calls already made on a lead, sent to `POST /api/v1/crm/follow-ups/bulk`. Se
 |---|---|
 | `source_key` | The exporter's stable key of the call; required; one call is one key. |
 | `lead_key` | The `source_key` of the lead the call is on; required. |
-| `called_at` | `YYYY-MM-DD` (10:00 India time) or `YYYY-MM-DD HH:MM`; required, never in the future. |
+| `date` | `YYYY-MM-DD` (10:00 India time; today is allowed), `YYYY-MM-DD HH:MM` (India time) or RFC 3339; required, never in the future. |
 | `outcome` | connected, busy, interested, converted or other. Blank or unknown lands as other (unknown with a `mapped_to_other` note). |
 | `notes` | The call's notes, at most 4000 bytes. |
 | `by_mobile`, `by_email`, `by_name` | The member who called, by mobile or sign-in email, never by name; the name is kept when nobody matches. With none of them the call is filed under the importer. |

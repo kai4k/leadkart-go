@@ -26,7 +26,7 @@ const followUpsBulkURL = "/api/v1/crm/follow-ups/bulk"
 // the stored answer; and the same key again is already_there.
 func TestE2E_FollowUpsImport_WaitsForItsLeadThenLandsAndRaisesLastContact(t *testing.T) {
 	r := newConformanceRig(t, conformanceOpts{})
-	waiting := crmcommand.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01 15:30", Outcome: "Connected", Notes: "spoke to the owner"}
+	waiting := crmcommand.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01 15:30", Outcome: "Connected", Notes: "spoke to the owner"}
 	imp := uuid.New()
 	res := r.post(t, followUpsBulkURL, bulkimport.LandingRequest[crmcommand.ImportFollowUpRow]{ImportID: imp, FileName: "leads.xlsx", LastChunk: true,
 		Rows: []crmcommand.ImportFollowUpRow{waiting}})
@@ -56,7 +56,7 @@ func TestE2E_FollowUpsImport_WaitsForItsLeadThenLandsAndRaisesLastContact(t *tes
 	})
 
 	// a call for a lead that is there lands at once, and the same command replays
-	row2 := crmcommand.ImportFollowUpRow{Key: "F2", LeadKey: "L1", CalledAt: "2026-12-02", Outcome: "no such label"}
+	row2 := crmcommand.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-02", Outcome: "no such label"}
 	cmd, again := uuid.NewString(), uuid.New()
 	send := func() httpResp {
 		return r.f.doWithHeaders(t, http.MethodPost, followUpsBulkURL, r.owner.AccessToken,

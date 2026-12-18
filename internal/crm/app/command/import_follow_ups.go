@@ -23,11 +23,11 @@ import (
 // ImportFollowUpRow is one row of the lead follow-ups kind (leads workbook v1, the Follow-ups sheet): a call
 // already made on a lead of the Leads sheet, every value a string, parsed here.
 type ImportFollowUpRow struct {
-	Key      string `json:"source_key"`
-	LeadKey  string `json:"lead_key"`
-	CalledAt string `json:"called_at"`
-	Outcome  string `json:"outcome,omitzero"`
-	Notes    string `json:"notes,omitzero"`
+	Key     string `json:"source_key"`
+	LeadKey string `json:"lead_key"`
+	Date    string `json:"date"`
+	Outcome string `json:"outcome,omitzero"`
+	Notes   string `json:"notes,omitzero"`
 	// ByMobile and ByEmail name the member who made the call (matched as an owner is); ByName is the name the
 	// file gave, kept when nobody matched.
 	ByMobile string `json:"by_mobile,omitzero"`
@@ -42,10 +42,10 @@ func (r ImportFollowUpRow) SourceKey() string { return r.Key }
 func (r ImportFollowUpRow) Label() string { return r.LeadKey }
 
 const (
-	fieldLeadKey  = "lead_key"
-	fieldCalledAt = "called_at"
-	fieldOutcome  = "outcome"
-	fieldByName   = "by_name"
+	fieldLeadKey = "lead_key"
+	fieldDate    = "date"
+	fieldOutcome = "outcome"
+	fieldByName  = "by_name"
 	// noteMappedToOther is the note of an outcome label that is none of the catalogue's: the call lands as other.
 	noteMappedToOther = "mapped_to_other"
 	// followUpNotesMax is the call's notes bound, in bytes.
@@ -333,14 +333,17 @@ func (h ImportFollowUpsHandler) parents(ctx context.Context, tid tenant.ID, req 
 func normaliseFollowUp(r ImportFollowUpRow, now time.Time) (parsedCall, []bulkimport.Reason) {
 	var p parsedCall
 	var reasons []bulkimport.Reason
-	s := strings.TrimSpace(r.CalledAt)
+	s := strings.TrimSpace(r.Date)
 	switch s {
 	case "":
-		reasons = append(reasons, bulkimport.Reason{Code: bulkimport.CodeRequired, Field: fieldCalledAt})
+		reasons = append(reasons, bulkimport.Reason{Code: bulkimport.CodeRequired, Field: fieldDate})
 	default:
-		at, ok := readCallTime(s)
-		if !ok || at.After(now) {
-			reasons = append(reasons, bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: fieldCalledAt})
+		at, dateOnly, ok := readCallTime(s)
+		if !ok || inFuture(at, dateOnly, now) {
+			reasons = append(reasons, bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: fieldDate})
+		}
+		if dateOnly && at.After(now) {
+			at = now // today, before 10:00: the call happened already, so it is filed at the import
 		}
 		p.at = at
 	}
@@ -370,11 +373,25 @@ func normaliseFollowUp(r ImportFollowUpRow, now time.Time) (parsedCall, []bulkim
 	return p, reasons
 }
 
-// readCallTime reads YYYY-MM-DD (10:00 India time) or YYYY-MM-DD HH:MM.
-func readCallTime(s string) (time.Time, bool) {
+// readCallTime reads YYYY-MM-DD (10:00 India time) or YYYY-MM-DD HH:MM, or RFC 3339.
+func readCallTime(s string) (at time.Time, dateOnly, ok bool) {
 	if d, ok := bulkimport.ParseDate(s); ok {
-		return time.Date(d.Year(), d.Month(), d.Day(), followUpClockHour, 0, 0, 0, companyZone).UTC(), true
+		return time.Date(d.Year(), d.Month(), d.Day(), followUpClockHour, 0, 0, 0, companyZone).UTC(), true, true
 	}
-	t, err := time.ParseInLocation("2006-01-02 15:04", s, companyZone)
-	return t.UTC(), err == nil
+	if t, err := time.ParseInLocation("2006-01-02 15:04", s, companyZone); err == nil {
+		return t.UTC(), false, true
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	return t.UTC(), false, err == nil
+}
+
+// inFuture reports whether a call read as at is after now: a date alone is compared by the company's day (a call dated
+// today is never in the future), a time by the instant.
+func inFuture(at time.Time, dateOnly bool, now time.Time) bool {
+	if dateOnly {
+		y, m, d := at.In(companyZone).Date()
+		ny, nm, nd := now.In(companyZone).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).After(time.Date(ny, nm, nd, 0, 0, 0, 0, time.UTC))
+	}
+	return at.After(now)
 }

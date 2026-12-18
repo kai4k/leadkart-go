@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -47,8 +48,8 @@ func TestImportFollowUps_LinksToTheLeadByKey(t *testing.T) {
 	lead := r.keyedLead(t, "L1")
 
 	res := r.land(t,
-		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "connected", Notes: "spoke"},
-		command.ImportFollowUpRow{Key: "F2", LeadKey: "NOPE", CalledAt: "2026-12-01"})
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01", Outcome: "connected", Notes: "spoke"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "NOPE", Date: "2026-12-01"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
 	require.Equal(t, bulkimport.CodeWaitingFor, res.Rows[1].Reasons[0].Code)
 	require.Equal(t, "lead_key", res.Rows[1].Reasons[0].Field)
@@ -69,7 +70,7 @@ func TestImportFollowUps_ReplayIsAlreadyThere(t *testing.T) {
 	t.Parallel()
 	r := newFollowUpsRig(owners{})
 	r.keyedLead(t, "L1")
-	row := command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01 15:30"}
+	row := command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01 15:30"}
 	first := r.land(t, row)
 	again := r.land(t, row)
 	require.Equal(t, []bulkimport.State{bulkimport.StateAlreadyThere}, states(again))
@@ -86,10 +87,10 @@ func TestImportFollowUps_ByMatchesOrKeepsTheName(t *testing.T) {
 	r.keyedLead(t, "L1")
 
 	res := r.land(t,
-		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01", ByMobile: ownMobile},
-		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", CalledAt: "2026-12-01", ByEmail: "ghost@x.test", ByName: "Ghost Rep"},
-		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "very strange"},
-		command.ImportFollowUpRow{Key: "F4", LeadKey: "L1", CalledAt: "2031-01-01"})
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01", ByMobile: ownMobile},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-01", ByEmail: "ghost@x.test", ByName: "Ghost Rep"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", Date: "2026-12-01", Outcome: "very strange"},
+		command.ImportFollowUpRow{Key: "F4", LeadKey: "L1", Date: "2031-01-01"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
 
 	byKey := map[string]*calllog.CallLog{}
@@ -110,9 +111,9 @@ func TestImportFollowUps_OutcomeLabelsMap(t *testing.T) {
 	r := newFollowUpsRig(owners{})
 	r.keyedLead(t, "L1")
 	res := r.land(t,
-		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "Connected"},
-		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "BUSY"},
-		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", CalledAt: "2026-12-01", Outcome: "interested"})
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01", Outcome: "Connected"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-01", Outcome: "BUSY"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", Date: "2026-12-01", Outcome: "interested"})
 	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateCreated}, states(res))
 	got := map[string]calllog.Outcome{}
 	for _, c := range r.calls.ByID {
@@ -129,4 +130,42 @@ func (r *followUpsRig) keyedLead(t *testing.T, key string) *crmlead.CrmLead {
 	require.NoError(t, err)
 	require.NoError(t, r.leads.Add(t.Context(), lead))
 	return lead
+}
+
+// The row member is `date`: it decodes from the wire name, and reads a date, a date and time, or RFC 3339.
+func TestImportFollowUps_DateMemberAndFormats(t *testing.T) {
+	t.Parallel()
+	var row command.ImportFollowUpRow
+	require.NoError(t, json.Unmarshal([]byte(`{"source_key":"F1","lead_key":"L1","date":"2026-12-01T10:00:00Z","outcome":"busy"}`), &row))
+	require.Equal(t, "2026-12-01T10:00:00Z", row.Date)
+
+	r := newFollowUpsRig(owners{})
+	r.keyedLead(t, "L1")
+	res := r.land(t, row,
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-02"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", Date: "2026-12-02 11:15"},
+		command.ImportFollowUpRow{Key: "F4", LeadKey: "L1", Date: "last tuesday"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateCreated, bulkimport.StateToFix}, states(res))
+	require.Equal(t, bulkimport.Reason{Code: bulkimport.CodeInvalid, Field: "date"}, res.Rows[3].Reasons[0])
+	at := map[string]time.Time{}
+	for _, c := range r.calls.ByID {
+		at[c.SourceKey()] = c.LoggedAt()
+	}
+	require.Equal(t, time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), at["F1"])
+	require.Equal(t, time.Date(2026, 12, 2, 5, 45, 0, 0, time.UTC), at["F3"])
+}
+
+// A call dated today is not in the future before 10:00 India time: a date alone is compared by the company's day.
+func TestImportFollowUps_ADateAloneForTodayIsNotFutureBeforeTenIST(t *testing.T) {
+	t.Parallel()
+	early := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC) // 08:30 IST
+	r := newFollowUpsRig(owners{})
+	r.h = command.NewImportFollowUpsHandler(crmleadtest.InlineTenantUoW{}, r.calls, r.leads, heldRows{}, r.events,
+		func() time.Time { return early }, func() calllog.ID { return calllog.ID(uuid.NewString()) }, uuid.New).WithMembers(owners{})
+	r.keyedLead(t, "L1")
+	res := r.land(t,
+		command.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-10"},
+		command.ImportFollowUpRow{Key: "F2", LeadKey: "L1", Date: "2026-12-11"},
+		command.ImportFollowUpRow{Key: "F3", LeadKey: "L1", Date: "2026-12-10 09:00"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateCreated, bulkimport.StateToFix, bulkimport.StateToFix}, states(res))
 }

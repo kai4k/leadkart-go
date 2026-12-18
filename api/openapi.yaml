@@ -9600,13 +9600,13 @@ paths:
       description: |
         Leads workbook importer (`docs/import/leads-workbook-v1.md`, sheet Follow-ups). CRM owns the `lead_follow_ups` kind:
         each row is a call already made on a lead of the Leads sheet (`lead_key`, its `source_key`), landing in the lead's
-        call history (`GET /crm/leads/{id}/call-logs`). The chunk contract is the customers one (`POST /crm/customers/bulk`).
+        call history (`GET /crm/leads/{id}/calls`). The chunk contract is the customers one (`POST /crm/customers/bulk`).
 
         A row whose lead's key has not landed yet is `to_fix` with `waiting_for` (`ref` names the lead, kind `leads`) and
-        holds in the Import inbox; it lands by itself once the lead does (the cascade). A dry run takes the lead keys in
+        holds in the Import inbox; it lands when the owner retries it after the lead has landed (a commit never releases waiting rows; a retry of a held lead row does). A dry run takes the lead keys in
         `assume_keys.leads` as landed. Every row ends `created`, `already_there` (its `source_key` landed before) or
-        `to_fix`: `required` on `source_key` or `lead_key`, `required` / `invalid` on `called_at` (`YYYY-MM-DD`, read as 10:00
-        India time, or `YYYY-MM-DD HH:MM`; never in the future), `waiting_for` on `lead_key`.
+        `to_fix`: `required` on `source_key` or `lead_key`, `required` / `invalid` on `date` (`YYYY-MM-DD`, read as 10:00
+        India time, today allowed; `YYYY-MM-DD HH:MM` India time; or RFC 3339; never in the future), `waiting_for` on `lead_key`.
 
         `outcome` is a label of the call catalogue (Connected, No answer, Busy, Wrong number, Not interested, Interested,
         Callback requested, Converted, Other, in any case); another label lands as `other` with a `mapped_to_other` note.
@@ -14321,7 +14321,7 @@ components:
       properties:
         source_key: { type: string, description: "The exporter's stable key of the call (at most 200 characters); required." }
         lead_key: { type: string, description: "The `source_key` of the lead the call was on (kind `leads`); required. A key that has not landed yet makes the row wait for it." }
-        called_at: { type: string, description: "When the call happened: `YYYY-MM-DD` (10:00 India time) or `YYYY-MM-DD HH:MM`; required, never in the future." }
+        date: { type: string, description: "When the call happened: `YYYY-MM-DD` (10:00 India time; today is allowed), `YYYY-MM-DD HH:MM` (India time) or RFC 3339; required, never in the future." }
         outcome: { type: string, description: "Connected, No answer, Busy, Wrong number, Not interested, Interested, Callback requested, Converted or Other; another label lands as `other` with a `mapped_to_other` note." }
         notes: { type: string, description: "At most 4000 bytes; longer is left out with a note." }
         by_mobile: { type: string, description: "The member who made the call, by the mobile on their membership; matched as an owner is." }
