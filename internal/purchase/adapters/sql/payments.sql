@@ -165,7 +165,7 @@ ORDER  BY p.paid_on DESC, p.id DESC;
 -- The supplier payments list sorted by the payment's date, newest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 -- indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 -- and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByDateDesc, the payments already read by key left out).
--- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+-- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 WITH RECURSIVE walk AS (
     SELECT x.id, x.paid_on, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_supplier_ids')::uuid[]) AS party) f
@@ -214,12 +214,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR n.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR f.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR f.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.paid_on
@@ -292,7 +302,7 @@ ORDER  BY p.paid_on ASC, p.id ASC;
 -- The supplier payments list sorted by the payment's date, oldest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 -- indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 -- and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByDateAsc, the payments already read by key left out).
--- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+-- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 WITH RECURSIVE walk AS (
     SELECT x.id, x.paid_on, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_supplier_ids')::uuid[]) AS party) f
@@ -341,12 +351,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR n.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR f.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR f.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.paid_on
@@ -419,7 +439,7 @@ ORDER  BY p.amount_paise DESC, p.id DESC;
 -- The supplier payments list sorted by the payment's amount, largest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 -- indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 -- and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByAmountDesc, the payments already read by key left out).
--- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+-- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 WITH RECURSIVE walk AS (
     SELECT x.id, x.amount_paise, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_supplier_ids')::uuid[]) AS party) f
@@ -468,12 +488,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR n.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR f.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR f.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
@@ -546,7 +576,7 @@ ORDER  BY p.amount_paise ASC, p.id ASC;
 -- The supplier payments list sorted by the payment's amount, smallest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 -- indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 -- and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByAmountAsc, the payments already read by key left out).
--- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+-- The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 WITH RECURSIVE walk AS (
     SELECT x.id, x.amount_paise, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_supplier_ids')::uuid[]) AS party) f
@@ -595,12 +625,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR n.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('paid_from')::date IS NULL OR f.paid_on >= sqlc.narg('paid_from')::date)
+              AND    (sqlc.narg('paid_to')::date IS NULL OR f.paid_on <= sqlc.narg('paid_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
@@ -623,18 +663,28 @@ ORDER  BY p.amount_paise ASC, p.id ASC;
 
 
 -- name: CountPaymentSearchKeys :one
--- How many payments a typed text matches by their number or their reference, counting at most probe_limit of each (the reader asks for one more than the most a search may read, key_limit): the list refuses a text that matches more (search_too_broad), so ListSupplierPaymentsMatching never reads a truncated set.
+-- How many payments a typed text matches by their number or their reference, among the ones the read asks for (its supplier, status, method and date filters), counting at most probe_limit of each (the reader asks for one more than the most a search may read, key_limit): the list refuses a text that matches more (search_too_broad), so ListSupplierPaymentsMatching never reads a truncated set.
 SELECT count(*)::int AS matches
 FROM (
     (SELECT n.id FROM purchase.supplier_payments n
      WHERE  n.tenant_id = sqlc.arg('tenant_id')
      AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR n.supplier_id = sqlc.narg('supplier_id'))
+     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+     AND    (sqlc.narg('paid_from')::date IS NULL OR n.paid_on >= sqlc.narg('paid_from')::date)
+     AND    (sqlc.narg('paid_to')::date IS NULL OR n.paid_on <= sqlc.narg('paid_to')::date)
      LIMIT  sqlc.arg('probe_limit'))
     UNION ALL
     (SELECT f.id FROM purchase.supplier_payments f
      WHERE  f.tenant_id = sqlc.arg('tenant_id')
      AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
      AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+     AND    (sqlc.narg('supplier_id')::uuid IS NULL OR f.supplier_id = sqlc.narg('supplier_id'))
+     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+     AND    (sqlc.narg('paid_from')::date IS NULL OR f.paid_on >= sqlc.narg('paid_from')::date)
+     AND    (sqlc.narg('paid_to')::date IS NULL OR f.paid_on <= sqlc.narg('paid_to')::date)
      LIMIT  sqlc.arg('probe_limit'))) k;
 
 -- name: CashPaidToSupplierOn :one

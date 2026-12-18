@@ -263,7 +263,7 @@ ORDER  BY p.received_on DESC, p.id DESC;
 -- and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByDateDesc, the
 -- receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 -- keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
--- filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+-- filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 WITH RECURSIVE walk AS (
     SELECT x.id, x.received_on, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_lead_ids')::uuid[]) AS party) f
@@ -311,12 +311,26 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR n.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR n.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR n.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR n.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR f.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR f.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR f.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR f.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.received_on
@@ -527,7 +541,7 @@ ORDER  BY p.received_on ASC, p.id ASC;
 -- and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByDateAsc, the
 -- receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 -- keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
--- filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+-- filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 WITH RECURSIVE walk AS (
     SELECT x.id, x.received_on, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_lead_ids')::uuid[]) AS party) f
@@ -575,12 +589,26 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR n.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR n.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR n.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR n.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR f.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR f.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR f.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR f.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.received_on
@@ -791,7 +819,7 @@ ORDER  BY p.amount_paise DESC, p.id DESC;
 -- and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByAmountDesc, the
 -- receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 -- keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
--- filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+-- filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 WITH RECURSIVE walk AS (
     SELECT x.id, x.amount_paise, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_lead_ids')::uuid[]) AS party) f
@@ -839,12 +867,26 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR n.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR n.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR n.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR n.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR f.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR f.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR f.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR f.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
@@ -1055,7 +1097,7 @@ ORDER  BY p.amount_paise ASC, p.id ASC;
 -- and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByAmountAsc, the
 -- receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 -- keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
--- filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+-- filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 WITH RECURSIVE walk AS (
     SELECT x.id, x.amount_paise, x.party, 1 AS n
     FROM   (SELECT DISTINCT unnest(sqlc.arg('search_lead_ids')::uuid[]) AS party) f
@@ -1103,12 +1145,26 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = sqlc.arg('tenant_id')
               AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR n.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR n.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR n.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR n.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = sqlc.arg('tenant_id')
               AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
               AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+              AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
+              AND    (NOT sqlc.arg('restrict_leads')::boolean OR f.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+              AND    (sqlc.narg('order_id')::uuid IS NULL OR f.order_id = sqlc.narg('order_id'))
+              AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+              AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+              AND    (sqlc.narg('received_from')::date IS NULL OR f.received_on >= sqlc.narg('received_from')::date)
+              AND    (sqlc.narg('received_to')::date IS NULL OR f.received_on <= sqlc.narg('received_to')::date)
               LIMIT  sqlc.arg('key_limit'))) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
@@ -1145,7 +1201,7 @@ JOIN   orders.receipts t ON t.tenant_id = sqlc.arg('tenant_id') AND t.id = p.id
 ORDER  BY p.amount_paise ASC, p.id ASC;
 
 -- name: CountReceiptSearchKeys :one
--- How many receipts a typed text matches by their number or their reference, counting at most probe_limit of each (the handler
+-- How many receipts a typed text matches by their number or their reference, among the ones the caller may see and asked for (the scope, customer, order, status, method and date filters of the read), counting at most probe_limit of each (the handler
 -- asks for one more than the most a search may read, key_limit): the receipts list refuses a text that matches more
 -- (search_too_broad), so ListReceiptsMatching never reads a truncated set. Each side is a range of its key index under its LIMIT; the reference side leaves
 -- out what the number side counted.
@@ -1154,10 +1210,24 @@ FROM (
     (SELECT n.id FROM orders.receipts n
      WHERE  n.tenant_id = sqlc.arg('tenant_id')
      AND    n.number_key >= sqlc.arg('number_prefix')::text AND n.number_key < sqlc.arg('number_prefix')::text || chr(1114111)
+     AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR n.customer_lead_id = sqlc.narg('customer_lead_id'))
+     AND    (NOT sqlc.arg('restrict_leads')::boolean OR n.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+     AND    (sqlc.narg('order_id')::uuid IS NULL OR n.order_id = sqlc.narg('order_id'))
+     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR n.method = ANY(sqlc.arg('methods')::text[]))
+     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR n.status = ANY(sqlc.arg('statuses')::text[]))
+     AND    (sqlc.narg('received_from')::date IS NULL OR n.received_on >= sqlc.narg('received_from')::date)
+     AND    (sqlc.narg('received_to')::date IS NULL OR n.received_on <= sqlc.narg('received_to')::date)
      LIMIT  sqlc.arg('probe_limit'))
     UNION ALL
     (SELECT f.id FROM orders.receipts f
      WHERE  f.tenant_id = sqlc.arg('tenant_id')
      AND    f.reference <> '' AND f.reference_key >= sqlc.arg('reference_prefix')::text AND f.reference_key < sqlc.arg('reference_prefix')::text || chr(1114111)
      AND    NOT (f.number_key >= sqlc.arg('number_prefix')::text AND f.number_key < sqlc.arg('number_prefix')::text || chr(1114111))
+     AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR f.customer_lead_id = sqlc.narg('customer_lead_id'))
+     AND    (NOT sqlc.arg('restrict_leads')::boolean OR f.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+     AND    (sqlc.narg('order_id')::uuid IS NULL OR f.order_id = sqlc.narg('order_id'))
+     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR f.method = ANY(sqlc.arg('methods')::text[]))
+     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR f.status = ANY(sqlc.arg('statuses')::text[]))
+     AND    (sqlc.narg('received_from')::date IS NULL OR f.received_on >= sqlc.narg('received_from')::date)
+     AND    (sqlc.narg('received_to')::date IS NULL OR f.received_on <= sqlc.narg('received_to')::date)
      LIMIT  sqlc.arg('probe_limit'))) k;

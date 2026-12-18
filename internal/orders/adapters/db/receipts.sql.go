@@ -17,23 +17,45 @@ FROM (
     (SELECT n.id FROM orders.receipts n
      WHERE  n.tenant_id = $1
      AND    n.number_key >= $2::text AND n.number_key < $2::text || chr(1114111)
-     LIMIT  $3)
+     AND    ($3::uuid IS NULL OR n.customer_lead_id = $3)
+     AND    (NOT $4::boolean OR n.customer_lead_id = ANY($5::uuid[]))
+     AND    ($6::uuid IS NULL OR n.order_id = $6)
+     AND    (cardinality($7::text[]) = 0 OR n.method = ANY($7::text[]))
+     AND    (cardinality($8::text[]) = 0 OR n.status = ANY($8::text[]))
+     AND    ($9::date IS NULL OR n.received_on >= $9::date)
+     AND    ($10::date IS NULL OR n.received_on <= $10::date)
+     LIMIT  $11)
     UNION ALL
     (SELECT f.id FROM orders.receipts f
      WHERE  f.tenant_id = $1
-     AND    f.reference <> '' AND f.reference_key >= $4::text AND f.reference_key < $4::text || chr(1114111)
+     AND    f.reference <> '' AND f.reference_key >= $12::text AND f.reference_key < $12::text || chr(1114111)
      AND    NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
-     LIMIT  $3)) k
+     AND    ($3::uuid IS NULL OR f.customer_lead_id = $3)
+     AND    (NOT $4::boolean OR f.customer_lead_id = ANY($5::uuid[]))
+     AND    ($6::uuid IS NULL OR f.order_id = $6)
+     AND    (cardinality($7::text[]) = 0 OR f.method = ANY($7::text[]))
+     AND    (cardinality($8::text[]) = 0 OR f.status = ANY($8::text[]))
+     AND    ($9::date IS NULL OR f.received_on >= $9::date)
+     AND    ($10::date IS NULL OR f.received_on <= $10::date)
+     LIMIT  $11)) k
 `
 
 type CountReceiptSearchKeysParams struct {
 	TenantID        pgtype.UUID
 	NumberPrefix    string
+	CustomerLeadID  pgtype.UUID
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	OrderID         pgtype.UUID
+	Methods         []string
+	Statuses        []string
+	ReceivedFrom    pgtype.Date
+	ReceivedTo      pgtype.Date
 	ProbeLimit      int32
 	ReferencePrefix string
 }
 
-// How many receipts a typed text matches by their number or their reference, counting at most probe_limit of each (the handler
+// How many receipts a typed text matches by their number or their reference, among the ones the caller may see and asked for (the scope, customer, order, status, method and date filters of the read), counting at most probe_limit of each (the handler
 // asks for one more than the most a search may read, key_limit): the receipts list refuses a text that matches more
 // (search_too_broad), so ListReceiptsMatching never reads a truncated set. Each side is a range of its key index under its LIMIT; the reference side leaves
 // out what the number side counted.
@@ -41,6 +63,14 @@ func (q *Queries) CountReceiptSearchKeys(ctx context.Context, arg CountReceiptSe
 	row := q.db.QueryRow(ctx, countReceiptSearchKeys,
 		arg.TenantID,
 		arg.NumberPrefix,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.OrderID,
+		arg.Methods,
+		arg.Statuses,
+		arg.ReceivedFrom,
+		arg.ReceivedTo,
 		arg.ProbeLimit,
 		arg.ReferencePrefix,
 	)
@@ -907,19 +937,33 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              LIMIT  $13)
+              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR n.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.received_on >= $11::date)
+              AND    ($12::date IS NULL OR n.received_on <= $12::date)
+              LIMIT  $16)
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              LIMIT  $13)) k
+              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR f.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.received_on >= $11::date)
+              AND    ($12::date IS NULL OR f.received_on <= $12::date)
+              LIMIT  $16)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
-             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
+             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
+             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -962,10 +1006,10 @@ type ListReceiptsMatchingByAmountAscParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
-	KeyLimit        int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
+	KeyLimit        int32
 }
 
 type ListReceiptsMatchingByAmountAscRow struct {
@@ -995,7 +1039,7 @@ type ListReceiptsMatchingByAmountAscRow struct {
 // and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByAmountAsc, the
 // receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 // keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 func (q *Queries) ListReceiptsMatchingByAmountAsc(ctx context.Context, arg ListReceiptsMatchingByAmountAscParams) ([]ListReceiptsMatchingByAmountAscRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsMatchingByAmountAsc,
 		arg.RowLimit,
@@ -1010,10 +1054,10 @@ func (q *Queries) ListReceiptsMatchingByAmountAsc(ctx context.Context, arg ListR
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
-		arg.KeyLimit,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
+		arg.KeyLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -1100,19 +1144,33 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              LIMIT  $13)
+              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR n.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.received_on >= $11::date)
+              AND    ($12::date IS NULL OR n.received_on <= $12::date)
+              LIMIT  $16)
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              LIMIT  $13)) k
+              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR f.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.received_on >= $11::date)
+              AND    ($12::date IS NULL OR f.received_on <= $12::date)
+              LIMIT  $16)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
-             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
+             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
+             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1155,10 +1213,10 @@ type ListReceiptsMatchingByAmountDescParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
-	KeyLimit        int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
+	KeyLimit        int32
 }
 
 type ListReceiptsMatchingByAmountDescRow struct {
@@ -1188,7 +1246,7 @@ type ListReceiptsMatchingByAmountDescRow struct {
 // and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByAmountDesc, the
 // receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 // keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 func (q *Queries) ListReceiptsMatchingByAmountDesc(ctx context.Context, arg ListReceiptsMatchingByAmountDescParams) ([]ListReceiptsMatchingByAmountDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsMatchingByAmountDesc,
 		arg.RowLimit,
@@ -1203,10 +1261,10 @@ func (q *Queries) ListReceiptsMatchingByAmountDesc(ctx context.Context, arg List
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
-		arg.KeyLimit,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
+		arg.KeyLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -1293,19 +1351,33 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              LIMIT  $13)
+              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR n.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.received_on >= $11::date)
+              AND    ($12::date IS NULL OR n.received_on <= $12::date)
+              LIMIT  $16)
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              LIMIT  $13)) k
+              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR f.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.received_on >= $11::date)
+              AND    ($12::date IS NULL OR f.received_on <= $12::date)
+              LIMIT  $16)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.received_on
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
-             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
+             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
+             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1348,10 +1420,10 @@ type ListReceiptsMatchingByDateAscParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
-	KeyLimit        int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
+	KeyLimit        int32
 }
 
 type ListReceiptsMatchingByDateAscRow struct {
@@ -1381,7 +1453,7 @@ type ListReceiptsMatchingByDateAscRow struct {
 // and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByDateAsc, the
 // receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 // keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 func (q *Queries) ListReceiptsMatchingByDateAsc(ctx context.Context, arg ListReceiptsMatchingByDateAscParams) ([]ListReceiptsMatchingByDateAscRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsMatchingByDateAsc,
 		arg.RowLimit,
@@ -1396,10 +1468,10 @@ func (q *Queries) ListReceiptsMatchingByDateAsc(ctx context.Context, arg ListRec
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
-		arg.KeyLimit,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
+		arg.KeyLimit,
 	)
 	if err != nil {
 		return nil, err
@@ -1486,19 +1558,33 @@ keyed AS (
              (SELECT n.id FROM orders.receipts n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
-              LIMIT  $13)
+              AND    ($13::uuid IS NULL OR n.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR n.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR n.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.received_on >= $11::date)
+              AND    ($12::date IS NULL OR n.received_on <= $12::date)
+              LIMIT  $16)
              UNION ALL
              (SELECT f.id FROM orders.receipts f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
-              LIMIT  $13)) k
+              AND    ($13::uuid IS NULL OR f.customer_lead_id = $13)
+              AND    (NOT $14::boolean OR f.customer_lead_id = ANY($15::uuid[]))
+              AND    ($8::uuid IS NULL OR f.order_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.received_on >= $11::date)
+              AND    ($12::date IS NULL OR f.received_on <= $12::date)
+              LIMIT  $16)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.received_on
              FROM   orders.receipts r
              WHERE  r.tenant_id = $2 AND r.id = k.id
-             AND    ($14::uuid IS NULL OR r.customer_lead_id = $14)
-             AND    (NOT $15::boolean OR r.customer_lead_id = ANY($16::uuid[]))
+             AND    ($13::uuid IS NULL OR r.customer_lead_id = $13)
+             AND    (NOT $14::boolean OR r.customer_lead_id = ANY($15::uuid[]))
              AND    ($8::uuid IS NULL OR r.order_id = $8)
              AND    (cardinality($9::text[]) = 0 OR r.method = ANY($9::text[]))
              AND    (cardinality($10::text[]) = 0 OR r.status = ANY($10::text[]))
@@ -1541,10 +1627,10 @@ type ListReceiptsMatchingByDateDescParams struct {
 	Statuses        []string
 	ReceivedFrom    pgtype.Date
 	ReceivedTo      pgtype.Date
-	KeyLimit        int32
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
+	KeyLimit        int32
 }
 
 type ListReceiptsMatchingByDateDescRow struct {
@@ -1574,7 +1660,7 @@ type ListReceiptsMatchingByDateDescRow struct {
 // and the receipts of the customers whose name starts with it (search_lead_ids, the walk of ListReceiptsOfCustomersByDateDesc, the
 // receipts already read by key left out). The first row_limit of those, in one sort of what the LIMITs bounded (at most 2 x key_limit
 // keys, and customers x row_limit), then read by key. The caller's scope, an order or customer filter and the status, method and date
-// filters are residual of those reads. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
+// filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller may see), and are residual of the walks. The facts of the page's rows are probes after the cut. EXPLAIN-gated (receipt_reads_explain_integration_test.go).
 func (q *Queries) ListReceiptsMatchingByDateDesc(ctx context.Context, arg ListReceiptsMatchingByDateDescParams) ([]ListReceiptsMatchingByDateDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsMatchingByDateDesc,
 		arg.RowLimit,
@@ -1589,10 +1675,10 @@ func (q *Queries) ListReceiptsMatchingByDateDesc(ctx context.Context, arg ListRe
 		arg.Statuses,
 		arg.ReceivedFrom,
 		arg.ReceivedTo,
-		arg.KeyLimit,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
+		arg.KeyLimit,
 	)
 	if err != nil {
 		return nil, err

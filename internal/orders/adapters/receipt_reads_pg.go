@@ -173,7 +173,8 @@ func (r *ReceiptReader) ListReceiptsPage(ctx context.Context, tenantID tenant.ID
 		if read == readMatching {
 			//nolint:gosec // MaxReceiptSearchKeys is a small constant
 			matches, cerr := q.CountReceiptSearchKeys(ctx, db.CountReceiptSearchKeysParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix,
-				ReferencePrefix: a.referencePrefix, ProbeLimit: int32(query.MaxReceiptSearchKeys) + 1})
+				ReferencePrefix: a.referencePrefix, CustomerLeadID: a.customer, OrderID: a.order, RestrictLeads: a.restrict, LeadIds: a.leads,
+				Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, ProbeLimit: int32(query.MaxReceiptSearchKeys) + 1})
 			if cerr != nil {
 				return fmt.Errorf("orders receipts: count the text's matches: %w", cerr)
 			}

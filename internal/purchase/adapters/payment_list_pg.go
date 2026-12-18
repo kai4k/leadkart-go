@@ -132,7 +132,8 @@ func (r PaymentReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 	err = r.readList(ctx, tenantID, func(q *db.Queries) error {
 		if read == readMatching {
 			matches, cerr := q.CountPaymentSearchKeys(ctx, db.CountPaymentSearchKeysParams{TenantID: a.tenant, NumberPrefix: a.numberPrefix,
-				ReferencePrefix: a.referencePrefix, ProbeLimit: int32(query.MaxSearchKeys) + 1}) //nolint:gosec // a small constant
+				ReferencePrefix: a.referencePrefix, SupplierID: a.supplier, Methods: a.methods, Statuses: a.statuses, PaidFrom: a.from, PaidTo: a.to,
+				ProbeLimit: int32(query.MaxSearchKeys) + 1}) //nolint:gosec // a small constant
 			if cerr != nil {
 				return fmt.Errorf("count the text's matches: %w", cerr)
 			}

@@ -41,27 +41,47 @@ FROM (
     (SELECT n.id FROM purchase.supplier_payments n
      WHERE  n.tenant_id = $1
      AND    n.number_key >= $2::text AND n.number_key < $2::text || chr(1114111)
-     LIMIT  $3)
+     AND    ($3::uuid IS NULL OR n.supplier_id = $3)
+     AND    (cardinality($4::text[]) = 0 OR n.method = ANY($4::text[]))
+     AND    (cardinality($5::text[]) = 0 OR n.status = ANY($5::text[]))
+     AND    ($6::date IS NULL OR n.paid_on >= $6::date)
+     AND    ($7::date IS NULL OR n.paid_on <= $7::date)
+     LIMIT  $8)
     UNION ALL
     (SELECT f.id FROM purchase.supplier_payments f
      WHERE  f.tenant_id = $1
-     AND    f.reference <> '' AND f.reference_key >= $4::text AND f.reference_key < $4::text || chr(1114111)
+     AND    f.reference <> '' AND f.reference_key >= $9::text AND f.reference_key < $9::text || chr(1114111)
      AND    NOT (f.number_key >= $2::text AND f.number_key < $2::text || chr(1114111))
-     LIMIT  $3)) k
+     AND    ($3::uuid IS NULL OR f.supplier_id = $3)
+     AND    (cardinality($4::text[]) = 0 OR f.method = ANY($4::text[]))
+     AND    (cardinality($5::text[]) = 0 OR f.status = ANY($5::text[]))
+     AND    ($6::date IS NULL OR f.paid_on >= $6::date)
+     AND    ($7::date IS NULL OR f.paid_on <= $7::date)
+     LIMIT  $8)) k
 `
 
 type CountPaymentSearchKeysParams struct {
 	TenantID        pgtype.UUID
 	NumberPrefix    string
+	SupplierID      pgtype.UUID
+	Methods         []string
+	Statuses        []string
+	PaidFrom        pgtype.Date
+	PaidTo          pgtype.Date
 	ProbeLimit      int32
 	ReferencePrefix string
 }
 
-// How many payments a typed text matches by their number or their reference, counting at most probe_limit of each (the reader asks for one more than the most a search may read, key_limit): the list refuses a text that matches more (search_too_broad), so ListSupplierPaymentsMatching never reads a truncated set.
+// How many payments a typed text matches by their number or their reference, among the ones the read asks for (its supplier, status, method and date filters), counting at most probe_limit of each (the reader asks for one more than the most a search may read, key_limit): the list refuses a text that matches more (search_too_broad), so ListSupplierPaymentsMatching never reads a truncated set.
 func (q *Queries) CountPaymentSearchKeys(ctx context.Context, arg CountPaymentSearchKeysParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countPaymentSearchKeys,
 		arg.TenantID,
 		arg.NumberPrefix,
+		arg.SupplierID,
+		arg.Methods,
+		arg.Statuses,
+		arg.PaidFrom,
+		arg.PaidTo,
 		arg.ProbeLimit,
 		arg.ReferencePrefix,
 	)
@@ -1054,12 +1074,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
+              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
               LIMIT  $13)
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
               LIMIT  $13)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
@@ -1114,7 +1144,7 @@ type ListSupplierPaymentsMatchingByAmountAscRow struct {
 // The supplier payments list sorted by the payment's amount, smallest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 // indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 // and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByAmountAsc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 func (q *Queries) ListSupplierPaymentsMatchingByAmountAsc(ctx context.Context, arg ListSupplierPaymentsMatchingByAmountAscParams) ([]ListSupplierPaymentsMatchingByAmountAscRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByAmountAsc,
 		arg.RowLimit,
@@ -1210,12 +1240,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
+              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
               LIMIT  $13)
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
               LIMIT  $13)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.amount_paise
@@ -1270,7 +1310,7 @@ type ListSupplierPaymentsMatchingByAmountDescRow struct {
 // The supplier payments list sorted by the payment's amount, largest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 // indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 // and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByAmountDesc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 func (q *Queries) ListSupplierPaymentsMatchingByAmountDesc(ctx context.Context, arg ListSupplierPaymentsMatchingByAmountDescParams) ([]ListSupplierPaymentsMatchingByAmountDescRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByAmountDesc,
 		arg.RowLimit,
@@ -1366,12 +1406,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
+              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
               LIMIT  $13)
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
               LIMIT  $13)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.paid_on
@@ -1426,7 +1476,7 @@ type ListSupplierPaymentsMatchingByDateAscRow struct {
 // The supplier payments list sorted by the payment's date, oldest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 // indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 // and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByDateAsc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 func (q *Queries) ListSupplierPaymentsMatchingByDateAsc(ctx context.Context, arg ListSupplierPaymentsMatchingByDateAscParams) ([]ListSupplierPaymentsMatchingByDateAscRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByDateAsc,
 		arg.RowLimit,
@@ -1522,12 +1572,22 @@ keyed AS (
              (SELECT n.id FROM purchase.supplier_payments n
               WHERE  n.tenant_id = $2
               AND    n.number_key >= $6::text AND n.number_key < $6::text || chr(1114111)
+              AND    ($8::uuid IS NULL OR n.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR n.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR n.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR n.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR n.paid_on <= $12::date)
               LIMIT  $13)
              UNION ALL
              (SELECT f.id FROM purchase.supplier_payments f
               WHERE  f.tenant_id = $2
               AND    f.reference <> '' AND f.reference_key >= $7::text AND f.reference_key < $7::text || chr(1114111)
               AND    NOT (f.number_key >= $6::text AND f.number_key < $6::text || chr(1114111))
+              AND    ($8::uuid IS NULL OR f.supplier_id = $8)
+              AND    (cardinality($9::text[]) = 0 OR f.method = ANY($9::text[]))
+              AND    (cardinality($10::text[]) = 0 OR f.status = ANY($10::text[]))
+              AND    ($11::date IS NULL OR f.paid_on >= $11::date)
+              AND    ($12::date IS NULL OR f.paid_on <= $12::date)
               LIMIT  $13)) k
     CROSS  JOIN LATERAL (
              SELECT r.id, r.paid_on
@@ -1582,7 +1642,7 @@ type ListSupplierPaymentsMatchingByDateDescRow struct {
 // The supplier payments list sorted by the payment's date, newest first, of the payments a typed text matches: those whose number or reference starts with it (read through their key
 // indexes, at most key_limit of each: the reader counts them first and refuses a text that matches more, search_too_broad, so this read never sees a truncated set),
 // and those of the suppliers whose name starts with it (search_supplier_ids, the walk of ListSupplierPaymentsOfSuppliersByDateDesc, the payments already read by key left out).
-// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters are residual. EXPLAIN-gated.
+// The first row_limit of those in one sort of what the LIMITs bounded, read by key. The supplier filter and the status, method and date filters apply inside the key reads, before their LIMIT (what key_limit and the count bound is what the caller asked for), and are residual of the walks. EXPLAIN-gated.
 func (q *Queries) ListSupplierPaymentsMatchingByDateDesc(ctx context.Context, arg ListSupplierPaymentsMatchingByDateDescParams) ([]ListSupplierPaymentsMatchingByDateDescRow, error) {
 	rows, err := q.db.Query(ctx, listSupplierPaymentsMatchingByDateDesc,
 		arg.RowLimit,
