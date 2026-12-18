@@ -115,17 +115,25 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 		t.Errorf("PurchaseCount after a failed purchase = %d, want 0", got.PurchaseCount())
 	}
 	requireCountIsNonFailedRows(t, "a failure")
+	again := platformlead.PurchaseID(ids.NewV7().String())
 	// A failed purchase is kept and does not block the next request.
 	if err := f.update(func(l *platformlead.PlatformLead) error {
 		p, _ := l.Purchase(pid)
 		if p.State() != platformlead.PurchaseFailed || p.FailureCode() != "allowance_exhausted" {
 			t.Errorf("hydrated failed purchase = %+v", p.Snapshot())
 		}
-		return l.RequestPurchase(platformlead.PurchaseID(ids.NewV7().String()), tenant, member, now)
+		return l.RequestPurchase(again, tenant, member, now)
 	}); err != nil {
 		t.Fatalf("request after a failed purchase: %v", err)
 	}
 	requireCountIsNonFailedRows(t, "a request after a failure")
+	if err := f.update(func(l *platformlead.PlatformLead) error {
+		_, err := l.ConfirmPurchase(again, "complimentary", 0, now)
+		return err
+	}); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	requireCountIsNonFailedRows(t, "a confirmation")
 }
 
 func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
