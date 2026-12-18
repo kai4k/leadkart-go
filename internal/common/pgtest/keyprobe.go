@@ -32,8 +32,11 @@ type PlanNode struct {
 	// OneTimeFilter is a Result node's constant condition ("false": the branch reads nothing).
 	OneTimeFilter string `json:"One-Time Filter"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// Parent is how the node feeds its parent ("Outer", "Inner", "InitPlan" for a CTE's plan, ...).
-	Parent string     `json:"Parent Relationship"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-	Plans  []PlanNode `json:"Plans"`               //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	Parent string `json:"Parent Relationship"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// SubplanName names a CTE's plan ("CTE walk"), and CTEName the CTE a CTE Scan reads.
+	SubplanName string     `json:"Subplan Name"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	CTEName     string     `json:"CTE Name"`     //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	Plans       []PlanNode `json:"Plans"`        //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 }
 
 // Walk visits n and every node beneath it, depth first.

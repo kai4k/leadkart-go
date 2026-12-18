@@ -130,11 +130,12 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			t.Errorf("SortGate %s: %s plan has %d Sort node(s), want %d:\n%s", row.Name, mode, sorts, row.WantSorts, plan)
 		}
 		if row.WantSorts > 0 {
-			ParsePlan(t, plan).Walk(func(n PlanNode) {
+			root := ParsePlan(t, plan)
+			root.Walk(func(n PlanNode) {
 				if n.NodeType != "Sort" && n.NodeType != "Incremental Sort" {
 					return
 				}
-				if reads := unboundedReads(n); len(reads) > 0 {
+				if reads := unboundedReads(root, n); len(reads) > 0 {
 					t.Errorf("SortGate %s: %s plan sorts rows no LIMIT bounds (%s; stated bound %q):\n%s", row.Name, mode, strings.Join(reads, ", "), row.SortBound, plan)
 				}
 			})
@@ -174,25 +175,33 @@ func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Stat
 // unboundedReads names the table reads beneath the Sort node s that no Limit node bounds: a Sort that sees only what a LIMIT
 // cut (one page of each of its members, the matches a capped key read returned) is bounded by the plan itself, and SortBound
 // is the sentence that says by how much. A scan of a table that reaches the Sort with no Limit between them (a company's rows,
-// a customer's history) is a Sort over a set that grows with the data, whatever label the row gives it. What a SubPlan or an
-// InitPlan reads feeds a value, not the sorted rows, and is not counted.
-func unboundedReads(s PlanNode) []string {
+// a customer's history) is a Sort over a set that grows with the data, whatever label the row gives it. A CTE Scan is followed
+// into the CTE's own plan (an InitPlan of the query, found from root): the rows it answers are the rows the Sort sees. What a
+// SubPlan or another InitPlan reads feeds a value, not the sorted rows, and is not counted.
+func unboundedReads(root, s PlanNode) []string {
 	var out []string
-	var visit func(n PlanNode, limited bool)
-	visit = func(n PlanNode, limited bool) {
-		if n.Parent == "SubPlan" || n.Parent == "InitPlan" {
+	var visit func(n PlanNode, limited, body bool)
+	visit = func(n PlanNode, limited, body bool) {
+		if !body && (n.Parent == "SubPlan" || n.Parent == "InitPlan") {
 			return
 		}
 		limited = limited || n.NodeType == "Limit"
 		if n.Relation != "" && !limited {
 			out = append(out, n.NodeType+" on "+n.Relation)
 		}
+		if n.NodeType == "CTE Scan" {
+			root.Walk(func(c PlanNode) {
+				if c.SubplanName == "CTE "+n.CTEName {
+					visit(c, limited, true)
+				}
+			})
+		}
 		for _, c := range n.Plans {
-			visit(c, limited)
+			visit(c, limited, false)
 		}
 	}
 	for _, c := range s.Plans {
-		visit(c, false)
+		visit(c, false, false)
 	}
 	return out
 }
@@ -298,7 +307,7 @@ func readFindings(t testing.TB, plan string, row SortGateRow) []string {
 		var read float64
 		for _, c := range n.Plans {
 			c.Walk(func(s PlanNode) {
-				if s.Relation != "" && strings.HasSuffix(s.NodeType, "Scan") && s.NodeType != "Bitmap Index Scan" { // a scan of a table, not a Subquery Scan that passes rows on; the heap scan above a bitmap index scan reports the rows
+				if readsRows(s) {
 					read += rowsRead(s)
 				}
 			})
@@ -324,4 +333,11 @@ func rowsRead(s PlanNode) float64 {
 		perLoop += 1.5
 	}
 	return math.Ceil(perLoop * loops)
+}
+
+// readsRows says whether a node's rows count as rows read: a scan that produces them (a table, an index, a CTE, a function, a
+// worktable, a bitmap heap scan), not a Subquery Scan that passes on the rows of the plan beneath it (its leaf scans count them) and
+// not a Bitmap Index Scan (the heap scan above it reports the rows).
+func readsRows(n PlanNode) bool {
+	return strings.HasSuffix(n.NodeType, "Scan") && n.NodeType != "Bitmap Index Scan" && n.NodeType != "Subquery Scan"
 }

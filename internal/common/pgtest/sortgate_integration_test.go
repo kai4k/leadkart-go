@@ -72,6 +72,8 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 	byLabel := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLabel")
 	byLower := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerName")
 	byLowerPage := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNameOfAPage")
+	byPrefix := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNamePrefix")
+	byPrefixCte := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByLowerNamePrefixOfACte")
 	nameArgs := map[string]any{"tenant_id": company, "after_name": "", "after_id": "00000000-0000-0000-0000-000000000000", "page_limit": 51}
 	both := []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}
 	right := pgtest.SortGateRow{
@@ -133,6 +135,16 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "a capped read", CappedReads: 20,
 		}, nil},
+		{"a small range no LIMIT bounds", pgtest.SortGateRow{
+			Name: "prefix", Statement: byPrefix, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+			Modes: both, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "the rows of one name prefix of one company", SortRows: 51,
+		}, []string{"sorts rows no LIMIT bounds", "sorts rows no LIMIT bounds"}},
+		{"a small range no LIMIT bounds, read through a CTE", pgtest.SortGateRow{
+			Name: "prefix cte", Statement: byPrefixCte, Named: map[string]any{"tenant_id": company, "from_name": "a", "to_name": "b"}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "the rows of one name prefix of one company", SortRows: 51,
+		}, []string{"sorts rows no LIMIT bounds"}},
 		{"a counted sort with no bound", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
@@ -210,6 +222,9 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 	plan := func(child string) string {
 		return `[{"Plan": {"Node Type": "Limit", "Actual Rows": 10, "Actual Loops": 1, "Plans": [{"Node Type": "Sort", "Actual Rows": 10, "Actual Loops": 1, "Plans": [` + child + `]}]}}]`
 	}
+	subquery := func(child string) string {
+		return `{"Node Type": "Subquery Scan", "Actual Rows": 20, "Actual Loops": 1, "Plans": [{"Node Type": "Limit", "Actual Rows": 20, "Actual Loops": 1, "Plans": [` + child + `]}]}`
+	}
 	row := pgtest.SortGateRow{Name: "r", SortBound: "b", SortRows: 51}
 	for _, c := range []struct {
 		name  string
@@ -223,6 +238,10 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 		{"loops round up: ten rows over five loops", plan(scanLooped("Index Scan", 10, 0, 5)), "read 58 rows"},
 		{"a bitmap heap scan counts its recheck once, not its index scan", plan(bitmap(30, 15)), ""},
 		{"a bitmap heap scan counts rows removed by recheck", plan(bitmap(30, 30)), "read 60 rows"},
+		{"a Subquery Scan is not read twice", plan(subquery(scan("Index Scan", 20, 0))), ""},
+		{"a CTE Scan counts the rows it answers", plan(`{"Node Type": "CTE Scan", "CTE Name": "walk", "Actual Rows": 500, "Actual Loops": 1}`), "read 500 rows"},
+		{"a Function Scan counts the rows it answers", plan(`{"Node Type": "Function Scan", "Actual Rows": 500, "Actual Loops": 1}`), "read 500 rows"},
+		{"a nested loop counts its inner scan over its loops", plan(`{"Node Type": "Nested Loop", "Actual Rows": 100, "Actual Loops": 1, "Plans": [` + scan("Index Scan", 1, 0) + `,` + scanLooped("Index Scan", 10, 0, 10) + `]}`), "read "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

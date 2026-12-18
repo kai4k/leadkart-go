@@ -36,3 +36,23 @@ WHERE tenant_id = sqlc.arg(tenant_id)
   AND 1 / (length(name) - length(name)) > 0
 ORDER BY name, id
 LIMIT 10;
+
+-- name: ListItemsByLowerNamePrefix :many
+-- A few rows of one company (names are hex: a one-character prefix matches about thirty of 500), sorted by an expression: the
+-- range is small on this seed, and no LIMIT bounds it (measured rule passes, LIMIT rule must not).
+SELECT id FROM pgtest_sortgate.items
+WHERE tenant_id = sqlc.arg(tenant_id)
+  AND name >= sqlc.arg(from_name)::text AND name < sqlc.arg(to_name)::text
+ORDER BY lower(name), id
+LIMIT 10;
+
+-- name: ListItemsByLowerNamePrefixOfACte :many
+-- The same unbounded prefix range read in a materialized CTE the Sort reads through a CTE Scan: no table is read under the Sort
+-- node itself, so only a gate that follows the CTE sees the missing LIMIT.
+WITH c AS MATERIALIZED (
+    SELECT id, name FROM pgtest_sortgate.items
+    WHERE tenant_id = sqlc.arg(tenant_id)
+      AND name >= sqlc.arg(from_name)::text AND name < sqlc.arg(to_name)::text)
+SELECT id FROM c
+ORDER BY lower(name), id
+LIMIT 10;
