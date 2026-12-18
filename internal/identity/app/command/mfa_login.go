@@ -482,6 +482,11 @@ func (s *factorStep) before(ctx context.Context) error {
 	if err := s.h.clearCodes(ctx, s.attempt); err != nil {
 		return err
 	}
+	// Every login row from here on, in membership order, before the first write to one (N1): the clear below
+	// runs in membership order, the re-proof in company-name order.
+	if err := s.o.lockLogins(ctx, slices.Collect(maps.Keys(s.attempt.logins)), membershipIDsOf(s.c.Offered)); err != nil {
+		return err
+	}
 	if err := s.clearAttempts(ctx); err != nil {
 		return err
 	}

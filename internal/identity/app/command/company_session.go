@@ -108,6 +108,11 @@ func (h ChooseCompanyHandler) Handle(ctx context.Context, cmd ChooseCompanyComma
 				if err := h.opener.lockPerson(ctx, who, signin.ErrCompanyChoiceExpired); err != nil {
 					return err
 				}
+				// The offered logins are re-read in company-name order below, the trust's in membership
+				// order: take them all in membership order first (N1).
+				if err := h.opener.lockLogins(ctx, membershipIDsOf(claims.Offered)); err != nil {
+					return err
+				}
 				var err error
 				opened, err = h.opener.families.CountForPerson(ctx, who)
 				if err != nil {
@@ -561,6 +566,28 @@ func (o sessionOpener) recheckLoginBy(ctx context.Context, read loginRead, id me
 		return nil, refused
 	}
 	return l, nil
+}
+
+// lockLogins takes the login rows of every id FOR SHARE, once each, in membership order: the order a
+// registration of failed passwords locks them in ([login.AttemptCounter.UpdateByIDsOnFailedLogins]). A session
+// transaction takes it right after the person row, before its first write to a login, so every later login
+// lock (a clear or a revert on the login's own row, the target's re-read, the trust's re-reads, the second
+// step's re-proof in company-name order) is one it already holds, and a stranger's registration, which
+// locks the same rows in the same order, can queue behind this transaction but never cross it (review F7 fix
+// wave 1, N1: a mixed attempt reverted the higher login's row before it re-read the lower). A login gone
+// since is skipped: the step that needs it refuses with its own answer.
+func (o sessionOpener) lockLogins(ctx context.Context, ids ...[]membership.ID) error {
+	var all []membership.ID
+	for _, s := range ids {
+		all = append(all, s...)
+	}
+	slices.Sort(all)
+	for _, id := range slices.Compact(all) {
+		if _, err := o.logins.GetByIDForShare(ctx, id); err != nil && !errors.Is(err, login.ErrNotFound) {
+			return fmt.Errorf("%s: lock the login: %w", o.op, err)
+		}
+	}
+	return nil
 }
 
 // lockPerson takes the person row (FOR NO KEY UPDATE, no write) as the first step of a session

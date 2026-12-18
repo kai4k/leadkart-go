@@ -128,6 +128,10 @@ func (h LoginHandler) clearAttempt(ctx context.Context, v verifiedLogin, refused
 	if err := h.opener().lockPerson(ctx, v.person.ID(), refused); err != nil {
 		return err
 	}
+	// Every login row this transaction touches, in membership order, before the first write to one (N1).
+	if err := h.opener().lockLogins(ctx, slices.Collect(maps.Keys(v.attempts)), provenIDs(v.proven)); err != nil {
+		return err
+	}
 	return h.clearLogins(ctx, v, usableProven(v.proven))
 }
 
