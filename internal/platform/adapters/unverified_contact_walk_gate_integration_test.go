@@ -36,6 +36,7 @@ func seedGateTable(t *testing.T) {
 	if _, err := ownerConn(t).Exec(t.Context(), `VACUUM (ANALYZE) platform.unverified_contacts`); err != nil {
 		t.Fatalf("vacuum: %v", err)
 	}
+	pgtest.Seeded(t, ownerConn(t), "platform.unverified_contacts") // the VACUUM (ANALYZE) is this test's own seed
 }
 
 // seedGateRows is the rows of [seedGateTable] with no VACUUM and no ANALYZE.
@@ -151,7 +152,7 @@ var gateEquality = map[string]string{"state_geo": "state_geo = ", "city": "city_
 func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateTable(t)
-	if n := contactWalkGate(t, nil); n < 100 {
+	if n := contactWalkGate(t, nil, ""); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
 }
@@ -159,8 +160,9 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 // deadEntries answers the index entries a seed left dead inside one walk (the row, and the name of its shipped statement).
 type deadEntries func(t *testing.T, conn *pgx.Conn, row pgtest.SortGateRow, statement string) int
 
-// contactWalkGate plans every row of the gate on the table as it stands; dead, when set, is the dead index entries a seed left in each walk.
-func contactWalkGate(t *testing.T, dead deadEntries) int {
+// contactWalkGate plans every row of the gate on the table as it stands; dead, when set, is the dead index entries a seed left in each walk;
+// staleOK, when set, is the reason the rows hold on statistics the seed left stale ([pgtest.SortGateRow.StaleStatsOK]).
+func contactWalkGate(t *testing.T, dead deadEntries, staleOK string) int {
 	t.Helper()
 	pool := platformPool(t)
 	conn, err := pool.Acquire(t.Context())
@@ -322,6 +324,9 @@ func contactWalkGate(t *testing.T, dead deadEntries) int {
 		Name: "ListContactsByIDs", Statement: pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", "ListContactsByIDs"),
 		Named: map[string]any{"ids": fiftyOneIDs}, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"unverified_contacts_pkey"},
 	})
+	for i := range rows {
+		rows[i].StaleStatsOK = staleOK
+	}
 	pgtest.SortGate(t, conn.Conn(), rows)
 	return len(rows)
 }
@@ -381,6 +386,25 @@ func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
 // plus D, the dead entries of the rows the walk stepped over: steps <= reads <= steps + D.
 func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	if n := contactGateAfterUpdates(t, true); n < 100 {
+		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
+	}
+}
+
+// The same gate over the statistics the update made stale (no ANALYZE after it): the table holds more pages than its statistics saw. The walk is a
+// recursive LIMIT 1 seek of one index, which reads the same entries under any statistics, so every row says so (StaleStatsOK) and the gate still holds
+// its plan and its exact reads on the table the planner has the wrong picture of.
+func TestContactListStatements_WalkTheirIndexOnStatisticsTheUpdatesMadeStale(t *testing.T) {
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	if n := contactGateAfterUpdates(t, false); n < 100 {
+		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
+	}
+}
+
+// contactGateAfterUpdates seeds the table, updates a third of it past the VACUUM and runs the gate; the statistics are taken again after the
+// update when analyseAfter, else left as the VACUUM took them.
+func contactGateAfterUpdates(t *testing.T, analyseAfter bool) int {
+	t.Helper()
 	seedGateTable(t)
 	ctx := t.Context()
 	pin, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
@@ -417,15 +441,15 @@ func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *te
 	}
 	// the update wrote 9,000 new versions: the statistics are taken again over the table the gate plans against (ANALYZE leaves the dead entries the
 	// pinned snapshot holds, which the exact read count expects)
-	if _, err := owner.Exec(ctx, `ANALYZE platform.unverified_contacts`); err != nil {
-		t.Fatalf("analyze after the update: %v", err)
+	staleOK := "the walk is a recursive LIMIT 1 seek of one index: it reads the same entries under any statistics, and this seed left them stale"
+	if analyseAfter {
+		pgtest.Analyze(t, owner, "platform.unverified_contacts")
+		staleOK = ""
 	}
 	dead := func(t *testing.T, conn *pgx.Conn, row pgtest.SortGateRow, statement string) int {
 		return updatedInWalk(t, conn, owner, row, statement)
 	}
-	if n := contactWalkGate(t, dead); n < 100 {
-		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
-	}
+	return contactWalkGate(t, dead, staleOK)
 }
 
 // The same gate on a table that was loaded and analysed but never vacuumed (an import just ran: no page is marked all-visible, relallvisible is 0),
@@ -438,7 +462,7 @@ func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T)
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
 	seedGateRows(t)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
-	if n := contactWalkGate(t, nil); n < 100 {
+	if n := contactWalkGate(t, nil, ""); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
 }
@@ -452,7 +476,7 @@ func TestContactListStatements_WalkTheirIndexAfterRowLocksPastTheLastVacuum(t *t
 	if _, err := ownerConn(t).Exec(t.Context(), `SELECT id FROM platform.unverified_contacts WHERE (hashtext(id::text) % 3) = 0 FOR UPDATE`); err != nil {
 		t.Fatalf("lock past the vacuum: %v", err)
 	}
-	if n := contactWalkGate(t, nil); n < 100 {
+	if n := contactWalkGate(t, nil, ""); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
 }

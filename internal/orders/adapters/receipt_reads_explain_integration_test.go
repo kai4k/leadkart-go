@@ -136,7 +136,8 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		_, err := owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	pgtest.SeedTail(t, owner, tail, "orders.receipts") // and analysed
+	pgtest.Seeded(t, owner, "orders.orders", "orders.receipt_order_effects") // the seed above analysed them
+	pgtest.SeedTail(t, owner, tail, "orders.receipts")                       // and analysed
 
 	tid := tenant.ID(pgtest.Company(seed, 0))
 	// the gate's company holds enough for ADR 0089 section 7, the cancelled ones inside it

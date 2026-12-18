@@ -18,7 +18,9 @@ type PlanNode struct {
 	NodeType  string `json:"Node Type"`     //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	Relation  string `json:"Relation Name"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	IndexName string `json:"Index Name"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
-	IndexCond string `json:"Index Cond"`    //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	// Schema is the relation's schema; EXPLAIN names it only with VERBOSE (see the plan the stale-statistics check reads).
+	Schema    string `json:"Schema"`     //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
+	IndexCond string `json:"Index Cond"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// PlanRows is the planner's estimate of the rows the node answers.
 	PlanRows float64 `json:"Plan Rows"` //nolint:tagliatelle // EXPLAIN (FORMAT JSON) names its keys
 	// ActualRows and ActualLoops are what EXPLAIN (ANALYZE) measured: the rows the node answered per loop, and its loops.

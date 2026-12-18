@@ -48,12 +48,12 @@ func sortgateTable(t *testing.T) string {
 		fmt.Sprintf(`INSERT INTO pgtest_sortgate.items (id, tenant_id, name, note, label)
 			SELECT md5('item-' || g)::uuid, md5('company-' || (g %% %d))::uuid, md5('name-' || g), md5('note-' || g), md5('label-' || g)
 			FROM generate_series(1, %d) g`, sortgateCompanies, sortgateCompanies*sortgateRowsEach),
-		`ANALYZE pgtest_sortgate.items`,
 	} {
 		if _, err := owner.Exec(ctx, stmt); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	pgtest.Analyze(t, owner, "pgtest_sortgate.items")
 	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate CASCADE`) })
 	var company string
 	if err := owner.QueryRow(ctx, `SELECT md5('company-1')::uuid::text`).Scan(&company); err != nil {
@@ -482,9 +482,14 @@ func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing
 	if got := run(); len(got) == 0 || !strings.Contains(strings.Join(got, "\n"), "the last ANALYZE saw") {
 		t.Fatalf("a table that grew after its ANALYZE is not refused: %v", got)
 	}
-	if _, err := owner.Exec(t.Context(), `ANALYZE pgtest_sortgate.items`); err != nil {
-		t.Fatalf("analyze: %v", err)
+	opted := row
+	opted.StaleStatsOK = "the walk reads the same entries under any statistics"
+	optedRec := &gateRecorder{TB: t}
+	pgtest.CheckSortGateRow(optedRec, db, opted)
+	if len(optedRec.findings) != 0 {
+		t.Fatalf("a row that states why its plan is statistics-independent is refused over stale statistics: %v", optedRec.findings)
 	}
+	pgtest.Analyze(t, owner, "pgtest_sortgate.items")
 	if got := run(); len(got) != 0 {
 		t.Fatalf("the table analysed again is refused: %v", got)
 	}
@@ -495,9 +500,69 @@ func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing
 		Name: "fresh", Statement: pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListFreshByTenant"), Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom},
 		WantIndexes: []string{"idx_sortgate_fresh"}, Named: map[string]any{"tenant_id": company},
 	}
-	rec := &gateRecorder{TB: t}
-	pgtest.CheckSortGateRow(rec, db, fresh)
-	if !strings.Contains(strings.Join(rec.findings, "\n"), "never analysed") {
-		t.Fatalf("a table never analysed is not refused: %v", rec.findings)
+	gate := func() string {
+		rec := &gateRecorder{TB: t}
+		pgtest.CheckSortGateRow(rec, db, fresh)
+		return strings.Join(rec.findings, "\n")
+	}
+	if got := gate(); !strings.Contains(got, "pgtest_sortgate.fresh is read by the plan but this test never seeded and analysed it") {
+		t.Fatalf("a table the test never recorded is not refused: %s", got)
+	}
+	pgtest.Seeded(t, owner, "pgtest_sortgate.fresh")
+	if got := gate(); !strings.Contains(got, "pgtest_sortgate.fresh was never analysed") {
+		t.Fatalf("a table never analysed is not refused: %s", got)
+	}
+}
+
+// What the gate may trust is what its own test seeded and analysed, and nothing it merely finds analysed: another test's table, a table
+// vacuumed and never analysed, a table of the same name in another schema, and a table reached only through a Bitmap Index Scan or a SubPlan.
+func TestStaleStatistics_TrustsOnlyWhatTheTestSeededAndAnalysed(t *testing.T) {
+	sortgateTable(t)
+	owner, db := ownerConn(t), ownerConn(t)
+	ctx := t.Context()
+	for _, stmt := range []string{
+		`CREATE TABLE pgtest_sortgate.others (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`INSERT INTO pgtest_sortgate.others SELECT md5('o' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
+		`CREATE TABLE pgtest_sortgate.vacuumed (id uuid PRIMARY KEY, tenant_id uuid NOT NULL)`,
+		`INSERT INTO pgtest_sortgate.vacuumed SELECT md5('v' || g)::uuid, md5('c')::uuid FROM generate_series(1, 300) g`,
+		`CREATE SCHEMA pgtest_sortgate_twin`,
+		`CREATE TABLE pgtest_sortgate_twin.items (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, name text NOT NULL)`,
+		`INSERT INTO pgtest_sortgate_twin.items SELECT md5('t' || g)::uuid, md5('c')::uuid, 'n' FROM generate_series(1, 300) g`,
+		`ANALYZE pgtest_sortgate_twin.items`,
+		`ANALYZE pgtest_sortgate.others`, // analysed, by someone who is not this test's seed
+		`VACUUM pgtest_sortgate.vacuumed`,
+	} {
+		if _, err := owner.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(context.WithoutCancel(ctx), `DROP SCHEMA pgtest_sortgate_twin CASCADE`) })
+	pgtest.Seeded(t, owner, "pgtest_sortgate.vacuumed")
+	plan := func(node string) string { return `[{"Plan": ` + node + `}]` }
+	scan := func(schema, rel string) string {
+		return `{"Node Type": "Seq Scan", "Relation Name": "` + rel + `", "Schema": "` + schema + `"}`
+	}
+	for name, tc := range map[string]struct{ plan, want string }{
+		"an analysed table of no seed of this test": {plan(scan("pgtest_sortgate", "others")), "pgtest_sortgate.others is read by the plan but this test never seeded"},
+		"a table vacuumed and never analysed":       {plan(scan("pgtest_sortgate", "vacuumed")), "pgtest_sortgate.vacuumed was vacuumed but never analysed"},
+		"the same name in another schema":           {plan(scan("pgtest_sortgate_twin", "items")), "pgtest_sortgate_twin.items is read by the plan but this test never seeded"},
+		"a table named only by a Bitmap Index Scan": {plan(`{"Node Type": "Bitmap Index Scan", "Index Name": "idx_sortgate_tenant_name"}`), ""},
+		"a table read by a SubPlan": {
+			plan(`{"Node Type": "Result", "Plans": [` + scan("pgtest_sortgate", "others") + `]}`), "pgtest_sortgate.others is read by the plan but this test never seeded"},
+	} {
+		got := strings.Join(pgtest.StaleStatistics(t, db, tc.plan), "\n")
+		if tc.want == "" {
+			if got != "" {
+				t.Errorf("%s: refused though items is this test's own seed: %s", name, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: findings %q, want %q", name, got, tc.want)
+		}
+	}
+	other := `[{"Plan": {"Node Type": "Bitmap Index Scan", "Index Name": "others_pkey"}}]`
+	if got := pgtest.StaleStatistics(t, db, other); len(got) == 0 || !strings.Contains(got[0], "pgtest_sortgate.others is read by the plan") {
+		t.Errorf("a table reached only through the Bitmap Index Scan of its index is not refused: %v", got)
 	}
 }

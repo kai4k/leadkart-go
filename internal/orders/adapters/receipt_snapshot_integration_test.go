@@ -1,6 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
+// arch-test:raw-sql-justified — seeds five receipts as the schema owner (foreign keys off: the snapshot, not the order graph, is under test) and cancels them between two statements of one read.
 
 package adapters_test
 

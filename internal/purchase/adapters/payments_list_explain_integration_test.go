@@ -80,6 +80,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		_, err := owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
+	pgtest.Seeded(t, owner, "purchase.suppliers")                 // the seed above analysed it
 	pgtest.SeedTail(t, owner, tail, "purchase.supplier_payments") // and analysed
 
 	tid := tenant.ID(pgtest.Company(seed, 0))

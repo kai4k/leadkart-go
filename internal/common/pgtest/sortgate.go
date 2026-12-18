@@ -3,6 +3,7 @@
 package pgtest
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"math"
@@ -80,6 +81,13 @@ type SortGateRow struct {
 	// set, the server's count must equal it plus the dead entries the seed left: steps <= reads <= steps + DeadEntries, so a seek that reads
 	// more than one entry per step (a filter inside it) fails on every row, not only on the rows that spend the budget.
 	StepsColumn string
+	// StaleStatsOK, when set, is the reason this row holds its plan and its reads whatever the table's statistics say, and lifts the check that
+	// they describe the table (see [StaleStatistics]): a walk that is a recursive LIMIT 1 seek of one index reads the same entries under any
+	// statistics, so the row proves that on a table the seed left stale. A row that leaves it empty must plan over statistics its own test took.
+	StaleStatsOK string
+	// StaleStatsOK, when set, is the reason this row holds its plan and its reads whatever the table's statistics say, and lifts the check that
+	// they describe the table (see [StaleStatistics]): a walk that is a recursive LIMIT 1 seek of one index reads the same entries under any
+	// statistics, so the row proves that on a table the seed left stale. A row that leaves it empty must plan over statistics its own test took.
 }
 
 // SortRowsCeiling is the most rows the scans under a counted Sort may read: one page of a list (50) and its look-ahead row.
@@ -175,7 +183,11 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 			continue
 		}
 		plan := planUnder(t, db, row.Tenant, mode, row.Statement, args)
-		for _, f := range StaleStatistics(t, db, plan) {
+		var stale []string
+		if row.StaleStatsOK == "" {
+			stale = StaleStatistics(t, db, verbosePlanUnder(t, db, row.Tenant, mode, row.Statement, args))
+		}
+		for _, f := range stale {
 			t.Errorf("SortGate %s: %s plan: %s", row.Name, mode, f)
 		}
 		if got := IndexNames(plan); !slices.Equal(got, want) {
@@ -241,6 +253,18 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 // planUnder plans s in mode in its own transaction of db scoped to tenantID, rolled back.
 func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
 	t.Helper()
+	return planWith(t, db, tenantID, mode, args, s.Plan, s.GenericPlan)
+}
+
+// verbosePlanUnder is [planUnder] as EXPLAIN (VERBOSE): the plan that names each relation's schema.
+func verbosePlanUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Statement, args []any) string {
+	t.Helper()
+	return planWith(t, db, tenantID, mode, args, s.verbosePlan, s.verboseGenericPlan)
+}
+
+func planWith(t testing.TB, db Beginner, tenantID string, mode PlanMode, args []any,
+	custom, generic func(ctx context.Context, tx pgx.Tx, args ...any) (string, error)) string {
+	t.Helper()
 	ctx := t.Context()
 	tx, err := db.Begin(ctx)
 	if err != nil {
@@ -248,11 +272,11 @@ func planUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Stat
 		return ""
 	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
-	plan := func(tx pgx.Tx) (string, error) { return s.Plan(ctx, tx, args...) }
+	plan := custom
 	if mode == Generic {
-		plan = func(tx pgx.Tx) (string, error) { return s.GenericPlan(ctx, tx, args...) }
+		plan = generic
 	}
-	got, err := plan(tx)
+	got, err := plan(ctx, tx, args...)
 	if rerr := tx.Rollback(ctx); rerr != nil {
 		t.Fatalf("pgtest: plan: rollback: %v", rerr)
 	}

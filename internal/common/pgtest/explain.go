@@ -126,6 +126,21 @@ func (s Statement) Plan(ctx context.Context, tx pgx.Tx, args ...any) (string, er
 	return string(raw), nil
 }
 
+// verbosePlan is [Statement.Plan] with EXPLAIN (VERBOSE): the plan names each relation's schema, which the plan the gates match on does not
+// (VERBOSE also qualifies the columns in every condition, so it never replaces that plan).
+func (s Statement) verbosePlan(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	var raw []byte
+	if err := tx.QueryRow(ctx, "EXPLAIN (VERBOSE, FORMAT JSON) "+s.SQL, args...).Scan(&raw); err != nil {
+		return "", fmt.Errorf("pgtest: explain verbose: %w", err)
+	}
+	return string(raw), nil
+}
+
+// verboseGenericPlan is [Statement.GenericPlan] with EXPLAIN (VERBOSE).
+func (s Statement) verboseGenericPlan(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
+	return s.genericExplain(ctx, tx, "EXPLAIN (VERBOSE, FORMAT JSON)", args)
+}
+
 // Analyze is [Statement.Plan] run for real: EXPLAIN (ANALYZE, FORMAT JSON) of the custom plan, so the plan carries the rows each
 // node read. Runs inside tx, which the caller rolls back (the statement executes).
 func (s Statement) Analyze(ctx context.Context, tx pgx.Tx, args ...any) (string, error) {
