@@ -9,6 +9,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
@@ -36,8 +37,7 @@ func TestListPayments_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
 	require.True(t, page.HasMore)
-	cur, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListPurchasePayments, walkTenant), sort.String(), pagination.ValueTime)
-	require.NoError(t, err)
+	cur := bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListPurchasePayments, walkTenant), sort.String(), pagination.ValueTime)
 	require.Equal(t, resume.ID, cur.ID)
 	require.True(t, cur.SortValue.Equal(resume.PaidOn))
 }
