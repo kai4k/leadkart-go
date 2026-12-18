@@ -76,6 +76,9 @@ type SortGateRow struct {
 	// A row states the exact number its seed made; the budget on live entries is judged by the statement itself (its own step count), and the
 	// server's count may exceed the steps by this much and no more (see StepsColumn).
 	DeadEntries int
+	// DeadEntriesExact holds the server's count to exactly steps + DeadEntries instead of up to it: for a seed that pins its dead versions, so that
+	// a pin which silently failed (the entries killed before the measurement) fails the row instead of passing it leniently.
+	DeadEntriesExact bool
 	// StepsColumn names the output column in which the statement counts its own steps (the index entries a walk says it read, live ones). When
 	// set, the server's count must equal it plus the dead entries the seed left: steps <= reads <= steps + DeadEntries, so a seek that reads
 	// more than one entry per step (a filter inside it) fails on every row, not only on the rows that spend the budget.
@@ -164,6 +167,10 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 	t.Helper()
 	if len(row.Modes) == 0 {
 		t.Errorf("SortGate %s: states no plan mode (Custom for a JoinTxPgxTenantCustomPlans reader, else Custom and Generic)", row.Name)
+		return
+	}
+	if row.StepsColumn != "" && row.ScanBudget == 0 && row.ScanAtLeast == 0 {
+		t.Errorf("SortGate %s: names a StepsColumn but no ScanBudget or ScanAtLeast to judge it against", row.Name)
 		return
 	}
 	if row.WantSorts > 0 && row.SortBound == "" {

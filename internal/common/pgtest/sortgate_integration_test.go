@@ -378,8 +378,9 @@ func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.
 	}
 
 	probed := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "FirstItemsAfter")
-	if _, reads := readsUnder(t, db, company, pgtest.Custom, probed, probed.Args(t, nil, map[string]any{"after": ""})); reads != 5 {
-		t.Errorf("a LIMIT 5 index read after a probed constant read %d, want exactly 5", reads)
+	probedReading := pgtest.ReadsUnder(t, db, company, pgtest.Custom, probed, probed.Args(t, nil, map[string]any{"after": ""}), "")
+	if probedReading.Reads != 5 || probedReading.PlanReads == 0 {
+		t.Errorf("a LIMIT 5 index read after a probed constant read %d (want exactly 5) with %d planning reads (want some: the probe the subtraction takes off)", probedReading.Reads, probedReading.PlanReads)
 	}
 
 	count := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "CountItems")
@@ -436,5 +437,42 @@ func TestReadsUnder_HoldsAWalkToItsOwnStepCount(t *testing.T) {
 		if got := pgtest.ScanReadFindings(c.r, r); len(got) != c.want {
 			t.Errorf("%s: findings %q, want %d", name, got, c.want)
 		}
+	}
+}
+
+// A row that states the dead entries its seed left holds the server's count to steps + D exactly when it says so (a pin that silently failed
+// would let the dead entries be killed, and the count fall under steps + D), and the live steps stay within the budget and its look-ahead row
+// whatever D is. A row with a step column and no budget to judge it against is refused, not passed over.
+func TestScanReadFindings_DeadEntriesAreExactAndLiveStepsStayInTheBudget(t *testing.T) {
+	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, StepsColumn: "n", DeadEntries: 7}
+	exact := row
+	exact.DeadEntriesExact = true
+	for name, c := range map[string]struct {
+		r    pgtest.Reading
+		row  pgtest.SortGateRow
+		want int
+	}{
+		"fewer dead entries read than the seed left, not asked to be exact": {pgtest.Reading{Reads: 53, Steps: 50}, row, 0},
+		"fewer dead entries read than the seed left, asked to be exact":     {pgtest.Reading{Reads: 53, Steps: 50}, exact, 1},
+		"exactly steps and D, asked to be exact":                            {pgtest.Reading{Reads: 57, Steps: 50}, exact, 0},
+		"live steps over the budget and its look-ahead row, dead room left": {pgtest.Reading{Reads: 105, Steps: 102}, row, 1},
+		"live steps at the look-ahead row":                                  {pgtest.Reading{Reads: 101, Steps: 101}, row, 0},
+	} {
+		if got := pgtest.ScanReadFindings(c.r, c.row); len(got) != c.want {
+			t.Errorf("%s: findings %q, want %d", name, got, c.want)
+		}
+	}
+
+	company := sortgateTable(t)
+	db := ownerConn(t)
+	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
+	unjudged := pgtest.SortGateRow{
+		Name: "no budget", Statement: walk, Named: map[string]any{"steps": int32(5)}, Tenant: company, Modes: []pgtest.PlanMode{pgtest.Custom},
+		WantIndexes: []string{"idx_sortgate_note"}, StepsColumn: "n",
+	}
+	rec := &gateRecorder{TB: t}
+	pgtest.CheckSortGateRow(rec, db, unjudged)
+	if len(rec.findings) != 1 || !strings.Contains(rec.findings[0], "StepsColumn") {
+		t.Errorf("findings %q, want one that refuses a step column with no ScanBudget or ScanAtLeast", rec.findings)
 	}
 }

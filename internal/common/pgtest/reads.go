@@ -29,6 +29,8 @@ type Reading struct {
 	Plan  string
 	Reads int64
 	Steps int64
+	// PlanReads is what planning the statement read (the endpoint probes the planner makes), which Reads does not include.
+	PlanReads int64
 }
 
 // ReadsUnder runs s once as the company tenantID sees it, in a rolled-back transaction of db, and answers the plan EXPLAIN (ANALYZE) gave and
@@ -50,6 +52,10 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 			t.Fatalf("pgtest: reads: rollback: %v", rerr)
 		}
 	}()
+	// one snapshot for the plan runs, the execution and the step count, so the steps are those of the rows the reads were counted on
+	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
+		t.Fatalf("pgtest: reads: isolation: %v", err)
+	}
 	rlstest.SetSessionTenant(t, ctx, tx, tenantID)
 	count := func() int64 {
 		var n int64
@@ -84,7 +90,7 @@ func ReadsUnder(t testing.TB, db Beginner, tenantID string, mode PlanMode, s Sta
 	if parallel {
 		t.Errorf("pgtest: reads: the plan has a Gather: reads made by parallel workers are in their own backends' counters, not this transaction's, so the count would be the leader's share only; a list read is never parallel:\n%s", plan)
 	}
-	r := Reading{Plan: plan, Reads: (ran - planned) - (planned - start)}
+	r := Reading{Plan: plan, Reads: (ran - planned) - (planned - start), PlanReads: planned - start}
 	if stepsColumn != "" {
 		r.Steps = stepsOf(t, tx, s, args, stepsColumn)
 	}
@@ -150,6 +156,12 @@ func ScanReadFindings(r Reading, row SortGateRow) []string {
 		out = append(out, fmt.Sprintf("the statement read %d rows (index entries and heap tuples, counted by the server), over the scan budget of %d, its look-ahead row and the %d dead entries the seed left", reads, row.ScanBudget, row.DeadEntries))
 	}
 	if row.StepsColumn != "" {
+		if row.ScanBudget > 0 && r.Steps > int64(row.ScanBudget)+1 {
+			out = append(out, fmt.Sprintf("the walk stepped %d live entries, over the scan budget of %d and its look-ahead row", r.Steps, row.ScanBudget))
+		}
+		if row.DeadEntriesExact && reads != r.Steps+int64(row.DeadEntries) {
+			out = append(out, fmt.Sprintf("the statement read %d rows, want exactly its %d steps and the %d dead entries the seed left (a pin that failed lets them be killed)", reads, r.Steps, row.DeadEntries))
+		}
 		if reads < r.Steps {
 			out = append(out, fmt.Sprintf("the statement read %d rows, fewer than the %d steps it says it walked: the count missed reads", reads, r.Steps))
 		}
