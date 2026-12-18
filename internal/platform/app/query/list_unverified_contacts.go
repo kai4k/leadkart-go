@@ -58,6 +58,9 @@ type UnverifiedContactView struct {
 type ContactScan struct {
 	Rows   []UnverifiedContactView
 	Resume *ContactResume
+	// Keys are the walk's own key of each row, in order (the same length as Rows): a row's cursor stands on it, never on the row as read afterwards.
+	// A reader that answers none (a test double) has the cursor taken from the rows ([ContactKey]).
+	Keys []ContactResume
 }
 
 // ContactResume is the key of a row of the list in its sort: the value (created_at, or the callback time; or, in the name order, the name
@@ -73,7 +76,10 @@ func ContactKey(v UnverifiedContactView, sortKey string) ContactResume {
 	switch {
 	case sortKey == SortContactName:
 		return ContactResume{Text: v.NameKey, ID: v.ID}
-	case sortKey == SortContactCallbackAt && v.CallbackAt != nil:
+	case sortKey == SortContactCallbackAt:
+		if v.CallbackAt == nil { // the callback was cleared since the walk: the key is the reader's (ContactScan.Keys), never created_at
+			return ContactResume{ID: v.ID}
+		}
 		return ContactResume{At: *v.CallbackAt, ID: v.ID}
 	}
 	return ContactResume{At: v.CreatedAt, ID: v.ID}
@@ -132,7 +138,15 @@ func (h ListUnverifiedContactsHandler) Handle(ctx context.Context, q ListUnverif
 		}
 		return pagination.Page[UnverifiedContactView]{Items: scan.Rows, HasMore: true, NextCursor: next}, nil
 	}
+	keys := make(map[string]ContactResume, len(scan.Keys))
+	for _, k := range scan.Keys {
+		keys[k.ID] = k
+	}
 	return pagination.BuildPage(scan.Rows, size, func(v UnverifiedContactView) pagination.Cursor {
-		return ContactKey(v, q.Sort.Key).Cursor(q.Sort)
+		k, ok := keys[v.ID]
+		if !ok {
+			k = ContactKey(v, q.Sort.Key)
+		}
+		return k.Cursor(q.Sort)
 	})
 }

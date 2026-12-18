@@ -14,14 +14,15 @@ import (
 
 type fakeContacts struct {
 	rows   []query.UnverifiedContactView
-	resume *query.ContactResume // where the read stopped at its scan budget, if it did
+	resume *query.ContactResume  // where the read stopped at its scan budget, if it did
+	keys   []query.ContactResume // the walk's keys of the rows, when the double answers them
 	calls  []query.ContactCall
 	seen   query.ContactFilter
 }
 
 func (f *fakeContacts) ListContacts(_ context.Context, _ listquery.Sort, flt query.ContactFilter, _ pagination.Cursor, limit int) (query.ContactScan, error) {
 	f.seen = flt
-	return query.ContactScan{Rows: f.rows[:min(limit, len(f.rows))], Resume: f.resume}, nil
+	return query.ContactScan{Rows: f.rows[:min(limit, len(f.rows))], Resume: f.resume, Keys: f.keys}, nil
 }
 
 func (f *fakeContacts) GetContact(_ context.Context, id unverifiedcontact.ID) (query.ContactDetail, error) {
@@ -151,5 +152,25 @@ func TestListContacts_AShortPageResumesAfterTheLastKeyScanned(t *testing.T) {
 				t.Errorf("cursor = %v %q, %v; want %v %q", cur.SortValue, cur.ID, err, c.wantAt, c.wantID)
 			}
 		})
+	}
+}
+
+// A row's cursor is the key the walk answered for it, not the key of the row as read afterwards: the callback of the last row was cleared
+// between the walk and the read, and the row alone would put its cursor on its creation time.
+func TestListContacts_CursorStandsOnTheWalkKeyNotTheReReadRow(t *testing.T) {
+	t.Parallel()
+	rows := contactRows(3)
+	walked := rows[1].CreatedAt.Add(24 * time.Hour)
+	keys := []query.ContactResume{{At: rows[0].CreatedAt, ID: rows[0].ID}, {At: walked, ID: rows[1].ID}, {At: walked.Add(time.Hour), ID: rows[2].ID}}
+	rows[1].CallbackAt = nil // cleared since the walk
+	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
+	h := query.NewListUnverifiedContactsHandler(&fakeContacts{rows: rows, keys: keys}, func() time.Time { return contactNow })
+	page, err := h.Handle(t.Context(), query.ListUnverifiedContactsQuery{Sort: byCallback, PageSize: 2})
+	if err != nil || !page.HasMore {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	cur, err := pagination.DecodeFor(page.NextCursor, byCallback.String(), pagination.ValueTime)
+	if err != nil || !cur.SortValue.Equal(walked) || cur.ID != rows[1].ID {
+		t.Errorf("cursor = %v %q, %v; want the walk's key %v %q", cur.SortValue, cur.ID, err, walked, rows[1].ID)
 	}
 }

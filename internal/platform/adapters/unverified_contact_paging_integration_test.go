@@ -234,3 +234,54 @@ func TestContactList_TheHoldersOfANumberPageInEitherOrder(t *testing.T) {
 		t.Error("a number in the callback queue was read, want a refusal")
 	}
 }
+
+// The cursor of a page stands on the key the walk scanned, never on the row as read afterwards: a call logged on the last row of the
+// page clears its callback (the contact is no longer busy) before the next page is asked for, and the next page still resumes right after
+// that row's place in the queue, with no repeat and no skip. A cursor taken from the re-read row would have carried its created_at.
+func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *testing.T) {
+	// arch-test:no-parallel — owns the table (TruncateAll)
+	sharedPG.TruncateAll(t)
+	seedBusyContacts(t, 120)
+	pool := platformPool(t)
+	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
+	handler := query.NewListUnverifiedContactsHandler(reader, nowUTC)
+	byCallback := sortOf(query.SortContactCallbackAt, listquery.Asc)
+	want := unpaged(t, `SELECT id::text FROM platform.unverified_contacts WHERE state = 'busy' ORDER BY busy_callback_at, id`)
+	first, err := handler.Handle(t.Context(), query.ListUnverifiedContactsQuery{Sort: byCallback, Filter: query.ContactFilter{}, PageSize: 50})
+	if err != nil || len(first.Items) != 50 || !first.HasMore {
+		t.Fatalf("first page = %d items, more %v, %v", len(first.Items), first.HasMore, err)
+	}
+	last := first.Items[49].ID
+	if last != want[49] {
+		t.Fatalf("the page ends at %s, want %s", last, want[49])
+	}
+	// a call is logged on the last row (it is verified, its callback cleared) and another row's callback is moved a day on
+	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET state = 'verified', busy_callback_at = NULL, busy_callback_end_at = NULL WHERE id = $1`, last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET busy_callback_at = busy_callback_at + interval '1 day', busy_callback_end_at = busy_callback_end_at + interval '1 day' WHERE id = $1`, want[10]); err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := pagination.DecodeFor(first.NextCursor, byCallback.String(), pagination.ValueTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := handler.Handle(t.Context(), query.ListUnverifiedContactsQuery{Sort: byCallback, Filter: query.ContactFilter{}, Cursor: cursor, PageSize: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(second.Items))
+	for _, v := range second.Items {
+		got = append(got, v.ID)
+	}
+	var wantNext []string
+	for _, id := range want[50:] {
+		if id != want[10] { // the moved row is behind the others now
+			wantNext = append(wantNext, id)
+		}
+	}
+	wantNext = append(wantNext, want[10])
+	if !slices.Equal(got, wantNext[:min(50, len(wantNext))]) {
+		t.Fatalf("second page = %v\nwant       %v\n(the cursor must stand on the walk's key of the last row, not on the row as it reads now)", got, wantNext)
+	}
+}

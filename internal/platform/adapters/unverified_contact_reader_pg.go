@@ -123,7 +123,7 @@ func (r *UnverifiedContactReader) ListContacts(
 	var hits []query.ContactResume
 	var horizon *query.ContactResume // the earliest key (in the sort's order) a walk that did not reach the index's end stopped at
 	var out []query.UnverifiedContactView
-	err = r.tx.JoinTxPgxPlatform(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err = r.tx.JoinTxPgxPlatformSnapshot(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := pg.SetCustomPlansOnTx(ctx, tx); err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ func (r *UnverifiedContactReader) ListContacts(
 		}
 		hits = hits[:min(len(hits), limit)]
 		var err error
-		if out, err = readPage(ctx, q, hits); err != nil {
+		if out, hits, err = readPage(ctx, q, hits); err != nil {
 			return err
 		}
 		return markViews(ctx, q, out)
@@ -154,27 +154,27 @@ func (r *UnverifiedContactReader) ListContacts(
 		return query.ContactScan{}, fmt.Errorf("unverified contacts reader: list: %w", err)
 	}
 	if horizon != nil && len(out) < limit {
-		return query.ContactScan{Rows: out, Resume: horizon}, nil
+		return query.ContactScan{Rows: out, Resume: horizon, Keys: hits}, nil
 	}
-	return query.ContactScan{Rows: out}, nil
+	return query.ContactScan{Rows: out, Keys: hits}, nil
 }
 
-// readPage reads the contacts of the keys, in the keys' order.
-func readPage(ctx context.Context, q *db.Queries, hits []query.ContactResume) ([]query.UnverifiedContactView, error) {
+// readPage reads the contacts of the keys, in the keys' order, and answers the keys of the rows it found.
+func readPage(ctx context.Context, q *db.Queries, hits []query.ContactResume) ([]query.UnverifiedContactView, []query.ContactResume, error) {
 	if len(hits) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ids := make([]pgtype.UUID, 0, len(hits))
 	for _, k := range hits {
 		id, err := uuid.Parse(k.ID)
 		if err != nil {
-			return nil, fmt.Errorf("a walk answered the id %q: %w", k.ID, err)
+			return nil, nil, fmt.Errorf("a walk answered the id %q: %w", k.ID, err)
 		}
 		ids = append(ids, pgconv.PgUUID(id))
 	}
 	rows, err := q.ListContactsByIDs(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byID := make(map[string]query.UnverifiedContactView, len(rows))
 	for _, row := range rows {
@@ -182,12 +182,15 @@ func readPage(ctx context.Context, q *db.Queries, hits []query.ContactResume) ([
 		byID[v.ID] = v
 	}
 	out := make([]query.UnverifiedContactView, 0, len(hits))
+	keys := make([]query.ContactResume, 0, len(hits))
 	for _, k := range hits {
-		if v, ok := byID[k.ID]; ok { // a contact is never deleted, so a missing row is a read of another snapshot: skip it
+		// one snapshot reads the walk and the page, and a contact is never deleted: every key has its row
+		if v, ok := byID[k.ID]; ok {
 			out = append(out, v)
+			keys = append(keys, k)
 		}
 	}
-	return out, nil
+	return out, keys, nil
 }
 
 // readWalk runs the statement of the sort for one walk and answers its rows in the type of the created_at statement (the four share their columns).
