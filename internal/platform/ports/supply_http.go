@@ -6,10 +6,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
 	"github.com/leadkart/leadkart-go/internal/platform/app"
@@ -67,14 +69,19 @@ func writeDuplicate(w http.ResponseWriter, err error) bool {
 func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		sort, err := contactsSpec.ParseSortQuery(q)
+		filter, err := parseContactFilter(q)
 		if err != nil {
 			listFault(w, r, log, err)
 			return
 		}
-		filter, err := parseContactFilter(q)
+		sort, err := contactsSpec.ParseSortQueryFor(contactsView(filter), q)
 		if err != nil {
 			listFault(w, r, log, err)
+			return
+		}
+		if sort.Sort.Key == query.SortContactCallbackAt && len(filter.States) > 0 && !slices.Contains(filter.States, string(unverifiedcontact.StateBusy)) {
+			// the callback queue lists the busy contacts: a state filter without busy offers no such queue, the same refusal as a sort the view does not offer
+			listFault(w, r, log, &listquery.Error{Code: listquery.CodeSortNotOffered, Detail: "the callback queue lists the busy contacts: state must include busy"})
 			return
 		}
 		cursor, err := pagination.DecodeFor(q.Get("cursor"), sort.Sort.String(), sort.Kind)
@@ -94,7 +101,7 @@ func handleListUnverifiedContacts(log *slog.Logger, a app.Application) http.Hand
 			return
 		}
 		out := ListUnverifiedContactsResponse{
-			Items: make([]UnverifiedContactDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: sort.Sort.String(),
+			Items: make([]UnverifiedContactDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: sort.Sort.String(), View: contactsView(filter),
 		}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, contactDtoOf(v))
@@ -154,7 +161,7 @@ func contactDetailDtoOf(d query.ContactDetail) ContactDetailDto {
 		UnverifiedContactDto: contactDtoOf(d.UnverifiedContactView), RejectionReason: d.RejectionReason, Email: d.Email, Pincode: d.Pincode,
 		District: d.District, Street: d.Street, HasDrugLicence: d.HasDrugLicence, HasGst: d.HasGst, GstNumber: d.GstNumber, HasPan: d.HasPan,
 		PanNumber: d.PanNumber, BusinessType: d.BusinessType, MedicineSystem: d.MedicineSystem, ProductRanges: nonNil(d.ProductRanges),
-		DosageForms: nonNil(d.DosageForms), OrderValue: d.OrderValue, BuyTimeline: d.BuyTimeline, CallsCount: d.CallsCount,
+		DosageForms: nonNil(d.DosageForms), OrderValue: d.OrderValue, BuyTimeline: d.BuyTimeline, CallsCount: d.CallsCount, DuplicatesMore: d.DuplicatesMore,
 		VerifiedAt: d.VerifiedAt, RejectedAt: d.RejectedAt, Duplicates: make([]ContactHolderDto, 0, len(d.Duplicates)),
 		DoNotContactMark: DoNotContactDto{On: d.DoNotContactMark.On, Reason: d.DoNotContactMark.Reason, SetAt: d.DoNotContactMark.SetAt},
 	}
@@ -302,4 +309,15 @@ func handleSetDoNotContact(log *slog.Logger, a app.Application, on bool) http.Ha
 			readContact(w, r, log, a, id)
 		}
 	})
+}
+
+// contactsView is the view a request reads by its `q`: a name search is answered in name order, a number search in created order.
+func contactsView(f query.ContactFilter) string {
+	switch {
+	case f.QName != "":
+		return contactsNameView
+	case f.QMobile != "":
+		return contactsNumberView
+	}
+	return contactsBrowseView
 }

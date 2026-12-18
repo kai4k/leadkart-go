@@ -404,3 +404,9 @@ type MarkedBusyEvent struct {
 }
 
 func (MarkedBusyEvent) isUnverifiedContactEvent() {}
+
+// States lists every [State]: the supply console's list walks one partial index per state (idx_uvc_<state>_created), so a state
+// added here needs its index, and the list's gate reads this list to prove it has one.
+func States() []State {
+	return []State{StateNew, StateInCall, StateBusy, StateVerified, StateRejected}
+}

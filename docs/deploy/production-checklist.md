@@ -201,6 +201,17 @@ their inbox, and the deciders of a request in theirs.
     retry (a phone switching networks) is treated as reuse and signed out: that is the
     price of the binding.
 
+- [ ] **Autovacuum on `platform.unverified_contacts` (the supply console's list).** Every walk of the contact list is an index-only scan
+    (its indexes INCLUDE what the filters and the cursor read), and the planner prices an index-only scan from the visibility map. On a table
+    whose pages are not all-visible (right after a bulk load, the supply imports included) it plans a small slice (a small city, a rare name, a
+    number's holders) as a bitmap scan and a Sort of the whole slice, and may read many times the 1,000-row scan budget
+    (`TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed` shows it). Autovacuum must stay on (no table-level override
+    switches it off) and run soon after a load: set `autovacuum_vacuum_insert_scale_factor = 0.02` and `autovacuum_vacuum_scale_factor = 0.05` on the
+    table (`ALTER TABLE platform.unverified_contacts SET (...)`; this repo sets no per-table autovacuum option in a migration, so it is a deploy setting) and run
+    `VACUUM (ANALYZE) platform.unverified_contacts` by hand at the end of every contact import. Check: `SELECT last_autovacuum,
+    n_dead_tup, n_ins_since_vacuum FROM pg_stat_user_tables WHERE relname = 'unverified_contacts'` stays recent, and
+    `relallvisible / relpages` of `pg_class` stays near 1.
+
 ## The application role
 
 `leadkart_app` is the runtime role of the api and the worker (non-owner, row-level

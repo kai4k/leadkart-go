@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,13 @@ import (
 )
 
 const contactHangGuard = 30 * time.Second
+
+// mobileSeq numbers the mobiles uniqueMobile hands out; the package shares one database, so a number a test creates a contact on
+// must be its own whatever order -shuffle runs the tests in.
+var mobileSeq atomic.Uint64
+
+// uniqueMobile returns an E.164 mobile no other test in this run has used (the +91981200000 range, apart from the fixed numbers).
+func uniqueMobile() string { return fmt.Sprintf("+91981%07d", 2000000+mobileSeq.Add(1)) }
 
 func contactForm(t *testing.T, name, mobile string) leadform.Form {
 	t.Helper()
@@ -111,7 +119,8 @@ func TestMobileClaim_TwoCreatesOfOneNumberCannotBothPass(t *testing.T) {
 	if got := <-second; !errors.As(got, &dup) || dup.Holder.Kind != unverifiedcontact.HolderContact {
 		t.Fatalf("the second create = %v, want a duplicate held by the first contact", got)
 	}
-	got, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+	gotScan, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+	got := gotScan.Rows
 	if err != nil || len(got) != 1 {
 		t.Fatalf("contacts holding the number = %d, %v; want exactly 1", len(got), err)
 	}

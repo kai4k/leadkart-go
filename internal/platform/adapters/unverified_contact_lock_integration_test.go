@@ -56,7 +56,8 @@ func TestUnverifiedContactRepository_UpdateByIDLocksTheContactRow(t *testing.T) 
 	// the number the second edit left is free to take, and the one it moved to is held once
 	z := rig.created(t, "Zed Pharma", m1)
 	for mobile, want := range map[string]int{m1: 1, m2: 1} {
-		got, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+		gotScan, err := rig.reader.ListContacts(t.Context(), query.ContactSortOldest, query.ContactFilter{QMobile: mobile, NowAt: nowUTC()}, emptyCursor, 10)
+		got := gotScan.Rows
 		if err != nil || len(got) != want {
 			t.Errorf("contacts holding %s = %d (%v), want %d (x=%s z=%s)", mobile, len(got), err, want, x, z)
 		}

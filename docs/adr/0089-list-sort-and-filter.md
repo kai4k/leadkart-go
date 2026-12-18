@@ -168,6 +168,7 @@ A list's export route and the reports framework parse through the list's `ListSp
 
 - A list's sort menu, filter bar and error handling are one contract for every module; a module rollout is a `ListSpec`, its statements, its indexes and one gate table.
 - One statement and one index per sort costs write amplification and generated code; the plan gate keeps each one honest, and a sort nobody asked for is not offered.
+- **Write cost of the unverified-contact walks** (`20261227010017`): the contact list reads its pages from indexes that carry the residual columns (`INCLUDE`), so a row sits in `idx_uvc_created`, one per-state partial index, the callback and name indexes, and the city, geo-state and number indexes when set: an insert writes up to 8 entries, and an update of `state`, `city_key`, `state_geo`, `contact_name_key` or `busy_callback_at` rewrites that column's entries (not heap-only). The table takes imports in bulk and is edited one row at a time by callers, so the cost falls on the import; the checklist sets its autovacuum and runs `VACUUM (ANALYZE)` after one, which index-only walks need.
 - In-flight cursors die at the deploy that ships cursor v2; the web restarts the list once (pre-launch).
 - A nullable key costs a second statement and a partial index per direction; in exchange the cursor stays typed and no sentinel ever reaches a row.
 - Owner filters never widen a read: a filter naming someone outside the caller's scope silently drops them.

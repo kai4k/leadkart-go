@@ -90,12 +90,17 @@ type UnverifiedContactDto struct {
 }
 
 // ListUnverifiedContactsResponse is the cursor-paginated envelope
-// (mirrors pagination.Page[T]); sort echoes the order the page is in.
+// (mirrors pagination.Page[T]); sort echoes the order the page is in. A list read walks at most a fixed number of index rows (the list
+// scan budget), so a page may be SHORT, even EMPTY, with has_more true: next_cursor then stands on the last row the read scanned, and the
+// client asks for the next page until has_more is false.
 type ListUnverifiedContactsResponse struct {
 	Items      []UnverifiedContactDto `json:"items"`
 	HasMore    bool                   `json:"has_more"`
 	NextCursor string                 `json:"next_cursor,omitzero"`
 	Sort       string                 `json:"sort"`
+	// View is what the request's q made the list: browse (no search), name (a name search) or number (a mobile number's holders). It decides
+	// the sorts the list offers, so the web need not parse a number to know them.
+	View string `json:"view"`
 }
 
 // ContactHolderDto is who else holds a contact's mobile number: another contact or a lead, with its state and when it came to be.
@@ -140,7 +145,9 @@ type ContactDetailDto struct {
 	RejectedAt       *time.Time         `json:"rejected_at"`
 	DoNotContactMark DoNotContactDto    `json:"do_not_contact_mark"`
 	Duplicates       []ContactHolderDto `json:"duplicates"`
-	CallsCount       int                `json:"calls_count"`
+	// DuplicatesMore is true when the number has more holders than the duplicates listed (the oldest 50).
+	DuplicatesMore bool `json:"duplicates_more"`
+	CallsCount     int  `json:"calls_count"`
 }
 
 // CallbackWindowDto is the window a busy call asked to be called back in.
