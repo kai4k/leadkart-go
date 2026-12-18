@@ -1,6 +1,6 @@
 -- A supply contact, a verification call and a lead tier are business records, never deleted (ADR 0071; the marketplace owner rule: active
 -- and inactive only). The platform schema's default privileges hand the application role DELETE on every new table, so this takes it
--- away. pg.TablePrivilegeExceptions pins the three tables to SELECT, INSERT and UPDATE; the boot check refuses a role that holds more.
+-- away. pg.TablePrivilegeExceptions pins what each keeps; the boot check refuses a role that holds more.
 -- Nothing deletes from them (a contact is marked, a lead unlisted). A verification call is an append-only log (platform_init, the
 -- append-only mark on its repository): nothing updates it either, so UPDATE goes too.
 --
