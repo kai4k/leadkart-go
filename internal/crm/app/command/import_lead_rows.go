@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
@@ -110,7 +111,7 @@ func normaliseLead(r ImportLeadRow) leadRow {
 			l.notes = append(l.notes, completeness.Note{Field: fieldLostReason, Code: noteDefaulted})
 		}
 	}
-	l.state.PendingNote = l.text(fieldNotes, r.Notes, crmlead.PendingNoteMax)
+	l.state.PendingNote = l.noteText(r.Notes)
 	if due, ok := l.followUp(r.NextFollowUp); ok {
 		if l.state.Stage == crmlead.StageLost {
 			l.note(fieldNextFollowUp, noteLeadTerminal, "")
@@ -210,6 +211,20 @@ func (l *leadRow) stage(raw string) crmlead.Stage {
 		return crmlead.StageNew
 	}
 	return st
+}
+
+// noteText is the row's note: one too long for the lead is to fix (too_long), never left out, so no note is lost unseen.
+func (l *leadRow) noteText(raw string) string {
+	s := strings.TrimSpace(raw)
+	switch {
+	case textlimit.NoNUL(fieldNotes, s) != nil:
+		l.note(fieldNotes, completeness.NoteInvalidCharacters, "")
+		return ""
+	case utf8.RuneCountInString(s) > crmlead.PendingNoteMax:
+		l.reasons = append(l.reasons, bulkimport.Reason{Code: bulkimport.CodeTooLong, Field: fieldNotes})
+		return ""
+	}
+	return s
 }
 
 // temperature is the row's temperature: blank is warm; a name that is none is to fix (invalid).

@@ -94,7 +94,7 @@ func buildImported(id ID, tenantID tenant.ID, p Profile, origin bulkimport.Origi
 	if err := textlimit.Bytes("reason", st.LostReason, lostReasonMax); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if err := textlimit.Bytes("pending_note", st.PendingNote, PendingNoteMax); err != nil {
+	if err := textlimit.Chars("pending_note", st.PendingNote, PendingNoteMax); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if err := validateUUIDString("id", id.String()); err != nil {
@@ -246,7 +246,7 @@ func snapshotGSTIN(number string) string {
 	return n
 }
 
-// PendingNoteMax bounds the note an imported lead carries until its import event is taken in, in bytes.
+// PendingNoteMax bounds the note an imported lead carries until its import event is taken in, in characters (the column's char_length).
 const PendingNoteMax = 2000
 
 // PendingNote is the note the lead's workbook row carried, waiting to become the lead's note; "" for none.

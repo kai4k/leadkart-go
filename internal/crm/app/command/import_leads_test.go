@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,4 +242,20 @@ func TestImportLeads_SubscriberReplayIsIdempotent(t *testing.T) {
 	require.Len(t, r.notes.Notes, 1)
 	require.Len(t, r.reminders.ByID, 1)
 	require.Equal(t, 1, r.notes.Events)
+}
+
+// A note is bounded in characters, as its column is: 900 Devanagari characters (2700 bytes) land; 2001 are to
+// fix (too_long); neither aborts the chunk.
+func TestImportLeads_NoteIsBoundedInCharactersNeverAbortsTheChunk(t *testing.T) {
+	t.Parallel()
+	r := newLeadsRig()
+	res := r.chunk(t, uuid.New(), false,
+		command.ImportLeadRow{Key: "N1", Name: "Hindi Note", Notes: strings.Repeat("क", 900)},
+		command.ImportLeadRow{Key: "N2", Name: "Long Note", Notes: strings.Repeat("क", 2001)},
+		command.ImportLeadRow{Key: "N3", Name: "Plain"})
+	require.Equal(t, []bulkimport.State{bulkimport.StateIncomplete, bulkimport.StateToFix, bulkimport.StateIncomplete}, states(res))
+	require.Equal(t, []bulkimport.Reason{{Code: bulkimport.CodeTooLong, Field: "notes"}}, res.Rows[1].Reasons)
+	l, err := r.leads.GetByID(t.Context(), importTenant, crmlead.ID(res.Rows[0].ID))
+	require.NoError(t, err)
+	require.Equal(t, strings.Repeat("क", 900), l.PendingNote())
 }
