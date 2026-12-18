@@ -90,26 +90,26 @@ func TestContactListStatements_WalkTheirIndex(t *testing.T) {
 			for k, v := range f.with {
 				named[k] = v
 			}
-			want, sorts, bound := []string{c.index}, 0, ""
+			want, sorts, bound, sortRows := []string{c.index}, 0, "", 0
 			switch {
 			case f.name == "state" && c.index == "idx_uvc_created": // one state: its own index, in order
 				want = []string{"idx_uvc_state_created_keyset"}
 			case f.name == "callback_due" && c.index == "idx_uvc_created": // the due callbacks are few: read from the callback index, sorted
-				want, sorts, bound = []string{"idx_uvc_callback"}, 1, "the busy contacts whose callback window began: a callback worklist, a small part of the queue, never the table"
+				want, sorts, sortRows, bound = []string{"idx_uvc_callback"}, 1, pgtest.SortRowsCeiling, "the busy contacts whose callback window began: a callback worklist, a small part of the queue, never the table"
 			case f.name == "city" && c.index == "idx_uvc_created": // one city: its own index, in order (a plain equality on city_key: the lower-cased city, as RLS lets only a leakproof qual be an index condition)
 				want = []string{"idx_uvc_city_created"}
 			case f.name == "state_geo" && c.index == "idx_uvc_created": // one state: its own index, in order
 				want = []string{"idx_uvc_state_geo_created"}
 			case f.name == "q mobile" && c.index == "idx_uvc_created":
-				want, sorts, bound = []string{"idx_uvc_mobile"}, 1, "the contacts that ever held one mobile number: the live one and the rejected ones before it, a handful"
+				want, sorts, sortRows, bound = []string{"idx_uvc_mobile"}, 1, pgtest.SortRowsCeiling, "the contacts that ever held one mobile number: the live one and the rejected ones before it, a handful"
 			case f.name == "q rare name" && c.index == "idx_uvc_created":
-				want, sorts, bound = []string{"idx_uvc_name_key"}, 1, "the contacts whose name starts with a prefix that few have (about ten of 20,500 here): the name index is in name order, so the created_at order needs its Sort, which the planner takes only while it estimates the prefix small (a common prefix walks idx_uvc_created in order, row anil ph); the Sort sees the prefix's matches, never the table"
+				want, sorts, sortRows, bound = []string{"idx_uvc_name_key"}, 1, pgtest.SortRowsCeiling, "the contacts whose name starts with a prefix that few have (about ten of 20,500 here): the name index is in name order, so the created_at order needs its Sort, which the planner takes only while it estimates the prefix small (a common prefix walks idx_uvc_created in order, row anil ph); the Sort sees the prefix's matches, never the table"
 			case f.name == "q name that matches nothing" && c.index == "idx_uvc_created":
-				want, sorts, bound = []string{"idx_uvc_name_key"}, 1, "the contacts whose name starts with a prefix the planner finds nearly empty: a name that matches nothing reads no row (a prefix it finds common walks idx_uvc_created)"
+				want, sorts, sortRows, bound = []string{"idx_uvc_name_key"}, 1, pgtest.SortRowsCeiling, "the contacts whose name starts with a prefix the planner finds nearly empty: a name that matches nothing reads no row (a prefix it finds common walks idx_uvc_created)"
 			}
 			rows = append(rows, pgtest.SortGateRow{
 				Name: c.stmt + "/" + f.name, Statement: pgtest.ShippedStatement(t, "sql/unverified_contacts.sql", c.stmt),
-				Named: named, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: want, WantSorts: sorts, SortBound: bound,
+				Named: named, Tenant: uuid.NewString(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: want, WantSorts: sorts, SortBound: bound, SortRows: sortRows,
 			})
 		}
 	}
