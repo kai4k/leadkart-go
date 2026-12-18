@@ -39,7 +39,7 @@ var marketplaceLeadsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "last_verified_at", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 		{Sort: listquery.Sort{Key: "price", Dir: listquery.Asc}, Kind: pagination.ValueNum},
 		{Sort: listquery.Sort{Key: "price", Dir: listquery.Desc}, Kind: pagination.ValueNum},
-		{Sort: listquery.Sort{Key: "slots", Dir: listquery.Desc}, Kind: pagination.ValueNum},
+		{Sort: listquery.Sort{Key: "slots", Dir: listquery.Desc}, Kind: pagination.ValueTimeNum},
 		{Sort: listquery.Sort{Key: "order_value", Dir: listquery.Desc}, Kind: pagination.ValueTimeNum},
 	},
 	Filters: []string{

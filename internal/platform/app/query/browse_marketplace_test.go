@@ -75,7 +75,7 @@ func TestBrowseHandler_CursorStandsOnTheValueOfTheSort(t *testing.T) {
 			c, err := pagination.DecodeFor(page.NextCursor, tc.sort.String(), pagination.ValueTime)
 			if tc.sort.Key != query.SortLastVerifiedAt {
 				kind := pagination.ValueNum
-				if tc.sort.Key == query.SortOrderValue {
+				if tc.sort.Key == query.SortOrderValue || tc.sort.Key == query.SortSlots {
 					kind = pagination.ValueTimeNum
 				}
 				c, err = pagination.DecodeFor(page.NextCursor, tc.sort.String(), kind)
