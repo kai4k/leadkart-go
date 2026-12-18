@@ -44,6 +44,10 @@ type SortGateRow struct {
 	// [SortRowsCeiling] (one page and its look-ahead row).
 	SortBound string
 	SortRows  int
+	// CappedReads is the other bound, for a Sort over the keys of a read the caller caps (the handler counts them first and refuses a
+	// search that matches more): the most rows the scans under the Sort may read, the cap the statement is given and a page. A row states
+	// SortRows or CappedReads, never both; the LIMIT rule (no table read under a counted Sort without one) holds for both.
+	CappedReads int
 	// MinRows, when above 0, is the rows the statement must return under the gate's seed: a shape that reads nothing proves nothing
 	// about its plan (a number outside the scope it names). A shape that is meant to match nothing leaves it 0.
 	MinRows int
@@ -81,7 +85,11 @@ func checkSortGateRow(t testing.TB, db Beginner, row SortGateRow) {
 		t.Errorf("SortGate %s: WantSorts %d names no SortBound (the rows the sort can see)", row.Name, row.WantSorts)
 		return
 	}
-	if row.WantSorts > 0 && (row.SortRows <= 0 || row.SortRows > SortRowsCeiling) {
+	if row.WantSorts > 0 && row.CappedReads > 0 && row.SortRows != 0 {
+		t.Errorf("SortGate %s: CappedReads and SortRows are two bounds; a row states one", row.Name)
+		return
+	}
+	if row.WantSorts > 0 && row.CappedReads == 0 && (row.SortRows <= 0 || row.SortRows > SortRowsCeiling) {
 		t.Errorf("SortGate %s: SortRows %d must be between 1 and %d (a page and its look-ahead row)", row.Name, row.SortRows, SortRowsCeiling)
 		return
 	}
@@ -295,8 +303,12 @@ func readFindings(t testing.TB, plan string, row SortGateRow) []string {
 				}
 			})
 		}
-		if read > float64(row.SortRows) {
-			out = append(out, fmt.Sprintf("the scans under a Sort read %.0f rows, over its bound of %d (%s)", read, row.SortRows, row.SortBound))
+		bound := row.SortRows
+		if row.CappedReads > 0 {
+			bound = row.CappedReads
+		}
+		if read > float64(bound) {
+			out = append(out, fmt.Sprintf("the scans under a Sort read %.0f rows, over its bound of %d (%s)", read, bound, row.SortBound))
 		}
 	})
 	return out

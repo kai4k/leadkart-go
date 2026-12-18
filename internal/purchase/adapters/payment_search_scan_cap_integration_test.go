@@ -113,7 +113,7 @@ func paymentScanCapGate(t *testing.T, tid, rare uuid.UUID) []pgtest.SortGateRow 
 		rows = append(rows, pgtest.SortGateRow{
 			Name: s.name + "/a broad prefix, a rare supplier", Statement: pgtest.ShippedStatement(t, "sql/payments.sql", s.statement), Tenant: tid.String(), Modes: both, Named: base(s.desc),
 			WantIndexes: []string{"idx_purchase_payments_tenant_number", "idx_purchase_payments_tenant_reference", s.supplierIndex, "supplier_payments_pkey", "suppliers_pkey"}, WantSorts: 1,
-			SortBound: "the keys of a key read under key_limit, then the page's", MinRows: 1,
+			SortBound: "the keys of a key read under key_limit, then the page's", CappedReads: query.MaxSearchScan + pgtest.SortRowsCeiling, MinRows: 1,
 		})
 	}
 	return rows

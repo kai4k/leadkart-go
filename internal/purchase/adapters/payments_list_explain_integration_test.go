@@ -134,7 +134,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 				indexes = append(slices.Clone(indexes), "supplier_payments_pkey") // the page's rows read back by key
 			}
 			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/payments.sql", statement), Named: args,
-				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1})
+				Tenant: tid.String(), Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, SortRows: pgtest.SortRowsCeiling, MinRows: 1})
 		}
 		company, ofSuppliers, matching := "ListSupplierPayments"+s.suffix, "ListSupplierPaymentsOfSuppliers"+s.suffix, "ListSupplierPaymentsMatching"+s.suffix
 		// the company's list: one walk of the sort's index, no Sort; its cancelled ones their own index in the same order

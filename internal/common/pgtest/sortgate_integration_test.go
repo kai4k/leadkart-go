@@ -118,6 +118,21 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "the company", SortRows: 500,
 		}, []string{"SortRows 500 must be between 1 and 51"}},
+		{"two bounds", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a page", SortRows: 20, CappedReads: 40,
+		}, []string{"two bounds"}},
+		{"a capped read over its cap", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped read", CappedReads: 10,
+		}, []string{"over its bound of 10 ("}},
+		{"a capped read within its cap", pgtest.SortGateRow{
+			Name: "page", Statement: byLowerPage, Named: map[string]any{"tenant_id": company}, Tenant: company,
+			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
+			SortBound: "a capped read", CappedReads: 20,
+		}, nil},
 		{"a counted sort with no bound", pgtest.SortGateRow{
 			Name: "lower(name)", Statement: byLower, Named: map[string]any{"tenant_id": company}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,

@@ -192,7 +192,7 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		var rows []pgtest.SortGateRow
 		add := func(statement, name string, args map[string]any, indexes []string, sorts int, bound string) {
 			rows = append(rows, pgtest.SortGateRow{Name: s.name + "/" + name, Statement: pgtest.ShippedStatement(t, "sql/receipts.sql", statement), Named: args, Tenant: tid.String(),
-				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, MinRows: 1})
+				Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: append(slices.Clone(indexes), probes...), WantSorts: sorts, SortBound: bound, SortRows: pgtest.SortRowsCeiling, MinRows: 1})
 		}
 		company, ofCustomers, ofOrder, matching := "ListReceipts"+s.suffix, "ListReceiptsOfCustomers"+s.suffix, "ListReceiptsOfOrder"+s.suffix, "ListReceiptsMatching"+s.suffix
 		// the company's list and an order's: one walk of the sort's index, no Sort
