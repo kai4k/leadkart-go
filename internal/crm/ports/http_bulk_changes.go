@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/app"
 	"github.com/leadkart/leadkart-go/internal/crm/app/command"
@@ -17,9 +18,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
-const errCodeBulkTooMany = "bulk_too_many"
+// errCodeCommandIDRequired is a bulk reminder call sent without X-Command-Id: each reminder's id is derived from it.
+const errCodeCommandIDRequired = "command_id_required"
 
-// BulkChangeStageRequest is the body for POST /api/v1/crm/leads/bulk-stage: up to 200 leads to one stage; a lost
+// BulkChangeStageRequest is the body for POST /api/v1/crm/leads/stage-changes: up to 200 leads to one stage; a lost
 // stage needs lost_reason.
 type BulkChangeStageRequest struct {
 	LeadIDs    []string `json:"lead_ids"`
@@ -27,13 +29,13 @@ type BulkChangeStageRequest struct {
 	LostReason string   `json:"lost_reason,omitzero"`
 }
 
-// BulkChangeTemperatureRequest is the body for POST /api/v1/crm/leads/bulk-temperature.
+// BulkChangeTemperatureRequest is the body for POST /api/v1/crm/leads/temperature-changes.
 type BulkChangeTemperatureRequest struct {
 	LeadIDs     []string `json:"lead_ids"`
 	Temperature string   `json:"temperature"`
 }
 
-// BulkAddRemindersRequest is the body for POST /api/v1/crm/leads/bulk-reminders: one manual reminder per lead.
+// BulkAddRemindersRequest is the body for POST /api/v1/crm/leads/reminder-additions: one manual reminder per lead.
 type BulkAddRemindersRequest struct {
 	LeadIDs []string  `json:"lead_ids"`
 	DueAt   time.Time `json:"due_at"`
@@ -41,7 +43,7 @@ type BulkAddRemindersRequest struct {
 }
 
 // BulkChangeResponse is the answer of a bulk change: the batch id of the call, how many leads changed and the
-// leads it skipped with why (lead_not_found, lead_terminal, stage_not_allowed).
+// leads it skipped with why (lead_not_found, lead_terminal, stage_not_allowed, unchanged).
 type BulkChangeResponse struct {
 	BatchID string              `json:"batch_id"`
 	Changed int                 `json:"changed"`
@@ -72,21 +74,26 @@ func bulkChange[Req any](log *slog.Logger, a app.Application, what string,
 		}
 		sel := command.BulkLeadsSelection{TenantID: tenant.ID(effTenant), ChangedBy: c.MembershipID}
 		raw := ids(req)
-		switch {
-		case len(raw) == 0:
+		if len(raw) == 0 {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidSelection, "name at least one lead")
 			return
-		case len(raw) > command.MaxBulkChangeLeads:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeBulkTooMany, "at most 200 leads per call")
-			return
 		}
+		// The limit counts distinct leads: a lead named twice is one.
+		seen := make(map[string]struct{}, len(raw))
 		for _, s := range raw {
 			id, ok := authn.CanonicalID(s)
 			if !ok {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidLeadID, "lead ids must be UUIDs")
 				return
 			}
-			sel.LeadIDs = append(sel.LeadIDs, crmlead.ID(id))
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				sel.LeadIDs = append(sel.LeadIDs, crmlead.ID(id))
+			}
+		}
+		if len(sel.LeadIDs) > command.MaxBulkChangeLeads {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeTooManyLeads, "at most 200 leads per call")
+			return
 		}
 		scope, ok := scopeOr500(w, r, log, a)
 		if !ok {
@@ -101,7 +108,10 @@ func bulkChange[Req any](log *slog.Logger, a app.Application, what string,
 		out, err := run(r)
 		switch {
 		case errors.Is(err, command.ErrBulkTooMany):
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeBulkTooMany, "at most 200 leads per call")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeTooManyLeads, "at most 200 leads per call")
+			return
+		case errors.Is(err, command.ErrBulkCommandIDRequired):
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCommandIDRequired, "send X-Command-Id (a UUID); send the same one when retrying")
 			return
 		case errors.Is(err, textlimit.ErrInvalid):
 			writeTooLong(w, err)
@@ -126,7 +136,7 @@ type bulkRefusal struct {
 	message string
 }
 
-// handleBulkChangeStage is POST /api/v1/crm/leads/bulk-stage: each lead moves as a one-lead stage change would
+// handleBulkChangeStage is POST /api/v1/crm/leads/stage-changes: each lead moves as a one-lead stage change would
 // (converted and lost included); a lead that cannot is skipped and named.
 func handleBulkChangeStage(log *slog.Logger, a app.Application) http.Handler {
 	return bulkChange(log, a, "bulk change stage",
@@ -145,7 +155,7 @@ func handleBulkChangeStage(log *slog.Logger, a app.Application) http.Handler {
 		}, func(req BulkChangeStageRequest) []string { return req.LeadIDs })
 }
 
-// handleBulkChangeTemperature is POST /api/v1/crm/leads/bulk-temperature.
+// handleBulkChangeTemperature is POST /api/v1/crm/leads/temperature-changes.
 func handleBulkChangeTemperature(log *slog.Logger, a app.Application) http.Handler {
 	return bulkChange(log, a, "bulk change temperature",
 		func(req BulkChangeTemperatureRequest, sel command.BulkLeadsSelection) (func(*http.Request) (command.BulkChangeResult, error), *bulkRefusal) {
@@ -159,7 +169,7 @@ func handleBulkChangeTemperature(log *slog.Logger, a app.Application) http.Handl
 		}, func(req BulkChangeTemperatureRequest) []string { return req.LeadIDs })
 }
 
-// handleBulkAddReminders is POST /api/v1/crm/leads/bulk-reminders: one manual reminder per lead, for its owner
+// handleBulkAddReminders is POST /api/v1/crm/leads/reminder-additions: one manual reminder per lead, for its owner
 // (the caller when it has none); a lost lead takes none.
 func handleBulkAddReminders(log *slog.Logger, a app.Application) http.Handler {
 	return bulkChange(log, a, "bulk add reminders",
@@ -168,7 +178,8 @@ func handleBulkAddReminders(log *slog.Logger, a app.Application) http.Handler {
 				return nil, &bulkRefusal{http.StatusUnprocessableEntity, errCodeInvalidDueAt, "due_at is required (RFC 3339)"}
 			}
 			return func(r *http.Request) (command.BulkChangeResult, error) {
-				return a.Commands.BulkAddReminders.Handle(r.Context(), command.BulkAddReminderCommand{BulkLeadsSelection: sel, DueAt: req.DueAt, Notes: req.Notes})
+				return a.Commands.BulkAddReminders.Handle(r.Context(), command.BulkAddReminderCommand{BulkLeadsSelection: sel, DueAt: req.DueAt, Notes: req.Notes,
+					CommandID: strings.TrimSpace(r.Header.Get(idempotency.CommandIDHeader))})
 			}, nil
 		}, func(req BulkAddRemindersRequest) []string { return req.LeadIDs })
 }

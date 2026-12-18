@@ -77,6 +77,7 @@ type StageChangedEvent struct {
 	ChangedByMembershipID string
 	Reason                string
 	At                    time.Time
+	BatchID               string // the bulk call that made it; empty for a single change
 }
 
 func (StageChangedEvent) isCrmLeadEvent() {}
@@ -90,6 +91,7 @@ type TemperatureChangedEvent struct {
 	NewTemperature        Temperature
 	ChangedByMembershipID string
 	At                    time.Time
+	BatchID               string // the bulk call that made it; empty for a single change
 }
 
 func (TemperatureChangedEvent) isCrmLeadEvent() {}

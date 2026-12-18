@@ -1,7 +1,6 @@
 package command
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
@@ -28,12 +28,17 @@ const (
 // ErrBulkTooMany is a call that names more than [MaxBulkChangeLeads] distinct leads.
 var ErrBulkTooMany = errors.New("crm: too many leads in one bulk change")
 
+// ErrBulkCommandIDRequired is a bulk reminder call without its command id: the id each reminder is derived from.
+var ErrBulkCommandIDRequired = errors.New("crm: a bulk reminder call requires its command id")
+
 // Skip codes of a bulk change, beside [SkipCodeLeadNotFound].
 const (
 	// SkipCodeLeadTerminal marks a lead that is lost or converted where the change needs a live one.
 	SkipCodeLeadTerminal = "lead_terminal"
 	// SkipCodeStageNotAllowed marks a lead the state machine cannot move to the stage (a backtrack or a skip).
 	SkipCodeStageNotAllowed = "stage_not_allowed"
+	// SkipCodeUnchanged marks a lead already at the stage or temperature asked for: nothing was written.
+	SkipCodeUnchanged = "unchanged"
 )
 
 // BulkChangeResult is the answer of one bulk change: the call's batch id, how many leads changed and the leads
@@ -74,6 +79,9 @@ type BulkAddReminderCommand struct {
 	BulkLeadsSelection
 	DueAt time.Time
 	Notes string
+	// CommandID is the call's X-Command-Id (a UUID): each reminder's id is derived from it and the lead, so the call
+	// retried after a failure, or sent twice at once, adds nothing twice.
+	CommandID string
 }
 
 // The three bulk changes: every lead goes through the same single-lead handler a one-lead call uses, in its own
@@ -110,14 +118,14 @@ func (h BulkChangeStageHandler) Handle(ctx context.Context, cmd BulkChangeStageC
 			return BulkChangeResult{}, err // the whole call, not one lead: every lead would refuse it
 		}
 	}
-	return bulkEach(ctx, h.batches, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID) error {
+	return bulkEach(ctx, h.batches, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID, batch string) (bool, error) {
 		switch cmd.Stage {
 		case crmlead.StageLost:
-			return h.lose.Handle(ctx, LoseLeadCommand{TenantID: cmd.TenantID, LeadID: id, LostByMembershipID: cmd.ChangedBy, Reason: cmd.LostReason, OnlyAssignedTo: cmd.OnlyAssignedTo})
+			return true, h.lose.Handle(ctx, LoseLeadCommand{TenantID: cmd.TenantID, LeadID: id, LostByMembershipID: cmd.ChangedBy, Reason: cmd.LostReason, OnlyAssignedTo: cmd.OnlyAssignedTo})
 		case crmlead.StageConverted:
-			return h.convert.Handle(ctx, ConvertLeadCommand{TenantID: cmd.TenantID, LeadID: id, ConvertedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo})
+			return true, h.convert.Handle(ctx, ConvertLeadCommand{TenantID: cmd.TenantID, LeadID: id, ConvertedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo})
 		default:
-			return h.stage.Handle(ctx, ChangeLeadStageCommand{TenantID: cmd.TenantID, LeadID: id, NewStage: cmd.Stage, ChangedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo})
+			return h.stage.Change(ctx, ChangeLeadStageCommand{TenantID: cmd.TenantID, LeadID: id, NewStage: cmd.Stage, ChangedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: batch})
 		}
 	})
 }
@@ -141,52 +149,46 @@ func (h BulkChangeTemperatureHandler) Handle(ctx context.Context, cmd BulkChange
 	if !cmd.Temperature.IsValid() {
 		return BulkChangeResult{}, fmt.Errorf("%w: temperature %q", crmlead.ErrInvalid, cmd.Temperature)
 	}
-	return bulkEach(ctx, h.batches, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID) error {
-		return h.temp.Handle(ctx, ChangeLeadTemperatureCommand{TenantID: cmd.TenantID, LeadID: id, NewTemperature: cmd.Temperature, ChangedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo})
+	return bulkEach(ctx, h.batches, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID, batch string) (bool, error) {
+		return h.temp.Change(ctx, ChangeLeadTemperatureCommand{TenantID: cmd.TenantID, LeadID: id, NewTemperature: cmd.Temperature, ChangedByMembershipID: cmd.ChangedBy, OnlyAssignedTo: cmd.OnlyAssignedTo, BatchID: batch})
 	})
 }
 
 // BulkAddReminderHandler adds one manual reminder to each of leads.
 type BulkAddReminderHandler struct {
-	batches   func() string
-	leads     crmlead.Repository
 	reminders CreateReminderHandler
 }
 
-// NewBulkAddReminderHandler wires the handler; every dependency is required.
-func NewBulkAddReminderHandler(leads crmlead.Repository, reminders CreateReminderHandler, newBatchID func() string) BulkAddReminderHandler {
-	if leads == nil || newBatchID == nil {
-		panic("command: NewBulkAddReminderHandler all dependencies required")
-	}
-	return BulkAddReminderHandler{batches: newBatchID, leads: leads, reminders: reminders}
+// NewBulkAddReminderHandler wires the handler. It takes no lead repository: whose reminder it is (the lead's owner,
+// else the caller) is read by [CreateReminderHandler] under the lead's row lock.
+func NewBulkAddReminderHandler(reminders CreateReminderHandler) BulkAddReminderHandler {
+	return BulkAddReminderHandler{reminders: reminders}
 }
 
 // Handle gives each lead one manual reminder at cmd.DueAt, for its owner (the caller when it has none).
 func (h BulkAddReminderHandler) Handle(ctx context.Context, cmd BulkAddReminderCommand) (BulkChangeResult, error) {
+	if strings.TrimSpace(cmd.CommandID) == "" {
+		return BulkChangeResult{}, ErrBulkCommandIDRequired
+	}
 	if cmd.DueAt.IsZero() {
 		return BulkChangeResult{}, fmt.Errorf("%w: due_at required", reminder.ErrInvalid)
 	}
 	if err := textlimit.Chars("notes", cmd.Notes, reminderNotesChars); err != nil {
 		return BulkChangeResult{}, err
 	}
-	return bulkEach(ctx, h.batches, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID) error {
-		l, err := h.leads.GetByID(ctx, cmd.TenantID, id)
-		if err != nil {
-			return mapLeadError(err)
-		}
-		if !leadInScope(l, cmd.OnlyAssignedTo) {
-			return ErrLeadNotFound
-		}
-		_, err = h.reminders.Handle(ctx, CreateReminderCommand{TenantID: cmd.TenantID, LeadID: id,
-			AssignedToMembershipID: cmp.Or(l.AssigneeMembershipID(), cmd.ChangedBy), CreatedByMembershipID: cmd.ChangedBy,
+	// The call's command id is its batch id too: a retry's reminders group with the first attempt's.
+	return bulkEach(ctx, func() string { return cmd.CommandID }, cmd.BulkLeadsSelection, func(ctx context.Context, id crmlead.ID, batch string) (bool, error) {
+		_, err := h.reminders.Handle(ctx, CreateReminderCommand{TenantID: cmd.TenantID, LeadID: id,
+			ID:                     reminder.ID(idempotency.DerivedID("bulk-reminder", id.String(), cmd.CommandID)),
+			AssignedToMembershipID: cmd.ChangedBy, PreferLeadOwner: true, BatchID: batch, CreatedByMembershipID: cmd.ChangedBy,
 			Type: reminder.TypeManual, DueAt: cmd.DueAt, Notes: cmd.Notes, OnlyAssignedTo: cmd.OnlyAssignedTo})
-		return err
+		return true, err // a reminder this call already made (a retry) is as made as a new one
 	})
 }
 
 // bulkEach runs one change per distinct lead, in id order (two overlapping calls queue instead of deadlocking), and
 // sorts what it answers into changed and skipped.
-func bulkEach(ctx context.Context, newBatchID func() string, sel BulkLeadsSelection, one func(context.Context, crmlead.ID) error) (BulkChangeResult, error) {
+func bulkEach(ctx context.Context, newBatchID func() string, sel BulkLeadsSelection, one func(context.Context, crmlead.ID, string) (bool, error)) (BulkChangeResult, error) {
 	if sel.TenantID.IsZero() || sel.ChangedBy == "" {
 		return BulkChangeResult{}, errors.New("crm bulk change: tenant and actor required")
 	}
@@ -201,9 +203,12 @@ func bulkEach(ctx context.Context, newBatchID func() string, sel BulkLeadsSelect
 	}
 	out := BulkChangeResult{BatchID: newBatchID(), Skipped: []BulkSkip{}}
 	for _, id := range ids {
-		switch err := one(ctx, id); {
-		case err == nil:
+		changed, err := one(ctx, id, out.BatchID)
+		switch {
+		case err == nil && changed:
 			out.Changed++
+		case err == nil:
+			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeUnchanged})
 		case errors.Is(err, ErrLeadNotFound), errors.Is(err, crmlead.ErrNotFound):
 			out.Skipped = append(out.Skipped, BulkSkip{ID: id, Code: SkipCodeLeadNotFound})
 		case errors.Is(err, ErrLeadTerminal), errors.Is(err, crmlead.ErrTerminal):

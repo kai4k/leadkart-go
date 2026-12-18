@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/crm/domain/calllog"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/leadnote"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/crm/integrationevents"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -255,5 +256,36 @@ func TestFromDomainEvent_LeadNoteAdded(t *testing.T) {
 	}
 	if v1.Topic() != "crm.lead_note_added.v1" {
 		t.Fatalf("topic = %q", v1.Topic())
+	}
+}
+
+func TestFromDomainEvent_BulkEventsCarryTheBatch(t *testing.T) {
+	t.Parallel()
+	batch := uuid.MustParse("01923400-0000-7000-8000-0000000000b1")
+	lead, ten := crmlead.ID(leadID.String()), tenant.ID(tenantID.String())
+
+	sc, err := integrationevents.FromDomainEvent(crmlead.StageChangedEvent{LeadID: lead, TenantID: ten,
+		OldStage: crmlead.StageNew, NewStage: crmlead.StageContacted, ChangedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	if got := sc.(integrationevents.CrmLeadStageChangedV1).BatchID; got != batch {
+		t.Fatalf("stage batch = %s, want %s", got, batch)
+	}
+	tc, err := integrationevents.FromDomainEvent(crmlead.TemperatureChangedEvent{LeadID: lead, TenantID: ten,
+		OldTemperature: crmlead.TemperatureWarm, NewTemperature: crmlead.TemperatureHot, ChangedByMembershipID: memberA.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatalf("temperature: %v", err)
+	}
+	if got := tc.(integrationevents.CrmLeadTemperatureChangedV1).BatchID; got != batch {
+		t.Fatalf("temperature batch = %s, want %s", got, batch)
+	}
+	rc, err := integrationevents.FromDomainEvent(reminder.CreatedEvent{ReminderID: reminder.ID(callID.String()), TenantID: ten, LeadID: lead,
+		AssignedToMembershipID: memberA.String(), Type: reminder.TypeManual, DueAt: at, CreatedByMembershipID: memberB.String(), At: at, BatchID: batch.String()})
+	if err != nil {
+		t.Fatalf("reminder: %v", err)
+	}
+	if got := rc.(integrationevents.CrmReminderCreatedV1).BatchID; got != batch {
+		t.Fatalf("reminder batch = %s, want %s", got, batch)
 	}
 }

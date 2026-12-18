@@ -101,6 +101,10 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
+		batch, err := parseOptionalUUID("batch_id", e.BatchID)
+		if err != nil {
+			return nil, err
+		}
 		return CrmLeadStageChangedV1{
 			LeadID:                leadID,
 			TenantIDClaim:         tenantID,
@@ -108,6 +112,7 @@ func FromDomainEvent(d any) (Event, error) {
 			NewStage:              e.NewStage.String(),
 			ChangedByMembershipID: changedBy,
 			Reason:                e.Reason,
+			BatchID:               batch,
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
@@ -124,12 +129,17 @@ func FromDomainEvent(d any) (Event, error) {
 		if err != nil {
 			return nil, err
 		}
+		batch, err := parseOptionalUUID("batch_id", e.BatchID)
+		if err != nil {
+			return nil, err
+		}
 		return CrmLeadTemperatureChangedV1{
 			LeadID:                leadID,
 			TenantIDClaim:         tenantID,
 			OldTemperature:        e.OldTemperature.String(),
 			NewTemperature:        e.NewTemperature.String(),
 			ChangedByMembershipID: changedBy,
+			BatchID:               batch,
 			OccurredAtUTC:         e.At.UTC(),
 		}, nil
 
@@ -266,6 +276,10 @@ func FromDomainEvent(d any) (Event, error) {
 				return nil, err
 			}
 		}
+		batch, err := parseOptionalUUID("batch_id", e.BatchID)
+		if err != nil {
+			return nil, err
+		}
 		return CrmReminderCreatedV1{
 			ReminderID:             reminderID,
 			TenantIDClaim:          tenantID,
@@ -275,6 +289,7 @@ func FromDomainEvent(d any) (Event, error) {
 			DueAtUTC:               e.DueAt.UTC(),
 			SourceCallLogID:        sourceCall,
 			CreatedByMembershipID:  createdBy,
+			BatchID:                batch,
 			OccurredAtUTC:          e.At.UTC(),
 		}, nil
 
@@ -435,6 +450,14 @@ func parseActor(name, member, operator string) (by, op uuid.UUID, err error) {
 // reviewer H6: never panic from the request path on a parse failure —
 // surface as ErrInvalidUUID so the outbox writer can map it back into
 // a 5xx with a clear log line.
+// parseOptionalUUID is [parseUUID] for a value that may be absent (zero UUID).
+func parseOptionalUUID(name, s string) (uuid.UUID, error) {
+	if s == "" {
+		return uuid.Nil, nil
+	}
+	return parseUUID(name, s)
+}
+
 func parseUUID(name, s string) (uuid.UUID, error) {
 	u, err := uuid.Parse(s)
 	if err != nil {

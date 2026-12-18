@@ -52,6 +52,11 @@ type CreateReminderCommand struct {
 	// ID, when set, is the reminder's id: a caller that must be replay-safe derives it from what it creates (the
 	// imported lead's next follow-up), so a redelivery meets the primary key and creates nothing twice.
 	ID reminder.ID
+	// PreferLeadOwner makes the reminder the lead's current owner's, read under the lead's row lock, with
+	// AssignedToMembershipID the fallback when the lead has no owner. False: AssignedToMembershipID as given.
+	PreferLeadOwner bool
+	// BatchID is the bulk call creating the reminder (a UUID); empty for a single one. Its event names the call.
+	BatchID string
 	// OnlyAssignedTo, when set, limits the command to a lead assigned to this
 	// membership: any other lead does not exist for the caller (ErrLeadNotFound).
 	// A team scope (ADR 0075) lists several memberships. nil means unrestricted
@@ -161,10 +166,14 @@ func (h CreateReminderHandler) Handle(ctx context.Context, cmd CreateReminderCom
 		// Built only once the lead is known to be in scope: a lead outside the
 		// caller's scope is a 404 whatever else is wrong with the request.
 		var err error
+		if cmd.PreferLeadOwner {
+			cmd.AssignedToMembershipID = cmp.Or(leadOwner, cmd.AssignedToMembershipID)
+		}
 		if r, err = buildReminder(cmp.Or(cmd.ID, h.newReminderID()), cmd, h.now()); err != nil {
 			return fmt.Errorf("crm create_reminder: factory: %w", err)
 		}
 		r.ProjectLeadOwner(leadOwner)
+		r.InBatch(cmd.BatchID)
 		if cmd.ResponsibleMembershipID != "" {
 			if err = r.StandInFor(cmd.ResponsibleMembershipID); err != nil {
 				return fmt.Errorf("crm create_reminder: stand-in: %w", err)

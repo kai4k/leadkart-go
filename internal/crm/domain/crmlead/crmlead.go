@@ -634,6 +634,14 @@ func (l *CrmLead) assign(newAssignee, assignedBy, actOperatorID, reason, batchID
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) ChangeStage(newStage Stage, changedBy, reason string, now time.Time) error {
+	return l.ChangeStageInBatch(newStage, changedBy, reason, "", now)
+}
+
+// ChangeStageInBatch is [CrmLead.ChangeStage] made by a bulk call: the event names the call (batchID, a UUID).
+func (l *CrmLead) ChangeStageInBatch(newStage Stage, changedBy, reason, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if !newStage.IsValid() {
 		return fmt.Errorf("%w: target stage %q invalid", ErrInvalid, newStage)
 	}
@@ -668,6 +676,7 @@ func (l *CrmLead) ChangeStage(newStage Stage, changedBy, reason string, now time
 		ChangedByMembershipID: changedBy,
 		Reason:                reason,
 		At:                    now,
+		BatchID:               batchID,
 	})
 	return nil
 }
@@ -677,6 +686,14 @@ func (l *CrmLead) ChangeStage(newStage Stage, changedBy, reason string, now time
 //
 // `now` is the injected wall-clock (Pure Domain canon — ADR 0047).
 func (l *CrmLead) ChangeTemperature(newTemp Temperature, changedBy string, now time.Time) error {
+	return l.ChangeTemperatureInBatch(newTemp, changedBy, "", now)
+}
+
+// ChangeTemperatureInBatch is [CrmLead.ChangeTemperature] made by a bulk call: the event names the call.
+func (l *CrmLead) ChangeTemperatureInBatch(newTemp Temperature, changedBy, batchID string, now time.Time) error {
+	if err := validateOptionalUUID("batch id", batchID); err != nil {
+		return err
+	}
 	if !newTemp.IsValid() {
 		return fmt.Errorf("%w: target temperature %q invalid", ErrInvalid, newTemp)
 	}
@@ -701,6 +718,7 @@ func (l *CrmLead) ChangeTemperature(newTemp Temperature, changedBy string, now t
 		NewTemperature:        newTemp,
 		ChangedByMembershipID: changedBy,
 		At:                    now,
+		BatchID:               batchID,
 	})
 	return nil
 }

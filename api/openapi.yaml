@@ -5351,21 +5351,22 @@ paths:
         '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`; `same_assignee`; `assignee_not_eligible`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/crm/leads/bulk-stage:
+  /api/v1/crm/leads/stage-changes:
     post:
       tags: [crm]
       summary: Move many leads to one stage
       description: |
         Up to 200 `lead_ids`, one stage: each lead goes through the same rules as `POST /crm/leads/{leadId}/stage`
-        (a forward step; a lead already at the stage counts as changed), or converts (`converted`) or is lost
+        (a forward step), or converts (`converted`) or is lost
         (`lost`, which needs `lost_reason`). Each lead is its own transaction and emits its own event naming who
         changed it. A lead the caller cannot see (or that does not exist) is skipped as `lead_not_found`, a lost
         or converted lead as `lead_terminal`, a stage the lead cannot move to (a backtrack or a skip) as
-        `stage_not_allowed`; the rest of the call stands. Retried with the same `X-Command-Id` it replays the
+        `stage_not_allowed`, a lead already at the stage as `unchanged` (nothing written, not counted in `changed`);
+        the rest of the call stands. Events the call writes (`crm.lead_stage_changed.v1`) carry the call's `batch_id`. Retried with the same `X-Command-Id` it replays the
         stored answer and changes nothing twice. Gate `crm.leads.manage`.
 
-        Answers: 400 malformed body, no `lead_ids`, an id that is not a UUID, `invalid_stage`, `bulk_too_many`
-        (over 200 distinct ids); 422 `reason_required` (lost without `lost_reason`), `reason_too_long`.
+        Answers: 400 malformed body, no `lead_ids`, an id that is not a UUID, `invalid_stage`, `too_many_leads`
+        (over 200 distinct ids, counted after de-duplication); 422 `reason_required` (lost without `lost_reason`), `reason_too_long`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -5387,15 +5388,17 @@ paths:
         '422': { description: "`reason_required`; `reason_too_long`; `reason_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/crm/leads/bulk-temperature:
+  /api/v1/crm/leads/temperature-changes:
     post:
       tags: [crm]
       summary: Set the temperature of many leads
       description: |
         Up to 200 `lead_ids`, one temperature. Each lead is its own transaction. A lead the caller cannot see is
-        skipped as `lead_not_found`, a lost or converted lead as `lead_terminal`. Retried with the same
-        `X-Command-Id` it replays the stored answer. Gate `crm.leads.manage`. Answers: 400 malformed body, no
-        `lead_ids`, a bad id, `invalid_temperature`, `bulk_too_many` (over 200 distinct ids).
+        skipped as `lead_not_found`, a lost or converted lead as `lead_terminal`, a lead already at the temperature as
+        `unchanged` (nothing written, not counted in `changed`). Events the call writes
+        (`crm.lead_temperature_changed.v1`) carry the call's `batch_id`. Retried with the same `X-Command-Id` it
+        replays the stored answer. Gate `crm.leads.manage`. Answers: 400 malformed body, no `lead_ids`, a bad id,
+        `invalid_temperature`, `too_many_leads` (over 200 distinct ids, counted after de-duplication).
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -5416,17 +5419,19 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
-  /api/v1/crm/leads/bulk-reminders:
+  /api/v1/crm/leads/reminder-additions:
     post:
       tags: [crm]
       summary: Add a follow-up reminder to many leads
       description: |
         Up to 200 `lead_ids`, one `due_at`: each lead gets one manual reminder, for the lead's owner, or for the
         caller when it has none. A lost lead takes none (skipped as `lead_terminal`); a lead the caller cannot see
-        is skipped as `lead_not_found`. Each lead is its own transaction. Retried with the same `X-Command-Id` it
-        replays the stored answer and adds nothing twice. Gate `crm.leads.manage`. Answers: 400 malformed body,
-        no `lead_ids`, a bad id, `bulk_too_many` (over 200 distinct ids); 422 `invalid_due_at` (missing),
-        `notes_too_long`.
+        is skipped as `lead_not_found`. Each lead is its own transaction. `X-Command-Id` is required: each reminder's
+        id is derived from the lead and the command id, so the same call sent again after a failure part-way
+        (or twice at once) adds nothing twice, and the call's `batch_id` is its command id; `crm.reminder_created.v1`
+        carries it. Gate `crm.leads.manage`. Answers: 400 malformed body, no `lead_ids`, a bad id,
+        `command_id_required`, `too_many_leads` (over 200 distinct ids, counted after de-duplication); 422
+        `invalid_due_at` (missing), `notes_too_long`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
         - $ref: '#/components/parameters/XTenantId'
@@ -15397,7 +15402,7 @@ components:
             required: [lead_id, code]
             properties:
               lead_id: { type: string, format: uuid }
-              code:    { type: string, enum: [lead_not_found, lead_terminal, stage_not_allowed] }
+              code:    { type: string, enum: [lead_not_found, lead_terminal, stage_not_allowed, unchanged] }
 
     LeadAssignmentDto:
       type: object

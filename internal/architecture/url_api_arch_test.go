@@ -271,8 +271,6 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"bulk":              true, // verb-as-resource: a chunk of an import (bulk import spec)
 		"retry":             true, // POST /imports/inbox/{rowId}/retry: a verb sub-action on an inbox row (ADR 0081), like /transfer, /dismiss
 		"bulk-assign":       true, // verb-as-resource: the bulk transfer of leads (ADR 0076 L6, section 5.2), like change-password
-		"bulk-stage":        true, // verb-as-resource: the bulk stage change of leads, the twin of bulk-assign
-		"bulk-temperature":  true, // verb-as-resource: the bulk temperature change of leads, the twin of bulk-assign
 		"bulk-reassign":     true, // verb-as-resource: the bulk transfer of a leaver's tasks, the twin of bulk-assign (ADR 0076 L6, section 5.2)
 		"handover-summary":  true, // uncountable read: what a leaver holds, per member (ADR 0076 section 5.2)
 		"data-completeness": true, // uncountable read: what the caller's company's data misses (GET /data-completeness, workbook importer Task 12)

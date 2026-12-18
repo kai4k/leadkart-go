@@ -650,3 +650,20 @@ func TestReminder_DueNoticeIsRaisedOnceWithinTheLeadWindow(t *testing.T) {
 		t.Fatal("a cancelled reminder must not be noticed")
 	}
 }
+
+func TestInBatch_TheCreatedEventNamesTheBatch(t *testing.T) {
+	t.Parallel()
+	r, err := reminder.NewManualReminder(testReminderID, testTenantID, testLeadID, testAssignee, testCreator, pinnedDueAt(), "", pinnedNow())
+	if err != nil {
+		t.Fatalf("NewManualReminder: %v", err)
+	}
+	const batch = "01923400-0000-7000-8000-bbbbbbbb0001"
+	r.InBatch(batch)
+	evs := r.PullEvents()
+	if len(evs) != 1 {
+		t.Fatalf("events = %d, want 1", len(evs))
+	}
+	if e, ok := evs[0].(reminder.CreatedEvent); !ok || e.BatchID != batch {
+		t.Fatalf("event = %#v, want a CreatedEvent with BatchID %q", evs[0], batch)
+	}
+}

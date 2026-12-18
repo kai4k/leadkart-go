@@ -81,11 +81,11 @@ func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 	// the rep moves their leads; the converted one, a stranger's and an unknown id are skipped by name
 	cmd := uuid.NewString()
 	body := map[string]any{"lead_ids": []string{mine1, mine2, converted, elsewhere, uuid.NewString()}, "stage": "contacted"}
-	first := send("/api/v1/crm/leads/bulk-stage", repTok, body, cmd)
+	first := send("/api/v1/crm/leads/stage-changes", repTok, body, cmd)
 	out := answer(first)
 	sk := skips(out)
 	if out.Changed != 2 || len(out.Skipped) != 3 || sk[converted] != "lead_terminal" || sk[elsewhere] != "lead_not_found" || out.BatchID == "" {
-		t.Fatalf("bulk-stage answer %+v", out)
+		t.Fatalf("stage-changes answer %+v", out)
 	}
 	if got := stageOf(mine1); got != "contacted/warm" {
 		t.Fatalf("lead stage/temperature = %s", got)
@@ -93,15 +93,15 @@ func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 	if got := stageOf(elsewhere); got != "new/warm" {
 		t.Fatalf("a lead outside the scope = %s, want untouched", got)
 	}
-	if again := send("/api/v1/crm/leads/bulk-stage", repTok, body, cmd); again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
+	if again := send("/api/v1/crm/leads/stage-changes", repTok, body, cmd); again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
 		t.Fatalf("replay = %d replay=%q", again.status, again.header.Get("X-Idempotent-Replay"))
 	}
 
 	// lost needs its reason; with it the lead is lost
-	if r := send("/api/v1/crm/leads/bulk-stage", repTok, map[string]any{"lead_ids": []string{mine2}, "stage": "lost"}, uuid.NewString()); r.status != http.StatusUnprocessableEntity || errCodeOf(r) != "reason_required" {
+	if r := send("/api/v1/crm/leads/stage-changes", repTok, map[string]any{"lead_ids": []string{mine2}, "stage": "lost"}, uuid.NewString()); r.status != http.StatusUnprocessableEntity || errCodeOf(r) != "reason_required" {
 		t.Fatalf("lost without a reason = %d %s", r.status, r.body)
 	}
-	if out := answer(send("/api/v1/crm/leads/bulk-stage", repTok, map[string]any{"lead_ids": []string{mine2}, "stage": "lost", "lost_reason": "bought elsewhere"}, uuid.NewString())); out.Changed != 1 {
+	if out := answer(send("/api/v1/crm/leads/stage-changes", repTok, map[string]any{"lead_ids": []string{mine2}, "stage": "lost", "lost_reason": "bought elsewhere"}, uuid.NewString())); out.Changed != 1 {
 		t.Fatalf("lost answer %+v", out)
 	}
 	if got := stageOf(mine2); got != "lost/warm" {
@@ -109,9 +109,9 @@ func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 	}
 
 	// temperature: the owner reaches every lead; the lost one is terminal
-	out = answer(send("/api/v1/crm/leads/bulk-temperature", owner.AccessToken, map[string]any{"lead_ids": []string{mine1, mine2, elsewhere}, "temperature": "hot"}, uuid.NewString()))
+	out = answer(send("/api/v1/crm/leads/temperature-changes", owner.AccessToken, map[string]any{"lead_ids": []string{mine1, mine2, elsewhere}, "temperature": "hot"}, uuid.NewString()))
 	if sk := skips(out); out.Changed != 2 || sk[mine2] != "lead_terminal" {
-		t.Fatalf("bulk-temperature answer %+v", out)
+		t.Fatalf("temperature-changes answer %+v", out)
 	}
 	if got := stageOf(elsewhere); got != "new/hot" {
 		t.Fatalf("temperature = %s", got)
@@ -119,9 +119,9 @@ func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 
 	// reminders: for the lead's owner, the caller when it has none, none for a lost lead
 	due := time.Now().Add(48 * time.Hour).UTC().Format(time.RFC3339)
-	out = answer(send("/api/v1/crm/leads/bulk-reminders", owner.AccessToken, map[string]any{"lead_ids": []string{mine1, pool, mine2}, "due_at": due, "notes": "call back"}, uuid.NewString()))
+	out = answer(send("/api/v1/crm/leads/reminder-additions", owner.AccessToken, map[string]any{"lead_ids": []string{mine1, pool, mine2}, "due_at": due, "notes": "call back"}, uuid.NewString()))
 	if sk := skips(out); out.Changed != 2 || sk[mine2] != "lead_terminal" {
-		t.Fatalf("bulk-reminders answer %+v", out)
+		t.Fatalf("reminder-additions answer %+v", out)
 	}
 	rem := f.do(t, http.MethodGet, "/api/v1/crm/reminders?page_size=100", owner.AccessToken, nil)
 	var reminders struct {
@@ -153,7 +153,7 @@ func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 		t.Fatalf("found %d of the 2 reminders", seen)
 	}
 
-	// 201 distinct leads are bulk_too_many; 0 leads and a bad id are refused
+	// 201 distinct leads are too_many_leads; 0 leads and a bad id are refused
 	many := make([]string, 201)
 	for i := range many {
 		many[i] = uuid.NewString()
@@ -163,15 +163,23 @@ func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
 		want int
 		code string
 	}{
-		"201 leads":   {map[string]any{"lead_ids": many, "temperature": "hot"}, http.StatusBadRequest, "bulk_too_many"},
+		"201 leads":   {map[string]any{"lead_ids": many, "temperature": "hot"}, http.StatusBadRequest, "too_many_leads"},
 		"no leads":    {map[string]any{"lead_ids": []string{}, "temperature": "hot"}, http.StatusBadRequest, "invalid_selection"},
 		"a bad id":    {map[string]any{"lead_ids": []string{"nope"}, "temperature": "hot"}, http.StatusBadRequest, "invalid_lead_id"},
 		"bad heat":    {map[string]any{"lead_ids": []string{mine1}, "temperature": "lukewarm"}, http.StatusBadRequest, "invalid_temperature"},
 		"not JSON":    {"{", http.StatusBadRequest, ""},
 		"unknown key": {map[string]any{"lead_ids": []string{mine1}, "temperature": "hot", "extra": 1}, http.StatusOK, ""},
 	} {
-		if r := send("/api/v1/crm/leads/bulk-temperature", owner.AccessToken, c.body, uuid.NewString()); r.status != c.want || (c.code != "" && errCodeOf(r) != c.code) {
+		if r := send("/api/v1/crm/leads/temperature-changes", owner.AccessToken, c.body, uuid.NewString()); r.status != c.want || (c.code != "" && errCodeOf(r) != c.code) {
 			t.Errorf("%s: %d %s, want %d %s", name, r.status, r.body, c.want, c.code)
 		}
+	}
+
+	// a reminder call names its command id (each reminder's id is derived from it); a lead already hot is unchanged
+	if r := send("/api/v1/crm/leads/reminder-additions", owner.AccessToken, map[string]any{"lead_ids": []string{mine1}, "due_at": due}, ""); r.status != http.StatusBadRequest || errCodeOf(r) != "command_id_required" {
+		t.Errorf("no command id: %d %s", r.status, r.body)
+	}
+	if out := answer(send("/api/v1/crm/leads/temperature-changes", owner.AccessToken, map[string]any{"lead_ids": []string{mine1}, "temperature": "hot"}, uuid.NewString())); out.Changed != 0 || skips(out)[mine1] != "unchanged" {
+		t.Errorf("a lead already hot: %+v", out)
 	}
 }

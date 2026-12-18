@@ -57,7 +57,9 @@ type CrmLeadStageChangedV1 struct {
 	NewStage              string    `json:"new_stage"`
 	ChangedByMembershipID uuid.UUID `json:"changed_by_membership_id"`
 	Reason                string    `json:"reason,omitzero"`
-	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+	// BatchID is the bulk call that changed the stage; zero for a single change.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
@@ -79,7 +81,9 @@ type CrmLeadTemperatureChangedV1 struct {
 	OldTemperature        string    `json:"old_temperature"`
 	NewTemperature        string    `json:"new_temperature"`
 	ChangedByMembershipID uuid.UUID `json:"changed_by_membership_id"`
-	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+	// BatchID is the bulk call that changed the temperature; zero for a single change.
+	BatchID       uuid.UUID `json:"batch_id,omitzero"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.

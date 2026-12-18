@@ -34,6 +34,7 @@ type CreatedEvent struct {
 	SourceCallLogID        string // empty for non-callback reminders
 	CreatedByMembershipID  string // empty for subscriber/cron-created reminders
 	At                     time.Time
+	BatchID                string // the bulk call that created it; empty for a single reminder
 }
 
 func (CreatedEvent) isReminderEvent() {}
@@ -110,3 +111,9 @@ type DueEvent struct {
 }
 
 func (DueEvent) isReminderEvent() {}
+
+// inBatch is the event as a bulk call's: the same, naming the call.
+func (e CreatedEvent) inBatch(batchID string) CreatedEvent {
+	e.BatchID = batchID
+	return e
+}
