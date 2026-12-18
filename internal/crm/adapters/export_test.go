@@ -2,7 +2,6 @@ package adapters
 
 import (
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -21,9 +20,9 @@ type FollowUpWalk struct {
 
 // FollowUpWalks is the walks the reader makes for the filter and whether each judges a residual, for the table test of walkPlans and hasResidual.
 func FollowUpWalks(f reminder.FollowUpFilter) []FollowUpWalk {
-	a := newFollowUpWalkArgs(pgtype.UUID{}, f, 51, false, pagination.Cursor{})
+	plans, a := planFollowUp(uuid.Nil, f, 51, false, pagination.Cursor{})
 	var out []FollowUpWalk
-	for _, p := range walkPlans(followUpUnits(f), uuidParamOpt(f.Mine)) {
+	for _, p := range plans {
 		w := FollowUpWalk{Walk: p.walk, Residual: a.hasResidual(p)}
 		if p.member.Valid {
 			w.Member = uuid.UUID(p.member.Bytes).String()

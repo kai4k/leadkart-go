@@ -206,6 +206,15 @@ func followUpPathOf(plans []walkPlan, a followUpWalkArgs, limit int) followUpPat
 	return followUpCompany
 }
 
+// planFollowUp is the walks of a read (none for a scope of nobody) and the arguments they share.
+func planFollowUp(tid uuid.UUID, f reminder.FollowUpFilter, limit int32, desc bool, c pagination.Cursor) ([]walkPlan, followUpWalkArgs) {
+	units := followUpUnits(f)
+	if len(units) == 0 {
+		return nil, followUpWalkArgs{}
+	}
+	return walkPlans(units, uuidParamOpt(f.Mine)), newFollowUpWalkArgs(pgconv.PgUUID(tid), f, limit, desc, c)
+}
+
 // followUpKey is a reminder's place in the worklist's sorts: its due time and id.
 type followUpKey struct {
 	due time.Time
@@ -287,14 +296,11 @@ func (r *ReminderRepository) ListFollowUps(ctx context.Context, tenantID tenant.
 	if err != nil {
 		return pagination.Page[*reminder.Reminder]{}, fmt.Errorf("crm reminder repo: parse tenant id %q: %w", tenantID, err)
 	}
-	units := followUpUnits(f)
-	if len(units) == 0 {
+	limit := clamped + 1                                              // the look-ahead row of ADR 0038
+	plans, args := planFollowUp(tid, f, int32(limit), sort.Desc(), c) //nolint:gosec // G115: at most 201
+	if len(plans) == 0 {
 		return pagination.Page[*reminder.Reminder]{Items: []*reminder.Reminder{}}, nil // a scope of nobody: an empty page, no statement
 	}
-	desc := sort.Desc()
-	limit := clamped + 1 // the look-ahead row of ADR 0038
-	plans := walkPlans(units, uuidParamOpt(f.Mine))
-	args := newFollowUpWalkArgs(pgconv.PgUUID(tid), f, int32(limit), desc, c) //nolint:gosec // G115: at most 201
 	var items []*reminder.Reminder
 	var resume *followUpKey
 	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
