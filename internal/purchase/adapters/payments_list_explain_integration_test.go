@@ -22,6 +22,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 // AC3b part 3: the supplier payments list (ADR 0089) reads each sort through its own index, one statement family per read, and never sorts
@@ -92,6 +93,12 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || 'big')::uuid::text, md5($1::text || 'medium')::uuid::text, md5($1::text || 'c0s' || 5)::uuid::text`, seed).Scan(&big, &medium, &small))
 	byNumber, byReference := "pay-3901", "UTR-3920" // payments of the seeded company each: its number, its reference
 	named := []string{small, medium}                // the suppliers whose name matched the typed text
+	// the most suppliers a typed text may name (query.MaxSearchSuppliers: a text that names more is refused, so no read walks more suppliers
+	// than this, however many a company has): the walks of the largest set a read can hold
+	capRows, err := owner.Query(ctx, `SELECT md5($1::text || 'c0s' || (2 * k + 1))::uuid::text FROM generate_series(0, $2::int - 1) k`, seed, query.MaxSearchSuppliers)
+	require.NoError(t, err)
+	atTheCap, err := pgx.CollectRows(capRows, pgx.RowTo[string])
+	require.NoError(t, err)
 	day := time.Now().UTC().Truncate(24 * time.Hour)
 
 	base := func(desc bool, set map[string]any) map[string]any {
@@ -162,6 +169,7 @@ func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
 		add(matching, "a small supplier by name", text("supplier", map[string]any{"search_supplier_ids": []string{small}}), textIndexes, 1, textBound)
 		add(matching, "suppliers by name", text("supplier", map[string]any{"search_supplier_ids": named}), textIndexes, 2, textBound)
 		add(matching, "suppliers by name, the big one among them", text("supplier", map[string]any{"search_supplier_ids": append(slices.Clone(named), big)}), textIndexes, 2, textBound)
+		add(matching, "suppliers by name, at the cap of suppliers a text may name", text("supplier", map[string]any{"search_supplier_ids": atTheCap}), textIndexes, 1, textBound)
 		add(matching, "a number of one supplier", text(byNumber, map[string]any{"supplier_id": big}), textIndexes, 1, textBound)
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, purchasePool(t), rows)

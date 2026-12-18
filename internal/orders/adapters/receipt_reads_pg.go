@@ -123,7 +123,7 @@ func civilDate(t *time.Time) pgtype.Date {
 }
 
 // receiptsRead is which of the four statements of a sort answers a list read (ADR 0089 sections 6 and 7): a typed text reads the
-// matching statement; an order's receipts its own walk; a customer's, and a rep's scope's, the customers' walk (one per customer); the rest the company's statement.
+// matching statement; an order's receipts its own walk; a customer's, and a rep's scope's up to [ScopeWalkMaxCustomers] customers', the customers' walk (one per customer); the rest, a larger scope too, the company's statement.
 type receiptsRead int
 
 const (
@@ -132,6 +132,17 @@ const (
 	readOrder
 	readMatching
 )
+
+// ScopeWalkMaxCustomers is the most customers of a rep's scope a list walks one by one: the walk is a seek per customer and
+// step, so its cost grows with the scope (measured on 80,000 receipts of 8,000 customers, the first page: 2.6 ms at 100
+// customers, 4.8 ms at 200, 9.3 ms at 400, 46 to 69 ms at 800 to 2,000). A larger scope reads the company's walk of the sort's index with the
+// scope as a residual: 0.1 to 0.3 ms when the scope's receipts are spread over the dates, and about 9 ms (the index read to its
+// oldest end, whatever the scope's size) when they are the company's oldest. Both are EXPLAIN-gated
+// (receipt_reads_explain_integration_test.go); TestWalksPerCustomer_SwitchesAtTheScopeThreshold holds the switch.
+const ScopeWalkMaxCustomers = 200
+
+// walksPerCustomer is whether a rep's scope of n customers is read one customer at a time (else: the company's walk, the scope a residual).
+func walksPerCustomer(n int) bool { return n <= ScopeWalkMaxCustomers }
 
 // receiptsReadOf picks the statement of a list read and, for the customers' one, the customers it walks: the one named when it
 // is in the caller's scope (none when it is not), else the scope's.
@@ -149,6 +160,9 @@ func receiptsReadOf(f query.ReceiptFilter, a *receiptsListArgs) receiptsRead {
 		}
 		return readCustomers
 	case f.RestrictToLeads:
+		if !walksPerCustomer(len(a.leads)) {
+			return readCompany // the scope is a residual of the company's walk (a.restrict, a.leads)
+		}
 		return readCustomers
 	}
 	return readCompany
@@ -223,22 +237,22 @@ func listReceiptsOfCompany(ctx context.Context, q *db.Queries, sort listquery.So
 	switch sort.String() {
 	case "date:desc":
 		return q.ListReceiptsByDateDesc(ctx, db.ListReceiptsByDateDescParams{TenantID: a.tenant,
-			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 	case "date:asc":
 		rows, err := q.ListReceiptsByDateAsc(ctx, db.ListReceiptsByDateAscParams{TenantID: a.tenant,
-			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
+			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorDate: a.cursorDate, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByDateAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:desc":
 		rows, err := q.ListReceiptsByAmountDesc(ctx, db.ListReceiptsByAmountDescParams{TenantID: a.tenant,
-			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByAmountDescRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err
 	case "amount:asc":
 		rows, err := q.ListReceiptsByAmountAsc(ctx, db.ListReceiptsByAmountAscParams{TenantID: a.tenant,
-			Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
+			RestrictLeads: a.restrict, LeadIds: a.leads, Methods: a.methods, Statuses: a.statuses, ReceivedFrom: a.from, ReceivedTo: a.to, CursorNum: a.cursorNum, CursorID: a.cursorID, RowLimit: a.limit})
 		return convertReceiptRows(rows, func(x db.ListReceiptsByAmountAscRow) db.ListReceiptsByDateDescRow {
 			return db.ListReceiptsByDateDescRow(x)
 		}), err

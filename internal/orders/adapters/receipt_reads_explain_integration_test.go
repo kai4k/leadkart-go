@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 )
 
 // Task 13, fix wave I3 (ADR 0089 sections 6 and 7): the receipts list reads each filter shape through its own index, and a Sort
@@ -111,6 +112,12 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		// forty of the big customer's extra receipts are cancelled (the cancelled shape of a big customer reads some)
 		`UPDATE orders.receipts SET on_account_paise = amount_paise, cancelled_at = now(), cancel_reason = 'entered twice', cancelled_by_membership_id = gen_random_uuid()
 		   WHERE id IN (SELECT md5($1::text || 'big' || g)::uuid FROM generate_series(0, 2999) g WHERE g % 75 = 0)`,
+		// a rep with 2,000 customers (ADR 0089 section 7, the scope past adapters.ScopeWalkMaxCustomers): two receipts each, spread over the dates
+		`INSERT INTO orders.receipts (id, tenant_id, number_seq, customer_lead_id, amount_paise, method, received_on, on_account_paise, earmark,
+		        earmark_reason, created_at, created_by_membership_id)
+		   SELECT md5($1::text || 'sc' || g)::uuid, md5($1::text || 0)::uuid, 40001 + g, md5($1::text || 'sc' || (g % 2000))::uuid, 100 + (g * 41) % 5000, 'upi',
+		          current_date - (g % 300), 100 + (g * 41) % 5000, 'none', '', now() - ((40000 + g) || ' minutes')::interval, gen_random_uuid()
+		   FROM generate_series(0, 3999) g`,
 		// the recorded order step of every receipt cancelled with an order choice: applied (the order went back), or failed
 		// order_moved_on (the order was invoiced meanwhile)
 		`INSERT INTO orders.receipt_order_effects (tenant_id, receipt_id, order_id, status, reason, order_state, occurred_at, created_by_membership_id)
@@ -146,9 +153,14 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	require.NoError(t, err)
 	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	byNumber, byReference := "rct-3901", "UTR-3920" // one receipt of the seeded company each: its number, its reference
-	inScope := "rct-3207"                           // receipt 3206 of the seeded company: customer 3206 % 800 = 6, the first of the rep's scope
-	names := []string{customer, scope[1]}           // the customers whose name matched the typed text
+	rows2, err := owner.Query(ctx, `SELECT md5($1::text || 'sc' || k)::uuid::text FROM generate_series(0, 1999) k`, seed)
+	require.NoError(t, err)
+	bigScope, err := pgx.CollectRows(rows2, pgx.RowTo[string]) // a rep's 2,000 customers: past the threshold, read by the company's walk
+	require.NoError(t, err)
+	atThreshold := bigScope[:adapters.ScopeWalkMaxCustomers] // the most a rep's scope walked customer by customer
+	byNumber, byReference := "rct-3901", "UTR-3920"          // one receipt of the seeded company each: its number, its reference
+	inScope := "rct-3207"                                    // receipt 3206 of the seeded company: customer 3206 % 800 = 6, the first of the rep's scope
+	names := []string{customer, scope[1]}                    // the customers whose name matched the typed text
 	day := time.Now().UTC().Truncate(24 * time.Hour)
 
 	probes := []string{"orders_pkey", "receipt_order_effects_pkey"}
@@ -210,6 +222,13 @@ func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 		} {
 			add(ofCustomers, c.name, base(s.desc, mergeArgs(c.set, map[string]any{"lead_ids": c.ids})), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)")
 		}
+		// the scope at the threshold is still walked customer by customer; past it, the company's walk of the sort's index with the
+		// scope as a residual, no Sort (the switch is held by TestWalksPerCustomer_SwitchesAtTheScopeThreshold)
+		add(ofCustomers, "a rep's scope at the threshold", base(s.desc, map[string]any{"lead_ids": atThreshold}), []string{s.customerIndex, "receipts_pkey"}, 1, onePage+" ("+walks+" for a scope)")
+		wide := map[string]any{"restrict_leads": true, "lead_ids": bigScope}
+		add(company, "a rep's scope of 2,000 customers", base(s.desc, wide), []string{s.index}, 0, "")
+		add(company, "a rep's scope of 2,000 customers, one method, half the year", base(s.desc, mergeArgs(wide, map[string]any{"methods": []string{"upi"}, "received_from": day.AddDate(0, 0, -150), "received_to": day})), []string{s.index}, 0, "")
+		add(company, "a rep's scope of 2,000 customers, a later page", base(s.desc, mergeArgs(wide, s.later)), []string{s.index}, 0, "")
 		// a typed text: the number and reference key reads (at most key_limit each, probed back by key) and its customers' walks
 		textIndexes := []string{"idx_orders_receipts_tenant_number", "idx_orders_receipts_tenant_reference", "receipts_pkey", s.customerIndex}
 		const textBound = "at most key_limit keys of each key read and one page of each matched customer's walk"

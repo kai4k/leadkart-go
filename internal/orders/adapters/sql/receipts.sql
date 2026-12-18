@@ -93,7 +93,7 @@ ORDER  BY r.id;
 -- (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 -- status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
 -- The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
--- received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+-- received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 -- beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 -- Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 -- the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -119,6 +119,7 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)
@@ -365,7 +366,7 @@ ORDER  BY p.received_on DESC, p.id DESC;
 -- (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 -- status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
 -- The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
--- received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+-- received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 -- beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 -- Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 -- the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -391,6 +392,7 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)
@@ -637,7 +639,7 @@ ORDER  BY p.received_on ASC, p.id ASC;
 -- (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 -- status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
 -- The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
--- received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+-- received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 -- beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 -- Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 -- the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -663,6 +665,7 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)
@@ -909,7 +912,7 @@ ORDER  BY p.amount_paise DESC, p.id DESC;
 -- (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 -- status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
 -- The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
--- received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+-- received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 -- beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 -- Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 -- the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -935,6 +938,7 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = sqlc.arg('tenant_id')
+    AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
     AND    (cardinality(sqlc.arg('methods')::text[]) = 0 OR r.method = ANY(sqlc.arg('methods')::text[]))
     AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR r.status = ANY(sqlc.arg('statuses')::text[]))
     AND    (sqlc.narg('received_from')::date IS NULL OR r.received_on >= sqlc.narg('received_from')::date)

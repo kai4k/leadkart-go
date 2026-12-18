@@ -422,25 +422,28 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.amount_paise, r.id) > ($6::bigint, $7::uuid)
+    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
+    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
+    AND    ($6::date IS NULL OR r.received_on >= $6::date)
+    AND    ($7::date IS NULL OR r.received_on <= $7::date)
+    AND    (r.amount_paise, r.id) > ($8::bigint, $9::uuid)
     ORDER  BY r.amount_paise ASC, r.id ASC
-    LIMIT  $8) x
+    LIMIT  $10) x
 ORDER  BY x.amount_paise ASC, x.id ASC
 `
 
 type ListReceiptsByAmountAscParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorNum    int64
-	CursorID     pgtype.UUID
-	RowLimit     int32
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+	Methods       []string
+	Statuses      []string
+	ReceivedFrom  pgtype.Date
+	ReceivedTo    pgtype.Date
+	CursorNum     int64
+	CursorID      pgtype.UUID
+	RowLimit      int32
 }
 
 type ListReceiptsByAmountAscRow struct {
@@ -469,7 +472,7 @@ type ListReceiptsByAmountAscRow struct {
 // (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -478,6 +481,8 @@ type ListReceiptsByAmountAscRow struct {
 func (q *Queries) ListReceiptsByAmountAsc(ctx context.Context, arg ListReceiptsByAmountAscParams) ([]ListReceiptsByAmountAscRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByAmountAsc,
 		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
@@ -544,25 +549,28 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.amount_paise, r.id) < ($6::bigint, $7::uuid)
+    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
+    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
+    AND    ($6::date IS NULL OR r.received_on >= $6::date)
+    AND    ($7::date IS NULL OR r.received_on <= $7::date)
+    AND    (r.amount_paise, r.id) < ($8::bigint, $9::uuid)
     ORDER  BY r.amount_paise DESC, r.id DESC
-    LIMIT  $8) x
+    LIMIT  $10) x
 ORDER  BY x.amount_paise DESC, x.id DESC
 `
 
 type ListReceiptsByAmountDescParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorNum    int64
-	CursorID     pgtype.UUID
-	RowLimit     int32
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+	Methods       []string
+	Statuses      []string
+	ReceivedFrom  pgtype.Date
+	ReceivedTo    pgtype.Date
+	CursorNum     int64
+	CursorID      pgtype.UUID
+	RowLimit      int32
 }
 
 type ListReceiptsByAmountDescRow struct {
@@ -591,7 +599,7 @@ type ListReceiptsByAmountDescRow struct {
 // (idx_orders_receipts_tenant_amount), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_amount, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -600,6 +608,8 @@ type ListReceiptsByAmountDescRow struct {
 func (q *Queries) ListReceiptsByAmountDesc(ctx context.Context, arg ListReceiptsByAmountDescParams) ([]ListReceiptsByAmountDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByAmountDesc,
 		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
@@ -666,25 +676,28 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.received_on, r.id) > ($6::date, $7::uuid)
+    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
+    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
+    AND    ($6::date IS NULL OR r.received_on >= $6::date)
+    AND    ($7::date IS NULL OR r.received_on <= $7::date)
+    AND    (r.received_on, r.id) > ($8::date, $9::uuid)
     ORDER  BY r.received_on ASC, r.id ASC
-    LIMIT  $8) x
+    LIMIT  $10) x
 ORDER  BY x.received_on ASC, x.id ASC
 `
 
 type ListReceiptsByDateAscParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorDate   pgtype.Date
-	CursorID     pgtype.UUID
-	RowLimit     int32
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+	Methods       []string
+	Statuses      []string
+	ReceivedFrom  pgtype.Date
+	ReceivedTo    pgtype.Date
+	CursorDate    pgtype.Date
+	CursorID      pgtype.UUID
+	RowLimit      int32
 }
 
 type ListReceiptsByDateAscRow struct {
@@ -713,7 +726,7 @@ type ListReceiptsByDateAscRow struct {
 // (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -722,6 +735,8 @@ type ListReceiptsByDateAscRow struct {
 func (q *Queries) ListReceiptsByDateAsc(ctx context.Context, arg ListReceiptsByDateAscParams) ([]ListReceiptsByDateAscRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByDateAsc,
 		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
@@ -788,25 +803,28 @@ FROM (
            COALESCE(r.cancel_requested_at, r.cancelled_at, r.token_requested_at, r.created_at)::timestamptz AS pending_since
     FROM   orders.receipts r
     WHERE  r.tenant_id = $1
-    AND    (cardinality($2::text[]) = 0 OR r.method = ANY($2::text[]))
-    AND    (cardinality($3::text[]) = 0 OR r.status = ANY($3::text[]))
-    AND    ($4::date IS NULL OR r.received_on >= $4::date)
-    AND    ($5::date IS NULL OR r.received_on <= $5::date)
-    AND    (r.received_on, r.id) < ($6::date, $7::uuid)
+    AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+    AND    (cardinality($4::text[]) = 0 OR r.method = ANY($4::text[]))
+    AND    (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
+    AND    ($6::date IS NULL OR r.received_on >= $6::date)
+    AND    ($7::date IS NULL OR r.received_on <= $7::date)
+    AND    (r.received_on, r.id) < ($8::date, $9::uuid)
     ORDER  BY r.received_on DESC, r.id DESC
-    LIMIT  $8) x
+    LIMIT  $10) x
 ORDER  BY x.received_on DESC, x.id DESC
 `
 
 type ListReceiptsByDateDescParams struct {
-	TenantID     pgtype.UUID
-	Methods      []string
-	Statuses     []string
-	ReceivedFrom pgtype.Date
-	ReceivedTo   pgtype.Date
-	CursorDate   pgtype.Date
-	CursorID     pgtype.UUID
-	RowLimit     int32
+	TenantID      pgtype.UUID
+	RestrictLeads bool
+	LeadIds       []pgtype.UUID
+	Methods       []string
+	Statuses      []string
+	ReceivedFrom  pgtype.Date
+	ReceivedTo    pgtype.Date
+	CursorDate    pgtype.Date
+	CursorID      pgtype.UUID
+	RowLimit      int32
 }
 
 type ListReceiptsByDateDescRow struct {
@@ -835,7 +853,7 @@ type ListReceiptsByDateDescRow struct {
 // (idx_orders_receipts_tenant_date), the keyset in its Index Cond, no Sort; the status, method and date filters are residual of that walk, except where every
 // status asked is a rare one (cancelled, pending, held), which reads idx_orders_receipts_rare_date, the company's rare receipts alone, in the same order.
 // The reader plans custom (pg.Transactor.JoinTxPgxTenantCustomPlans), so the neutral arms fold: no statuses or methods = every one; a NULL
-// received_from or received_to = open end. A customer's, a rep's scope's, an order's and a typed text's reads are the statements
+// received_from or received_to = open end. A customer's, a rep's scope's (up to ScopeWalkMaxCustomers customers; a larger scope is this statement with restrict_leads and lead_ids: the scope is a residual of the walk), an order's and a typed text's reads are the statements
 // beside this one. status is the stored derived status, one of cancelled | pending | held | applied | unapplied | partly_applied.
 // Three facts of the page's rows ride along, each a probe of a primary key run only where it can matter (CASE) after the page is cut:
 // the order's number_seq, the order's invoiced_at for a receipt held as its token (a held token waits for the invoice's money step
@@ -844,6 +862,8 @@ type ListReceiptsByDateDescRow struct {
 func (q *Queries) ListReceiptsByDateDesc(ctx context.Context, arg ListReceiptsByDateDescParams) ([]ListReceiptsByDateDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceiptsByDateDesc,
 		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
 		arg.Methods,
 		arg.Statuses,
 		arg.ReceivedFrom,
