@@ -90,9 +90,13 @@ const (
 	SortCompanyName   = "company_name"
 )
 
+// EntitlementsCursorBind is what the entitlements list's cursors are bound to besides the sort: the list's key (the list is the platform's, no
+// tenant), so a cursor of another list is refused (invalid_cursor).
+const EntitlementsCursorBind = "platform.lead_entitlements"
+
 // entitlementCursor is the cursor standing on v under sort: the value the sort orders by, or the null segment.
 func entitlementCursor(sort listquery.Sort, v EntitlementView) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: v.TenantID}
+	c := pagination.Cursor{Key: sort.String(), ID: v.TenantID, Bind: EntitlementsCursorBind}
 	switch sort.Key {
 	case SortAllowanceUsed:
 		n := int64(v.AllowanceUsed)

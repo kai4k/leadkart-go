@@ -82,3 +82,46 @@ func TestMigration_MarketplaceW2DownGuards(t *testing.T) {
 		t.Fatal("the refused down dropped the links table")
 	}
 }
+
+// The Down of the verification-consent migration refuses while a call holds a consent answer (the column is the staff's record of what the
+// contact agreed to); the column stays.
+func TestMigration_VerificationConsentDownRefusesWhileAnAnswerIsKept(t *testing.T) {
+	dsn := startPostgres(t)
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := pg.EnsureGooseDialect(); err != nil {
+		t.Fatalf("dialect: %v", err)
+	}
+	createAppRole(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	defer cancel()
+	dir := migrationsDir(t)
+	if err := goose.UpContext(ctx, db, dir); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	defer conn.Close()
+	for _, stmt := range []string{
+		`SET session_replication_role = replica`,
+		`INSERT INTO platform.verification_calls (id, contact_id, outcome_code, logged_at, logged_by_membership_id, consent_given)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), 'no_answer', now(), gen_random_uuid(), true)`,
+	} {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("seed %q: %v", stmt, err)
+		}
+	}
+	err = goose.DownToContext(ctx, db, dir, beforeMarketplaceW2Migrations)
+	if err == nil || !strings.Contains(err.Error(), "roll forward") {
+		t.Fatalf("down with a consent answer = %v, want the refusal", err)
+	}
+	var kept bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'platform' AND table_name = 'verification_calls' AND column_name = 'consent_given')`).Scan(&kept); err != nil || !kept {
+		t.Fatalf("consent_given kept = %v (%v), want it kept", kept, err)
+	}
+}

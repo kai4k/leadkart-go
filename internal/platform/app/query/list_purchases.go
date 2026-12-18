@@ -67,6 +67,16 @@ func (h ListPurchasesHandler) Handle(ctx context.Context, q ListPurchasesQuery) 
 		views[i] = purchaseViewOf(r, now)
 	}
 	return pagination.BuildPage(views, size, func(v PurchaseView) pagination.Cursor {
-		return pagination.Cursor{Key: q.Sort.String(), SortValue: v.PurchasedAt, ID: v.ID}
+		return pagination.Cursor{Key: q.Sort.String(), SortValue: v.PurchasedAt, ID: v.ID, Bind: PurchasesCursorBind(q.TenantID, q.OnlyMember)}
 	})
+}
+
+// PurchasesCursorBind is what My purchases' cursors are bound to besides the sort: the list, the company and, for a caller who sees only their own
+// purchases, that member, so a cursor of another list, company or view is refused (invalid_cursor).
+func PurchasesCursorBind(tenant platformlead.TenantID, only *unverifiedcontact.MembershipID) string {
+	bind := "platform.marketplace_purchases|" + tenant.String()
+	if only != nil {
+		bind += "|" + only.String()
+	}
+	return bind
 }

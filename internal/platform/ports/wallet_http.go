@@ -86,18 +86,18 @@ func handleListWalletEntries(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		f.From, f.To = istInstants(dates)
-		cursor, err := pagination.DecodeFor(q.Get("cursor"), sort.Sort.String(), sort.Kind)
+		tenantID, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
+			return
+		}
+		cursor, err := pagination.DecodeBound(q.Get("cursor"), query.WalletEntriesCursorBind(leadaccount.TenantID(tenantID)), sort.Sort.String(), sort.Kind)
 		if err != nil {
 			listFault(w, r, log, err)
 			return
 		}
 		pageSize, ok := parsePageSize(w, r)
 		if !ok {
-			return
-		}
-		tenantID, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeMembershipContextRequired, "")
 			return
 		}
 		page, err := a.Queries.ListWalletEntries.Handle(r.Context(), query.ListWalletEntriesQuery{

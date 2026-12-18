@@ -108,12 +108,20 @@ func (h BrowseMarketplaceHandler) Handle(ctx context.Context, q BrowseMarketplac
 	if err != nil {
 		return pagination.Page[MarketplaceLead]{}, fmt.Errorf("browse marketplace: %w", err)
 	}
-	return pagination.BuildPage(rows, size, func(l MarketplaceLead) pagination.Cursor { return browseCursor(q.Sort, l) })
+	return pagination.BuildPage(rows, size, func(l MarketplaceLead) pagination.Cursor {
+		return browseCursor(q.Sort, MarketplaceLeadsCursorBind(q.TenantID), l)
+	})
+}
+
+// MarketplaceLeadsCursorBind is what the browse's cursors are bound to besides the sort: the list and the company, so a cursor of another list or
+// company is refused (invalid_cursor).
+func MarketplaceLeadsCursorBind(tenant platformlead.TenantID) string {
+	return "platform.marketplace_leads|" + tenant.String()
 }
 
 // browseCursor is the cursor standing on l under sort: the value the sort orders by (a rank and a time for the order value).
-func browseCursor(sort listquery.Sort, l MarketplaceLead) pagination.Cursor {
-	c := pagination.Cursor{Key: sort.String(), ID: l.ID}
+func browseCursor(sort listquery.Sort, bind string, l MarketplaceLead) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: l.ID, Bind: bind}
 	switch sort.Key {
 	case SortLastVerifiedAt:
 		c.SortValue = l.LastVerifiedAt

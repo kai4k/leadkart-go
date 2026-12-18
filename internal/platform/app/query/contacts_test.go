@@ -112,7 +112,7 @@ func TestListContactCalls_CursorStandsOnLoggedAt(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || !page.HasMore {
 		t.Fatalf("page = %d, more=%v, err=%v", len(page.Items), page.HasMore, err)
 	}
-	c, err := pagination.DecodeFor(page.NextCursor, sort.String(), pagination.ValueTime)
+	c, err := pagination.DecodeBound(page.NextCursor, query.ContactCallsCursorBind(""), sort.String(), pagination.ValueTime)
 	if err != nil || !c.SortValue.Equal(calls[1].LoggedAt) {
 		t.Errorf("cursor = %v, %v; want the second call's time", c.SortValue, err)
 	}

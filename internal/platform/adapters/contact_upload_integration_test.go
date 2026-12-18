@@ -23,6 +23,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/platform/adapters"
+	"github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/platformlead"
@@ -158,4 +159,51 @@ func TestContactUpload_ASecondFirstChunkIsErrExists(t *testing.T) {
 			require.ErrorIs(t, err, contactupload.ErrExists)
 		}
 	}
+}
+
+// approved_count counts what the approval verified: a contact staff verified by a call before the approval is verified, but not the
+// approval's (review M11).
+func TestContactUpload_ApprovedCountLeavesOutWhatACallVerifiedBeforeTheApproval(t *testing.T) {
+	sharedPG.TruncateAll(t)
+	pool := platformPool(t)
+	tx := pg.NewTransactor(pool)
+	uploads := adapters.NewContactUploadRepository(pool, tx)
+	contacts := adapters.NewUnverifiedContactRepository(pool, tx)
+	reader := adapters.NewContactUploadReader(pool, tx)
+	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
+	uploadID := contactupload.ID(ids.NewV7().String())
+	up, err := contactupload.New(uploadID, "pcd.xlsx", staff, nowUTC().Add(-2*time.Hour))
+	require.NoError(t, err)
+	require.NoError(t, uploads.Add(t.Context(), up))
+	var contactIDs []unverifiedcontact.ID
+	for i := range 2 {
+		id := unverifiedcontact.ID(ids.NewV7().String())
+		c, err := unverifiedcontact.NewInUpload(id, contactForm(t, "Pharma "+string(rune('A'+i)), uniqueMobile()), staff, uploadID.String(), nowUTC().Add(-2*time.Hour))
+		require.NoError(t, err)
+		require.NoError(t, contacts.Add(t.Context(), c))
+		contactIDs = append(contactIDs, id)
+	}
+	require.NoError(t, uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) { return true, u.AddChunk(2, 2) }))
+
+	// staff verify the first by a call, an hour before the approval
+	tiers, outbox := adapters.NewLeadTierReader(pool), adapters.NewOutboxEnqueuer()
+	byCall := command.NewVerifyUnverifiedContactHandler(tx, contacts, tiers, outbox, func() time.Time { return nowUTC().Add(-time.Hour) },
+		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	_, err = byCall.Handle(t.Context(), command.VerifyUnverifiedContactCommand{ContactID: contactIDs[0], VerifiedBy: staff, Tier: platformlead.TierStandard, ConsentGiven: true})
+	require.NoError(t, err)
+
+	require.NoError(t, uploads.UpdateByID(t.Context(), uploadID, func(u *contactupload.Upload) (bool, error) {
+		return true, u.Approve(contactupload.Approval{Tier: platformlead.TierStandard, Reason: "checked the sheet"}, staff, nowUTC())
+	}))
+	// the approval's worker step verifies the other one, a minute later
+	batch := command.NewVerifyUploadContactHandler(tx, contacts, tiers, outbox, func() time.Time { return nowUTC().Add(time.Minute) },
+		func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) })
+	ok, err := batch.Handle(t.Context(), command.VerifyUploadContactCommand{ContactID: contactIDs[1], UploadID: uploadID, Tier: platformlead.TierStandard, ApprovedBy: staff})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	got, err := reader.GetUpload(t.Context(), uploadID)
+	require.NoError(t, err)
+	require.Equal(t, 2, got.StateCounts["verified"], "both are verified")
+	require.Equal(t, 1, got.ApprovedCount, "only the one the approval verified is its count")
 }
