@@ -231,12 +231,13 @@ type capturingPayments struct {
 	sort   *listquery.Sort
 	suppl  []string
 	got    *int
+	rows   []query.PaymentRow // what a read answers (at most its limit); none by default
 }
 
-func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, _ int) (query.PaymentScan, error) {
+func (c capturingPayments) ListPage(_ context.Context, _ tenant.ID, f query.PaymentFilter, s listquery.Sort, _ pagination.Cursor, limit int) (query.PaymentScan, error) {
 	*c.filter, *c.sort = f, s
 	*c.got++
-	return query.PaymentScan{}, nil
+	return query.PaymentScan{Rows: c.rows[:min(limit, len(c.rows))]}, nil
 }
 
 func (c capturingPayments) SupplierIDsByName(context.Context, tenant.ID, string, int) ([]string, error) {
@@ -350,22 +351,25 @@ func TestPurchaseHTTP_PaymentListRefusesACursorOfAnotherTenantOrList(t *testing.
 	var f query.PaymentFilter
 	var s listquery.Sort
 	var reads int
-	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads})}}
+	paid := time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC)
+	two := []query.PaymentRow{{ID: uuid.NewString(), PaidOn: paid}, {ID: uuid.NewString(), PaidOn: paid.Add(-24 * time.Hour)}} // a page of one has a next page
+	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads, rows: two})}}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+	get := func(cursor string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?page_size=1&cursor="+url.QueryEscape(cursor), strings.NewReader(""))
+		req.Header.Set("Authorization", "Bearer t")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
 	bindtest.ForTenant(t, pagination.ListPurchasePayments, tenant.ID(mine),
-		nil, // the cursor is minted by the Postgres reader: see bindtest.Page1
+		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
 		func(t *testing.T, b pagination.Binding) string {
 			token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)
 			return token
 		},
-		func(cursor string) *httptest.ResponseRecorder {
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?cursor="+url.QueryEscape(cursor), strings.NewReader(""))
-			req.Header.Set("Authorization", "Bearer t")
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-			return rec
-		})
-	require.Equal(t, 1, reads, "only the cursor of its own tenant reads")
+		get)
+	require.Equal(t, 3, reads, "only the cursors of its own tenant read: the one the test sealed, the first page and the one that page issued")
 }

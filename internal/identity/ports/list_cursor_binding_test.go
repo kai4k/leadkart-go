@@ -16,8 +16,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership/membershiptest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // LF-SB-2: every list binds its cursors to its key and the caller's tenant, so one of another tenant or another list is 400 invalid_cursor.
@@ -25,18 +28,22 @@ func TestListUsers_RefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
 	repo := membershiptest.NewFakeRepository()
 	newBodyMembership(t, repo, azOther)
+	second, err := membership.New(membership.ID(uuid.NewString()), person.ID(uuid.NewString()), tenant.ID(azTenant), "", bodyNow) // two members: a page of one has a next page
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), second))
 	a := statusListApp(t, repo, &handoverProbe{})
 	claims := azClaims(permission.IdentityPermissions.Users.View)
+	get := func(cursor string) *httptest.ResponseRecorder {
+		return azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?page_size=1&cursor="+url.QueryEscape(cursor), "")
+	}
 	bindtest.ForTenant(t, pagination.ListIdentityUsers, claims.TenantID,
-		nil, // the cursor is minted by the Postgres reader: see bindtest.Page1
+		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
 		func(t *testing.T, b pagination.Binding) string {
 			token, err := pagination.Encode(pagination.Cursor{SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)
 			return token
 		},
-		func(cursor string) *httptest.ResponseRecorder {
-			return azServeApp(t, a, claims, http.MethodGet, "/api/v1/users?cursor="+url.QueryEscape(cursor), "")
-		})
+		get)
 }
 
 // threeEvents is a person's activity feed of three audit events.

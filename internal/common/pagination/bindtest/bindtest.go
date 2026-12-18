@@ -21,9 +21,10 @@ type Mint func(t *testing.T, b pagination.Binding) string
 type Get func(cursor string) *httptest.ResponseRecorder
 
 // Page1 reads the list's first page through its real handler, over rows beyond one page, and answers the `next_cursor` the list itself issued
-// (see [NextCursor]): the cursor its own reader or query mints, never one the test seals. A list whose cursor is minted by its Postgres reader (most
-// of them) has no handler-level mint a fake can stand for: it passes nil here and its mint is held by the integration test of that reader and by the
-// architecture test that every key has a decode site and a mint site of one scope (internal/architecture, list keys).
+// (see [NextCursor]): the cursor its own query mints, never one the test seals. A list whose cursor is minted by its Postgres reader has no
+// handler-level mint a fake can stand for: it passes nil here and its mint is held by the integration test of that reader (which pages through its own
+// cursor) and by the architecture test that every key has a decode site and a mint site of one scope (internal/architecture, list keys: a naming check,
+// see its doc for what it cannot see).
 type Page1 func(t *testing.T) string
 
 type bindCase struct {
@@ -92,4 +93,15 @@ func run(t *testing.T, page1 Page1, own pagination.Binding, foreign []bindCase, 
 			require.Contains(t, rec.Body.String(), "invalid_cursor")
 		})
 	}
+}
+
+// Opens is the check of a list whose cursor its query handler mints over a reader the test injects (the handler is the mint, the fake only
+// supplies rows): the next_cursor the page issued opens under the list's own binding, so the mint names the list's key and the caller's scope.
+// The port's decode of that key is held by [ForTenant] (or ForPerson, ForPlatform) and by the architecture test of the list keys.
+func Opens(t *testing.T, next string, b pagination.Binding) pagination.Cursor {
+	t.Helper()
+	require.NotEmpty(t, next, "the page has no next_cursor: the handler, over more rows than a page, issued none")
+	c, err := pagination.Decode(next, b)
+	require.NoError(t, err, "the list does not open the cursor it issued itself")
+	return c
 }

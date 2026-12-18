@@ -69,20 +69,33 @@ func TestOrdersHTTP_ReceiptsListRefusesANameThatMatchesTooManyCustomers(t *testi
 
 type ReceiptsReaderForTest = query.ReceiptListReader
 
+// twoReceipts answers two receipts whatever is asked (at most the read's limit): a page of one has a next page.
+type twoReceipts struct{}
+
+func (twoReceipts) ListReceiptsPage(_ context.Context, _ tenant.ID, _ query.ReceiptFilter, _ listquery.Sort, _ pagination.Cursor, limit int) (query.ReceiptScan, error) {
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	rows := []query.ReceiptRow{
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), ReceivedOn: at}, CreatedAt: at, PendingSince: at},
+		{ReceiptRowView: query.ReceiptRowView{ID: uuid.NewString(), ReceivedOn: at.Add(-time.Hour)}, CreatedAt: at, PendingSince: at},
+	}
+	return query.ReceiptScan{Rows: rows[:min(limit, len(rows))]}, nil
+}
+
 // Re-review m1 and LF-SB-2: a receipts cursor is bound to the receipts list and the tenant it was issued for.
 func TestOrdersHTTP_ReceiptsListRefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	t.Parallel()
 	mine := tenant.ID(uuid.NewString())
 	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
-		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(emptyReader{}, unusedLeadSource{})}}
+		Queries: app.Queries{ListReceipts: query.NewListReceiptsPageHandler(twoReceipts{}, unusedLeadSource{})}}
+	get := func(cursor string) *httptest.ResponseRecorder {
+		return routedAs(t, a, mine, wholeCompany(), http.MethodGet, "/api/v1/orders/receipts?page_size=1&cursor="+cursor, "")
+	}
 	bindtest.ForTenant(t, pagination.ListOrdersReceipts, mine,
-		nil, // the cursor is minted by the Postgres reader: see bindtest.Page1
+		func(t *testing.T) string { return bindtest.NextCursor(t, get("")) },
 		func(t *testing.T, b pagination.Binding) string {
 			token, err := pagination.Encode(pagination.Cursor{Key: "date:desc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)
 			return token
 		},
-		func(cursor string) *httptest.ResponseRecorder {
-			return routedAs(t, a, mine, wholeCompany(), http.MethodGet, "/api/v1/orders/receipts?cursor="+cursor, "")
-		})
+		get)
 }

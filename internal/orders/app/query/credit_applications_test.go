@@ -11,6 +11,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pagination/bindtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
@@ -177,6 +178,7 @@ func TestListCreditApplications_NumbersThePageOnly(t *testing.T) {
 	page, err := b.list(t, query.CreditApplicationFilter{SourceID: b.myReceipt}, leadscope.All())
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
+	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCreditApplications, b.tid))
 	require.Len(t, page.Items, 2)
 	require.Len(t, b.rows.named, 1, "one read of the numbers")
 	require.ElementsMatch(t, []query.CreditDocument{rct, bill, inv}, b.rows.named[0], "the page's documents, each once; never the row past the page")
