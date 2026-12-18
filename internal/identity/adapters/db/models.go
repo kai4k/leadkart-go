@@ -1573,6 +1573,7 @@ type PlatformPlatformLead struct {
 	MaskedName             string
 	MaskedPincode          string
 	ExclusiveOpen          *bool
+	ExclusiveOpenRanked    *bool
 	DncVersion             int64
 	DncOn                  bool
 }
