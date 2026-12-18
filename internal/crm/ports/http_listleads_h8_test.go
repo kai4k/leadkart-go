@@ -238,15 +238,15 @@ func ownerSet(o crmlead.OwnerFilter) []string {
 	return out
 }
 
-// A name search that starts more of the caller's leads than a read can order is a 422 search_too_broad (type more of the name), the
-// code of the follow-ups search; never a 500.
-func TestHandleListLeads_NameSearchTooBroadIs422(t *testing.T) {
+// A name search that starts more of the caller's leads than a read can order is a 400 search_too_broad (type more of the name), the
+// answer of every search of the lists (receipts, payments, follow-ups); never a 500.
+func TestHandleListLeads_NameSearchTooBroadIs400(t *testing.T) {
 	t.Parallel()
 	repo := &recordingLeadsRepo{err: crmlead.ErrNameSearchTooBroad}
 	rec := httptest.NewRecorder()
 	handleListLeads(silentLog(), newH8App(repo)).ServeHTTP(rec, httptest.NewRequestWithContext(
 		h8Ctx(t.Context(), h8Claims(uuid.NewString(), true)), http.MethodGet, "/api/v1/crm/leads?name=an&sort=created:desc", nil))
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), `"error":"search_too_broad"`) {
-		t.Fatalf("%d %s, want 422 search_too_broad", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error":"search_too_broad"`) {
+		t.Fatalf("%d %s, want 400 search_too_broad", rec.Code, rec.Body.String())
 	}
 }

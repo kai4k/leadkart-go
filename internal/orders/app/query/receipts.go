@@ -508,7 +508,7 @@ const MaxReceiptSearchKeys = 1000
 
 // MaxReceiptSearchScan is the most index rows of a key range (the number's, the reference's) a search reads: the scope, customer, order, status, method and
 // date filters apply to those rows, outside that read, so a rare filter over a long prefix never walks the prefix. A range that fills it may hold more
-// matches than were read: the search is [ErrReceiptSearchTooBroad] (422 search_too_broad), never a partial answer.
+// matches than were read: the search is [ErrReceiptSearchTooBroad] (400 search_too_broad), never a partial answer.
 const MaxReceiptSearchScan = 5000
 
 // ErrReceiptSearchTooBroad — the typed text starts the number or the reference of more receipts than a list reads: type more of it.

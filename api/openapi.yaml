@@ -5066,7 +5066,7 @@ paths:
 
         A `name` search under any sort but `name:asc` and `name:desc` is read through the name index and ordered by the
         sort: one that starts more than 500 of the caller's own leads (their scope, with every other filter applied) is
-        422 `search_too_broad`: type more of the name. The name sorts walk the name index in order and have no cap.
+        400 `search_too_broad` (the list query refusal): type more of the name. The name sorts walk the name index in order and have no cap.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
@@ -5182,7 +5182,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { description: "`search_too_broad`: the `name` search under a sort other than the name sorts starts more than 500 of the caller's leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/crm/leads/{leadId}:
@@ -9555,7 +9554,7 @@ paths:
         to the end of the day, `upcoming` after it; `due_from` / `due_to` are inclusive civil dates on that
         day. `owner` (repeatable) and `team` name the member a reminder reminds (the reminder's
         `assigned_to`), `owner=none` is refused `invalid_filter`; `phone` and `name` find the lead (one at a
-        time) and answer `422 search_too_broad` when they name more than 500 leads. `assignee` is gone:
+        time) and answer `400 search_too_broad` (the list query refusal) when they name more than 500 leads. `assignee` is gone:
         `400 invalid_filter`.
 
         A reminder is visible exactly when its LEAD is (ADR 0076 V6): the list holds the reminders on leads
@@ -9620,7 +9619,6 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListRemindersResponse' }
         '400': { $ref: '#/components/responses/ListQueryRefused' }
-        '422': { description: "`search_too_broad`: the `name` or `phone` search names more than 500 leads", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }

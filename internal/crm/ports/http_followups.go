@@ -123,7 +123,7 @@ func handleListReminders(log *slog.Logger, a app.Application) http.Handler {
 		page, err := a.Queries.ListFollowUps.Handle(r.Context(), req)
 		switch {
 		case errors.Is(err, query.ErrSearchTooBroad):
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeSearchTooBroad, "the search names too many leads: type more of the name or number")
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeSearchTooBroad, "the search names too many leads: type more of the name or number")
 			return
 		case err != nil:
 			log.ErrorContext(r.Context(), "crm: list follow-ups", "err", err)
