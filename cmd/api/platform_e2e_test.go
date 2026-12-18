@@ -241,7 +241,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 
 	// Step 2: Log a verification call (no_answer).
 	callResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/unverified-contacts/"+created.ContactID+"/calls", opToken,
+		"/api/v1/platform/unverified-contacts/"+created.ID+"/calls", opToken,
 		platformports.LogVerificationCallRequest{
 			Outcome: "no_answer",
 			Notes:   "Rang out, will retry",
@@ -252,7 +252,7 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 
 	// Step 3: Verify the contact → creates PlatformLead.
 	verifyResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/unverified-contacts/"+created.ContactID+"/verify", opToken, nil)
+		"/api/v1/platform/unverified-contacts/"+created.ID+"/verify", opToken, nil)
 	if verifyResp.status != http.StatusCreated {
 		t.Fatalf("verify: status %d body %s", verifyResp.status, verifyResp.body)
 	}

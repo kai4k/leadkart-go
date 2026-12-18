@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -107,8 +108,13 @@ func handleCreateUnverifiedContact(log *slog.Logger, a app.Application) http.Han
 		if out.PreviouslyRejected {
 			warnings = append(warnings, "previously_rejected")
 		}
-		httpanswer.WriteJSON(w, http.StatusCreated, CreateUnverifiedContactResponse{
-			ContactID: out.ContactID.String(), Warnings: warnings,
+		httpanswer.Answer(w, r, httpanswer.Mutation[CreateUnverifiedContactResponse]{
+			Log: log, What: "read contact after create", Status: http.StatusCreated, CreatedID: out.ContactID.String(), WriteJSON: httpanswer.WriteJSON,
+			Read: func(ctx context.Context) (CreateUnverifiedContactResponse, error) {
+				d, err := a.Queries.GetContactDetail.Handle(ctx, out.ContactID)
+				return CreateUnverifiedContactResponse{ContactDetailDto: contactDetailDtoOf(d), Warnings: warnings}, err
+			},
+			MapErr: func(http.ResponseWriter, error) {},
 		})
 	})
 }

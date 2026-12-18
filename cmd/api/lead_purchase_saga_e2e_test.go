@@ -119,10 +119,10 @@ func (f platformE2E) verifiedLeadOf(t *testing.T, opToken string, req platformpo
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil {
 		t.Fatalf("create contact: %d %s", r.status, r.body)
 	}
-	if c := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ContactID+"/calls", opToken, platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "rang out"}); c.status != http.StatusCreated {
+	if c := f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ID+"/calls", opToken, platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "rang out"}); c.status != http.StatusCreated {
 		t.Fatalf("log call: %d %s", c.status, c.body)
 	}
-	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ContactID+"/verify", opToken, nil)
+	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/platform/unverified-contacts/"+created.ID+"/verify", opToken, nil)
 	var verified platformports.VerifyUnverifiedContactResponse
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &verified) != nil || verified.PlatformLeadID == "" {
 		t.Fatalf("verify: %d %s", r.status, r.body)

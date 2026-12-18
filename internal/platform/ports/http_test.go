@@ -15,6 +15,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -127,6 +129,7 @@ func buildApp(t *testing.T) (app.Application, *platformtest.FakeUnverifiedContac
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
+			GetContactDetail:  query.NewGetContactDetailHandler(contactsOver{repo: contacts}),
 		},
 	}, contacts, accounts
 }
@@ -183,8 +186,8 @@ func TestHandleCreate_Platform_OK(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
 	}
-	if out.ContactID == "" {
-		t.Error("ContactID missing")
+	if out.ID == "" || out.State != "new" || out.ContactName == "" || out.Warnings == nil || out.DoNotContactMark.On || out.Duplicates == nil {
+		t.Errorf("create answered %+v, want the contact as its GET answers it (id, state new, the form, the mark, no duplicates) and a warnings list", out)
 	}
 }
 
@@ -269,6 +272,7 @@ func TestHandlePurchaseLead_Tenant_HappyPath(t *testing.T) {
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
+			GetContactDetail:  query.NewGetContactDetailHandler(contactsOver{repo: contacts}),
 			GetPurchase:       query.NewGetPurchaseHandler(leadPurchaseReader{leads: leads, lead: leadID}, now),
 		},
 	}
@@ -342,6 +346,7 @@ func TestHandleVerify_AlreadyTerminal_409(t *testing.T) {
 		Queries: app.Queries{
 			BrowseMarketplace: query.NewBrowseMarketplaceHandler(platformtest.NewFakeMarketplace(), now),
 			GetLeadAccount:    query.NewGetLeadAccountHandler(accounts, now),
+			GetContactDetail:  query.NewGetContactDetailHandler(contactsOver{repo: contacts}),
 		},
 	}
 	mux := wireMux(t, claims, a)
@@ -391,5 +396,49 @@ func TestHandleRequestPurchase_CompanyWithoutAccountIsRefusedBeforeASlotIsHeld(t
 	rec := doRequest(t, mux, "POST", "/api/v1/marketplace/purchases", ports.RequestPurchaseBody{LeadID: ids.NewV7().String()})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "paid_mode_unavailable") {
 		t.Fatalf("status=%d body=%s, want 409 paid_mode_unavailable", rec.Code, rec.Body.String())
+	}
+}
+
+// contactsOver reads the contacts a fake repository holds as the console's detail query does (the parts the handlers' tests look at).
+type contactsOver struct {
+	repo *platformtest.FakeUnverifiedContactRepository
+}
+
+func (c contactsOver) GetContact(ctx context.Context, id unverifiedcontact.ID) (query.ContactDetail, error) {
+	u, err := c.repo.GetByID(ctx, id)
+	if err != nil {
+		return query.ContactDetail{}, query.ErrContactNotFound
+	}
+	f := u.Form()
+	return query.ContactDetail{UnverifiedContactView: query.UnverifiedContactView{
+		ID: id.String(), State: u.State().String(), ContactName: f.ContactName(), MobileE164: f.MobileE164(), City: f.City(), StateGeo: f.State(),
+		CreatedAt: u.CreatedAt(), DoNotContact: u.DoNotContact().On,
+	}}, nil
+}
+
+func (contactsOver) ListContactCalls(context.Context, unverifiedcontact.ID, listquery.Sort, pagination.Cursor, int) ([]query.ContactCall, error) {
+	return nil, nil
+}
+
+type failingContacts struct{ contactsOver }
+
+func (failingContacts) GetContact(context.Context, unverifiedcontact.ID) (query.ContactDetail, error) {
+	return query.ContactDetail{}, errors.New("read replica away")
+}
+
+// A create that committed answers 201 with the id alone when the read after it fails: never a failure the client would retry.
+func TestHandleCreate_ReadAfterWriteFailsStill201WithTheID(t *testing.T) {
+	t.Parallel()
+	claims := platformClaims([]string{permission.IdentityPermissions.PlatformUnverifiedContacts.Manage})
+	a, contacts, _ := buildApp(t)
+	a.Queries.GetContactDetail = query.NewGetContactDetailHandler(failingContacts{contactsOver{repo: contacts}})
+	body := ports.CreateUnverifiedContactRequest{
+		ContactName: "Ramesh", MobileE164: "+919876500001", Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		BusinessType: "PCD", MedicineSystem: "Allopathic", OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	}
+	rec := doRequest(t, wireMux(t, claims, a), "POST", "/api/v1/platform/unverified-contacts", body)
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusCreated || out["id"] == "" || out["id"] == nil || len(out) != 1 {
+		t.Fatalf("create with a failed read = %d %s, want 201 {id}", rec.Code, rec.Body.String())
 	}
 }

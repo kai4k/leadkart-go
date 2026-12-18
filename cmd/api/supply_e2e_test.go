@@ -59,7 +59,7 @@ func (f platformE2E) contactDetail(t *testing.T, op, id string) platformports.Co
 // verifiedContact has staff create, call and verify a contact; it answers the contact's id and its lead's.
 func (f platformE2E) verifiedContact(t *testing.T, op string, req platformports.CreateUnverifiedContactRequest) (contactID, leadID string) {
 	t.Helper()
-	contactID = f.createContact(t, op, req).ContactID
+	contactID = f.createContact(t, op, req).ID
 	if c := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+contactID+"/calls", op, platformports.LogVerificationCallRequest{Outcome: "no_answer", Notes: "rang out"}); c.status != http.StatusCreated {
 		t.Fatalf("log call: %d %s", c.status, c.body)
 	}
@@ -79,19 +79,19 @@ func TestE2E_Supply_ContactDetailAndCalls(t *testing.T) {
 	a := f.createContact(t, op, first)
 	b := f.createContact(t, op, second)
 	for _, outcome := range []string{"no_answer", "no_answer"} {
-		if c := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+a.ContactID+"/calls", op, platformports.LogVerificationCallRequest{Outcome: outcome, Notes: "rang out"}); c.status != http.StatusCreated {
+		if c := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+a.ID+"/calls", op, platformports.LogVerificationCallRequest{Outcome: outcome, Notes: "rang out"}); c.status != http.StatusCreated {
 			t.Fatalf("log call: %d %s", c.status, c.body)
 		}
 	}
 
-	d := f.contactDetail(t, op, a.ContactID)
+	d := f.contactDetail(t, op, a.ID)
 	if d.ContactName != first.ContactName || d.MobileE164 != first.MobileE164 || d.Street != first.Street || d.Email != first.Email {
 		t.Errorf("detail = %+v, want the whole form, personal data included", d)
 	}
 	if d.State != "in_call" || d.CallsCount != 2 || d.PlatformLeadID != nil || d.DoNotContact || len(d.Duplicates) != 0 {
 		t.Errorf("detail state %q, calls %d, lead %v, mark %v, duplicates %v; want in_call, 2, no lead, no mark, none", d.State, d.CallsCount, d.PlatformLeadID, d.DoNotContact, d.Duplicates)
 	}
-	r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/"+a.ContactID+"/calls?page_size=1", op, nil)
+	r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/"+a.ID+"/calls?page_size=1", op, nil)
 	var calls platformports.ListContactCallsResponse
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &calls) != nil || len(calls.Items) != 1 || !calls.HasMore || calls.Sort != "logged_at:desc" {
 		t.Fatalf("calls page: %d %s", r.status, r.body)
@@ -99,10 +99,10 @@ func TestE2E_Supply_ContactDetailAndCalls(t *testing.T) {
 	if calls.Items[0].Outcome != "no_answer" || calls.Items[0].Notes != "rang out" || calls.Items[0].CallbackWindow != nil || calls.Items[0].LoggedByMembershipID == "" {
 		t.Errorf("call = %+v", calls.Items[0])
 	}
-	if r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/"+a.ContactID+"/calls?cursor="+calls.NextCursor+"&sort=logged_at:asc", op, nil); r.status != http.StatusBadRequest {
+	if r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/"+a.ID+"/calls?cursor="+calls.NextCursor+"&sort=logged_at:asc", op, nil); r.status != http.StatusBadRequest {
 		t.Errorf("a cursor of another sort = %d %s, want 400", r.status, r.body)
 	}
-	if r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/"+b.ContactID+"/calls", op, nil); r.status != http.StatusOK {
+	if r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/"+b.ID+"/calls", op, nil); r.status != http.StatusOK {
 		t.Errorf("calls of a contact with none = %d", r.status)
 	}
 	if r := f.id.authedJSON(t, http.MethodGet, contactsPath+"/0190f1e2-0000-7000-8000-00000000ffff", op, nil); r.status != http.StatusNotFound {
@@ -123,25 +123,25 @@ func TestE2E_Supply_ContactDetailAndCalls(t *testing.T) {
 		}
 		return out
 	}
-	if got := listIDs("?sort=created_at:asc"); len(got) != 2 || got[0] != a.ContactID || got[1] != b.ContactID {
-		t.Errorf("oldest first = %v, want [%s %s]", got, a.ContactID, b.ContactID)
+	if got := listIDs("?sort=created_at:asc"); len(got) != 2 || got[0] != a.ID || got[1] != b.ID {
+		t.Errorf("oldest first = %v, want [%s %s]", got, a.ID, b.ID)
 	}
-	if got := listIDs(""); len(got) != 2 || got[0] != a.ContactID {
+	if got := listIDs(""); len(got) != 2 || got[0] != a.ID {
 		t.Errorf("default order = %v, want oldest first", got)
 	}
-	if got := listIDs("?sort=created_at:desc"); len(got) != 2 || got[0] != b.ContactID {
+	if got := listIDs("?sort=created_at:desc"); len(got) != 2 || got[0] != b.ID {
 		t.Errorf("newest first = %v", got)
 	}
-	if got := listIDs("?state=new"); len(got) != 1 || got[0] != b.ContactID {
+	if got := listIDs("?state=new"); len(got) != 1 || got[0] != b.ID {
 		t.Errorf("state=new = %v, want only B", got)
 	}
 	if got := listIDs("?state=new&state=in_call"); len(got) != 2 {
 		t.Errorf("two states = %v, want both", got)
 	}
-	if got := listIDs("?q=" + second.MobileE164); len(got) != 1 || got[0] != b.ContactID {
+	if got := listIDs("?q=" + second.MobileE164); len(got) != 1 || got[0] != b.ID {
 		t.Errorf("q by mobile = %v, want only B", got)
 	}
-	if got := listIDs("?q=alpha"); len(got) != 1 || got[0] != a.ContactID {
+	if got := listIDs("?q=alpha"); len(got) != 1 || got[0] != a.ID {
 		t.Errorf("q by name prefix = %v, want only A", got)
 	}
 	if got := listIDs("?callback_due=true"); len(got) != 0 {
@@ -160,7 +160,7 @@ func TestE2E_Supply_DuplicateMobile(t *testing.T) {
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	live := supplyForm("Live Pharma Traders")
-	liveID := f.createContact(t, op, live).ContactID
+	liveID := f.createContact(t, op, live).ID
 
 	dupBody := func(r httpResp) (kind, id string) {
 		t.Helper()
@@ -192,12 +192,12 @@ func TestE2E_Supply_DuplicateMobile(t *testing.T) {
 	other := f.createContact(t, op, supplyForm("Third Pharma Traders"))
 	edit := supplyForm("Third Pharma Traders")
 	edit.MobileE164 = live.MobileE164
-	if kind, id := dupBody(f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other.ContactID, op, edit)); kind != "contact" || id != liveID {
+	if kind, id := dupBody(f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other.ID, op, edit)); kind != "contact" || id != liveID {
 		t.Errorf("edit onto a held number names %s %s, want contact %s", kind, id, liveID)
 	}
 	// an edit onto a free number, and one that changes only the name
 	edit.MobileE164 = supplyForm("x").MobileE164
-	r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other.ContactID, op, edit)
+	r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other.ID, op, edit)
 	var d platformports.ContactDetailDto
 	if r.status != http.StatusOK || json.Unmarshal(r.body, &d) != nil || d.MobileE164 != edit.MobileE164 {
 		t.Fatalf("edit onto a free number: %d %s", r.status, r.body)
@@ -205,14 +205,14 @@ func TestE2E_Supply_DuplicateMobile(t *testing.T) {
 	// an invalid form names its field
 	bad := edit
 	bad.Pincode = "12"
-	if r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other.ContactID, op, bad); r.status != http.StatusUnprocessableEntity || !jsonHasField(r.body, "pincode") {
+	if r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other.ID, op, bad); r.status != http.StatusUnprocessableEntity || !jsonHasField(r.body, "pincode") {
 		t.Errorf("invalid pincode: %d %s, want 422 naming pincode", r.status, r.body)
 	}
 
 	// a rejected contact's number is free again, with a warning
 	rej := f.createContact(t, op, supplyForm("Rejected Pharma Traders"))
-	rejForm := f.contactDetail(t, op, rej.ContactID)
-	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+rej.ContactID+"/reject", op, platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
+	rejForm := f.contactDetail(t, op, rej.ID)
+	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+rej.ID+"/reject", op, platformports.RejectUnverifiedContactRequest{Reason: "wrong number"}); r.status != http.StatusNoContent {
 		t.Fatalf("reject: %d %s", r.status, r.body)
 	}
 	again := supplyForm("Rejected Pharma Again")
@@ -222,7 +222,10 @@ func TestE2E_Supply_DuplicateMobile(t *testing.T) {
 	if r.status != http.StatusCreated || json.Unmarshal(r.body, &created) != nil || len(created.Warnings) != 1 || created.Warnings[0] != "previously_rejected" {
 		t.Fatalf("create over a rejected number: %d %s, want 201 with the previously_rejected warning", r.status, r.body)
 	}
-	if d := f.contactDetail(t, op, created.ContactID); len(d.Duplicates) != 1 || d.Duplicates[0].Kind != "contact" || d.Duplicates[0].ID != rej.ContactID || d.Duplicates[0].State != "rejected" {
+	if created.State != "new" || created.ContactName != again.ContactName || len(created.Duplicates) != 1 || created.Duplicates[0].State != "rejected" {
+		t.Errorf("the 201 body = %+v, want the new contact as its GET answers it, with the rejected holder", created.ContactDetailDto)
+	}
+	if d := f.contactDetail(t, op, created.ID); len(d.Duplicates) != 1 || d.Duplicates[0].Kind != "contact" || d.Duplicates[0].ID != rej.ID || d.Duplicates[0].State != "rejected" {
 		t.Errorf("duplicates of the new contact = %+v, want the rejected one", d.Duplicates)
 	}
 	// a verified contact can no longer be edited
@@ -255,7 +258,7 @@ func TestE2E_Supply_DoNotContactUnlistsTheLead(t *testing.T) {
 	buyer := f.buyerWithAllowance(t, "dncbuyer", 5)
 
 	// a contact in the queue: the mark blocks calls
-	queued := f.createContact(t, op, supplyForm("Queued Pharma Traders")).ContactID
+	queued := f.createContact(t, op, supplyForm("Queued Pharma Traders")).ID
 	mark := func(contact, action string) httpResp {
 		return f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+contact+"/"+action, op, platformports.DoNotContactRequest{Reason: "asked us to stop calling"})
 	}
@@ -336,8 +339,8 @@ func TestE2E_Supply_EditReplayWritesOnce(t *testing.T) {
 	c := f.createContact(t, op, supplyForm("Replay Pharma Traders"))
 	edit := supplyForm("Replay Pharma Renamed")
 	hdr := map[string]string{"X-Command-Id": "0190f1e2-0000-7000-8000-0000000d0001"}
-	first := f.id.doWithHeaders(t, http.MethodPatch, contactsPath+"/"+c.ContactID, op, edit, hdr)
-	second := f.id.doWithHeaders(t, http.MethodPatch, contactsPath+"/"+c.ContactID, op, edit, hdr)
+	first := f.id.doWithHeaders(t, http.MethodPatch, contactsPath+"/"+c.ID, op, edit, hdr)
+	second := f.id.doWithHeaders(t, http.MethodPatch, contactsPath+"/"+c.ID, op, edit, hdr)
 	if first.status != http.StatusOK || second.status != http.StatusOK || second.header.Get("X-Idempotent-Replay") != "true" || string(first.body) != string(second.body) {
 		t.Fatalf("first %d %s, replay %d %s", first.status, first.body, second.status, second.body)
 	}
@@ -356,8 +359,8 @@ func TestE2E_Supply_DoNotContactSetAndLiftReplayWriteOnce(t *testing.T) {
 		{"do-not-contact/lift", "0190f1e2-0000-7000-8000-0000000d0003"},
 	} {
 		hdr := map[string]string{"X-Command-Id": step.id}
-		first := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ContactID+"/"+step.action, op, body, hdr)
-		second := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ContactID+"/"+step.action, op, body, hdr)
+		first := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/"+step.action, op, body, hdr)
+		second := f.id.doWithHeaders(t, http.MethodPost, contactsPath+"/"+c.ID+"/"+step.action, op, body, hdr)
 		if first.status != http.StatusOK || second.status != http.StatusOK || second.header.Get("X-Idempotent-Replay") != "true" || string(first.body) != string(second.body) {
 			t.Fatalf("%s: first %d %s, replay %d %s", step.action, first.status, first.body, second.status, second.body)
 		}
@@ -444,7 +447,7 @@ func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
 	contactsBefore := f.id.authedJSON(t, http.MethodGet, contactsPath+"?page_size=100", op, nil).body
 	for route, body := range routes {
 		method, pattern, _ := strings.Cut(route, " ")
-		path := strings.ReplaceAll(pattern, "{id}", c.ContactID)
+		path := strings.ReplaceAll(pattern, "{id}", c.ID)
 		if r := f.id.doWithHeaders(t, method, path, company.AccessToken, body, nil); r.status != http.StatusForbidden {
 			t.Errorf("company token, %s = %d %s, want 403", route, r.status, r.body)
 		}
@@ -455,7 +458,7 @@ func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
 			t.Errorf("operator inside a company's scope, %s = %d %s, want 403 tenant_scope_not_supported", route, r.status, r.body)
 		}
 	}
-	if d := f.contactDetail(t, op, c.ContactID); d.ContactName != "Guarded Pharma Traders" || d.DoNotContact || d.State != "new" || d.CallsCount != 0 {
+	if d := f.contactDetail(t, op, c.ID); d.ContactName != "Guarded Pharma Traders" || d.DoNotContact || d.State != "new" || d.CallsCount != 0 {
 		t.Errorf("the contact changed through a refused route: %+v", d)
 	}
 	if after := f.id.authedJSON(t, http.MethodGet, contactsPath+"?page_size=100", op, nil).body; string(after) != string(contactsBefore) {
@@ -508,7 +511,7 @@ func TestE2E_Supply_ALeadWithNoRangesVerifiesBrowsesAndSells(t *testing.T) {
 func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
-	c := f.createContact(t, op, supplyForm("Asked Not To Call Traders")).ContactID
+	c := f.createContact(t, op, supplyForm("Asked Not To Call Traders")).ID
 
 	if r := f.id.authedJSON(t, http.MethodPost, contactsPath+"/"+c+"/do-not-contact", op, platformports.DoNotContactRequest{Reason: "asked us to stop"}); r.status != http.StatusOK {
 		t.Fatalf("mark: %d %s", r.status, r.body)
@@ -550,7 +553,7 @@ func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	req := supplyForm("Asked To Stop Traders")
-	c := f.createContact(t, op, req).ContactID
+	c := f.createContact(t, op, req).ID
 	post := func(path string, body any) httpResp {
 		return f.id.authedJSON(t, http.MethodPost, contactsPath+path, op, body)
 	}
@@ -564,7 +567,7 @@ func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
 	if r := f.id.authedJSON(t, http.MethodPost, contactsPath, op, req); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {
 		t.Fatalf("re-create of a marked number after the rejection: %d %s, want 409 do_not_contact", r.status, r.body)
 	}
-	other := f.createContact(t, op, supplyForm("Other Traders")).ContactID
+	other := f.createContact(t, op, supplyForm("Other Traders")).ID
 	onto := supplyForm("Other Traders")
 	onto.MobileE164 = req.MobileE164
 	if r := f.id.authedJSON(t, http.MethodPatch, contactsPath+"/"+other, op, onto); r.status != http.StatusConflict || !jsonHasCode(r.body, "do_not_contact") {

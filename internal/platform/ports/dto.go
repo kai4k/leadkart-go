@@ -31,11 +31,12 @@ type CreateUnverifiedContactRequest struct {
 	BuyTimeline    string   `json:"buy_timeline"`
 }
 
-// CreateUnverifiedContactResponse is the 201 body: the new contact's id, and warnings (previously_rejected: a contact with
-// the same mobile number was rejected before; staff are warned, never refused).
+// CreateUnverifiedContactResponse is the 201 body: the new contact as its GET answers it (ADR 0074), and warnings
+// (previously_rejected: a contact with the same mobile number was rejected before; staff are warned, never refused). When the
+// read after the write fails the answer is 201 {id} alone.
 type CreateUnverifiedContactResponse struct {
-	ContactID string   `json:"contact_id"`
-	Warnings  []string `json:"warnings"`
+	ContactDetailDto
+	Warnings []string `json:"warnings"`
 }
 
 // EditUnverifiedContactRequest is the PATCH body: the whole form again (every field of the create body).

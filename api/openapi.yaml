@@ -3697,9 +3697,12 @@ paths:
       tags: [Platform]
       summary: Create a raw unverified contact
       description: |
-        Lead Agent registers a new prospect for verification. A mobile number a live contact (new, in call or busy) or a lead
+        Lead Agent registers a new prospect for verification. A mobile number a live contact (new, in call, busy or verified) or a lead
         already holds is refused with 409 `contact_duplicate` (`holder_kind`, `holder_id`), and two creates of one number cannot
-        both pass; a rejected contact with the number only adds the `previously_rejected` warning. A refused field is `422` `validation_failed` with `errors[field] = [code]` (`required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
+        both pass; a rejected contact with the number only adds the `previously_rejected` warning. A number any contact of which
+        carries the do-not-contact mark (a rejected one too) is refused with 409 `do_not_contact`: the mark follows the number
+        until it is lifted. Answers `201` with the contact as `GET .../{id}` answers it plus `warnings` (ADR 0074); when the
+        read after the write fails, `201` with `{id}` alone. A refused field is `422` `validation_failed` with `errors[field] = [code]` (`required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
       requestBody:
         required: true
         content:
@@ -3715,7 +3718,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
-          description: '`contact_duplicate`: a live contact or a lead holds this mobile number (`holder_kind`, `holder_id`)'
+          description: '`contact_duplicate`: a live contact or a lead holds this mobile number (`holder_kind`, `holder_id`); `do_not_contact`: the number carries the mark'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -3785,7 +3788,7 @@ paths:
       description: |
         Replaces the whole form of a `new`, `in_call` or `busy` contact (a verified or rejected one answers 409
         `contact_not_editable`). A changed mobile number is checked for a duplicate like a create (409 `contact_duplicate`,
-        naming `holder_kind` and `holder_id`). `200` answers the contact as `GET` does; `422` `validation_failed` carries `errors[field] = [code]`
+        naming `holder_kind` and `holder_id`). A contact marked do-not-contact keeps its number (409 `do_not_contact`), and a number another contact has marked is refused the same way. `200` answers the contact as `GET` does; `422` `validation_failed` carries `errors[field] = [code]`
         (codes: `required`, `invalid_format`, `too_long`, `mismatch`, `not_allowed`).
       parameters:
         - $ref: '#/components/parameters/XCommandId'
@@ -3966,6 +3969,9 @@ paths:
     post:
       tags: [Platform]
       summary: Terminally reject an unverified contact
+      description: |
+        Closes a `new`, `in_call` or `busy` contact for good (reason required). A contact marked do-not-contact can be rejected
+        straight from `new` (a rejection contacts nobody) and keeps its mark: the mark stays on the number.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - $ref: '#/components/parameters/PathID'
@@ -3999,7 +4005,8 @@ paths:
         `buy_timeline`, `tier`, `product_ranges` and `dosage_forms` (a lead matches when it has any). `has_drug_licence`,
         `has_gst`, `gst_verified` and `exclusive` filter when `true`. `price_min` / `price_max` bound the quote's list price in paisa,
         `verified_within_days` is 7, 30 or 90, `slots_min` a whole number. `q` (2 to 100 characters) is a search of words, each
-        matched by prefix against the lead's city, district, state and product ranges, all of which the card shows: it never
+        matched by prefix against the words of the lead's city, district, state and product ranges, all of which the card shows
+        (a hyphen or any other mark separates words: "Navi Mumbai" is found by `mumbai`, "Anti-Diabetic" by `diabetic`): it never
         matches a name, a mobile or a tax number. The `in_crm` flag is not here yet. An operator's `X-Tenant-Id` reads the scoped
         company's view.
       parameters:
@@ -14393,10 +14400,14 @@ components:
         buy_timeline:      { type: string, enum: [WithinWeek, Within15Days, WithinMonth] }
 
     CreateUnverifiedContactResponse:
+      allOf:
+        - $ref: '#/components/schemas/ContactDetailDto'
+        - $ref: '#/components/schemas/CreateUnverifiedContactWarnings'
+
+    CreateUnverifiedContactWarnings:
       type: object
-      required: [contact_id, warnings]
+      required: [warnings]
       properties:
-        contact_id: { type: string, format: uuid }
         warnings:
           type: array
           items: { type: string, enum: [previously_rejected] }

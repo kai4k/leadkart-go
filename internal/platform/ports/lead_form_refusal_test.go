@@ -41,7 +41,7 @@ func TestLeadFormRefusal_NamesTheFieldByCodeAndEchoesNothing(t *testing.T) {
 	} {
 		for _, route := range []struct{ method, path string }{
 			{http.MethodPost, "/api/v1/platform/unverified-contacts"},
-			{http.MethodPatch, "/api/v1/platform/unverified-contacts/" + c.ContactID},
+			{http.MethodPatch, "/api/v1/platform/unverified-contacts/" + c.ID},
 		} {
 			t.Run(tc.name+" "+route.method, func(t *testing.T) {
 				t.Parallel()
