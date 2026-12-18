@@ -254,7 +254,7 @@ func (h LoginHandler) NewMfaLogin() MfaLoginHandler { return MfaLoginHandler{h: 
 
 // Handle verifies the challenge and the code. See [MfaLoginHandler].
 func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (LoginResult, error) {
-	c, err := m.h.challengeClaims(ctx, cmd.Token, false)
+	c, counter, err := m.h.secondStep(ctx, cmd.Token, false, cmd.DeviceToken)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -269,7 +269,7 @@ func (m MfaLoginHandler) Handle(ctx context.Context, cmd MfaLoginCommand) (Login
 		}
 		return m.h.authenticate(ctx, live.ID(), cmd.Code, now, membership.ID(c.Offered[0]))
 	}
-	res, choice, err := m.h.afterFactor(ctx, c, m.h.guessOf(cmd.Code), cmd.DeviceToken, prove)
+	res, choice, err := m.h.afterFactor(ctx, c, counter, m.h.guessOf(cmd.Code), cmd.DeviceToken, prove)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -340,12 +340,9 @@ func mfaEventIDs(personID, factorID string) (uuid.UUID, uuid.UUID, error) {
 // challengeClaims verifies a challenge token of the kind asked (enrol or not) and spends one
 // attempt of the person's MFA budget ([signin.TooManyAttemptsError] once spent).
 func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol bool) (jwt.MfaChallengeClaims, error) {
-	if h.mfa.Factors == nil {
-		return jwt.MfaChallengeClaims{}, ErrMfaChallengeExpired
-	}
-	c, err := h.jwt.VerifyMfaChallenge(token)
-	if err != nil || c.Enrol != enrol {
-		return jwt.MfaChallengeClaims{}, ErrMfaChallengeExpired
+	c, err := h.verifiedChallenge(token, enrol)
+	if err != nil {
+		return jwt.MfaChallengeClaims{}, err
 	}
 	if err := h.spendMfaAttempt(ctx, c.Subject); err != nil {
 		return jwt.MfaChallengeClaims{}, err
@@ -353,14 +350,47 @@ func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol b
 	return c, nil
 }
 
-// afterFactor runs one code attempt of challenge c (g: the guess at the held factor, nil for an enrolment's
+// verifiedChallenge verifies a challenge token of the kind asked and spends nothing.
+func (h LoginHandler) verifiedChallenge(token string, enrol bool) (jwt.MfaChallengeClaims, error) {
+	if h.mfa.Factors == nil {
+		return jwt.MfaChallengeClaims{}, ErrMfaChallengeExpired
+	}
+	c, err := h.jwt.VerifyMfaChallenge(token)
+	if err != nil || c.Enrol != enrol {
+		return jwt.MfaChallengeClaims{}, ErrMfaChallengeExpired
+	}
+	return c, nil
+}
+
+// secondStep is a second step's challenge, verified and answered by the browser it was bound to, and only then
+// is the person's MFA budget spent: a step the browser fails spends nothing (F7 re-review N4), neither the
+// challenge's attempt nor the budget. It answers the counter the password step counted on.
+func (h LoginHandler) secondStep(ctx context.Context, token string, enrol bool, device DeviceToken) (jwt.MfaChallengeClaims, login.AttemptCounter, error) {
+	c, err := h.verifiedChallenge(token, enrol)
+	if err != nil {
+		return jwt.MfaChallengeClaims{}, nil, err
+	}
+	counter, err := h.counterOfChallenge(ctx, c, device, offeredIDs(c))
+	if err != nil {
+		return jwt.MfaChallengeClaims{}, nil, err
+	}
+	if err := h.spendMfaAttempt(ctx, c.Subject); err != nil {
+		return jwt.MfaChallengeClaims{}, nil, err
+	}
+	return c, counter, nil
+}
+
+// offeredIDs are the memberships a challenge offered.
+func offeredIDs(c jwt.MfaChallengeClaims) []membership.ID { return membershipIDsOf(c.Offered) }
+
+// afterFactor runs one code attempt of challenge c (counter: where the password step counted, from [LoginHandler.secondStep]; g: the guess at the held factor, nil for an enrolment's
 // first code) and, when prove accepts the code, goes on as the password-only sign-in. In order:
 //
 //  1. The challenge must be current ([LoginHandler.challengeCurrent]): one issued before a sign-in, a
 //     changed password or a factor reset is [ErrMfaChallengeExpired], its code counted nowhere and never
 //     tried (round 5, F5). Step 4 checks again, for what changes meanwhile.
-//  2. A challenge bound to a known browser is answered by that browser only ([LoginHandler.counterOfChallenge]):
-//     the check runs before an attempt is spent, so a wrong-browser step costs the owner none (F7 re-review N4).
+//  2. A challenge bound to a known browser is answered by that browser only ([LoginHandler.secondStep]):
+//     the check runs before the person's MFA budget or an attempt is spent, so a wrong-browser step costs the owner none.
 //     One of the challenge's [MfaChallengeAttempts] is counted on its row (none left, or the challenge
 //     spent: [ErrMfaChallengeExpired]).
 //  3. The attempt is registered on each offered login, as a password attempt is, and a guess on the
@@ -374,21 +404,14 @@ func (h LoginHandler) challengeClaims(ctx context.Context, token string, enrol b
 //     second factor's time so the session it opens records it.
 //  5. A wrong code rolls the transaction back and answers the registration's countdown (or the lock
 //     it set); every lock the attempt set that still stands is announced.
-func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, g guess, device DeviceToken, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
+func (h LoginHandler) afterFactor(ctx context.Context, c jwt.MfaChallengeClaims, counter login.AttemptCounter, g guess, device DeviceToken, prove func(ctx context.Context, now time.Time) error) (LoginResult, *CompanyChoice, error) {
 	// Plain reads: the locks of a check outside step 4 would hold nothing once it is over.
 	if err := h.uow.WithinTx(ctx, pg.TxScopePlatform, func(ctx context.Context) error {
 		return h.challengeCurrent(ctx, c, h.logins.GetByID)
 	}); err != nil {
 		return LoginResult{}, nil, err
 	}
-	ids := make([]membership.ID, len(c.Offered))
-	for i, id := range c.Offered {
-		ids[i] = membership.ID(id)
-	}
-	counter, err := h.counterOfChallenge(ctx, c, device, ids)
-	if err != nil {
-		return LoginResult{}, nil, err
-	}
+	ids := offeredIDs(c)
 	var expires time.Time
 	if c.ExpiresAt != nil {
 		expires = c.ExpiresAt.Time
