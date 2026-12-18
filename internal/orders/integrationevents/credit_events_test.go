@@ -216,7 +216,7 @@ func TestFromDomainEvent_AdvanceRefunds(t *testing.T) {
 // refusal) and of the receipt's state: they publish nothing of their own.
 func TestFromDomainEvent_ReceiptTokenStepsAreIntraModule(t *testing.T) {
 	t.Parallel()
-	for _, e := range []any{receipt.TokenHeld{}, receipt.TokenReleased{}, receipt.TokenApplied{}} {
+	for _, e := range []any{receipt.TokenApplicationRetried{}, receipt.TokenHeld{}, receipt.TokenReleased{}, receipt.TokenApplied{}} {
 		got, err := integrationevents.FromDomainEvent(e)
 		require.NoError(t, err)
 		require.Nil(t, got, "%T", e)

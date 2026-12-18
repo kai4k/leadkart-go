@@ -671,7 +671,9 @@ func TestReceipt_RestartApplication(t *testing.T) {
 	require.Equal(t, invoicedAt, receipt.HeldSince(invoicedAt, r.PendingSince()), "never retried: the invoice")
 	require.NoError(t, r.RestartApplication(later))
 	require.Equal(t, later, receipt.HeldSince(invoicedAt, r.PendingSince()), "the retry restarts the clock")
-	require.Empty(t, r.PullEvents(), "no event: the command runs the step")
+	events := r.PullEvents()
+	require.Len(t, events, 1, "an intra-module fact: the retry")
+	require.IsType(t, receipt.TokenApplicationRetried{}, events[0])
 	require.ErrorIs(t, r.RestartApplication(time.Time{}), receipt.ErrInvalid)
 	require.ErrorIs(t, mustNew(t, nil).RestartApplication(later), receipt.ErrNotPending, "no order: no token")
 }

@@ -212,7 +212,7 @@ func fromCreditEvent(d any) (ev Event, known bool, err error) {
 		ev, err = receiptRecorded(e)
 	case receipt.Cancelled:
 		ev, err = receiptCancelled(e)
-	case receipt.TokenHeld, receipt.TokenReleased, receipt.TokenApplied:
+	case receipt.TokenHeld, receipt.TokenReleased, receipt.TokenApplied, receipt.TokenApplicationRetried:
 		return nil, true, nil // intentional suppression — intra-module token-saga steps
 	case creditapplication.Applied:
 		ev, err = creditApplied(e)

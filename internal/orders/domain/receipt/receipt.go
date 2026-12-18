@@ -783,7 +783,7 @@ func HeldSince(invoicedAt, pendingSince time.Time) time.Time {
 }
 
 // RestartApplication restarts the stall clock of a held token whose order's invoice has not applied it ("Try again" of the
-// invoice's money step, ADR 0086 section 5). It sends no event: the command runs the step itself, which applies what is held
+// invoice's money step, ADR 0086 section 5). It records [TokenApplicationRetried], an intra-module fact with no integration event: the command runs the step itself, which applies what is held
 // once, however often it is asked. A receipt that is not held, or has no order, is [ErrNotPending].
 func (r *Receipt) RestartApplication(now time.Time) error {
 	if r.earmark != EarmarkHeld || r.orderID == "" {
@@ -795,6 +795,7 @@ func (r *Receipt) RestartApplication(now time.Time) error {
 	at := now.UTC()
 	r.tokenRequestedAt = &at
 	r.version++
+	r.recordEvent(TokenApplicationRetried{ReceiptID: r.id, TenantID: r.tenantID, OrderID: r.orderID, At: at})
 	return nil
 }
 

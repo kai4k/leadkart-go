@@ -46,6 +46,16 @@ type TokenHeld struct {
 
 func (TokenHeld) isReceiptEvent() {}
 
+// TokenApplicationRetried — someone tried again on a held token whose order's invoice has not applied it: the stall clock restarted at At.
+type TokenApplicationRetried struct {
+	ReceiptID ID
+	TenantID  tenant.ID
+	OrderID   string
+	At        time.Time
+}
+
+func (TokenApplicationRetried) isReceiptEvent() {}
+
 // TokenReleased — the receipt let go of its order, with the reason; its money is the customer's credit.
 type TokenReleased struct {
 	ReceiptID ID
