@@ -78,3 +78,16 @@ func (f e2eFixture) storedAnswersHolding(t *testing.T, secret string) []string {
 	require.NoError(t, err)
 	return ids
 }
+
+// A link is as much as a read, so creating one asks for the read permission alone. An operator who is
+// only looking into a company (X-Tenant-Id) still cannot make one: the scope is read-only.
+func TestE2E_ShareLinks_ReadOnlyOperatorScopeCannotCreate(t *testing.T) {
+	f := newPrintFixture(t)
+	path := "/api/v1/documents/" + string(sampleSlug) + "/" + uuid.NewString() + "/share-links"
+
+	resp := f.doWithHeaders(t, http.MethodPost, path, f.mintPlatformToken(t, ""), map[string]any{},
+		map[string]string{"X-Tenant-Id": f.owner.TenantID, "X-Command-Id": uuid.NewString()})
+
+	f.wantStatus(t, "operator scope", resp, http.StatusForbidden)
+	assert.Contains(t, string(resp.body), "tenant_scope_read_only")
+}
