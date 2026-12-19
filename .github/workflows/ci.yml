@@ -199,15 +199,18 @@ jobs:
           - { name: identity,       pkg: ./internal/identity/... }
           - { name: inventory,      pkg: ./internal/inventory/... }
           - { name: common,         pkg: ./internal/common/... }
-          - { name: cmd-api-1,      pkg: ./cmd/api/..., slice: '1', slices: '9' }
-          - { name: cmd-api-2,      pkg: ./cmd/api/..., slice: '2', slices: '9' }
-          - { name: cmd-api-3,      pkg: ./cmd/api/..., slice: '3', slices: '9' }
-          - { name: cmd-api-4,      pkg: ./cmd/api/..., slice: '4', slices: '9' }
-          - { name: cmd-api-5,      pkg: ./cmd/api/..., slice: '5', slices: '9' }
-          - { name: cmd-api-6,      pkg: ./cmd/api/..., slice: '6', slices: '9' }
-          - { name: cmd-api-7,      pkg: ./cmd/api/..., slice: '7', slices: '9' }
-          - { name: cmd-api-8,      pkg: ./cmd/api/..., slice: '8', slices: '9' }
-          - { name: cmd-api-9,      pkg: ./cmd/api/..., slice: '9', slices: '9' }
+          - { name: cmd-api-1,      pkg: ./cmd/api/..., slice: '1', slices: '12' }
+          - { name: cmd-api-2,      pkg: ./cmd/api/..., slice: '2', slices: '12' }
+          - { name: cmd-api-3,      pkg: ./cmd/api/..., slice: '3', slices: '12' }
+          - { name: cmd-api-4,      pkg: ./cmd/api/..., slice: '4', slices: '12' }
+          - { name: cmd-api-5,      pkg: ./cmd/api/..., slice: '5', slices: '12' }
+          - { name: cmd-api-6,      pkg: ./cmd/api/..., slice: '6', slices: '12' }
+          - { name: cmd-api-7,      pkg: ./cmd/api/..., slice: '7', slices: '12' }
+          - { name: cmd-api-8,      pkg: ./cmd/api/..., slice: '8', slices: '12' }
+          - { name: cmd-api-9,      pkg: ./cmd/api/..., slice: '9', slices: '12' }
+          - { name: cmd-api-10,     pkg: ./cmd/api/..., slice: '10', slices: '12' }
+          - { name: cmd-api-11,     pkg: ./cmd/api/..., slice: '11', slices: '12' }
+          - { name: cmd-api-12,     pkg: ./cmd/api/..., slice: '12', slices: '12' }
           - { name: platform,       pkg: ./internal/platform/... }
           - { name: crm,            pkg: ./internal/crm/... }
           - { name: orders,         pkg: ./internal/orders/... }
