@@ -133,7 +133,12 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 			// again under P: an order cancel holds its order's lock and this customer's money lock (O then P) from its money
 			// check to its commit, so a cancel this receipt queued behind is seen and the receipt never lands pending on an
 			// order cancelled without it (its settlement settles only the money the person was asked about)
-			if _, err := h.orderAwaitsToken(ctx, cmd); err != nil {
+			o, err := h.orderAwaitsToken(ctx, cmd)
+			if err != nil {
+				return err
+			}
+			// and the advance it owes is judged again, on the rules as they stand now
+			if err := requireAdvance(ctx, h.advances, o, cmd.AmountPaise); err != nil {
 				return err
 			}
 		}

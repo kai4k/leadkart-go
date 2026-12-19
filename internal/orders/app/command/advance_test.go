@@ -1,12 +1,14 @@
 package command_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/customeraccount"
@@ -217,4 +219,53 @@ func TestRecordReceipt_TokenBelowTheAdvanceIsRefused(t *testing.T) {
 	plain.OrderID = ""
 	_, err = h.Handle(t.Context(), plain)
 	require.NoError(t, err, "a receipt that is no token is never judged")
+}
+
+// partialAfterLock is a token whose live money shrinks once the confirm holds the customer's money lock.
+type partialAfterLock struct {
+	*customeraccounttest.FakeExposure
+	locked bool
+	after  int64
+}
+
+func (p *partialAfterLock) LockMoney(ctx context.Context, tid tenant.ID, lead string) error {
+	p.locked = true
+	return p.FakeExposure.LockMoney(ctx, tid, lead)
+}
+
+func (p *partialAfterLock) LiveTokenPaise(context.Context, tenant.ID, order.TokenRef) (int64, error) {
+	if p.locked {
+		return p.after, nil
+	}
+	return 25_000, nil
+}
+
+// The advance is judged on the token money as it stands under the customer's money lock, not on an earlier read.
+func TestConfirmOrder_MeasuresTheAdvanceUnderTheMoneyLock(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	r.token(t, 25_000)
+	money := &partialAfterLock{FakeExposure: customeraccounttest.NewFakeExposure(), after: 10_000}
+	h := command.NewConfirmOrderHandler(fakeUoW{}, r.orders, quotationtest.NewFakeRepository(), paymenttest.NewFakeRepository(), r.receipts,
+		money, &fakeEnqueuer{}, customeraccounttest.NewFakeRepository(), money, withAdvance(creditOff(), commercepolicy.AdvancePercent, 2500), now, uuid.NewString)
+
+	_, err := h.Handle(t.Context(), command.ConfirmOrderCommand{TenantID: r.tid, OrderID: r.orderID, ConfirmedByMembership: r.by})
+	requireNotMet(t, err, 25_000, 10_000)
+}
+
+// The advance rules are read again under the money lock, so a token receipt that queued behind a raised advance is
+// refused.
+func TestRecordReceipt_TokenIsJudgedAgainUnderTheMoneyLock(t *testing.T) {
+	t.Parallel()
+	r := newTokenRig(t)
+	terms := &fakeTerms{days: 30, offset: 330, advance: commercepolicy.Payment{AdvanceMode: commercepolicy.AdvanceFixed, AdvanceValue: 30_000}}
+	lock := &hookedLock{fakeMoneyLock: r.money, then: func() { terms.advance.AdvanceValue = 50_000 }}
+	h := command.NewRecordReceiptHandler(fakeUoW{}, lock, r.orders, r.receipts, r.apps, r.ledger, r.numbers, terms, now,
+		func() receipt.ID { return receipt.ID(uuid.NewString()) }, func() creditapplication.ID { return creditapplication.ID(uuid.NewString()) })
+
+	_, err := h.Handle(t.Context(), r.tokenCmd(40_000))
+	var below *receipt.BelowAdvanceError
+	require.ErrorAs(t, err, &below)
+	require.EqualValues(t, 50_000, below.RequiredPaise)
+	require.Empty(t, r.receipts.Receipts, "nothing is written")
 }

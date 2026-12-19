@@ -135,8 +135,12 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 	return result, err
 }
 
-// judge measures the order's advance into in, refuses a short one that is not overridden, then runs the credit gate.
+// judge takes the customer's money lock (order then money), measures the order's advance into in under it, refuses a
+// short one that is not overridden and runs the credit gate.
 func (h ConfirmOrderHandler) judge(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, in *order.ConfirmInput) ([]string, error) {
+	if err := h.exposure.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
+		return nil, fmt.Errorf("lock customer credit: %w", err)
+	}
 	rules, err := h.rules.AdvanceRules(ctx, cmd.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("read the advance rules: %w", err)
@@ -161,9 +165,6 @@ func (h ConfirmOrderHandler) judge(ctx context.Context, cmd ConfirmOrderCommand,
 // blocks. It returns the warnings of a company that warns.
 func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, advanceShort bool, now time.Time) ([]string, error) {
 	lead := o.CustomerLeadID().String()
-	if err := h.exposure.LockMoney(ctx, cmd.TenantID, lead); err != nil {
-		return nil, fmt.Errorf("lock customer credit: %w", err)
-	}
 	if err := h.requireLiveToken(ctx, cmd.TenantID, o); err != nil {
 		return nil, err
 	}
