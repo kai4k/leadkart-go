@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -137,7 +138,7 @@ func (s server) listPayables(w http.ResponseWriter, r *http.Request) {
 	}
 	filter := query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today,
 		Missing: strings.TrimSpace(r.URL.Query().Get("missing"))}
-	p, ok := pageQuery(w, r, filter.Cursors(tid))
+	p, ok := pageQuery(w, r, filter.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tid)))
 	if !ok {
 		return
 	}

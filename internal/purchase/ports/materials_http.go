@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -166,7 +167,7 @@ func (s server) listMaterials(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, query.MaterialCursors(tid, r.URL.Query().Get("active")))
+	p, ok := pageQuery(w, r, query.MaterialsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterials, tid), r.URL.Query().Get("active")))
 	if !ok {
 		return
 	}
@@ -204,7 +205,7 @@ func (s server) materialMovements(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, query.MovementCursors(tid, id))
+	p, ok := pageQuery(w, r, query.MovementsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterialMoves, tid), id))
 	if !ok {
 		return
 	}

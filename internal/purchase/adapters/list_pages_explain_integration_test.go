@@ -628,7 +628,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	}
 	base := adapters.NewReader(pool, pg.NewTransactor(pool))
 	bills := func(supplier string, search query.Search) []string {
-		return collectPages(t, query.BillFilter{Supplier: supplier}.Cursors(tid, ""), func(p query.Page) (pagination.Page[query.BillRow], error) {
+		return collectPages(t, query.BillFilter{Supplier: supplier}.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tid), ""), func(p query.Page) (pagination.Page[query.BillRow], error) {
 			p.Search = search
 			return adapters.BillReader{Reader: base}.ListPage(ctx, tid, query.BillFilter{Supplier: supplier}, p)
 		}, func(x query.BillRow) string { return x.ID })
@@ -662,7 +662,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NOT NULL`,
 		tidS, a).Scan(&cancelled))
 	require.Positive(t, cancelled, "the seed cancels some of the supplier's payments, which the statement leaves out")
-	statement := collectPages(t, query.StatementCursors(tid, a), func(p query.Page) (pagination.Page[query.LedgerRow], error) {
+	statement := collectPages(t, query.StatementFiltered(pagination.BindTenant(pagination.ListPurchaseStatement, tid), a), func(p query.Page) (pagination.Page[query.LedgerRow], error) {
 		return adapters.StatementReader{Reader: base}.Statement(ctx, tid, a, p)
 	}, func(x query.LedgerRow) string { return x.DocID })
 	require.Equal(t, pages(`SELECT id::text FROM (
@@ -677,7 +677,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	today := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	payables := func(f query.PayablesFilter) []string {
 		f.Today = today
-		return collectPages(t, f.Cursors(tid), func(p query.Page) (pagination.Page[query.PayableRow], error) {
+		return collectPages(t, f.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tid)), func(p query.Page) (pagination.Page[query.PayableRow], error) {
 			return adapters.BillReader{Reader: base}.Payables(ctx, tid, f, p)
 		}, func(x query.PayableRow) string { return x.ID })
 	}
@@ -703,12 +703,12 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 
 	// receipts and receipts to bill, orders in a state and awaiting goods: a supplier's ($2) or the company's
 	receipts := func(f query.ReceiptFilter) []string {
-		return collectPages(t, f.Cursors(tid, ""), func(p query.Page) (pagination.Page[query.ReceiptRow], error) {
+		return collectPages(t, f.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tid), ""), func(p query.Page) (pagination.Page[query.ReceiptRow], error) {
 			return adapters.ReceiptReader{Reader: base}.ListPage(ctx, tid, f, p)
 		}, func(x query.ReceiptRow) string { return x.ID })
 	}
 	orders := func(states []string, supplier string) []string {
-		return collectPages(t, query.OrderCursors(tid, states, supplier, ""), func(p query.Page) (pagination.Page[query.OrderRow], error) {
+		return collectPages(t, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, supplier, ""), func(p query.Page) (pagination.Page[query.OrderRow], error) {
 			return adapters.OrderReader{Reader: base}.ListPage(ctx, tid, states, supplier, p)
 		}, func(x query.OrderRow) string { return x.ID })
 	}
@@ -729,7 +729,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 			orders([]string{"placed", "part_received"}, s.of), s.name+" orders awaiting goods")
 	}
 
-	challans := collectPages(t, query.ChallanFilter{OpenOnly: true, JobWorker: a}.Cursors(tid, ""), func(p query.Page) (pagination.Page[query.ChallanRow], error) {
+	challans := collectPages(t, query.ChallanFilter{OpenOnly: true, JobWorker: a}.Filtered(pagination.BindTenant(pagination.ListPurchaseJobWork, tid), ""), func(p query.Page) (pagination.Page[query.ChallanRow], error) {
 		return adapters.JobWorkReader{Reader: base}.ListPage(ctx, tid, query.ChallanFilter{OpenOnly: true, JobWorker: a}, p)
 	}, func(x query.ChallanRow) string { return x.ID })
 	require.Equal(t, want(`SELECT id::text FROM purchase.jobwork_challans WHERE tenant_id = $1 AND job_worker_id = $2 AND state = 'open'`+newest, tidS, a),

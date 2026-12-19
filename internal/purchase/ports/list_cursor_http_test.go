@@ -33,31 +33,31 @@ func TestPurchaseHTTP_ListCursorIsBoundToTheFilters(t *testing.T) {
 	challans := func(worker, due string) pagination.Binding {
 		f, err := query.ListChallansQuery{JobWorker: worker, ReturnDue: due, Today: creditNow}.Filter()
 		require.NoError(t, err)
-		return f.Cursors(tid, "")
+		return f.Filtered(pagination.BindTenant(pagination.ListPurchaseJobWork, tid), "")
 	}
 	for name, c := range map[string]struct {
 		minted       pagination.Binding
 		same, others []string
 	}{
-		"suppliers": {query.SupplierFilter{Active: "active"}.Cursors(tid, "acme"), []string{"suppliers?active=active&q=acme"},
+		"suppliers": {query.SupplierFilter{Active: "active"}.Filtered(pagination.BindTenant(pagination.ListPurchaseSuppliers, tid), "acme"), []string{"suppliers?active=active&q=acme"},
 			[]string{"suppliers?active=inactive&q=acme", "suppliers?active=active&q=acne", "suppliers?active=active&q=acme&kind=packing"}},
-		"statement": {query.StatementCursors(tid, sup), []string{"suppliers/" + sup + "/ledger-entries"}, []string{"suppliers/" + other + "/ledger-entries"}},
-		"materials": {query.MaterialCursors(tid, "active"), []string{"materials?active=active"}, []string{"materials?active=inactive", "materials"}},
-		"movements": {query.MovementCursors(tid, sup), []string{"materials/" + sup + "/movements"}, []string{"materials/" + other + "/movements"}},
-		"orders": {query.OrderCursors(tid, []string{"draft"}, sup, ""), []string{"orders?view=draft&supplier_id=" + sup},
+		"statement": {query.StatementFiltered(pagination.BindTenant(pagination.ListPurchaseStatement, tid), sup), []string{"suppliers/" + sup + "/ledger-entries"}, []string{"suppliers/" + other + "/ledger-entries"}},
+		"materials": {query.MaterialsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterials, tid), "active"), []string{"materials?active=active"}, []string{"materials?active=inactive", "materials"}},
+		"movements": {query.MovementsFiltered(pagination.BindTenant(pagination.ListPurchaseMaterialMoves, tid), sup), []string{"materials/" + sup + "/movements"}, []string{"materials/" + other + "/movements"}},
+		"orders": {query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), []string{"draft"}, sup, ""), []string{"orders?view=draft&supplier_id=" + sup},
 			[]string{"orders?view=placed&supplier_id=" + sup, "orders?view=draft&supplier_id=" + other, "orders"}},
-		"receipts": {query.ReceiptFilter{Status: "pending"}.Cursors(tid, ""), []string{"goods-receipts?status=pending"},
+		"receipts": {query.ReceiptFilter{Status: "pending"}.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tid), ""), []string{"goods-receipts?status=pending"},
 			[]string{"goods-receipts?status=failed", "goods-receipts?status=pending&to_bill=true", "goods-receipts?status=pending&supplier_id=" + sup}},
-		"bills": {query.BillFilter{Status: "live"}.Cursors(tid, ""), []string{"bills?status=live"},
+		"bills": {query.BillFilter{Status: "live"}.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tid), ""), []string{"bills?status=live"},
 			[]string{"bills?status=cancelled", "bills?status=live&supplier_id=" + sup, "bills?status=live&q=B-1"}},
-		"payables": {query.PayablesFilter{Bucket: "not_due", Today: creditNow.Truncate(24 * time.Hour)}.Cursors(tid),
+		"payables": {query.PayablesFilter{Bucket: "not_due", Today: creditNow.Truncate(24 * time.Hour)}.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tid)),
 			[]string{"payables?bucket=not_due&as_of=" + creditNow.Format(time.DateOnly)},
 			[]string{"payables?bucket=over_60&as_of=" + creditNow.Format(time.DateOnly), "payables", "payables?bucket=not_due&as_of=2020-01-01"}},
-		"payments": {query.PaymentFilter{Statuses: []string{"applied"}}.Cursors(tid, ""), []string{"payments?status=applied"},
+		"payments": {query.PaymentFilter{Statuses: []string{"applied"}}.Filtered(pagination.BindTenant(pagination.ListPurchasePayments, tid), ""), []string{"payments?status=applied"},
 			[]string{"payments", "payments?status=cancelled", "payments?status=applied&method=neft", "payments?status=applied&q=acme", "payments?status=applied&paid_from=2026-01-01"}},
-		"credit applications": {query.CreditApplicationFilter{PartyID: sup}.Cursors(tid), []string{"credit-applications?party_id=" + sup},
+		"credit applications": {query.CreditApplicationFilter{PartyID: sup}.Filtered(pagination.BindTenant(pagination.ListPurchaseCreditApps, tid)), []string{"credit-applications?party_id=" + sup},
 			[]string{"credit-applications?party_id=" + other, "credit-applications?source_id=" + sup}},
-		"debit notes": {query.DebitNoteCursors(tid, sup, ""), []string{"debit-notes?supplier_id=" + sup},
+		"debit notes": {query.DebitNotesFiltered(pagination.BindTenant(pagination.ListPurchaseDebitNotes, tid), sup, ""), []string{"debit-notes?supplier_id=" + sup},
 			[]string{"debit-notes", "debit-notes?supplier_id=" + other}},
 		"job work": {challans("", query.ReturnDueSoon), []string{"job-work-challans?return_due=soon"},
 			[]string{"job-work-challans?return_due=overdue", "job-work-challans?open=true", "job-work-challans", "job-work-challans?return_due=soon&job_worker_id=" + sup}},

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -112,7 +113,7 @@ func (s server) listCreditApplications(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	p, ok := pageQuery(w, r, f.Cursors(tid))
+	p, ok := pageQuery(w, r, f.Filtered(pagination.BindTenant(pagination.ListPurchaseCreditApps, tid)))
 	if !ok {
 		return
 	}

@@ -690,7 +690,7 @@ func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (p
 	if err != nil {
 		return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase list_payments: %w", err)
 	}
-	bind := q.Filter.Cursors(q.TenantID, q.Q)
+	bind := q.Filter.Filtered(pagination.BindTenant(pagination.ListPurchasePayments, q.TenantID), q.Q)
 	var resume *pagination.Cursor
 	if scan.Resume != nil {
 		c := paymentCursor(q.Sort, *scan.Resume)

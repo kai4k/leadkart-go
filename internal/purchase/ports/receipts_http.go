@@ -127,7 +127,9 @@ func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filter := query.ReceiptFilter{ToBill: r.URL.Query().Get("to_bill") == "true", Supplier: supplierID, Status: r.URL.Query().Get("status")}
-	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding { return filter.Cursors(tid, q) })
+	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
+		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tid), q)
+	})
 	if !ok {
 		return
 	}

@@ -64,7 +64,7 @@ func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid t
 		return fail(err)
 	}
 	filter := query.PaymentFilter{SupplierID: supplierID, Statuses: statuses, Methods: methods, PaidFrom: paid.From, PaidTo: paid.To}
-	cursor, err := pagination.DecodeFor(q.Get("cursor"), filter.Cursors(tid, text), opt.Sort.String(), opt.Kind)
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), filter.Filtered(pagination.BindTenant(pagination.ListPurchasePayments, tid), text), opt.Sort.String(), opt.Kind)
 	if err != nil {
 		return fail(err)
 	}

@@ -123,7 +123,9 @@ func (s server) listDebitNotes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding { return query.DebitNoteCursors(tid, supplierID, q) })
+	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
+		return query.DebitNotesFiltered(pagination.BindTenant(pagination.ListPurchaseDebitNotes, tid), supplierID, q)
+	})
 	if !ok {
 		return
 	}

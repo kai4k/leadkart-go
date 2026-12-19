@@ -169,7 +169,9 @@ func (s server) listSuppliers(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	filter := query.SupplierFilter{Active: q.Get("active"), Kind: q.Get("kind"), Missing: strings.TrimSpace(q.Get("missing"))}
-	p, ok := searchPageQuery(w, r, func(text string) pagination.Binding { return filter.Cursors(tid, text) })
+	p, ok := searchPageQuery(w, r, func(text string) pagination.Binding {
+		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseSuppliers, tid), text)
+	})
 	if !ok {
 		return
 	}
@@ -207,7 +209,7 @@ func (s server) supplierStatement(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, query.StatementCursors(tid, id))
+	p, ok := pageQuery(w, r, query.StatementFiltered(pagination.BindTenant(pagination.ListPurchaseStatement, tid), id))
 	if !ok {
 		return
 	}
