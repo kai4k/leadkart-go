@@ -194,6 +194,16 @@ A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 4
 
 A company's `payment.dispatch_gate` is now enforced. When a consignment note is dispatched for an invoiced order and the rule is not met, the attempt fails like any other refusal: the note becomes `dispatch_failed` with `dispatch_failure.code = "payment_gate_not_met"` and the order stays `invoiced`. `advance_met` (default) asks the order's advance (a waived advance passes); `full_payment` asks that the invoice owes nothing; `none` asks nothing. With `payment.cheque_in_hand_meets_gate`, the order's share of uncleared cheques counts. Receive the money, then dispatch the note again. The order read's `dispatch_gate` says beforehand whether it is met and by how much it is short.
 
+### Credit sales and the advance (W1 sales rules)
+
+The flows a company can now run, all by the routes above:
+
+- **Credit, no advance** (the default): approve the quotation, confirm, pack, invoice. The invoice's receivable is the whole grand total.
+- **Advance first** (`any_amount`, `percent`, `fixed`): record a receipt with `order_id` of at least the advance, wait for the order to read `token_paid`, confirm. A smaller token receipt is 422 `below_advance`.
+- **Waived**: confirm with `credit_override_reason` (permission `orders.credit.override`); the order read then says `advance.waived: true` and `advance.met: true`.
+
+Confirm and receipt are safe to retry with the same `X-Command-Id`: the first answer comes back with `X-Idempotent-Replay: true`.
+
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
 Owner decision 2026-11-23: nothing is deleted. People are active or inactive; companies are pending, active or suspended. Privacy erasure is deferred (decide before about May 2027 or the first customer outside India). The routes below no longer exist: a call answers 404. Deactivate, reactivate, global suspension, suspend and activate are unchanged.
