@@ -128,14 +128,40 @@ func TestListProductsSorted_ANewMedicineIsInEveryOrder(t *testing.T) {
 	}
 }
 
+// byNearestExpiry reads the nearest expiry order a page of size at a time, the way the handler does, as "id expiry
+// shown" lines ("-" for a medicine with no expiry ahead), on the business day 2026-05-24.
+func byNearestExpiry(t *testing.T, rig *stockRig, f query.ProductListFilter, size int) []string {
+	t.Helper()
+	pool := repoFixture(t)
+	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
+	sort := listquery.Sort{Key: "nearest_expiry", Dir: listquery.Asc}
+	got, cursor := []string{}, pagination.Cursor{}
+	for range 10 {
+		scan, err := reader.ListProductsSorted(rig.ctx, rig.tid, f, windowAt(fixedNow, 1), sort, cursor, size+1)
+		require.NoError(t, err)
+		rows := scan.Rows[:min(size, len(scan.Rows))]
+		for _, r := range rows {
+			shown := "-"
+			if r.View.EarliestExpiry != nil {
+				shown = r.View.EarliestExpiry.Format(time.DateOnly)
+			}
+			got = append(got, r.View.ID+" "+shown)
+		}
+		if len(scan.Rows) <= size {
+			require.Nil(t, scan.Resume)
+			return got
+		}
+		cursor = rows[len(rows)-1].Key.Cursor(sort)
+	}
+	t.Fatal("the list did not end")
+	return nil
+}
+
 // The nearest expiry order is by the expiry the row shows: the soonest SELLABLE batch with stock (in date, with an
 // MRP and a batch number). An expired or unpriced batch neither places a medicine nor hides its later stock.
 func TestListProductsSorted_NearestExpiryIsTheExpiryShown(t *testing.T) {
 	t.Parallel()
 	rig := newStockRig(t)
-	pool := repoFixture(t)
-	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
-	w := windowAt(fixedNow, 1) // business day 2026-05-24
 
 	lapsedThenLate := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	rig.batch(t, lapsedThenLate, monthEnd(2026, time.January), 4, 0, 0)
@@ -150,30 +176,66 @@ func TestListProductsSorted_NearestExpiryIsTheExpiryShown(t *testing.T) {
 	rig.batch(t, allLapsed, monthEnd(2025, time.December), 4, 0, 0)
 	rig.recompute(t, lapsedThenLate, soon, unpricedThenMid, allLapsed)
 
-	sort := listquery.Sort{Key: "nearest_expiry", Dir: listquery.Asc}
 	want := []string{
 		soon.String() + " 2027-01-31", unpricedThenMid.String() + " 2027-06-30",
 		lapsedThenLate.String() + " 2028-03-31", allLapsed.String() + " -",
 	}
 	for _, size := range []int{1, 2, 50} {
-		got, cursor := []string{}, pagination.Cursor{}
-		for range 10 {
-			scan, lerr := reader.ListProductsSorted(rig.ctx, rig.tid, query.ProductListFilter{}, w, sort, cursor, size+1)
-			require.NoError(t, lerr)
-			rows := scan.Rows[:min(size, len(scan.Rows))]
-			for _, r := range rows {
-				shown := "-"
-				if r.View.EarliestExpiry != nil {
-					shown = r.View.EarliestExpiry.Format(time.DateOnly)
-				}
-				got = append(got, r.View.ID+" "+shown)
-			}
-			if len(scan.Rows) <= size {
-				break
-			}
-			cursor = rows[len(rows)-1].Key.Cursor(sort)
+		if diff := cmp.Diff(want, byNearestExpiry(t, rig, query.ProductListFilter{}, size)); diff != "" {
+			t.Errorf("pages of %d (-want +got):\n%s", size, diff)
 		}
-		if diff := cmp.Diff(want, got); diff != "" {
+	}
+}
+
+// Each medicine is in the order once: medicines sharing an expiry keep their places across a page boundary, two
+// batches of one medicine on one expiry count once, and a batch with nothing to sell does not place its medicine.
+func TestListProductsSorted_NearestExpiryTiesAndUnsellableEarlierBatches(t *testing.T) {
+	t.Parallel()
+	rig := newStockRig(t)
+
+	first := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, first, monthEnd(2027, time.January), 4, 0, 0)
+	rig.batch(t, first, monthEnd(2027, time.January), 4, 0, 0)
+	second := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, second, monthEnd(2027, time.January), 4, 0, 0)
+	heldFirst := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, heldFirst, monthEnd(2026, time.September), 4, 0, 4)
+	rig.batch(t, heldFirst, monthEnd(2027, time.March), 4, 0, 0)
+	emptyFirst := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, emptyFirst, monthEnd(2026, time.October), 0, 0, 0)
+	rig.batch(t, emptyFirst, monthEnd(2027, time.April), 4, 0, 0)
+	rig.recompute(t, first, second, heldFirst, emptyFirst)
+
+	want := []string{
+		first.String() + " 2027-01-31", second.String() + " 2027-01-31",
+		heldFirst.String() + " 2027-03-31", emptyFirst.String() + " 2027-04-30",
+	}
+	for _, size := range []int{1, 2, 50} {
+		if diff := cmp.Diff(want, byNearestExpiry(t, rig, query.ProductListFilter{}, size)); diff != "" {
+			t.Errorf("pages of %d (-want +got):\n%s", size, diff)
+		}
+	}
+}
+
+// Under the expiring filter the order ends at the window: later stock and medicines with nothing to sell are out.
+func TestListProductsSorted_NearestExpiryUnderTheExpiringFilter(t *testing.T) {
+	t.Parallel()
+	rig := newStockRig(t)
+
+	soon := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, soon, monthEnd(2027, time.January), 4, 0, 0)
+	sooner := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, sooner, monthEnd(2026, time.September), 4, 0, 0)
+	rig.batch(t, sooner, monthEnd(2028, time.March), 4, 0, 0)
+	late := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, late, monthEnd(2028, time.March), 4, 0, 0)
+	bare := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.recompute(t, soon, sooner, late, bare)
+
+	within := query.ProductListFilter{ExpiringWithinDays: new(365)}
+	want := []string{sooner.String() + " 2026-09-30", soon.String() + " 2027-01-31"}
+	for _, size := range []int{1, 2, 50} {
+		if diff := cmp.Diff(want, byNearestExpiry(t, rig, within, size)); diff != "" {
 			t.Errorf("pages of %d (-want +got):\n%s", size, diff)
 		}
 	}
