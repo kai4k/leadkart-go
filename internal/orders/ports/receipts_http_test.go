@@ -252,7 +252,9 @@ func TestMapCreditWrite_EveryRefusalIsTyped(t *testing.T) {
 func TestMapCreditWrite_DetailIsFixed(t *testing.T) {
 	t.Parallel()
 	const internalText = `duplicate key value violates unique constraint "uq_orders_receipts_reference" (SQLSTATE 23505)`
-	wrap := func(err error) error { return fmt.Errorf("orders repo: insert receipt: %w: %w", err, errors.New(internalText)) }
+	wrap := func(err error) error {
+		return fmt.Errorf("orders repo: insert receipt: %w: %w", err, errors.New(internalText))
+	}
 	answer := func(err error) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		mapCreditWrite(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil),
