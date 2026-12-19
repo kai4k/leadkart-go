@@ -65,7 +65,7 @@ type SuspendedEvent struct {
 func (SuspendedEvent) isTenantEvent() {}
 
 // StatutoryUpdatedEvent fires when [Tenant.UpdateStatutory] changes any
-// declared Indian statutory ID (GST/PAN/DrugLicence). Zero OldStatutory
+// declared Indian statutory ID (GST/PAN). Zero OldStatutory
 // indicates first declaration.
 type StatutoryUpdatedEvent struct {
 	TenantID     ID

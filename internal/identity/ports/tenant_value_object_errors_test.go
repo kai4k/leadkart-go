@@ -22,10 +22,9 @@ func TestTenantMutations_ValueObjectErrorsAre422WithTheField(t *testing.T) {
 	const (
 		goodGST = "27AAPFU0939F1ZV"
 		goodPAN = "AAPFU0939F"
-		goodDL  = "MH-MZ1-123456"
 	)
-	statutory := func(g, p, d string) string {
-		b, _ := json.Marshal(map[string]string{"gst_number": g, "pan_number": p, "drug_licence_number": d}) // arch-test:ignore-err - fixed shape
+	statutory := func(g, p string) string {
+		b, _ := json.Marshal(map[string]string{"gst_number": g, "pan_number": p}) // arch-test:ignore-err - fixed shape
 		return string(b)
 	}
 	contactWith := func(phone string, addr map[string]string) string {
@@ -45,9 +44,8 @@ func TestTenantMutations_ValueObjectErrorsAre422WithTheField(t *testing.T) {
 	cases := []struct {
 		name, path, body, field, code string
 	}{
-		{"gst", "statutory", statutory("not-a-gstin", goodPAN, goodDL), "gst_number", "invalid_gstin"},
-		{"pan", "statutory", statutory(goodGST, "nope", goodDL), "pan_number", "invalid_pan"},
-		{"drug licence", "statutory", statutory(goodGST, goodPAN, "???"), "drug_licence_number", "invalid_drug_licence"},
+		{"gst", "statutory", statutory("not-a-gstin", goodPAN), "gst_number", "invalid_gstin"},
+		{"pan", "statutory", statutory(goodGST, "nope"), "pan_number", "invalid_pan"},
 		{"phone", "admin-contact", contactWith("12345", goodAddr(nil)), "phone", "invalid_phone"},
 		{"postal pincode shape", "admin-contact", contactWith(goodPhone, goodAddr(map[string]string{"pincode": "12"})), "address.pincode", "invalid_pincode"},
 		{"postal pincode leading zero", "admin-contact", contactWith(goodPhone, goodAddr(map[string]string{"pincode": "012345"})), "address.pincode", "invalid_pincode"},

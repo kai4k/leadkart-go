@@ -42,11 +42,14 @@ type LeadDto struct {
 	DosageForms    []string `json:"dosage_forms,omitzero"`
 	// GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers and ContactPerson are the customer
 	// profile a workbook import (or the PATCH) fills; absent when empty.
-	GSTIN                   string         `json:"gstin,omitzero"`
-	AddressLine1            string         `json:"address_line1,omitzero"`
-	AddressLine2            string         `json:"address_line2,omitzero"`
-	DrugLicenceNumbers      string         `json:"drug_licence_numbers,omitzero"`
-	ContactPerson           string         `json:"contact_person,omitzero"`
+	GSTIN              string `json:"gstin,omitzero"`
+	AddressLine1       string `json:"address_line1,omitzero"`
+	AddressLine2       string `json:"address_line2,omitzero"`
+	DrugLicenceNumbers string `json:"drug_licence_numbers,omitzero"`
+	ContactPerson      string `json:"contact_person,omitzero"`
+	// Email and PanNumber are the customer's billing identity; absent when empty.
+	Email                   string         `json:"email,omitzero"`
+	PanNumber               string         `json:"pan_number,omitzero"`
 	ExtraProfile            map[string]any `json:"extra_profile,omitzero"`
 	AssigneeMembershipID    string         `json:"assignee_membership_id,omitzero"`
 	AssignedAt              time.Time      `json:"assigned_at,omitzero"`
@@ -99,6 +102,14 @@ type CreateLeadRequest struct {
 	BusinessType         string `json:"business_type,omitzero"`
 	MedicineSystem       string `json:"medicine_system,omitzero"`
 	AssigneeMembershipID string `json:"assignee_membership_id,omitzero"`
+	// The billing block. A GSTIN fills the state and the PAN left empty, and must agree with those sent.
+	GSTIN              string `json:"gstin,omitzero"`
+	AddressLine1       string `json:"address_line1,omitzero"`
+	AddressLine2       string `json:"address_line2,omitzero"`
+	DrugLicenceNumbers string `json:"drug_licence_numbers,omitzero"`
+	ContactPerson      string `json:"contact_person,omitzero"`
+	Email              string `json:"email,omitzero"`
+	PanNumber          string `json:"pan_number,omitzero"`
 }
 
 // CreateLeadResponse is the 201 body of POST /api/v1/crm/leads.
@@ -122,6 +133,8 @@ type UpdateLeadRequest struct {
 	AddressLine2       *string `json:"address_line2"`
 	DrugLicenceNumbers *string `json:"drug_licence_numbers"`
 	ContactPerson      *string `json:"contact_person"`
+	Email              *string `json:"email"`      // "" clears it
+	PanNumber          *string `json:"pan_number"` // "" clears it; a GSTIN on the lead fills it again
 }
 
 // AssignLeadRequest is the body for POST /api/v1/crm/leads/{leadId}/assign.

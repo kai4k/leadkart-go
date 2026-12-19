@@ -183,10 +183,10 @@ func (r *tokenRig) release(t *testing.T, id receipt.ID, reason receipt.ReleaseRe
 func (r *tokenRig) issue(t *testing.T, issuer invoice.Issuer) invoice.ID {
 	t.Helper()
 	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
-		if err := o.Confirm(r.by, now(), uuid.NewString()); err != nil {
+		if err := o.Confirm(order.ConfirmInput{Actor: r.by, Now: now(), ReservationRequestID: uuid.NewString()}); err != nil {
 			return false, err
 		}
-		return true, o.MarkPacked(r.by, now())
+		return true, ordertest.Pack(o, r.by, now())
 	}))
 	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, r.orders, r.invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now,
 		invID).Handle(t.Context(), command.InvoiceOrderCommand{TenantID: r.tid, OrderID: r.orderID, IssuedByMembership: r.by, Author: issuer})
@@ -280,7 +280,7 @@ func TestRecordReceipt_TokenRefusalsBeforeAnyLock(t *testing.T) {
 		if err := o.RecordToken(receiptToken(), r.by, now()); err != nil {
 			return false, err
 		}
-		return true, o.Confirm(r.by, now(), uuid.NewString())
+		return true, o.Confirm(order.ConfirmInput{Actor: r.by, Now: now(), ReservationRequestID: uuid.NewString()})
 	}))
 
 	for _, tc := range []struct {
@@ -323,7 +323,9 @@ func TestAcceptTokenReceipt_AcceptsOnceAndAnswersAgain(t *testing.T) {
 	drained := len(r.orders.DrainedEvents)
 
 	r.accept(t, id)
-	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) { return true, o.Confirm(r.by, now(), uuid.NewString()) }))
+	require.NoError(t, r.orders.UpdateByID(t.Context(), r.tid, r.orderID, func(o *order.Order) (bool, error) {
+		return true, o.Confirm(order.ConfirmInput{Actor: r.by, Now: now(), ReservationRequestID: uuid.NewString()})
+	}))
 	drained++
 	r.accept(t, id)
 	accepted, refused = r.answers()
@@ -355,7 +357,7 @@ func TestAcceptTokenReceipt_RefusesWithTheReason(t *testing.T) {
 			if err := o.RecordToken(cheque, by, now()); err != nil {
 				return err
 			}
-			return o.Confirm(by, now(), uuid.NewString())
+			return o.Confirm(order.ConfirmInput{Actor: by, Now: now(), ReservationRequestID: uuid.NewString()})
 		}, receipt.ReleaseOrderNotAwaitingToken, order.StateConfirmed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

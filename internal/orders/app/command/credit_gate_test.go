@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -23,8 +24,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt/receipttest"
 )
 
-// fakeRules is the company's credit rules, fixed.
-type fakeRules struct{ rules command.CreditRules }
+// fakeRules is the company's credit and advance rules, fixed (the zero advance asks for nothing).
+type fakeRules struct {
+	rules   command.CreditRules
+	advance commercepolicy.Payment
+}
+
+func (f fakeRules) AdvanceRules(context.Context, tenant.ID) (commercepolicy.Payment, error) {
+	return f.advance, nil
+}
 
 func (f fakeRules) CreditRules(context.Context, tenant.ID) (command.CreditRules, error) {
 	return f.rules, nil

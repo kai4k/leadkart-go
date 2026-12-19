@@ -41,8 +41,8 @@ func invoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, 
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: uuid.NewString()}, actor, now()))
-	require.NoError(t, o.Confirm(actor, now(), uuid.NewString()))
-	require.NoError(t, o.MarkPacked(actor, now()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: now(), ReservationRequestID: uuid.NewString()}))
+	require.NoError(t, ordertest.Pack(o, actor, now()))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, now()))
 	o.PullEvents()
 	require.NoError(t, repo.Add(t.Context(), o))
@@ -58,7 +58,7 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 	o1 := invoicedOrder(t, orders, tenant.ID(tid.String()), membership.ID(actor.String()))
 	o2 := invoicedOrder(t, orders, tenant.ID(tid.String()), membership.ID(actor.String()))
 	sub := subscribers.NewDispatchSagaSubscriber(
-		command.NewStartDispatchHandler(fakeUoW{}, orders, ledger, enq, now),
+		command.NewStartDispatchHandler(fakeUoW{}, orders, ledger, &fakeMoneyLock{}, noGate{}, enq, now),
 		command.NewConfirmDispatchHandler(fakeUoW{}, orders, ledger, enq, now),
 		command.NewReverseDispatchHandler(fakeUoW{}, orders, ledger, enq, now))
 
@@ -115,4 +115,11 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 	})
 	require.ErrorIs(t, err, dispatchrequest.ErrInvalid)
 	require.True(t, messaging.IsNonRetryable(err), "retrying cannot make the code known: straight to the dead letter")
+}
+
+// noGate is a company whose dispatch rule holds no goods.
+type noGate struct{}
+
+func (noGate) DispatchMet(context.Context, tenant.ID, *order.Order) (bool, error) {
+	return true, nil
 }

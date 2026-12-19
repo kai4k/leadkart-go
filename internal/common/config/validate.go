@@ -221,32 +221,85 @@ func validateShared(cfg AppConfig) error {
 		return err
 	}
 
-	// Refresh TTL sanity.
-	if cfg.Refresh.AbsoluteTTL <= 0 {
-		return errors.New("config: Refresh.AbsoluteTTL must be positive")
+	if err := validateRefresh(cfg.Refresh); err != nil {
+		return err
 	}
-	if cfg.Refresh.SlidingTTL <= 0 {
-		return errors.New("config: Refresh.SlidingTTL must be positive")
-	}
-	if cfg.Refresh.AbsoluteTTL <= cfg.Refresh.SlidingTTL {
-		return errors.New("config: Refresh.AbsoluteTTL must exceed Refresh.SlidingTTL")
-	}
-	if cfg.Refresh.SlidingTTL <= cfg.Refresh.GraceWindow {
-		return errors.New("config: Refresh.SlidingTTL must exceed Refresh.GraceWindow")
-	}
-	if cfg.Refresh.GraceWindow < 0 {
-		return errors.New("config: Refresh.GraceWindow must not be negative (0 is the strict rotation)")
-	}
-	if cfg.Refresh.GraceWindow > MaxRefreshGraceWindow {
-		return fmt.Errorf("config: Refresh.GraceWindow %s exceeds the %s cap: a longer window is a longer time a stolen just-rotated token can be raced", cfg.Refresh.GraceWindow, MaxRefreshGraceWindow)
-	}
-	if cfg.Refresh.FamilyCap < 1 {
-		return errors.New("config: Refresh.FamilyCap must be ≥1")
+
+	if err := validateDocuments(cfg); err != nil {
+		return err
 	}
 
 	// OTel sanity.
 	if cfg.OTel.SampleRatio < 0 || cfg.OTel.SampleRatio > 1 {
 		return fmt.Errorf("config: OTel.SampleRatio must be in [0,1] (got %v)", cfg.OTel.SampleRatio)
+	}
+	return nil
+}
+
+// validateRefresh checks the refresh-token lifetimes against each other.
+func validateRefresh(r RefreshConfig) error {
+	if r.AbsoluteTTL <= 0 {
+		return errors.New("config: Refresh.AbsoluteTTL must be positive")
+	}
+	if r.SlidingTTL <= 0 {
+		return errors.New("config: Refresh.SlidingTTL must be positive")
+	}
+	if r.AbsoluteTTL <= r.SlidingTTL {
+		return errors.New("config: Refresh.AbsoluteTTL must exceed Refresh.SlidingTTL")
+	}
+	if r.SlidingTTL <= r.GraceWindow {
+		return errors.New("config: Refresh.SlidingTTL must exceed Refresh.GraceWindow")
+	}
+	if r.GraceWindow < 0 {
+		return errors.New("config: Refresh.GraceWindow must not be negative (0 is the strict rotation)")
+	}
+	if r.GraceWindow > MaxRefreshGraceWindow {
+		return fmt.Errorf("config: Refresh.GraceWindow %s exceeds the %s cap: a longer window is a longer time a stolen just-rotated token can be raced", r.GraceWindow, MaxRefreshGraceWindow)
+	}
+	if r.FamilyCap < 1 {
+		return errors.New("config: Refresh.FamilyCap must be ≥1")
+	}
+	return nil
+}
+
+// MinRetentionYears is the least Object Lock period production accepts for documents.
+const MinRetentionYears = 8
+
+// maxShareLinkDays is the longest a share link may live.
+const maxShareLinkDays = 30
+
+// validateDocuments gates the object store and the renderer (ADR 0091), which both binaries use.
+func validateDocuments(cfg AppConfig) error {
+	if err := validateWeakSecret(cfg.ObjectStore.SecretAccessKey, "ObjectStore.SecretAccessKey"); err != nil {
+		return err
+	}
+	if cfg.Documents.RenderTimeout <= 0 {
+		return fmt.Errorf("config: documents.render_timeout must be positive (got %v)", cfg.Documents.RenderTimeout)
+	}
+	if d := cfg.Documents.ShareLinkDefaultDays; d < 1 || d > maxShareLinkDays {
+		return fmt.Errorf("config: documents.share_link_default_days must be in [1,%d] (got %d)", maxShareLinkDays, d)
+	}
+	if !cfg.ProductionLike() {
+		return nil
+	}
+	s := cfg.ObjectStore
+	for _, f := range []struct{ name, value string }{
+		{"object_store.endpoint", s.Endpoint},
+		{"object_store.region", s.Region},
+		{"object_store.bucket", s.Bucket},
+		{"object_store.access_key_id", s.AccessKeyID},
+		{"object_store.secret_access_key", s.SecretAccessKey},
+		{"documents.gotenberg_url", cfg.Documents.GotenbergURL},
+	} {
+		if strings.TrimSpace(f.value) == "" {
+			return fmt.Errorf("config: %s is required in staging and production", f.name)
+		}
+	}
+	if !s.UseTLS {
+		return errors.New("config: object_store.use_tls must be true in staging and production")
+	}
+	if s.RetentionYears < MinRetentionYears {
+		return fmt.Errorf("config: object_store.retention_years must be at least %d in staging and production (got %d)", MinRetentionYears, s.RetentionYears)
 	}
 	return nil
 }
@@ -321,6 +374,7 @@ func validateHTTP(cfg AppConfig) error {
 		{"company_choice", cfg.RateLimit.CompanyChoice},
 		{"mfa", cfg.RateLimit.Mfa},
 		{"bulk_import", cfg.RateLimit.BulkImport},
+		{"shared_document", cfg.RateLimit.SharedDocument},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
 		if !(r.limit.PerMinute > 0) || math.IsInf(r.limit.PerMinute, 0) || r.limit.Burst < 1 || r.limit.Burst > maxRouteBurst {

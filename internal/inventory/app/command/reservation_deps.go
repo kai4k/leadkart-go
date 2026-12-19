@@ -19,9 +19,9 @@ type ReservationLedger interface {
 	ListOutstandingReservationsForOrder(ctx context.Context, tenantID tenant.ID, orderRef string) ([]stockmovement.OutstandingReservation, error)
 }
 
-// OutboxEnqueuer emits integration events no aggregate carries — here
-// StockReservationFailedV1 (the shortfall snapshot). The adapter writes to the
-// shared outbox inside the active UoW tx (ADR 0064/0067).
+// OutboxEnqueuer emits integration events no aggregate carries — here the
+// answers to a reservation request (held, or the shortfall snapshot). The adapter
+// writes to the shared outbox inside the active UoW tx (ADR 0064/0067).
 type OutboxEnqueuer interface {
 	// EnqueueInTx writes events to the outbox inside the active UoW tx (from
 	// ctx via pg.TxFromContext). Errors if no tx is active.

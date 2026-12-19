@@ -24,7 +24,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// confirmOrder is the confirm on real books, its token checked through IsOrderTokenLive.
+// confirmOrder is the confirm on real books, its token checked through LiveTokenPaise.
 func (b moneyBooks) confirmOrder(uow pg.UnitOfWork, o *order.Order) error {
 	_, err := command.NewConfirmOrderHandler(uow, adapters.NewOrderRepository(b.pool, b.tx), adapters.NewQuotationRepository(b.pool, b.tx),
 		adapters.NewPaymentRepository(b.pool, b.tx), b.receipts(), adapters.NewOrderMoney(b.pool, b.tx), adapters.NewOutboxEnqueuer(), b.accounts(),
@@ -48,7 +48,7 @@ func (b moneyBooks) chequeToken(lead string, o *order.Order) cheque.ID {
 }
 
 // A confirm reads, under the customer's money lock, whether a token_paid order's token money still stands (one
-// statement: IsReceiptTokenLive or IsChequeTokenLive). The money side took it away and the order's own step has not
+// statement: ReceiptTokenLivePaise or ChequeTokenLivePaise). The money side took it away and the order's own step has not
 // run yet: a token receipt cancelled (receipt_cancelled.v1 still on its way), or the cheque line that paid the token
 // returned after clearance (cheque_payment_returned.v1 still on its way). The confirm refuses order_token_withdrawn,
 // the order stays token_paid and no order_confirmed.v1 is written. A live held token, a token receipt the order took

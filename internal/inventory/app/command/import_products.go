@@ -215,6 +215,7 @@ func (h ImportProductsHandler) judge(ctx context.Context, c chunkMeta, req bulki
 	}
 	m, op := c.author()
 	now := h.d.now()
+	// policy-reads: drug_schedule.mode
 	required := versioned.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired
 	for i, r := range req.Rows {
 		if res[i].State != "" {

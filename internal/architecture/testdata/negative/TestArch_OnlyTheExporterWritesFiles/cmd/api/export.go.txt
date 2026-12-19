@@ -1,0 +1,6 @@
+// Fixture: a command that writes its own file.
+package main
+
+import "net/http"
+
+func send(w http.ResponseWriter) { w.Header().Set("content-disposition", "attachment") }

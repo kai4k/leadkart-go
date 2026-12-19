@@ -5,6 +5,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/commercesettings"
+	"github.com/leadkart/leadkart-go/internal/companysettings/domain/documentsettings"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -20,4 +21,9 @@ type SettingsLoader interface {
 // BankAccountLoader loads one bank account.
 type BankAccountLoader interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id bankaccount.ID) (*bankaccount.Account, error)
+}
+
+// DocumentSettingsLoader loads a company's document settings, or the defaults at version 0.
+type DocumentSettingsLoader interface {
+	GetByID(ctx context.Context, tenantID tenant.ID) (*documentsettings.Settings, error)
 }

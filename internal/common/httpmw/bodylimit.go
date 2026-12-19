@@ -13,17 +13,24 @@ const DefaultMaxBodyBytes = 1 << 20 // 1 MiB
 // malformed-body 4xx, and MaxBytesReader independently arranges the 413 /
 // connection close semantics.
 //
+// routes raises the cap of the named "METHOD /path" routes (an upload); every other route keeps
+// maxBytes.
+//
 // Previously only the X-Command-Id idempotency path capped bodies; an
 // authenticated caller omitting that header could stream an arbitrarily large
 // JSON body. This middleware closes that gap chain-wide.
-func BodyLimit(maxBytes int64) Middleware {
+func BodyLimit(maxBytes int64, routes map[string]int64) Middleware {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBodyBytes
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Body != nil {
-				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+				limit := maxBytes
+				if route, ok := routes[r.Method+" "+r.URL.Path]; ok {
+					limit = route
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
 			}
 			next.ServeHTTP(w, r)
 		})

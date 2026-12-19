@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
@@ -453,20 +452,11 @@ func mustPAN(t *testing.T, raw string) pan.Number {
 	return p
 }
 
-func mustDL(t *testing.T, raw string) druglicence.Number {
-	t.Helper()
-	dl, err := druglicence.New(raw)
-	if err != nil {
-		t.Fatalf("druglicence.New(%q): %v", raw, err)
-	}
-	return dl
-}
-
 func TestNewStatutory_RejectsGSTPANMismatch(t *testing.T) {
 	t.Parallel()
 	g := mustGST(t, "29ABCPE1234F1Z5") // embedded PAN: ABCPE1234F
 	p := mustPAN(t, "ZZZPZ9999G")      // different PAN, P at position 4
-	_, err := tenant.NewStatutory(g, p, druglicence.Number{})
+	_, err := tenant.NewStatutory(g, p)
 	if !errors.Is(err, tenant.ErrInvalid) {
 		t.Errorf("expected ErrInvalid, got %v", err)
 	}
@@ -488,7 +478,7 @@ func TestNewStatutory_AcceptsMatchedGSTPAN(t *testing.T) {
 	t.Parallel()
 	g := mustGST(t, "29ABCPE1234F1Z5")
 	p := mustPAN(t, "ABCPE1234F")
-	s, err := tenant.NewStatutory(g, p, druglicence.Number{})
+	s, err := tenant.NewStatutory(g, p)
 	if err != nil {
 		t.Fatalf("NewStatutory: %v", err)
 	}
@@ -509,7 +499,6 @@ func TestUpdateStatutory_FirstDeclaration_EmitsEvent(t *testing.T) {
 	s, _ := tenant.NewStatutory(
 		mustGST(t, "29ABCPE1234F1Z5"),
 		mustPAN(t, "ABCPE1234F"),
-		mustDL(t, "KA-W-22B-12345"),
 	)
 	if err := tn.UpdateStatutory(s, testNow); err != nil {
 		t.Fatalf("UpdateStatutory: %v", err)
@@ -540,7 +529,6 @@ func TestUpdateStatutory_NoOp_WhenUnchanged(t *testing.T) {
 	s, _ := tenant.NewStatutory(
 		mustGST(t, "29ABCPE1234F1Z5"),
 		mustPAN(t, "ABCPE1234F"),
-		druglicence.Number{},
 	)
 	_ = tn.UpdateStatutory(s, testNow) // arch-test:ignore-err - test fixture setup
 	_ = tn.PullEvents()
@@ -555,7 +543,7 @@ func TestUpdateStatutory_NoOp_WhenUnchanged(t *testing.T) {
 
 func TestUpdateStatutory_AllowedInAllNonTerminalStatuses(t *testing.T) {
 	t.Parallel()
-	s, _ := tenant.NewStatutory(mustGST(t, "29ABCPE1234F1Z5"), mustPAN(t, "ABCPE1234F"), druglicence.Number{})
+	s, _ := tenant.NewStatutory(mustGST(t, "29ABCPE1234F1Z5"), mustPAN(t, "ABCPE1234F"))
 	for _, factory := range []struct {
 		name string
 		fn   func(*testing.T) *tenant.Tenant

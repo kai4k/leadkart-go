@@ -3,11 +3,12 @@ package ports
 import (
 	"encoding/csv"
 	"fmt"
-	"net/http"
+	"io"
 	"strconv"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/csvsafe"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 )
 
 // The ITC-04 tables a CSV export carries, one table per file (the shape of the CBIC offline tool's sheets).
@@ -30,42 +31,49 @@ var itc04Table5AHeader = []string{"GSTIN of Job Worker", "State (if Job Worker u
 
 // writeItc04CSV writes one ITC-04 table as the offline tool reads it: values in rupees with two
 // decimals, dates as dd-mm-yyyy, the state only for an unregistered job worker, and every text cell
-// neutralised against formula injection (common/csvsafe).
-func writeItc04CSV(w http.ResponseWriter, d Itc04Dto, table string) {
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="itc-04-table-`+table+`-`+d.From+`-to-`+d.To+`.csv"`)
+// neutralised against formula injection (common/csvsafe). It answers the data rows written.
+// Unlike a list export it deliberately starts with no byte-order mark: the portal's offline tool reads it.
+func writeItc04CSV(w io.Writer, d Itc04Dto, table string) (int, error) {
 	cw := csv.NewWriter(w)
-	if table == itc04Table4 {
-		_ = cw.Write(itc04Table4Header)
-		for _, x := range d.Sent {
-			_ = cw.Write(csvsafe.Row(x.GSTIN, unregisteredState(x.GSTIN, x.StateCode), x.ChallanNo, portalDate(x.ChallanDate),
-				goodsTypeLabel(x.GoodsType), x.Description, x.UQC, strconv.FormatInt(x.Qty, 10), rupees(x.ValuePaise),
-				ratePercent(x.IGSTBps), ratePercent(x.CGSTBps), ratePercent(x.SGSTBps), ratePercent(x.CessBps)))
-		}
-	} else {
-		_ = cw.Write(itc04Table5AHeader)
-		for _, x := range d.Received {
-			_ = cw.Write(csvsafe.Row(x.GSTIN, unregisteredState(x.GSTIN, x.StateCode), x.ChallanNo, portalDate(x.ChallanDate),
-				x.ReceiptRef, portalDate(x.JobWorkerChallanDate), x.NatureOfJobWork, x.Description, x.UQC,
-				strconv.FormatInt(x.QtyReturned+x.QtyConsumed, 10), lossUQC(x.UQC, x.QtyLost), strconv.FormatInt(x.QtyLost, 10)))
+	header, rows := itc04Table(d, table)
+	if err := cw.Write(header); err != nil {
+		return 0, fmt.Errorf("itc-04 header: %w", err)
+	}
+	for i, row := range rows {
+		if err := cw.Write(csvsafe.Row(row...)); err != nil {
+			return i, fmt.Errorf("itc-04 row: %w", err)
 		}
 	}
 	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return len(rows), fmt.Errorf("itc-04 flush: %w", err)
+	}
+	return len(rows), nil
+}
+
+// itc04Table is the header and the rows of one table.
+func itc04Table(d Itc04Dto, table string) (header []string, rows [][]string) {
+	if table == itc04Table4 {
+		for _, x := range d.Sent {
+			rows = append(rows, []string{x.GSTIN, unregisteredState(x.GSTIN, x.StateCode), x.ChallanNo, portalDate(x.ChallanDate),
+				goodsTypeLabel(x.GoodsType), x.Description, x.UQC, strconv.FormatInt(x.Qty, 10), rupees(x.ValuePaise),
+				ratePercent(x.IGSTBps), ratePercent(x.CGSTBps), ratePercent(x.SGSTBps), ratePercent(x.CessBps)})
+		}
+		return itc04Table4Header, rows
+	}
+	for _, x := range d.Received {
+		rows = append(rows, []string{x.GSTIN, unregisteredState(x.GSTIN, x.StateCode), x.ChallanNo, portalDate(x.ChallanDate),
+			x.ReceiptRef, portalDate(x.JobWorkerChallanDate), x.NatureOfJobWork, x.Description, x.UQC,
+			strconv.FormatInt(x.QtyReturned+x.QtyConsumed, 10), lossUQC(x.UQC, x.QtyLost), strconv.FormatInt(x.QtyLost, 10)})
+	}
+	return itc04Table5AHeader, rows
 }
 
 // rupees renders paise as rupees with two decimals ("1234.50").
-func rupees(paise int64) string {
-	sign := ""
-	if paise < 0 {
-		sign, paise = "-", -paise
-	}
-	return fmt.Sprintf("%s%d.%02d", sign, paise/100, paise%100)
-}
+func rupees(paise int64) string { return tablehttp.Money(paise).CSV() }
 
 // ratePercent renders a rate in basis points as a percentage ("6", "2.5").
-func ratePercent(bps int) string {
-	return strconv.FormatFloat(float64(bps)/100, 'f', -1, 64)
-}
+func ratePercent(bps int) string { return tablehttp.Rate(bps).CSV() }
 
 // portalDateLayout is the GST portal's date: dd-mm-yyyy.
 const portalDateLayout = "02-01-2006"

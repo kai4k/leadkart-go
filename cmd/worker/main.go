@@ -201,6 +201,10 @@ func run(ctx context.Context, stdout *os.File) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
+	// ADR 0091: production does not start on a bucket that would not keep the documents.
+	if _, err := wireObjectStore(ctx, cfg); err != nil {
+		return err
+	}
 
 	// See cmd/api/main.go for the MaintNotificationsConfig rationale —
 	// opt-out of the Redis Enterprise / ElastiCache CLIENT MAINT_NOTIFICATIONS

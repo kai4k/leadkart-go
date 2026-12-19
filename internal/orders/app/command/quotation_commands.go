@@ -84,6 +84,7 @@ func priceRevision(
 	if err != nil {
 		return pricedRevision{}, fmt.Errorf("read the customer: %w", err)
 	}
+	// policy-reads: invoice.round_off
 	basis, err := quotation.QuoteBasis(seller, buyer, p.Policy.Invoice.RoundOff == commercepolicy.RoundOffNearestRupee)
 	if err != nil {
 		return pricedRevision{}, err
@@ -118,6 +119,7 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 	if err != nil {
 		return nil, none, fmt.Errorf("read policy: %w", err)
 	}
+	// policy-reads: pricing.rate_override
 	if err := quotation.CheckRateOverride(reqs, p.Policy.Pricing.RateOverride, mayOverrideRate); err != nil {
 		return nil, none, err
 	}
@@ -131,6 +133,7 @@ func priceLines(ctx context.Context, prices CatalogReader, policy PolicyReader, 
 	if err != nil {
 		return nil, none, err
 	}
+	// policy-reads: pricing.discount_enabled pricing.discount_max_bps
 	if err := quotation.CheckDiscountPolicy(items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
 		return nil, none, err
 	}
@@ -478,9 +481,11 @@ func (h ApproveQuotationHandler) mayConvert(ctx context.Context, cmd ApproveQuot
 	if err != nil {
 		return fmt.Errorf("read policy: %w", err)
 	}
+	// policy-reads: pricing.discount_enabled pricing.discount_max_bps
 	if err := quotation.CheckDiscountPolicy(tip.Items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
 		return err
 	}
+	// policy-reads: approvals.discount_limit_bps.default approvals.discount_limit_bps.team_lead approvals.discount_limit_bps.manager approvals.discount_limit_bps.senior_manager
 	if int(most) <= p.Policy.DiscountLimitBps(cmd.ApproverRank) {
 		return nil
 	}

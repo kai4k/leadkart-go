@@ -121,6 +121,11 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Inventory answers "held": only then is the order packed.
+	confirmed, err := orders.GetByID(ctx, tid, orderID)
+	require.NoError(t, err)
+	ordertest.Held(confirmed, now())
+
 	// Pack → packed + OrderPackedV1.
 	pack := command.NewPackOrderHandler(uow, orders, enq, stockFresh(), now)
 	require.NoError(t, pack.Handle(ctx, command.PackOrderCommand{
@@ -157,7 +162,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	// The goods leave: the saga's start and confirm handlers → dispatched.
 	dispatchRequests := dispatchrequesttest.NewFakeRepository()
 	attempt := dispatchrequest.ID(uuid.NewString())
-	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.StartDispatchCommand{
+	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, &fakeMoneyLock{}, &fakeGateFacts{}, enq, now).Handle(ctx, command.StartDispatchCommand{
 		TenantID: tid, AttemptID: attempt, OrderID: orderID, ConsignmentNoteID: noteID, RequestedBy: actor,
 	}))
 	require.NoError(t, command.NewConfirmDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.ConfirmDispatchCommand{TenantID: tid, AttemptID: attempt}))

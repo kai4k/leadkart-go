@@ -34,7 +34,8 @@ func Handlers(
 ) []cqrs.EventHandler {
 	var handlers []cqrs.EventHandler
 	if reserve != nil {
-		handlers = append(handlers, cqrs.NewEventHandler(HandlerReserveStock, reserve.Handle))
+		handlers = append(handlers, cqrs.NewEventHandler(HandlerReserveStock, reserve.Handle),
+			cqrs.NewEventHandler(HandlerReserveStockOnRetry, reserve.HandleRetried))
 	}
 	if release != nil {
 		// Replay-safe: a release only follows a cancellation, cancellation is terminal, and the

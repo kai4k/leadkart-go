@@ -27,6 +27,7 @@ type settings struct {
 	customers LeadDirectory
 	policy    PolicyReader
 	members   MemberNameReader
+	gate      GateFactsReader
 }
 
 // WithMemberNames wires the member directory an order's credit override names its overrider from
@@ -65,6 +66,11 @@ func nameOverriders(ctx context.Context, names MemberNameReader, tid tenant.ID, 
 // is refused, never read as UTC.
 func WithPolicy(policy PolicyReader) Option {
 	return func(s *settings) { s.policy = policy }
+}
+
+// WithGateFacts wires the money facts the single order read judges the advance and the dispatch gate on.
+func WithGateFacts(facts GateFactsReader) Option {
+	return func(s *settings) { s.gate = facts }
 }
 
 // Option configures a query handler.

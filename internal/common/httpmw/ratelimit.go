@@ -199,6 +199,7 @@ func retryAfterSeconds(wait time.Duration) int {
 func writeRateLimited(w http.ResponseWriter, retryAfter int) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	w.Header().Set("Cache-Control", "no-store") // RFC 6585 §4: a 429 is never cached
 	w.WriteHeader(http.StatusTooManyRequests)
 	_, _ = w.Write([]byte(`{"error":"` + errCodeRateLimited + `","message":"too many requests"}`))
 }

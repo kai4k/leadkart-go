@@ -103,6 +103,7 @@ func (r *PolicyReplicaRepository) PurchaseTolerances(ctx context.Context, tenant
 	if err != nil {
 		return command.Tolerances{}, err
 	}
+	// policy-reads: purchase.over_receipt_bps purchase.rate_tolerance_bps purchase.invoice_total_tolerance_paise
 	p := v.Policy.Purchase
 	return command.Tolerances{OverReceiptBps: p.OverReceiptBps, RateToleranceBps: p.RateToleranceBps,
 		InvoiceTotalTolerancePaise: p.InvoiceTotalTolerancePaise}, nil

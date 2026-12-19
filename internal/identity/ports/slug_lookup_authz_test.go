@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
@@ -39,7 +40,7 @@ func TestSlugLookups_DecideViaSatisfiesInTenant(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	var a app.Application
-	a.Queries.GetTenantBySlug = query.NewGetTenantBySlugHandler(repo)
+	a.Queries.GetTenantBySlug = query.NewGetTenantBySlugHandler(repo, companylicencetest.NewFakeRepository(), lookupClock)
 
 	operator := func(perms ...string) *jwt.Claims {
 		c := azClaims(perms...)
@@ -81,3 +82,5 @@ func TestSlugLookups_DecideViaSatisfiesInTenant(t *testing.T) {
 		})
 	}
 }
+
+func lookupClock() time.Time { return time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC) }

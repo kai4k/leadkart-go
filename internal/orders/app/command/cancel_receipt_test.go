@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipteffect"
@@ -135,12 +136,14 @@ func (r *cancelRig) step(t *testing.T, move func(o *order.Order) error) {
 
 func (r *cancelRig) confirm(t *testing.T) {
 	t.Helper()
-	r.step(t, func(o *order.Order) error { return o.Confirm(r.by, now(), uuid.NewString()) })
+	r.step(t, func(o *order.Order) error {
+		return o.Confirm(order.ConfirmInput{Actor: r.by, Now: now(), ReservationRequestID: uuid.NewString()})
+	})
 }
 
 func (r *cancelRig) pack(t *testing.T) {
 	t.Helper()
-	r.step(t, func(o *order.Order) error { return o.MarkPacked(r.by, now()) })
+	r.step(t, func(o *order.Order) error { return ordertest.Pack(o, r.by, now()) })
 }
 
 // cancelled is the receipt's cancelled event the money side drained (the one of its cancel).

@@ -50,6 +50,7 @@ func (c *CompletenessCounts) Counts(ctx context.Context, tenantID tenancy.ID) ([
 		if qerr != nil {
 			return fmt.Errorf("inventory completeness: policy: %w", qerr)
 		}
+		// policy-reads: drug_schedule.mode
 		if products, qerr = q.CompletenessProductCounts(ctx, db.CompletenessProductCountsParams{
 			TenantID: pgconv.PgUUID(tid), ScheduleRequired: pol.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired,
 		}); qerr != nil {

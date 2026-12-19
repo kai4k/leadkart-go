@@ -40,6 +40,7 @@ Re-issuing every changed payload as `v2` was considered and rejected. Nothing is
 
 
 2026-12-22: `platform.lead_credit_adjusted.v1` deleted with its golden lines; its fact (a top-up) retired with credits, because a company's lead account holds paisa and a staff-set free allowance (marketplace saga plan, Task 3). The new fact is `platform.lead_entitlement_set.v1`.
+2026-12-19: `identity.tenant_statutory_updated.v1` deleted with its golden lines; its fact is now `identity.tenant_statutory_updated.v2`. The drug licence left the statutory section for the licence list (w1-documents), so `old_drug_licence` and `new_drug_licence` are gone. Nothing is live, no v1 message survives.
 
 ## Fitness function
 

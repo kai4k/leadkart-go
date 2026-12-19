@@ -28,6 +28,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	companysettingsapp "github.com/leadkart/leadkart-go/internal/companysettings/app"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
@@ -36,6 +37,8 @@ import (
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityapp "github.com/leadkart/leadkart-go/internal/identity/app"
@@ -68,6 +71,7 @@ import (
 // routes a must_change_password token is not judged on, because they do not look
 // at a token at all.
 var anonymousAPIRoutes = []string{
+	"GET /api/v1/shared-documents/{shareTokenId}", // public share link: the token in the path is the credential
 	"POST /api/v1/auth/login",
 	"POST /api/v1/auth/login/companies",
 	"POST /api/v1/auth/login/company",
@@ -131,8 +135,9 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	companysettingsports.AddRoutes(mux, log, companysettingsapp.Application{}, verifier, validator)
 	// Purchase serves its workbook import only when wired (cmd/api): mounted wired, as in production
 	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
-	purchaseports.AddRoutes(mux, log, purchase, verifier, validator)
+	purchaseports.AddRoutes(mux, log, purchase, verifier, validator, tablehttp.NewExporter(log, tablehttp.DefaultLimits(), authn.ExportCaller, time.Now))
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
+	documentsports.AddRoutes(mux, log, documentsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})

@@ -57,6 +57,8 @@ var kernelLeaves = map[string]string{
 	"settlement":      "the oldest-first settlement rule and the apply-credit refusal vocabulary; Orders and Purchase",
 	"authorship":      "the house author pair's one shared rule; Orders and Purchase",
 	"listquery":       "list query grammar: sort, multi-value, ranges, search (ADR 0089)",
+	"reportperiod":    "report periods, return periods and report caps (ADR 0092)",
+	"amountwords":     "rupees in Indian words for printed documents and the invoice read; Documents and Orders",
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.
@@ -99,6 +101,7 @@ var kernelSubstrate = map[string]string{
 var kernelPortsOnly = map[string]string{
 	"completenesshttp": "completeness HTTP writers",
 	"bulkimporthttp":   "bulk-import HTTP plumbing",
+	"tablehttp":        "the column spec, report envelope and exporter (ADR 0092)",
 }
 
 // kernelClassOf names the list a path under internal/common is on, or "".

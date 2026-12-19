@@ -93,6 +93,9 @@ var gapTable = map[Kind]map[string][]Action{
 		// s.32(1)); a purchase document takes its tax heads from the same state (preflight M5).
 		"gstin": {ActionQuoting, ActionInvoicing, ActionPurchasing},
 		"state": {ActionInvoicing},
+		// A sale of medicines needs the seller's drug licence on the invoice (Drugs Rules r.65): a company with no
+		// licence in force has this gap.
+		"drug_licence": {ActionInvoicing},
 	},
 }
 

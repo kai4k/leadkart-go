@@ -48,6 +48,7 @@ func (h PricingRulesHandler) Handle(ctx context.Context, q PricingRulesQuery) (P
 		return PricingRulesView{}, fmt.Errorf("orders pricing_rules: %w", err)
 	}
 	capBps := min(max(p.Pricing.DiscountMaxBps, 0), quotation.FullDiscountBps)
+	// policy-reads: approvals.discount_limit_bps.default approvals.discount_limit_bps.team_lead approvals.discount_limit_bps.manager approvals.discount_limit_bps.senior_manager pricing.discount_enabled pricing.discount_max_bps pricing.rate_override
 	return PricingRulesView{
 		LimitBps:            int32(min(p.DiscountLimitBps(q.Caller.Rank), quotation.FullDiscountBps)), //nolint:gosec // bounded above
 		DiscountEnabled:     p.Pricing.DiscountEnabled,

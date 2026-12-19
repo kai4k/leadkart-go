@@ -147,7 +147,8 @@ func TestUpdateProfile_AnImportedCustomerWithoutPhoneCanBeEdited(t *testing.T) {
 		AddressLine2: ptr("MG Road"), DrugLicenceNumbers: ptr("20B-1"), ContactPerson: ptr("Ravi")}, by, importNow)
 	require.NoError(t, err, "the phone is optional for an imported customer")
 	require.True(t, changed)
-	require.Equal(t, []string{"phone", "pincode", "state_code", "owner"}, completeness.Fields(l.MissingFields()))
+	require.Equal(t, []string{"phone", "pincode", "owner"}, completeness.Fields(l.MissingFields()))
+	require.Equal(t, "27", l.Profile().StateCode, "the GSTIN names the state")
 	p := l.Profile()
 	require.Equal(t, []string{"Shop 4", "MG Road", "27ABCDE1234F1Z5", "20B-1", "Ravi"},
 		[]string{p.AddressLine1, p.AddressLine2, p.GSTIN, p.DrugLicenceNumbers, p.ContactPerson})

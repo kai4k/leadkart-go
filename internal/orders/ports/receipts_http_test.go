@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
@@ -246,6 +247,40 @@ func TestMapCreditWrite_EveryRefusalIsTyped(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
+// A table refusal answers a fixed detail: whatever the chain wraps (a layer's prefix, a driver's text) stays out of the
+// body, and a duplicate receipt reference marks its field.
+func TestMapCreditWrite_DetailIsFixed(t *testing.T) {
+	t.Parallel()
+	const internalText = `duplicate key value violates unique constraint "uq_orders_receipts_reference" (SQLSTATE 23505)`
+	wrap := func(err error) error {
+		return fmt.Errorf("orders repo: insert receipt: %w: %w", err, errors.New(internalText))
+	}
+	answer := func(err error) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mapCreditWrite(rec, slog.New(slog.NewTextHandler(io.Discard, nil)), httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil),
+			creditWrite{op: "x", notFound: errCodeCreditApplicationNotFound, date: "received_on"}, err)
+		return rec
+	}
+	refused := []error{receipt.ErrInvalid, creditapplication.ErrInvalid, advancerefund.ErrInvalid, order.ErrInvalid, payment.ErrInvalid,
+		&settlement.LineError{Index: 0, Field: "amount_paise", Err: creditapplication.ErrExceedsOutstanding}}
+	for _, f := range creditRefusals {
+		refused = append(refused, f.target)
+	}
+	for _, err := range refused {
+		body := answer(wrap(err)).Body.String()
+		require.NotContains(t, body, "SQLSTATE", "%v", err)
+		require.NotContains(t, body, "orders repo", "%v", err)
+	}
+
+	var got struct {
+		Detail string              `json:"detail"`
+		Errors map[string][]string `json:"errors"`
+	}
+	require.NoError(t, json.Unmarshal(answer(wrap(receipt.ErrDuplicateReference)).Body.Bytes(), &got))
+	require.Equal(t, "a receipt with this reference is already recorded", got.Detail)
+	require.Equal(t, map[string][]string{"reference": {"duplicate"}}, got.Errors)
+}
+
 // refusingMoney is a money lock no test above reaches: the refusals under test come before any lock.
 type refusingMoney struct{}
 
@@ -287,6 +322,9 @@ func (noOrderMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string,
 type terms330 struct{}
 
 func (terms330) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 330, nil }
+func (terms330) AdvanceRules(context.Context, tenant.ID) (commercepolicy.Payment, error) {
+	return commercepolicy.Payment{}, nil
+}
 
 // testNow is the fixed instant of these tests, before the receipts' dates (2026-12-01 is on or before its business day).
 func testNow() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }

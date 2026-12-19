@@ -383,6 +383,7 @@ func (h ApprovalReads) discount(ctx context.Context, tid tenant.ID, quotationID 
 	if err != nil {
 		return DiscountView{}, fmt.Errorf("orders quotation_discount: %w", err)
 	}
+	// policy-reads: approvals.discount_limit_bps.default approvals.discount_limit_bps.team_lead approvals.discount_limit_bps.manager approvals.discount_limit_bps.senior_manager
 	limit := int32(min(p.DiscountLimitBps(c.Rank), 10000)) //nolint:gosec // bounded by the registry
 	v := DiscountView{Bps: bps, LimitBps: limit}
 	r, err := h.approvals.GetLatestForRevision(ctx, tid, quotationID, revision)

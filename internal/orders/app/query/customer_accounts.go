@@ -126,6 +126,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	if restricted && len(leadIDs) == 0 {
 		return pagination.Page[CustomerAccountRow]{Items: []CustomerAccountRow{}}, nil
 	}
+	// policy-reads: credit.overdue_grace_days
 	c := p.Policy.Credit
 	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
 	size := pagination.ClampPageSize(q.PageSize)
@@ -222,6 +223,7 @@ func (h GetCustomerAccountHandler) Handle(ctx context.Context, q GetCustomerAcco
 	if err != nil {
 		return CustomerAccountView{}, fmt.Errorf("orders get_customer_account: %w", err)
 	}
+	// policy-reads: credit.enabled credit.enforcement credit.default_limit_paise credit.block_on_overdue credit.overdue_grace_days
 	c := p.Policy.Credit
 	cutoff := customeraccount.OverdueCutoff(h.now(), p.Policy.Expiry.BusinessDayUTCOffsetMinutes, c.OverdueGraceDays)
 	ex, err := h.exposure.Exposure(ctx, q.TenantID, q.CustomerLeadID, cutoff)

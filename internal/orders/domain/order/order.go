@@ -137,6 +137,13 @@ type Order struct {
 	// tokenRef is the money that paid the token (zero: no token yet, or one taken by hand).
 	tokenRef TokenRef
 
+	// advanceRequiredPaise is the advance due at confirm (nil until confirm); advanceWaived is a confirm past a short
+	// advance, under the credit override.
+	advanceRequiredPaise *int64
+	advanceWaived        bool
+	// stock is what Inventory answered about the reservation asked at confirm (stock.go).
+	stock orderStock
+
 	// reservationRequestID is the request the confirm asked Inventory to reserve the order's stock under ("" before a
 	// confirm, and after a return to quotation). stockReleaseRequestID is the release a return to quotation asked for,
 	// with when it asked; set until Inventory answers it ([Order.StockReleased]), and a confirm waits for it.
@@ -257,6 +264,7 @@ func New(in NewInput) (*Order, error) {
 		approvedQuotationID:   in.ApprovedQuotationID,
 		customerLeadID:        in.CustomerLeadID,
 		state:                 StateQuotationApproved,
+		stock:                 orderStock{state: StockNone},
 		confirmedItems:        itemsCopy,
 		taxBasis:              in.TaxBasis,
 		totals:                totals,
@@ -311,6 +319,15 @@ type Snapshot struct {
 	CreditOverrideAt      *time.Time
 	// TokenRef is the money that paid the token, zero when there is none.
 	TokenRef TokenRef
+	// AdvanceRequiredPaise and AdvanceWaived are the advance judged at confirm (nil / false before).
+	AdvanceRequiredPaise *int64
+	AdvanceWaived        bool
+	// StockState and the rest are Inventory's answer about the reservation ('' reads as none).
+	StockState       StockState
+	StockRequestedAt *time.Time
+	StockRequestedBy membership.ID
+	StockShortfalls  []Shortfall
+	StockGap         *StockGap
 	// ReservationRequestID, StockReleaseRequestID and StockReleaseRequestedAt are the stock requests of the order ("" / nil
 	// for none).
 	ReservationRequestID    string
@@ -354,6 +371,9 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		creditOverrideReason:  s.CreditOverrideReason,
 		creditOverrideAt:      s.CreditOverrideAt,
 		tokenRef:              s.TokenRef,
+		advanceRequiredPaise:  s.AdvanceRequiredPaise,
+		advanceWaived:         s.AdvanceWaived,
+		stock:                 stockFromSnapshot(s),
 
 		reservationRequestID:    s.ReservationRequestID,
 		stockReleaseRequestID:   s.StockReleaseRequestID,
@@ -470,18 +490,30 @@ func (o *Order) CancellationReason() string { return o.cancellationReason }
 
 // ----- State transitions ----------------------------------------------------
 
-// Confirm transitions token_paid → confirmed, stamping confirmedAt and keeping reservationRequestID: the request
-// Inventory reserves the order's stock under (the confirming command mints it). Idempotent on self: a confirmed order
+// Confirm transitions token_paid → confirmed, or quotation_approved → confirmed when no advance is due (a credit
+// sale), stamping confirmedAt, the advance judged and reservationRequestID: the request Inventory reserves the
+// order's stock under (the confirming command mints it). Idempotent on self: a confirmed order
 // keeps its first request. While the stock of a return to quotation is still being released it is
 // [ErrStockReleasePending]: the reserve of this confirm must never meet the hold that release drains.
-func (o *Order) Confirm(actor membership.ID, now time.Time, reservationRequestID string) error {
-	if confirmed, err := o.confirmed(reservationRequestID); confirmed || err != nil {
+func (o *Order) Confirm(in ConfirmInput) error {
+	if confirmed, err := o.confirmed(in.ReservationRequestID); confirmed || err != nil {
 		return err
 	}
-	if err := o.advance(StateConfirmed, actor, now); err != nil {
+	waived, err := judgeAdvance(o.state, o.creditOverrideReason, in)
+	if err != nil {
 		return err
 	}
-	o.reservationRequestID, o.confirmedAt = reservationRequestID, &now // entered once per confirm: a return to quotation clears both
+	return o.enterConfirmed(in, waived)
+}
+
+// enterConfirmed takes the confirm judged. What it stamps is entered once per confirm: a return to quotation clears it all.
+func (o *Order) enterConfirmed(in ConfirmInput, waived bool) error {
+	if err := o.advance(StateConfirmed, in.Actor, in.Now); err != nil {
+		return err
+	}
+	o.reservationRequestID, o.confirmedAt = in.ReservationRequestID, &in.Now
+	o.advanceRequiredPaise, o.advanceWaived = &in.AdvanceRequiredPaise, waived
+	o.askStock(in.Actor, in.Now)
 	return nil
 }
 
@@ -519,15 +551,23 @@ func (o *Order) StockReleased(requestID string) bool {
 	return true
 }
 
-// MarkPacked transitions confirmed → packed.
+// MarkPacked transitions confirmed → packed, only while Inventory holds the order's stock ([ErrStockNotHeld]).
 func (o *Order) MarkPacked(actor membership.ID, now time.Time) error {
-	if err := o.advance(StatePacked, actor, now); err != nil {
+	if err := o.advanceWithStock(StatePacked, actor, now); err != nil {
 		return err
 	}
 	if o.packedAt == nil {
 		o.packedAt = &now
 	}
 	return nil
+}
+
+// advanceWithStock is [Order.advance] for a step that needs the confirmed order's goods on hold.
+func (o *Order) advanceWithStock(to State, actor membership.ID, now time.Time) error {
+	if o.state == StateConfirmed && o.stock.state != StockHeld {
+		return ErrStockNotHeld
+	}
+	return o.advance(to, actor, now)
 }
 
 // AttachInvoice transitions packed → invoiced and links invoiceID — the FK to
@@ -687,6 +727,7 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 	o.cancellationReason = reason
 	o.cancelledAt = &now
 	o.cancelMoney = money
+	o.forgetStock()
 	o.recordEvent(o.cancelledEvent())
 	return nil
 }

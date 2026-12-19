@@ -39,7 +39,8 @@ const (
 	// KindMakerReturn sends quarantined units back to the maker on a debit note.
 	KindMakerReturn Kind = "maker_return"
 	// KindOrderReservation reserves a confirmed order's stock (its request id is minted by the confirm). Refused
-	// order_reopened when the order was sent back to quotation before the reserve ran: the reserve then moves nothing.
+	// order_reopened when the order was sent back to quotation before the reserve ran: the reserve then moves nothing;
+	// stock_short when the stock was not there (nothing held).
 	KindOrderReservation Kind = "order_reservation"
 	// KindOrderRelease releases what an order sent back to quotation still holds; always done (nothing held, nothing moved).
 	KindOrderRelease Kind = "order_release"
@@ -72,6 +73,7 @@ const (
 	ReasonBatchNotFound      Reason = "batch_not_found"
 	ReasonNotQuarantined     Reason = "not_quarantined"
 	ReasonOrderReopened      Reason = "order_reopened"
+	ReasonStockShort         Reason = "stock_short"
 )
 
 // reasonsOf is the closed list of reasons per kind.
@@ -79,7 +81,7 @@ var reasonsOf = map[Kind][]Reason{
 	KindOrderShipment:    {ReasonOrderStockNotHeld, ReasonOrderStockMismatch, ReasonOrderStockExpired},
 	KindPurchaseReceipt:  {ReasonProductNotFound, ReasonProductInactive, ReasonBatchMismatch, ReasonBatchExpired, ReasonInvalidBatch},
 	KindMakerReturn:      {ReasonBatchNotFound, ReasonNotQuarantined},
-	KindOrderReservation: {ReasonOrderReopened},
+	KindOrderReservation: {ReasonOrderReopened, ReasonStockShort},
 	// a release is never refused: an empty list, not none (none is an unknown kind)
 	KindOrderRelease: {},
 }

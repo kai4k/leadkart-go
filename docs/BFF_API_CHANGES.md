@@ -1,4 +1,4 @@
-# What the web BFF (leadkart-web) must handle after ADRs 0068 and 0069
+Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) request again. 200 with the order, `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order (after goods are received) and "Try again" on `stock.stalled`, then poll the order. |# What the web BFF (leadkart-web) must handle after ADRs 0068 and 0069
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
@@ -59,7 +59,7 @@ Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/
 | `POST /platform/impersonation/sessions` (company not active) | A session writes into the company with tenant-admin authority, so it is refused into a company that is `suspended` or `pending`, like an operator's `X-Tenant-Id` write to such a company (it used to open and write). Nothing is stored and no token is minted. The operator reads, and reactivates, the company through the tenant scope routes. | 409 `tenant_not_active` | Show "this company is not active" in the operator console; offer Reactivate (the lifecycle routes still work) instead of Open session. |
 | names, titles and reasons a person types: `POST /tenants` (`legal_name`, `display_name`, `admin_first_name`, `admin_last_name`), `PATCH /tenants/{id}/profile` (`legal_name`, `display_name`), `POST /tenants/{id}/suspend` (`reason`), `POST /users` (`first_name`, `last_name`), `PATCH /users/{id}/profile` (`designation`, `department`, `status_message`), `POST /users/{id}/deactivate` (`reason`), `PATCH /platform/persons/{id}/profile` (`first_name`, `last_name`), `POST /platform/persons/{id}/global-suspend` (`reason`), `POST` and `PATCH /roles` (`name`), `PATCH /roles/{id}/parent` (`reason`), `POST /platform/impersonation/sessions` (`reason`), `POST /permission-requests` (`reason`) and `/approve`, `/deny` (`decision_reason`) | A value holding a control character (U+0000-U+001F, U+007F-U+009F: CR, LF and TAB included), a Unicode direction control (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069) or an invisible or line-breaking character (U+00AD, U+034F, U+115F, U+1160, U+180E, U+200B, U+2028, U+2029, U+2060-U+2064, U+3164, U+FEFF, U+FFA0, U+FFF9-U+FFFC, the TAG block U+E0000-U+E007F) is refused, nothing is written. No field is multi-line. Letters of every script, combining marks, emoji, the no-break space and the ideographic space are accepted. The zero-width joiner and non-joiner (U+200D, U+200C) are accepted INSIDE a word (the character before and after each is a letter or a combining mark: Hindi, Marathi, Bengali, Persian, Urdu spellings) and refused at the start or end, next to a space, digit, punctuation, symbol or another joiner, so a joined emoji sequence (a family emoji) is refused. One exception: a legacy Malayalam chillu, typed consonant + virama (U+0D4D) + ZWJ (U+200D, for example U+0D23 U+0D4D U+200D), is accepted although the joiner ends the word: U+200D right after U+0D4D, followed by a space or the end of the value. Nothing else is loosened: a ZWJ after another virama (Devanagari, Tamil, ...) at a word end, and U+200C anywhere outside a word, stay refused. A full-replace body (`PATCH /tenants/{id}/profile`, `/users/{id}/profile`, `/platform/persons/{id}/profile`, role rename) that re-sends a stored value UNCHANGED is accepted even if that old value holds such a character: only a changed value is checked. Existing data is not rewritten and reads never fail. | 422 with the route's code (`tenant_invalid`, `person_invalid`, `user_invalid`, `role_invalid`, `role_hierarchy_invalid_reason`, `impersonation_invalid`, `permission_request_invalid`; a registration's company names answer `tenant_invalid`, its admin's names `person_invalid` under `admin_first_name` / `admin_last_name`) and `errors.<field>: ["invalid_characters"]`; the message never echoes the value | Mark the named field with the new code `invalid_characters`; strip refused control, direction and invisible characters before sending (pasted text often carries them), but do NOT strip U+200C / U+200D that sit inside a word: removing them changes the spelling of a real name. Send the text as typed and let the server decide. Do not rely on the old 500 for a bad registration name. |
 | `POST /tenants`, a blank or over-long company or admin name | Used to answer 500 `internal_error` (any invalid name other than a refused character). Now 422 `tenant_invalid` (`legal_name`, `display_name`) or `person_invalid` (`admin_first_name`, `admin_last_name`) with `errors{<field>: ["required"]}` for blank / whitespace-only and `["too_long"]` for over the limit (company names 200 bytes, admin names 100). A malformed `slug` / `admin_email` is unchanged: 400 `invalid_slug` / `invalid_email`. Nothing is created. | 422 as described; the same `required` / `too_long` / `invalid_characters` codes now also arrive under `first_name`, `last_name` (`POST /users`, person profile) and `legal_name`, `display_name` (tenant profile) | Mark the named field with the code; show the 422 `errors` map inline. A 500 on registration is now always a real server fault. |
-| `PATCH /tenants/{id}/statutory`, `gst_number` / `pan_number` / `drug_licence_number` | `errors.gst_number` used to be the English sentence "must be a valid 15-character GSTIN", `errors.pan_number` "must be a valid 10-character PAN", `errors.drug_licence_number` "is not a valid drug licence number". The top-level `detail` is now "<field> is invalid". | 422 `validation_failed` with `errors.gst_number: ["invalid_gstin"]`, `errors.pan_number: ["invalid_pan"]`, `errors.drug_licence_number: ["invalid_drug_licence"]` | Match the code and show your own translated text; never show the value of `errors` to a person. |
+| `PATCH /tenants/{id}/statutory`, `gst_number` / `pan_number` | `errors.gst_number` used to be the English sentence "must be a valid 15-character GSTIN", `errors.pan_number` "must be a valid 10-character PAN". The top-level `detail` is now "<field> is invalid". | 422 `validation_failed` with `errors.gst_number: ["invalid_gstin"]`, `errors.pan_number: ["invalid_pan"]` | Match the code and show your own translated text; never show the value of `errors` to a person. The drug licence left this route: see 5bm. |
 | `PATCH /tenants/{id}/admin-contact`, `phone` | `errors.phone` used to be "must be an E.164 phone number". | `errors.phone: ["invalid_phone"]` | Same. |
 | `PATCH /tenants/{id}/admin-contact`, `address` | Every postal failure used to arrive as one key `errors.address: ["is not a valid postal address"]`. Now the refused PART is the key: `errors["address.street"]`, `["address.city"]`, `["address.district"]`, `["address.state"]`, `["address.state_code"]`, `["address.pincode"]` (the part names are the keys of the `address` object you send; there is no `line1`). Codes: `required` (blank street, city, state or pincode), `too_long` (street over 200, city, district or state over 80, state_code over 4), `invalid_pincode` (not 6 digits, or a leading 0), `invalid_city` (city not served by the pincode, where a lookup is used). A key `address` alone ("invalid_address") is a fallback that is not produced today. `invalid_state` does not exist: the state is checked for presence and length only. | 422 `validation_failed` with exactly the keys named above | Mark the one input named by the key after `address.`; match the code. Do not look for the old `errors.address` key. |
 | `PATCH /users/{id}/permission-overrides`, a name in both arrays | `errors.revoked` used to hold one English sentence per name ("<name> is listed in both granted and revoked"). | 422 `validation_failed` with `errors.revoked: ["also_granted"]` (one code, the names are not repeated: intersect your two arrays to mark them) | Match the code. |
@@ -175,6 +175,58 @@ New module, new routes, all under `/api/v1/company/`. Nothing existing changed. 
 | `GET /company/gst-rates` (new) | The company's own list, in rate order, with `policy_version`; `?active=true` for the product picker. Needs `company_settings.read` OR `inventory.catalog.read` OR `inventory.catalog.manage`. | 200 | The picker source. An empty list means the company must add a rate first (product creation will be blocked until it has one, in a later round). |
 | `POST /company/gst-rates` (new) | Body `{rate_bps, label, confirmed_by, confirmed_on, reason}`: the company confirms each rate by name; LeadKart does not check it against the law. Needs `company_settings.tax.manage`. Moves the policy version. | 201 with the rate and `policy_version`; 422 `errors.rate_bps` (`required`, `out_of_range`), `errors.label` (`required`, `too_long`, `invalid_characters`, `duplicate`: the same rate under the same label, any case), `errors.confirmed_by`, `errors.confirmed_on` (`invalid_format`, `in_future`), `errors.reason` | Show who confirmed each rate and when. |
 | `PATCH /company/gst-rates/{rateId}` (new) | Edit `label`, `confirmed_by`, `confirmed_on` or `active`; a rate is deactivated, never deleted; its `rate_bps` never changes (add a new rate). `reason` required. An edit that changes nothing leaves the version. | 200 with the rate and `policy_version`; 404 `not_found`; 422 as above | Offer "deactivate", not "delete". |
+
+**`options[].in_use` (w1 sales rules).** Every option now carries `in_use` (bool, always present): `true` when the server reads the setting, `false` when nothing reads it yet. Hide or disable a `false` setting; do not offer a control that does nothing. `tax.annual_return_filed` is `false`. Switches turn `true` as their features ship, so read the flag, never a list in the web.
+
+**Defaults changed (w1 sales rules).** A company with nothing stored now reads `payment.advance_mode` `none` (was `any_amount`) and `credit.enabled` `true` (was `false`): credit sales, with the overdue hold on and no credit limit.
+
+**Confirm reads the company's advance.** `POST /orders/orders/{orderId}/confirm` now accepts an order at
+`quotation_approved` (no token) when no advance is due, which is the default (`payment.advance_mode=none`): show
+Confirm there. When the advance is short it answers 409 `advance_not_met` with `required_paise` and `paid_paise`.
+`credit_override_reason` (permission `orders.credit.override`) waives the advance and a credit hold with one reason.
+A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 422 `validation_failed`,
+`errors.amount_paise=["below_advance"]`, with `required_paise`; nothing is written. `payment.advance_mode` and
+`payment.advance_value` now answer `in_use: true`.
+
+**A confirm can overtake a token.** With no advance due, Confirm from `quotation_approved` is not held back by a token
+receipt still `pending`. The order then refuses that token and the money stays on the customer's account (the receipt
+reads `earmark_reason: order_not_awaiting_token`). Nothing is lost; show it as money on account, not as a failure.
+
+**Credit write refusals (receipts, credit applications, advance refunds).** `detail` is now one fixed sentence per
+code and no longer carries internal text; switch on `error`, never on it. A duplicate receipt reference stays 409
+`payment_duplicate_reference` and now carries `errors.reference = ["duplicate"]`: mark the reference field.
+
+- **Order read: the advance and the dispatch gate** (`GET /orders/orders/{id}` and the order write answers; not the list). `advance { mode, required_paise, paid_paise, met, waived }` once the order has left `quotation_draft` (absent on an order cancelled before confirm). `dispatch_gate { rule, met, needed_paise, counted_paise, cheques_in_hand_paise }` once the order is invoiced and not cancelled. The web shows `met` and computes neither. `payment.dispatch_gate` and `payment.cheque_in_hand_meets_gate` now report `in_use: true`.
+
+### The dispatch gate (W1 sales rules)
+
+A company's `payment.dispatch_gate` is now enforced. When a consignment note is dispatched for an invoiced order and the rule is not met, the attempt fails like any other refusal: the note becomes `dispatch_failed` with `dispatch_failure.code = "payment_gate_not_met"` and the order stays `invoiced`. `advance_met` (default) asks the order's advance (a waived advance passes); `full_payment` asks that the invoice owes nothing; `none` asks nothing. With `payment.cheque_in_hand_meets_gate`, the order's share of uncleared cheques counts. Receive the money, then dispatch the note again. The order read's `dispatch_gate` says beforehand whether it is met and by how much it is short. Under `advance_met` the advance counts money paid on the invoice by any route (receipts, credit applied), not only the order's token, so `counted_paise` can exceed `advance.paid_paise`.
+
+### Credit sales and the advance (W1 sales rules)
+
+The flows a company can now run, all by the routes above:
+
+- **Credit, no advance** (the default): approve the quotation, confirm, pack, invoice. The invoice's receivable is the whole grand total.
+- **Advance first** (`any_amount`, `percent`, `fixed`): record a receipt with `order_id` of at least the advance, wait for the order to read `token_paid`, confirm. A smaller token receipt is 422 `below_advance`.
+- **Waived**: confirm with `credit_override_reason` (permission `orders.credit.override`); the order read then says `advance.waived: true` and `advance.met: true`.
+
+Confirm and receipt are safe to retry with the same `X-Command-Id`: the first answer comes back with `X-Idempotent-Replay: true`.
+
+### Stock held before pack (W1 sales rules)
+
+A confirmed order is now packed and invoiced only once Inventory holds its stock. Inventory answers a moment after confirm, so a pack sent straight after confirm can be refused.
+
+| Change | Detail | Web must do |
+|---|---|---|
+| `POST .../orders/{orderId}/pack`, `POST .../orders/{orderId}/invoice` | 409 `order_stock_not_held` while the stock is awaited or short. No invoice number is taken. | Offer Pack only when the order's stock state is `held`; on the 409 refetch the order. |
+| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, after goods are received, then poll the order. |
+
+### Stock state and the short-orders filter (W1 sales rules)
+
+- Every order (single read, write answers, list rows) carries `stock_state`: `none | awaiting | held | short`.
+- The single read and the write answers also add `stock`: `{state, requested_at?, shortfalls: [{product_id, sku, description, requested_quantity, available_quantity}], gap?: {batch_id, batch_number, field}, stalled}`. The list never carries it.
+- `GET /api/v1/orders/orders?stock=short` lists only short orders; any other value is 400 `invalid_filter` with `errors.stock: ["not_allowed"]`.
+- A reservation Inventory has not answered reads `stock.stalled: true` and is in the stalled-steps registry; `POST .../stock-reservations` asks again for it too (200, still `awaiting`; the wait restarts).
 
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
@@ -698,6 +750,8 @@ The order stores the terms it was confirmed under and the invoice copies them (r
 
 **Company bank accounts** (round 3, company settings): `GET /company/bank-accounts?cursor=&page_size=` (`company_settings.read` or `orders.cheques.reconcile`; newest first), `POST /company/bank-accounts` (`201`), `PUT /company/bank-accounts/{accountId}` (`200` / `204`), `POST /company/bank-accounts/{accountId}/deactivations` and `.../activations` (all `company_settings.manage`). `BankAccountDto`: `name`, `bank`, `branch`, `ifsc`, `account_number_masked` (last four digits: the full number is write-only), `active`, `label`. An account is never deleted; a deactivated one takes no new slip and the slips already paid into it keep their label.
 
+**Document settings** (company settings): `GET /company/document-settings` (`company_settings.read`) answers `DocumentSettingsDto` {`logo_file_id`, `signature_file_id`, `phone`, `email`, `website`, `signatory_name`, `signatory_title`, `print_bank_account_id`, `upi_id`, `show_upi_qr`, `invoice_terms`, `declaration`, `jurisdiction`, `copy_labels`, `print_bank_account`? {`id`, `label`, `bank`, `branch`, `ifsc`, `account_number_masked`}, `version`}; a company that has saved none reads the defaults at `version` 0. `PUT /company/document-settings` (`company_settings.manage`) sends every setting plus `expected_version` and answers `200` (`204` without read); `409 document_settings_version_conflict`; `422 validation_failed` names the field in `errors` (`logo_file_id`/`signature_file_id`: `not_found`, `wrong_purpose`; `print_bank_account_id`: `not_found`, `inactive`). `phone` takes an Indian mobile only and is stored as `+91…`. `copy_labels` is keyed by kind (`invoice`, `credit-note`, `debit-note`, `job-work-challan`, `packing-slip`), at most 3 labels of 40 characters; a kind left out keeps its default, `[]` prints one unlabelled copy.
+
 **New policy rows** (round 3, `CompanySettingsDto.policy.payment`): `cheque_bounce_charge_paise` (default 0) and `cheque_in_hand_meets_gate` (default false). Go does not enforce a dispatch gate yet, so the second row is stored for the day it does.
 
 **Home facts of the cheque register** (round 3, data only). `widgets.cheques` (Accounts Home, `orders.payments.read`, inside the orders lead scope): `{to_deposit, post_dated_7d, in_clearing, bounced_open}`, each `{count, paise}`. `today` gains two kinds, sent on the Owner and Accounts Homes: `cheques_to_deposit` (the in-hand cheque that has waited longest since its date; `amount_paise` is the total to deposit; `flag` `late` once its date is more than 2 days past, `overdue` within 7 days of going stale) and `cheque_notices_due` (the bounced cheque whose Section 138 demand notice has waited longest; `subject.days` is the days left, negative once past; `flag` `late` within 5 days, `overdue` once past). Where these sit on the Home is the web's lane plan.
@@ -1117,7 +1171,7 @@ What a customer owed the company, and what the company owed a supplier, on the d
   - `supplier` field X: `/purchase/suppliers?missing=X&active=active` (the list's default is every supplier; the count is active ones only, so the link must carry `active=active`);
   - `customer` field X: `/crm/leads?missing=X` (converted leads).
 - **`to_fix`**: open import inbox rows per import kind (`suppliers`, `products`, `batches`, `customer_accounts`, `opening_bills`), most first; a kind with none is absent.
-- **`company.missing`**: the company profile's own `missing_fields`, blocking first (`gstin` blocks quoting, invoicing and purchasing; `state` invoicing; `pan`, `drug_licence`, `phone`, `address` only shown).
+- **`company.missing`**: the company profile's own `missing_fields`, blocking first (`gstin` blocks quoting, invoicing and purchasing; `state` and `drug_licence` invoicing (see 5bm); `pan`, `phone`, `address` only shown).
 
 ### 5r, final review fix wave (branch `fix/wbi-final-review`; review of the workbook importer, owner decision 2026-12-11)
 
@@ -1814,6 +1868,74 @@ OpenAPI is the contract; this is what the web must do:
 - **Sorts.** `created:desc` (default), `name:asc`, `on_hand:desc`, `on_hand:asc`, `nearest_expiry:asc` (by the expiry the row shows, `earliest_expiry`: the soonest batch with an MRP, a number, stock not set apart and an expiry in date; medicines without one last), `stock_value:desc`. A cursor of one sort is refused for another. **Keep asking while `has_more` is true**: under these sorts and a sparse filter a page may be short or empty.
 - **Stock orders lag.** They read a projection of the batches that the worker recomputes from stock events, so a medicine moves in the order a moment after the change. The figures on each row are live. Refetching right after a stock write may show the old position.
 
+## 5bm. Reports v0 and list export (branch `feat/w1-registers-foundation`, 2026-12-19; wave 1, Tasks 1–6)
+
+Reads of the company's own data, recorded in the audit log like writes (ADR 0092).
+
+- **Report envelope** (`components.schemas.Report`; the routes land with their tasks): `{key, title, period: {from, to}, generated_at, columns: [{key, label, kind, total, priority}], rows: [{<column key>: value, ref?: {kind, id}}], totals: {<column key>: int}, row_count, has_more: false}`. `money` is integer paise, `rate` integer basis points, `date` `YYYY-MM-DD`, `flag` a boolean; a cell with no value is `null`. `ref.kind` is `order`, `bill` or `debit_note`.
+- **Periods:** `from` and `to`, `YYYY-MM-DD`, inclusive Indian business days, at most 366 days. `400 invalid_period` (`errors.from` / `errors.to`), `422 period_too_long`, `422 invalid_return_period` (a GST return is one calendar month or one FY quarter).
+- **Caps:** `422 report_too_large` and `422 export_too_large` carry `max_rows`. A CSV takes 100,000 rows, an XLSX 50,000 (all sheets together): past the XLSX cap the message says to download CSV or narrow the filters; show it.
+- **Export slots.** One export at a time per member, two per company, four per process; `429 export_busy` (`Retry-After: 5`) says in `message` whose limit it is. Disable the download control while one runs. An XLSX sends nothing until it is built (about a second at 50,000 rows), so allow for that before the first byte. A download the client stops reading for 30 s is cut off. `HEAD` on an export is `405`: use `GET`.
+- **Audit rows.** Every call to a route ending in `/export` leaves one `api.export` row, refusals (`403`, `429`, ...) included, inside a company scope too (never a second `platform.scope.write`). Payload: the `api.write` members plus `format`, `rows` (absent on a refusal) and `params` (the filters sent; a search or phone filter only as `"set"`). A file cut short after its headers left is `succeeded: false` with code `export_aborted` and the rows sent. An impersonation session is refused every export (`403 impersonation_not_allowed`). The activity and company feeds list `api.export` like any action: the web app words it.
+- **ITC-04 file (breaking).** `GET /api/v1/purchase/job-work-returns` is JSON only: `format` or `table` is `400 invalid_filter`. The CSV is `GET /api/v1/purchase/job-work-returns/export?from&to&table=4\|5A` (`purchase.jobwork.read` and `purchase.jobwork.export`; the caller's own company, no `X-Tenant-Id`, no impersonation). Same columns; the file is `itc-04-table-<t>-<from>-to-<to>.csv`. Errors: `400 invalid_filter` (table; a period over 366 days or ending before it starts), `400 missing/invalid date`, `422 period_too_large`, `missing_field`, `export_too_large`, `429 export_busy` (`Retry-After`). The web download control shows only to holders of the export permission and ships together with this.
+- **Permissions (19 new).** `reports.{sales,gst,purchase}.{view,export}` and one `<module>.<group>.export` for `crm.leads`, `orders.{quotations,orders,payments,invoices}`, `inventory.{catalog,stock}`, `purchase.{suppliers,orders,bills,payments,materials,jobwork}`. Default grants: Senior and Sales Manager: sales reports (view, export) and the leads, quotations, orders, payments exports; Team Lead and Sales Executive: `reports.sales.view`; Accounts Manager: every report family and the accounts lists; Accounts Executive: sales view, GST and purchase reports, no list export; Purchase Manager: purchase reports and the catalogue, stock and purchase exports; Dispatch Manager: orders and stock exports; Owner and administrators: all, through `tenant.admin`. Existing companies are not rewritten: re-seed dev data. The web app words the names and shows export controls only to holders.
+
+## 5bl. Letterhead image uploads (branch `feat/w1-documents`; documents module, ADR 0091)
+
+| Endpoint | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `POST /api/v1/files` | New. `multipart/form-data` with `purpose` (`letterhead_logo`, `signature`) and `file` (PNG or JPEG, at most 1 MB, 4096 px a side). Stored as a PNG copy. Needs `company_settings.manage`. | 201 `{id}`; 413 `file_too_large`; 422 `validation_failed` (`errors.file`: `required`, `unsupported_type`, `too_many_pixels`, `invalid`; `errors.purpose`: `invalid`) | Upload through the proxy as `FormData` (`api.postForm`). Allow 1 MB plus 64 KB of envelope on this one route. Retry with the same bytes (the same multipart boundary) when reusing an `X-Command-Id`. |
+| `GET /api/v1/files/{fileId}` and `/contents` (the plan wrote `/content`; the URL gate asks for a plural segment) | New. Metadata, and the PNG itself. Needs `company_settings.read` or `.manage`. | 200; 404 `file_not_found` | Show the PNG through the BFF route `/open/files/{id}/content`: an `<img>` cannot send the proxy's context header. |
+
+**Printing documents** (`GET /api/v1/documents/{kindId}/{sourceId}?variant=print|share&disposition=inline|attachment`).
+Print and Download are links to the BFF's session-guarded `/open/documents/{kind}/{id}?variant=…&ctx=…` route,
+which calls this route with `goFetch` (the proxy refuses a link: it has no context header); Download =
+`variant=share&disposition=attachment`; on 503 `renderer_unavailable` (`Retry-After: 5`) the BFF shows
+"The document service is busy. Try again in a moment." Other refusals: 404 `document_not_found`, 409
+`document_not_ready`, 403 `forbidden`. The response is `application/pdf`, `Cache-Control: private, no-store`.
+
+**Share links** (`POST|GET /api/v1/documents/{kindId}/{sourceId}/share-links`,
+`POST …/share-links/{linkId}/revocations`). Create takes `{variant?, expires_in_days?, from?, to?}` (1 to 30
+days, 7 when left out; the share copy unless `variant=print`) and answers 201 `{id, token, path, expires_at}`;
+`path` is `/d/{token}` and the token is answered only here (an `X-Command-Id` replay answers it again). The
+list is `{items: [{id, variant, expires_at, created_at, created_by_name, revoked_at?, revoke_reason?,
+revoked_by_name?}]}`. Revoke takes `{reason}` and answers the link; 409 `already_revoked`, 404
+`share_link_not_found`, 422 `validation_failed` (`errors.expires_in_days`: `out_of_range`; `errors.variant`,
+`errors.reason`: `invalid`). The route that opens a token (`GET /api/v1/shared-documents/{token}`) is **not
+served yet**: do not build the public `/d/{token}` page against it.
+
+## 5bm. Company drug licences are a list (branch `feat/w1-documents`)
+
+| Endpoint | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `GET /tenants/{tenantId}`, `PATCH /tenants/{tenantId}/statutory` | `drug_licence_number` is gone from `TenantDto` and from the statutory body (no compat: the body is `gst_number`, `pan_number`). | 200 | Remove the field from the statutory form and the company view. |
+| `GET/POST /tenants/{tenantId}/drug-licences` | New. `{items: [{id, forms, number, issuing_state_code, valid_from, valid_to?, active, status, version}], has_more}` (at most 20, one page, `has_more` false; `status` is `active`, `expired` or `inactive`). Create takes `{forms, number, issuing_state_code, valid_from, valid_to?}` (dates `YYYY-MM-DD`). Read needs `identity.tenants.view`, writes `identity.tenants.update`. | 201 `{id}`; 409 `drug_licence_duplicate`; 422 `drug_licence_limit`, `validation_failed` (`errors.forms`, `number`, `issuing_state_code`, `valid_from`, `valid_to`) | A licence section on the company profile. |
+| `PUT …/drug-licences/{licenceId}`, `POST …/{licenceId}/deactivations`, `…/activations` | New. `PUT` is a full replace plus `expected_version`. No delete. | 200 the licence; 404 `drug_licence_not_found`; 409 `drug_licence_version_conflict`, `drug_licence_duplicate` | Active/inactive toggle; reload on a version conflict. |
+| `company.missing` / `TenantDto.missing_fields` | `drug_licence` (no licence in force) now blocks `invoicing`. | 200 | Show it as blocking. |
+
+## 5bn. Customer billing block: GSTIN fixes state and PAN (branch `feat/w1-documents`)
+
+| Endpoint | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `POST /crm/leads` | New optional fields `gstin`, `address_line1`, `address_line2`, `drug_licence_numbers`, `contact_person`, `email`, `pan_number`. | 201 | Offer them on the create form. |
+| `PATCH /crm/leads/{leadId}` | New fields `email`, `pan_number` (`""` clears). There is no editable note. | 200 / 204 | Add them to the edit form. |
+| both | A GSTIN fills an empty `state_code` and `pan_number`, and must agree with those the request sends. A patch that sends `state_code` `""` on a lead with a GSTIN gets the GSTIN's state back. An imported or manual customer's GSTIN therefore closes the `state_code` gap. | 422 `validation_failed`: `errors.state_code` `gstin_state_mismatch`; `errors.pan_number` `gstin_pan_mismatch`, `invalid`; `errors.email` `invalid` | Show the code on the field; send only the fields the person changed. |
+| `CrmLeadDto` | `email`, `pan_number` added (absent when empty; still also in `extra_profile`). | 200 | Regenerate types. |
+
+## 5bo. The first printed documents (branch `feat/w1-documents`)
+
+The document routes (printing and share links, above) now have four kinds; before this every kind answered 404.
+
+| `{kindId}` | `{sourceId}` | Permission | Not printed (409 `document_not_ready`) |
+|---|---|---|---|
+| `purchase-order` | the purchase order | `purchase.orders.read` | a draft. A cancelled order prints with a "Cancelled" band |
+| `debit-note` | the debit note | `purchase.bills.read` | until it is `issued` (pending or failed) |
+| `job-work-challan` | the job-work challan (Rule 55, three labelled copies) | `purchase.jobwork.read` | never |
+| `deposit-slip` | the deposit slip (bank account number in full) | `orders.cheques.reconcile` | never |
+
+Each is A4 portrait on the company's letterhead (profile, drug licences in force on the document's date, logo,
+signature and contacts from the document settings). Put Print and Share on the four detail screens.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -1900,6 +2022,11 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `PATCH /api/v1/tenants/{tenantId}/admin-contact` | `identity.tenants.update` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `PATCH /api/v1/tenants/{tenantId}/settings` | `identity.tenants.update_settings` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `PATCH /api/v1/tenants/{tenantId}/display-preferences` | `identity.tenants.update` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
+| `GET /api/v1/tenants/{tenantId}/drug-licences` | `identity.tenants.view` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
+| `POST /api/v1/tenants/{tenantId}/drug-licences` | `identity.tenants.update` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
+| `PUT /api/v1/tenants/{tenantId}/drug-licences/{licenceId}` | `identity.tenants.update` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
+| `POST /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/deactivations` | `identity.tenants.update` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
+| `POST /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/activations` | `identity.tenants.update` in the path tenant | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `POST /api/v1/tenants` | platform operator and `platform.tenants.create` | ignored: the header is never read, the route is always the caller's own |
 | `POST /api/v1/tenants/{tenantId}/suspend` | platform operator and `identity.tenants.suspend` | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |
 | `POST /api/v1/tenants/{tenantId}/activate` | platform operator and `identity.tenants.activate` | path tenant (the URL names the tenant; a header that differs is 400 `tenant_scope_conflict`) |

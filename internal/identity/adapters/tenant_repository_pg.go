@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -211,7 +210,6 @@ func insertTenantRow(ctx context.Context, q *db.Queries, t *tenant.Tenant) error
 		CreatedAt:                 pgconv.PgRequiredTimestamp(t.CreatedAt()),
 		GstNumber:                 stat.GST().String(),
 		PanNumber:                 stat.PAN().String(),
-		DrugLicenceNumber:         stat.DrugLicence().String(),
 		AdminPhone:                contact.Phone().String(),
 		AdminAddressStreet:        addr.Street(),
 		AdminAddressCity:          addr.City(),
@@ -260,7 +258,6 @@ func persistTenant(ctx context.Context, q *db.Queries, t *tenant.Tenant) error {
 		SuspendedAt:               pgconv.PgTimestamp(t.SuspendedAt()),
 		GstNumber:                 stat.GST().String(),
 		PanNumber:                 stat.PAN().String(),
-		DrugLicenceNumber:         stat.DrugLicence().String(),
 		AdminPhone:                contact.Phone().String(),
 		AdminAddressStreet:        addr.Street(),
 		AdminAddressCity:          addr.City(),
@@ -323,7 +320,7 @@ func rowToTenant(row db.IdentityTenant) (*tenant.Tenant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tenant repo: hydrate status %q: %w", row.Status, err)
 	}
-	stat, err := buildStatutory(row.GstNumber, row.PanNumber, row.DrugLicenceNumber)
+	stat, err := buildStatutory(row.GstNumber, row.PanNumber)
 	if err != nil {
 		return nil, fmt.Errorf("tenant repo: hydrate statutory: %w", err)
 	}
@@ -369,14 +366,13 @@ func rowToTenant(row db.IdentityTenant) (*tenant.Tenant, error) {
 // buildStatutory rehydrates [tenant.Statutory] from possibly-empty column
 // strings. All-empty returns a zero VO; partial state may surface validation
 // errors (e.g. PAN/GST mismatch from corrupted historical data).
-func buildStatutory(gstStr, panStr, drugLicenceStr string) (tenant.Statutory, error) {
-	if gstStr == "" && panStr == "" && drugLicenceStr == "" {
+func buildStatutory(gstStr, panStr string) (tenant.Statutory, error) {
+	if gstStr == "" && panStr == "" {
 		return tenant.Statutory{}, nil
 	}
 	var (
 		g   gst.Number
 		p   pan.Number
-		dl  druglicence.Number
 		err error
 	)
 	if gstStr != "" {
@@ -389,12 +385,7 @@ func buildStatutory(gstStr, panStr, drugLicenceStr string) (tenant.Statutory, er
 			return tenant.Statutory{}, err
 		}
 	}
-	if drugLicenceStr != "" {
-		if dl, err = druglicence.New(drugLicenceStr); err != nil {
-			return tenant.Statutory{}, err
-		}
-	}
-	return tenant.NewStatutory(g, p, dl)
+	return tenant.NewStatutory(g, p)
 }
 
 func buildAdminContact(phoneStr, street, city, district, state, stateCode, pincode string) (tenant.AdminContact, error) {

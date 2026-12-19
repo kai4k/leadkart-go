@@ -11,6 +11,8 @@ import (
 	companysettingscommand "github.com/leadkart/leadkart-go/internal/companysettings/app/command"
 	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	"github.com/leadkart/leadkart-go/internal/companysettings/domain/bankaccount"
+	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
+	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
 )
 
 // wireCompanySettings wires the company_settings module (ADR 0070): the
@@ -22,6 +24,7 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 	history := companysettingsadapters.NewSettingsHistoryReader(pool, tx)
 	newRateID := func() string { return ids.NewV7().String() }
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
+	documentSettings := companysettingsadapters.NewDocumentSettingsRepository(pool, tx)
 	// Inventory knows which drug schedule classes products carry; this module cannot read
 	// its schema, so the composition root binds the port to an Inventory query.
 	usage := bridges.NewScheduleUsage(tx)
@@ -46,6 +49,8 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 			CreateBankAccount:    companysettingscommand.NewCreateBankAccountHandler(bankAccounts, now, func() bankaccount.ID { return bankaccount.ID(ids.NewV7().String()) }),
 			UpdateBankAccount:    companysettingscommand.NewUpdateBankAccountHandler(bankAccounts, now),
 			SetBankAccountActive: companysettingscommand.NewSetBankAccountActiveHandler(bankAccounts, now),
+
+			SaveDocumentSettings: companysettingscommand.NewSaveDocumentSettingsHandler(documentSettings, bankAccounts, bridges.FileInfo{Files: documentsquery.NewFileInfoHandler(documentsadapters.NewFileRepository(tx))}, now),
 		},
 		Queries: companysettingsapp.Queries{
 			GetSettings:  companysettingsquery.NewGetSettingsHandler(repo),
@@ -56,6 +61,11 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 
 			ListBankAccounts: companysettingsquery.NewListBankAccountsHandler(bankAccounts),
 			GetBankAccount:   companysettingsquery.NewGetBankAccountHandler(bankAccounts),
+
+			GetDocumentSettings: companysettingsquery.NewGetDocumentSettingsHandler(documentSettings, bankAccounts),
+			PrintSettings:       companysettingsquery.NewPrintSettingsHandler(documentSettings, bankAccounts),
+			PrintBankAccount:    companysettingsquery.NewPrintBankAccountHandler(bankAccounts),
+			CopyLabels:          companysettingsquery.NewCopyLabelsHandler(documentSettings),
 		},
 	}
 }

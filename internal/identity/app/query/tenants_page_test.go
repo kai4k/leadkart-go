@@ -7,6 +7,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -24,7 +25,7 @@ func TestListTenantsPage(t *testing.T) {
 	} {
 		require.NoError(t, repo.Add(t.Context(), tn))
 	}
-	h := query.NewListTenantsPageHandler(repo)
+	h := query.NewListTenantsPageHandler(repo, companylicencetest.NewFakeRepository(), licenceClock)
 
 	first, err := h.Handle(t.Context(), query.ListTenantsPageQuery{PageSize: 2})
 	require.NoError(t, err)

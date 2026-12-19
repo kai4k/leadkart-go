@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
 	"github.com/leadkart/leadkart-go/internal/common/phone"
@@ -78,11 +77,10 @@ func (h UpdateTenantProfileHandler) Handle(ctx context.Context, cmd UpdateTenant
 // builds the Statutory VO from the strings before calling the
 // aggregate so the handler stays thin.
 type UpdateTenantStatutoryCommand struct {
-	ExpectedVersion   *int64
-	TenantID          tenant.ID
-	GSTNumber         string
-	PANNumber         string
-	DrugLicenceNumber string
+	ExpectedVersion *int64
+	TenantID        tenant.ID
+	GSTNumber       string
+	PANNumber       string
 }
 
 // UpdateTenantStatutoryHandler runs the statutory update.
@@ -112,7 +110,6 @@ func (h UpdateTenantStatutoryHandler) Handle(ctx context.Context, cmd UpdateTena
 	var (
 		gstVO gst.Number
 		panVO pan.Number
-		dlVO  druglicence.Number
 		err   error
 	)
 	if cmd.GSTNumber != "" {
@@ -127,14 +124,8 @@ func (h UpdateTenantStatutoryHandler) Handle(ctx context.Context, cmd UpdateTena
 			return fmt.Errorf("update_tenant_statutory: pan: %w", err)
 		}
 	}
-	if cmd.DrugLicenceNumber != "" {
-		dlVO, err = druglicence.New(cmd.DrugLicenceNumber)
-		if err != nil {
-			return fmt.Errorf("update_tenant_statutory: drug_licence: %w", err)
-		}
-	}
 
-	statutory, err := tenant.NewStatutory(gstVO, panVO, dlVO)
+	statutory, err := tenant.NewStatutory(gstVO, panVO)
 	if err != nil {
 		return fmt.Errorf("update_tenant_statutory: compose: %w", err)
 	}

@@ -29,8 +29,11 @@ import (
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
-// HandlerReserveStock is the CI-stable handler name. DO NOT rename.
-const HandlerReserveStock = "inventory.subscribers.ReserveStock"
+// HandlerReserveStock and HandlerReserveStockOnRetry are the CI-stable handler names. DO NOT rename.
+const (
+	HandlerReserveStock        = "inventory.subscribers.ReserveStock"
+	HandlerReserveStockOnRetry = "inventory.subscribers.ReserveStockOnRetry"
+)
 
 // arch-test:idempotency-via-dedup-ledger — the reserve is decided once per reservation
 // request id in inventory.stock_requests (written in the reserve's transaction), so a
@@ -38,9 +41,9 @@ const HandlerReserveStock = "inventory.subscribers.ReserveStock"
 // reserves nothing (router IdempotencyMiddleware is primary).
 
 // ReserveStockSubscriber reserves FEFO stock for a confirmed order
-// (orders.order_confirmed.v1). On shortfall the reserve handler emits
-// StockReservationFailedV1 (ops alert) and reserves nothing — the order is
-// accepted but flagged, never silently oversold.
+// (orders.order_confirmed.v1). The reserve handler answers by event:
+// OrderStockReservedV1 with the held batches, or StockReservationFailedV1
+// (nothing reserved) — the order is accepted but flagged, never silently oversold.
 type ReserveStockSubscriber struct {
 	reserve command.ReserveOrderStockHandler
 	log     *slog.Logger
@@ -56,21 +59,40 @@ func NewReserveStockSubscriber(reserve command.ReserveOrderStockHandler, log *sl
 
 // Handle is the typed cqrs handler for orders.order_confirmed.v1.
 func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.OrderConfirmedV1) error {
-	lines := aggregateLines(evt.Items)
+	return h.reserveOrder(ctx, reservationAsk{tenantID: evt.TenantIDClaim, orderID: evt.OrderID,
+		requestID: evt.ReservationRequestID, by: evt.ConfirmedByMembershipID, items: evt.Items})
+}
+
+// HandleRetried is the typed cqrs handler for orders.order_stock_reservation_retried.v1: the whole order again, under
+// the request the event names.
+func (h *ReserveStockSubscriber) HandleRetried(ctx context.Context, evt *ordersevents.OrderStockReservationRetriedV1) error {
+	return h.reserveOrder(ctx, reservationAsk{tenantID: evt.TenantIDClaim, orderID: evt.OrderID,
+		requestID: evt.ReservationRequestID, by: evt.RetriedByMembershipID, items: evt.Items})
+}
+
+// reservationAsk is what either event asks Inventory to hold.
+type reservationAsk struct {
+	tenantID               uuid.UUID
+	orderID, requestID, by string
+	items                  []ordersevents.OrderLineItem
+}
+
+func (h *ReserveStockSubscriber) reserveOrder(ctx context.Context, ask reservationAsk) error {
+	lines := aggregateLines(ask.items)
 	if len(lines) == 0 {
 		return nil // nothing to reserve
 	}
-	requestID, perr := uuid.Parse(evt.ReservationRequestID)
+	requestID, perr := uuid.Parse(ask.requestID)
 	if perr != nil {
-		// Orders mints the request with every confirm (apply credit plan 2 T8): a confirm without one never succeeds,
+		// Orders mints the request with every ask (apply credit plan 2 T8): an ask without one never succeeds,
 		// and reserving it under no request could not be voided by the order's return to quotation.
-		return messaging.NonRetryable(fmt.Errorf("inventory reserve-stock: order %s: reservation request id %q: %w", evt.OrderID, evt.ReservationRequestID, perr))
+		return messaging.NonRetryable(fmt.Errorf("inventory reserve-stock: order %s: reservation request id %q: %w", ask.orderID, ask.requestID, perr))
 	}
 	res, err := h.reserve.Handle(ctx, command.ReserveOrderStockCommand{
-		TenantID:          tenant.ID(evt.TenantIDClaim.String()),
-		OrderID:           evt.OrderID,
+		TenantID:          tenant.ID(ask.tenantID.String()),
+		OrderID:           ask.orderID,
 		RequestID:         requestID,
-		ActorMembershipID: membership.ID(evt.ConfirmedByMembershipID),
+		ActorMembershipID: membership.ID(ask.by),
 		Lines:             lines,
 	})
 	if err != nil {
@@ -85,13 +107,13 @@ func (h *ReserveStockSubscriber) Handle(ctx context.Context, evt *ordersevents.O
 		// A batch waiting for its expiry or MRP could fill the order: the shortfall is emitted and
 		// nothing is reserved; the gap is named for whoever fills it.
 		h.log.WarnContext(ctx, "inventory: reservation shortfall — a batch misses a field, fill it to sell",
-			"order_id", evt.OrderID, "batch_id", res.Gap.RecordID, "batch_number", res.Gap.RecordName, "field", res.Gap.Field)
+			"order_id", ask.orderID, "batch_id", res.Gap.RecordID, "batch_number", res.Gap.RecordName, "field", res.Gap.Field)
 	case len(res.Shortfalls) > 0:
 		h.log.WarnContext(ctx, "inventory: reservation shortfall — order accepted but stock insufficient, ops alert emitted",
-			"order_id", evt.OrderID, "shortfall_lines", len(res.Shortfalls))
+			"order_id", ask.orderID, "shortfall_lines", len(res.Shortfalls))
 		if res.GapUnknown != nil {
 			h.log.WarnContext(ctx, "inventory: reservation shortfall — could not look for a batch waiting for a field",
-				"order_id", evt.OrderID, "err", res.GapUnknown)
+				"order_id", ask.orderID, "err", res.GapUnknown)
 		}
 	}
 	return nil

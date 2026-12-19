@@ -1,0 +1,6 @@
+// Fixture: the exporter itself, admitted.
+package tablehttp
+
+import "net/http"
+
+func send(w http.ResponseWriter) { w.Header().Set("Content-Disposition", "attachment") }

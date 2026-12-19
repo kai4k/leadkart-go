@@ -208,3 +208,43 @@ func TestCatalogue_MarketplaceNames(t *testing.T) {
 		t.Fatal("accessors must carry the route-aligned names")
 	}
 }
+
+// Reports and list export (ADR 0092): 19 company names, none reserved to the platform, so
+// tenant.admin implies each and a member may ask for each.
+func TestIdentityPermissions_ReportAndExportNames(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	names := map[string]string{
+		p.Reports.Sales.View:        "reports.sales.view",
+		p.Reports.Sales.Export:      "reports.sales.export",
+		p.Reports.GST.View:          "reports.gst.view",
+		p.Reports.GST.Export:        "reports.gst.export",
+		p.Reports.Purchase.View:     "reports.purchase.view",
+		p.Reports.Purchase.Export:   "reports.purchase.export",
+		p.Crm.Leads.Export:          "crm.leads.export",
+		p.Orders.Quotations.Export:  "orders.quotations.export",
+		p.Orders.Orders.Export:      "orders.orders.export",
+		p.Orders.Payments.Export:    "orders.payments.export",
+		p.Orders.Invoices.Export:    "orders.invoices.export",
+		p.Inventory.Catalog.Export:  "inventory.catalog.export",
+		p.Inventory.Stock.Export:    "inventory.stock.export",
+		p.Purchase.Suppliers.Export: "purchase.suppliers.export",
+		p.Purchase.Orders.Export:    "purchase.orders.export",
+		p.Purchase.Bills.Export:     "purchase.bills.export",
+		p.Purchase.Payments.Export:  "purchase.payments.export",
+		p.Purchase.Materials.Export: "purchase.materials.export",
+		p.Purchase.JobWork.Export:   "purchase.jobwork.export",
+	}
+	if len(names) != 19 {
+		t.Fatalf("%d distinct names, want 19", len(names))
+	}
+	for got, want := range names {
+		if got != want {
+			t.Errorf("name %q, want %q", got, want)
+		}
+		if !permission.IsKnown(got) || permission.IsPlatformReserved(got) || !permission.ImpliedByTenantAdmin(got) ||
+			!permission.IsRequestable(got) || permission.PlatformEquivalents(got) != nil {
+			t.Errorf("%q must be a known, requestable company permission with no platform twin", got)
+		}
+	}
+}

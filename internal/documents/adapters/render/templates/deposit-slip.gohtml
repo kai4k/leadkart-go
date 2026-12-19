@@ -1,0 +1,37 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Bank deposit slip</h2>
+<div class="facts">
+<div>Slip number: {{.Data.Meta.Number}}</div>
+<div>Date: {{date .Data.Meta.Date}}</div>
+</div>
+<div class="parties">
+<section class="party">
+<h2>Deposit to</h2>
+<div class="name">{{.Data.Account.Name}}</div>
+<div>Bank: {{.Data.Account.Bank}}{{with .Data.Account.Branch}}, {{.}}{{end}}</div>
+<div>IFSC: {{.Data.Account.IFSC}}</div>
+<div>Account number: {{.Data.Account.AccountNumber}}</div>
+</section>
+</div>
+<table class="lines">
+<thead>
+<tr><th>#</th><th>Cheque number</th><th>Date</th><th>Drawee bank</th><th>Drawer</th><th class="num">Amount</th></tr>
+</thead>
+<tbody>
+{{range $i, $c := .Data.Cheques -}}
+<tr><td>{{inc $i}}</td><td>{{$c.Number}}</td><td>{{date ($c.Date.Format "2006-01-02")}}</td><td>{{$c.DraweeBank}}</td><td>{{$c.DrawerName}}</td><td class="num">{{money $c.AmountPaise}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+<section class="totals">
+<table>
+<tr><th>Cheques</th><td class="num">{{len .Data.Cheques}}</td></tr>
+<tr class="grand"><th>Total</th><td class="num">{{money .Data.TotalPaise}}</td></tr>
+</table>
+<div class="words">{{words .Data.TotalPaise}}</div>
+</section>
+<section class="signature">
+<div class="rule">Depositor's signature</div>
+</section>
+{{- end}}

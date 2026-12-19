@@ -64,7 +64,7 @@ func TestE2E_TenantMutations_AnswerTheUpdatedTenant(t *testing.T) {
 		body                 any
 	}{
 		{"profile", http.MethodPatch, "/profile", tn.AccessToken, map[string]any{"legal_name": "Dto Legal Pvt Ltd", "display_name": "Dto Display"}},
-		{"statutory", http.MethodPatch, "/statutory", tn.AccessToken, map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}},
+		{"statutory", http.MethodPatch, "/statutory", tn.AccessToken, map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F"}},
 		{"admin contact", http.MethodPatch, "/admin-contact", tn.AccessToken, map[string]any{"phone": "+919876543210", "address": address}},
 		{"display preferences", http.MethodPatch, "/display-preferences", tn.AccessToken, map[string]any{"locale": "en-IN", "time_zone": "Asia/Kolkata", "date_format": "DD/MM/YYYY", "currency": "INR"}},
 		{"settings", http.MethodPatch, "/settings", tn.AccessToken, map[string]any{"password_policy": map[string]any{"min_length": 14, "require_uppercase": true, "require_lowercase": true, "require_digit": true, "require_symbol": true, "max_failed_attempts": 5, "lockout_minutes": 30}}},

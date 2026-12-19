@@ -151,6 +151,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"mfa_attempt_budgets",     // 20261220020005 (a person's budget of the MFA routes, shared by every replica / round 2 item 2)
 		"login_device_failures",   // 20261224010001 (a login's wrong passwords counted per browser / gap audit F7)
 		"login_device_trust",      // 20261224010001 (the browsers a login trusts, per settled password / gap audit F7)
+		"company_drug_licences",   // 20261230010003 (a company's drug licences with their validity / ADR 0091)
 	}
 	var count int
 	if err := db.QueryRow(`
@@ -611,6 +612,14 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
 		// the inbox projection's claimed keys are added once, never rewritten or deleted
 		"imports.claimed_keys": {"SELECT", "INSERT"},
+		// uploaded images and renditions are append-only; a share link is revoked, never deleted (ADR 0091)
+		"documents.files":       {"SELECT", "INSERT"},
+		"documents.renditions":  {"SELECT", "INSERT"},
+		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
+		// A company drug licence is deactivated, never deleted (ADR 0071).
+		"identity.company_drug_licences": {"SELECT", "INSERT", "UPDATE"},
+		// What a company prints on its documents is replaced, never deleted.
+		"companysettings.document_settings": {"SELECT", "INSERT", "UPDATE"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)
 		"orders.opening_receivables": {"SELECT", "INSERT", "UPDATE"},
@@ -637,6 +646,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		// A receipt cancel's order step is recorded once, never changed or deleted (apply credit, the receipt-cancel saga).
 		"orders.receipt_order_effects":     {"SELECT", "INSERT"},
 		"orders.receipt_effect_dismissals": {"SELECT", "INSERT"},
+		"orders.order_batch_allocations":   {"SELECT", "INSERT", "UPDATE"},
 		// Dispatch's reopen record is moved forward, never deleted; its cancel record is written once (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},
 		"dispatch.order_cancellations": {"SELECT", "INSERT"},

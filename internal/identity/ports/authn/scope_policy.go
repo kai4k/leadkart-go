@@ -41,6 +41,8 @@ var scopeIgnoreTable = func() *http.ServeMux {
 	// operator omni-search read across tenants by design.
 	ignore("GET /api/v1/tenants")
 	ignore("GET /api/v1/search")
+	// A shared document is opened by whoever holds the link; the link names the company (ADR 0091).
+	ignore("GET /api/v1/shared-documents/{shareTokenId}")
 	return m
 }()
 

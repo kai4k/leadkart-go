@@ -304,6 +304,17 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   confirmation holds stock.
 - **Tell:** the company's order manager.
 
+### inventory.subscribers.ReserveStockOnRetry
+
+- **Does:** on `orders.order_stock_reservation_retried.v1`, asks again for the FEFO stock of a confirmed order, under the
+  new request the event names.
+- **Missed:** the order stays awaiting stock: it cannot be packed or invoiced.
+- **Check:** `SELECT outcome, reason, decided_at FROM inventory.stock_requests WHERE tenant_id = '<tenant>' AND source_id = '<order_id>' ORDER BY decided_at DESC;`
+  (no row for the retry: the request was never decided).
+- **Remedy:** once the order reads `stock.stalled: true`, the company asks again (`POST /api/v1/orders/orders/{orderId}/stock-reservations`);
+  the wait restarts under a new request.
+- **Tell:** the company's order manager.
+
 ### notifications.subscribers.BatchExpiredOnHand
 
 - **Does:** on `inventory.batch_expired_on_hand.v1`, tells the stock managers a batch has expired with stock on hand.

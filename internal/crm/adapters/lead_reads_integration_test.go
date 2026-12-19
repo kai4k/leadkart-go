@@ -74,6 +74,17 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 	party, err = reads.LeadParty(ctx, company, crmlead.ID(unassigned))
 	require.NoError(t, err)
 	require.Empty(t, party.StateCode, "no state recorded answers blank")
+	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET contact_person = 'Ravi', address_line1 = 'Shop 4', address_line2 = 'MG Road', city = 'Pune',
+		district = 'Pune', pincode = '411001', gstin = '27AAPFU0939F1ZV', drug_licence_numbers = '20B-1',
+		extra_profile = '{"email":"a@sharma.test","pan_number":"AAPFU0939F"}' WHERE id = $1`, customer)
+	require.NoError(t, err)
+	party, err = reads.LeadParty(ctx, company, crmlead.ID(customer))
+	require.NoError(t, err)
+	require.Equal(t, query.LeadParty{
+		Name: "Imported Co", ContactPerson: "Ravi", Email: "a@sharma.test", AddressLine1: "Shop 4", AddressLine2: "MG Road",
+		City: "Pune", District: "Pune", StateCode: "27", Pincode: "411001", GSTIN: "27AAPFU0939F1ZV", PAN: "AAPFU0939F",
+		DrugLicenceNumbers: "20B-1",
+	}, party, "an imported customer has no phone")
 	_, err = reads.LeadParty(ctx, company, crmlead.ID(foreign))
 	require.ErrorIs(t, err, query.ErrLeadNotFound)
 

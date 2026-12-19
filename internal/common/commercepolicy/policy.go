@@ -257,11 +257,11 @@ func Default() Policy {
 		EInvoice: EInvoice{Mode: EInvoiceOff},
 		Eway:     Eway{Enforcement: EwayWarn},
 		Payment: Payment{
-			AdvanceMode: AdvanceAnyAmount, PartPayments: true, Overpayment: OverpayCustomerCredit,
+			AdvanceMode: AdvanceNone, PartPayments: true, Overpayment: OverpayCustomerCredit,
 			DispatchGate: DispatchGateAdvanceMet, CompletionRule: CompletionFullPayment,
 		},
 		Credit: Credit{
-			Enabled: false, Enforcement: CreditBlock, DefaultLimitPaise: 0,
+			Enabled: true, Enforcement: CreditBlock, DefaultLimitPaise: 0,
 			DefaultTermsDays: 30, BlockOnOverdue: true, OverdueGraceDays: 0, DueSoonDays: 3,
 		},
 		DrugSchedule: DrugSchedule{Mode: DrugScheduleOptional, Classes: defaultData().scheduleClasses()},

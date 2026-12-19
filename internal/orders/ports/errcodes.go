@@ -17,6 +17,11 @@ const (
 	// errCodeOrderStockReleasePending: the order went back to quotation and Inventory has not released its stock yet, so
 	// it cannot be confirmed (409).
 	errCodeOrderStockReleasePending = "order_stock_release_pending"
+
+	// errCodeOrderStockNotHeld: Inventory does not hold the order's stock, so it cannot be packed or invoiced.
+	errCodeOrderStockNotHeld = "order_stock_not_held"
+	// errCodeOrderStockNotShort: only a confirmed order Inventory answered short asks for its stock again.
+	errCodeOrderStockNotShort = "order_stock_not_short"
 	// errCodeOrderTokenWithdrawn: the money that paid a token_paid order's token is gone (its receipt cancelled, its cheque
 	// line returned) and the order's own step is still on its way, so it cannot be confirmed (409).
 	errCodeOrderTokenWithdrawn = "order_token_withdrawn"
@@ -108,7 +113,7 @@ const (
 	// target, is not there (404; the target keyed applications[i].target_id).
 	errCodeCreditSourceNotFound = "credit_source_not_found"
 	errCodeCreditTargetNotFound = "credit_target_not_found"
-	// errCodeInvalidFilter: the credit-application list asked with none or several of party_id, source_id and target_id
+	// errCodeInvalidFilter: the order list asked for a stock filter it does not know, or the credit-application list asked with none or several of party_id, source_id and target_id
 	// (400; it takes exactly one).
 	errCodeInvalidFilter = "invalid_filter"
 	// errCodeOrderNotAwaitingToken: a receipt for an order that is not waiting for its token (409).

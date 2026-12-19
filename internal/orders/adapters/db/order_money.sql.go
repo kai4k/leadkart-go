@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const chequeTokenLivePaise = `-- name: ChequeTokenLivePaise :one
+SELECT COALESCE((SELECT p.amount_paise
+                 FROM   orders.payments p
+                 LEFT   JOIN LATERAL (SELECT x.id
+                                      FROM   orders.payments x
+                                      WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
+                                      AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
+                                      LIMIT  1) r ON TRUE
+                 WHERE  p.tenant_id = $1 AND p.id = $2
+                 AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
+                 AND    r.id IS NULL), 0)::bigint AS live_paise
+`
+
+type ChequeTokenLivePaiseParams struct {
+	TenantID  pgtype.UUID
+	PaymentID pgtype.UUID
+}
+
+// What a cleared cheque line still pays of its order's token, as a confirm reads it under the customer's money lock:
+// its full payment's amount while no cheque_return of the same cheque, order and presentation (the bounce after
+// clearance) reverses it. A probe of the payment's key, then one of uq_orders_payments_cheque_order for that line
+// (LIMIT 1: a lateral the planner keeps per line, never a scan of the company's returns). 0 when the payment is not a
+// cleared cheque line.
+func (q *Queries) ChequeTokenLivePaise(ctx context.Context, arg ChequeTokenLivePaiseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, chequeTokenLivePaise, arg.TenantID, arg.PaymentID)
+	var live_paise int64
+	err := row.Scan(&live_paise)
+	return live_paise, err
+}
+
 const getOrderMoneyFacts = `-- name: GetOrderMoneyFacts :one
 
 SELECT o.state,
@@ -144,35 +174,6 @@ func (q *Queries) GetReturnsAfterSettlement(ctx context.Context, arg GetReturnsA
 	return i, err
 }
 
-const isChequeTokenLive = `-- name: IsChequeTokenLive :one
-SELECT EXISTS (SELECT 1
-               FROM   orders.payments p
-               LEFT   JOIN LATERAL (SELECT x.id
-                                    FROM   orders.payments x
-                                    WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
-                                    AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
-                                    LIMIT  1) r ON TRUE
-               WHERE  p.tenant_id = $1 AND p.id = $2
-               AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
-               AND    r.id IS NULL)::boolean AS live
-`
-
-type IsChequeTokenLiveParams struct {
-	TenantID  pgtype.UUID
-	PaymentID pgtype.UUID
-}
-
-// Whether a cleared cheque line still pays its order's token, as a confirm reads it under the customer's money lock:
-// its full payment, with no cheque_return of the same cheque, order and presentation (the bounce after clearance). A
-// probe of the payment's key, then one of uq_orders_payments_cheque_order for that line (LIMIT 1: a lateral the planner
-// keeps per line, never a scan of the company's returns). False when the payment is not a cleared cheque line.
-func (q *Queries) IsChequeTokenLive(ctx context.Context, arg IsChequeTokenLiveParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isChequeTokenLive, arg.TenantID, arg.PaymentID)
-	var live bool
-	err := row.Scan(&live)
-	return live, err
-}
-
 const isPaymentReferenceTaken = `-- name: IsPaymentReferenceTaken :one
 SELECT EXISTS (SELECT 1
                FROM   orders.payments p
@@ -193,28 +194,6 @@ func (q *Queries) IsPaymentReferenceTaken(ctx context.Context, arg IsPaymentRefe
 	var taken bool
 	err := row.Scan(&taken)
 	return taken, err
-}
-
-const isReceiptTokenLive = `-- name: IsReceiptTokenLive :one
-SELECT EXISTS (SELECT 1
-               FROM   orders.receipts r
-               WHERE  r.tenant_id = $1 AND r.id = $2
-               AND    r.cancelled_at IS NULL AND r.earmark IN ('pending', 'held', 'applied'))::boolean AS live
-`
-
-type IsReceiptTokenLiveParams struct {
-	TenantID  pgtype.UUID
-	ReceiptID pgtype.UUID
-}
-
-// Whether a token receipt still pays its order's token, as a confirm reads it under the customer's money lock: not
-// cancelled and still earmarked to the order (pending: taken by the order, its hold on its way; held; or applied). A
-// probe of the receipt's key.
-func (q *Queries) IsReceiptTokenLive(ctx context.Context, arg IsReceiptTokenLiveParams) (bool, error) {
-	row := q.db.QueryRow(ctx, isReceiptTokenLive, arg.TenantID, arg.ReceiptID)
-	var live bool
-	err := row.Scan(&live)
-	return live, err
 }
 
 const listChequesInHandForOrder = `-- name: ListChequesInHandForOrder :many
@@ -267,4 +246,50 @@ func (q *Queries) ListChequesInHandForOrder(ctx context.Context, arg ListCheques
 		return nil, err
 	}
 	return items, nil
+}
+
+const receiptTokenLivePaise = `-- name: ReceiptTokenLivePaise :one
+SELECT COALESCE((SELECT r.amount_paise
+                 FROM   orders.receipts r
+                 WHERE  r.tenant_id = $1 AND r.id = $2
+                 AND    r.cancelled_at IS NULL AND r.earmark IN ('pending', 'held', 'applied')), 0)::bigint AS live_paise
+`
+
+type ReceiptTokenLivePaiseParams struct {
+	TenantID  pgtype.UUID
+	ReceiptID pgtype.UUID
+}
+
+// What a token receipt still pays of its order's token, as a confirm reads it under the customer's money lock: its
+// amount while it is not cancelled and still earmarked to the order (pending: taken by the order, its hold on its way;
+// held; or applied), else 0. A probe of the receipt's key.
+func (q *Queries) ReceiptTokenLivePaise(ctx context.Context, arg ReceiptTokenLivePaiseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, receiptTokenLivePaise, arg.TenantID, arg.ReceiptID)
+	var live_paise int64
+	err := row.Scan(&live_paise)
+	return live_paise, err
+}
+
+const sumChequesInHandAllocatedToOrder = `-- name: SumChequesInHandAllocatedToOrder :one
+SELECT COALESCE(SUM(a.amount_paise), 0)::bigint AS total_paise
+FROM   orders.cheque_allocations a
+WHERE  a.tenant_id = $1
+AND    a.order_id  = $2
+AND    (SELECT k.state FROM orders.cheques k
+        WHERE  k.tenant_id = a.tenant_id AND k.id = a.cheque_id) IN ('in_hand', 'deposited')
+`
+
+type SumChequesInHandAllocatedToOrderParams struct {
+	TenantID pgtype.UUID
+	OrderID  pgtype.UUID
+}
+
+// The order's share of the cheques that have not cleared yet, in hand or deposited, as the dispatch gate counts it: the
+// order's allocations through idx_orders_cheque_allocations_order, each one's cheque state by a sub-select on its key
+// (cheques_pkey), not a join (see RefreshReceivable).
+func (q *Queries) SumChequesInHandAllocatedToOrder(ctx context.Context, arg SumChequesInHandAllocatedToOrderParams) (int64, error) {
+	row := q.db.QueryRow(ctx, sumChequesInHandAllocatedToOrder, arg.TenantID, arg.OrderID)
+	var total_paise int64
+	err := row.Scan(&total_paise)
+	return total_paise, err
 }

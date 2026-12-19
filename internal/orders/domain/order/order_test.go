@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
 )
@@ -172,8 +173,10 @@ func TestOrder_HappyPath_FullLifecycle(t *testing.T) {
 		want order.State
 	}{
 		{"token-paid", func() error { return o.RecordToken(chequeRef(), actor, now.Add(1*time.Hour)) }, order.StateTokenPaid},
-		{"confirmed", func() error { return o.Confirm(actor, now.Add(2*time.Hour), ids.NewV7().String()) }, order.StateConfirmed},
-		{"packed", func() error { return o.MarkPacked(actor, now.Add(3*time.Hour)) }, order.StatePacked},
+		{"confirmed", func() error {
+			return o.Confirm(order.ConfirmInput{Actor: actor, Now: now.Add(2 * time.Hour), ReservationRequestID: ids.NewV7().String()})
+		}, order.StateConfirmed},
+		{"packed", func() error { return ordertest.Pack(o, actor, now.Add(3*time.Hour)) }, order.StatePacked},
 		{"invoiced", func() error { return o.AttachInvoice("inv-uuid-1", actor, now.Add(4*time.Hour)) }, order.StateInvoiced},
 		{"dispatching", func() error { return o.StartDispatch(actor, now.Add(5*time.Hour)) }, order.StateDispatching},
 		{"dispatched", func() error { return o.ConfirmDispatch("cn-uuid-1", actor, now.Add(5*time.Hour)) }, order.StateDispatched},
@@ -209,15 +212,15 @@ func TestOrder_RejectsSkippingStates(t *testing.T) {
 	actor := membership.ID(ids.NewV7().String())
 
 	// quotation_approved → packed skips states.
-	err := o.MarkPacked(actor, fixedNow().Add(time.Hour))
+	err := ordertest.Pack(o, actor, fixedNow().Add(time.Hour))
 	if !errors.Is(err, order.ErrInvalidTransition) {
 		t.Errorf("skip MarkPacked: got %v want ErrInvalidTransition", err)
 	}
 
-	// quotation_approved → confirmed also skips (must pass token_paid).
-	err = o.Confirm(actor, fixedNow().Add(time.Hour), ids.NewV7().String())
-	if !errors.Is(err, order.ErrInvalidTransition) {
-		t.Errorf("skip Confirm: got %v want ErrInvalidTransition", err)
+	// quotation_approved → confirmed is a credit sale: refused only while an advance is due.
+	err = o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow().Add(time.Hour), ReservationRequestID: ids.NewV7().String(), AdvanceRequiredPaise: 1})
+	if !errors.Is(err, order.ErrAdvanceNotMet) {
+		t.Errorf("short Confirm: got %v want ErrAdvanceNotMet", err)
 	}
 }
 
@@ -270,8 +273,8 @@ func TestOrder_Cancel_FromVariousStates(t *testing.T) {
 	{
 		o, _ := order.New(sampleNewInput(t))
 		require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
-		require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour), ids.NewV7().String()))
-		require.NoError(t, o.MarkPacked(actor, fixedNow().Add(3*time.Hour)))
+		require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow().Add(2 * time.Hour), ReservationRequestID: ids.NewV7().String()}))
+		require.NoError(t, ordertest.Pack(o, actor, fixedNow().Add(3*time.Hour)))
 		require.NoError(t, o.AttachInvoice("inv-1", actor, fixedNow().Add(4*time.Hour)))
 		o.PullEvents()
 
@@ -296,8 +299,8 @@ func TestOrder_CancelFromCompleteIsRejected(t *testing.T) {
 
 	// Walk to complete.
 	require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
-	require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour), ids.NewV7().String()))
-	require.NoError(t, o.MarkPacked(actor, fixedNow().Add(3*time.Hour)))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow().Add(2 * time.Hour), ReservationRequestID: ids.NewV7().String()}))
+	require.NoError(t, ordertest.Pack(o, actor, fixedNow().Add(3*time.Hour)))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, fixedNow().Add(4*time.Hour)))
 	require.NoError(t, o.StartDispatch(actor, fixedNow().Add(5*time.Hour)))
 	require.NoError(t, o.ConfirmDispatch("cn-1", actor, fixedNow().Add(5*time.Hour)))
@@ -332,8 +335,8 @@ func TestOrder_AttachInvoiceRequiresInvoiceID(t *testing.T) {
 	o, _ := order.New(sampleNewInput(t))
 	actor := membership.ID(ids.NewV7().String())
 	require.NoError(t, o.RecordToken(chequeRef(), actor, fixedNow().Add(time.Hour)))
-	require.NoError(t, o.Confirm(actor, fixedNow().Add(2*time.Hour), ids.NewV7().String()))
-	require.NoError(t, o.MarkPacked(actor, fixedNow().Add(3*time.Hour)))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow().Add(2 * time.Hour), ReservationRequestID: ids.NewV7().String()}))
+	require.NoError(t, ordertest.Pack(o, actor, fixedNow().Add(3*time.Hour)))
 
 	if err := o.AttachInvoice("", actor, fixedNow().Add(4*time.Hour)); !errors.Is(err, order.ErrInvalid) {
 		t.Errorf("AttachInvoice empty: got %v want ErrInvalid", err)
@@ -408,8 +411,8 @@ func invoicedOrder(t *testing.T) (*order.Order, membership.ID) {
 	actor := membership.ID(ids.NewV7().String())
 	now := fixedNow()
 	require.NoError(t, o.RecordToken(chequeRef(), actor, now))
-	require.NoError(t, o.Confirm(actor, now, ids.NewV7().String()))
-	require.NoError(t, o.MarkPacked(actor, now))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: now, ReservationRequestID: ids.NewV7().String()}))
+	require.NoError(t, ordertest.Pack(o, actor, now))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, now))
 	o.PullEvents()
 	return o, actor

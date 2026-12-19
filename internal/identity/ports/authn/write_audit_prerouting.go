@@ -104,7 +104,8 @@ func (cfg RefusalAuditConfig) complete() bool {
 // mux (review AUD I-2, ADR 0087 decision 5): a per-member or per-account 429, a misused idempotency
 // key (an X-Command-Id reused with another body, or malformed), an unreadable query. A refusal whose
 // bearer token verifies and whose caller is still current is one write row like any other (the route
-// it was for, its status and code, the caller the token names, with stage "before_routing").
+// it was for, its status and code, the caller the token names, with stage "before_routing"). A refused
+// request to an export route is recorded the same way (ADR 0092).
 //
 // The stage sits before every limiter, so it is bounded itself (review AUD N-1, N2-1..N2-3): at most
 // [RefusalAuditConcurrency] refusals are judged and written at once, and one that finds no free slot is
@@ -162,7 +163,7 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isReadMethod(r.Method) {
+			if isReadMethod(r.Method) && !mayBeExport(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -174,7 +175,7 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 				return
 			}
 			route := cfg.RouteOf(r)
-			if route == "" {
+			if route == "" || isReadMethod(r.Method) && !IsExportRoute(route) {
 				return
 			}
 			wr, claims, ok := verifiedRefusal(cfg.Verifier, r)
@@ -184,6 +185,9 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 			}
 			wr.Method, wr.Route, wr.Status, wr.Code = r.Method, route, aw.status, aw.code()
 			wr.CommandID, wr.BeforeRouting = commandIDOf(r), true
+			if IsExportRoute(route) {
+				wr.IsExport, wr.Export = true, askedExport(r)
+			}
 			now := cfg.Now()
 			wr.Duration = now.Sub(started)
 			audit(r.Context(), wr, claims, now)

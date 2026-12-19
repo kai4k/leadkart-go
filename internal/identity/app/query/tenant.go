@@ -34,9 +34,8 @@ type TenantView struct {
 	SuspendedAt time.Time
 
 	// Statutory — Indian compliance IDs (empty until declared).
-	GSTNumber         string
-	PANNumber         string
-	DrugLicenceNumber string
+	GSTNumber string
+	PANNumber string
 
 	// AdminContact — phone + postal address (may be empty).
 	AdminPhone   string
@@ -82,15 +81,17 @@ type PasswordPolicyView struct {
 
 // GetTenantHandler runs the read.
 type GetTenantHandler struct {
-	tenants CompanyReader
+	licences LicenceReadModel
+	now      func() time.Time
+	tenants  CompanyReader
 }
 
 // NewGetTenantHandler wires the handler.
-func NewGetTenantHandler(tenants CompanyReader) GetTenantHandler {
-	if tenants == nil {
-		panic("query: NewGetTenantHandler tenants repository required")
+func NewGetTenantHandler(tenants CompanyReader, licences LicenceReadModel, now func() time.Time) GetTenantHandler {
+	if tenants == nil || licences == nil || now == nil {
+		panic("query: NewGetTenantHandler tenants, licences and now required")
 	}
-	return GetTenantHandler{tenants: tenants}
+	return GetTenantHandler{tenants: tenants, licences: licences, now: now}
 }
 
 // Handle returns the TenantView or [tenant.ErrNotFound] when the ID
@@ -103,7 +104,11 @@ func (h GetTenantHandler) Handle(ctx context.Context, q GetTenantQuery) (TenantV
 	if err != nil {
 		return TenantView{}, fmt.Errorf("get_tenant: %w", err)
 	}
-	return projectTenant(t), nil
+	licensed, err := hasValidLicence(ctx, h.licences, t.ID(), h.now())
+	if err != nil {
+		return TenantView{}, fmt.Errorf("get_tenant: %w", err)
+	}
+	return projectTenant(t, licensed), nil
 }
 
 // ----- GetTenantBySlugQuery -------------------------------------------------
@@ -119,15 +124,17 @@ type GetTenantBySlugQuery struct {
 // GetTenantBySlugHandler runs the slug read. Returns
 // [tenant.ErrNotFound] when no row matches.
 type GetTenantBySlugHandler struct {
-	tenants CompanyBySlugReader
+	licences LicenceReadModel
+	now      func() time.Time
+	tenants  CompanyBySlugReader
 }
 
 // NewGetTenantBySlugHandler wires the handler.
-func NewGetTenantBySlugHandler(tenants CompanyBySlugReader) GetTenantBySlugHandler {
-	if tenants == nil {
-		panic("query: NewGetTenantBySlugHandler tenants repository required")
+func NewGetTenantBySlugHandler(tenants CompanyBySlugReader, licences LicenceReadModel, now func() time.Time) GetTenantBySlugHandler {
+	if tenants == nil || licences == nil || now == nil {
+		panic("query: NewGetTenantBySlugHandler tenants, licences and now required")
 	}
-	return GetTenantBySlugHandler{tenants: tenants}
+	return GetTenantBySlugHandler{tenants: tenants, licences: licences, now: now}
 }
 
 // Handle returns the TenantView for the slug or [tenant.ErrNotFound].
@@ -140,10 +147,14 @@ func (h GetTenantBySlugHandler) Handle(ctx context.Context, q GetTenantBySlugQue
 	if err != nil {
 		return TenantView{}, fmt.Errorf("get_tenant_by_slug: %w", err)
 	}
-	return projectTenant(t), nil
+	licensed, err := hasValidLicence(ctx, h.licences, t.ID(), h.now())
+	if err != nil {
+		return TenantView{}, fmt.Errorf("get_tenant_by_slug: %w", err)
+	}
+	return projectTenant(t, licensed), nil
 }
 
-func projectTenant(t *tenant.Tenant) TenantView {
+func projectTenant(t *tenant.Tenant, hasLicence bool) TenantView {
 	statutory := t.Statutory()
 	contact := t.AdminContact()
 	policy := t.Settings().EffectivePasswordPolicy() // a tenant with no stored policy has the default
@@ -160,9 +171,8 @@ func projectTenant(t *tenant.Tenant) TenantView {
 		ActivatedAt: t.ActivatedAt().UTC(),
 		SuspendedAt: t.SuspendedAt().UTC(),
 
-		GSTNumber:         statutory.GST().String(),
-		PANNumber:         statutory.PAN().String(),
-		DrugLicenceNumber: statutory.DrugLicence().String(),
+		GSTNumber: statutory.GST().String(),
+		PANNumber: statutory.PAN().String(),
 
 		AdminPhone: contact.Phone().String(),
 		AdminAddress: AdminAddressView{
@@ -190,6 +200,6 @@ func projectTenant(t *tenant.Tenant) TenantView {
 		Currency:   prefs.Currency(),
 		Version:    t.Version(),
 
-		MissingFields: completeness.Fields(t.MissingFields()),
+		MissingFields: completeness.Fields(t.MissingFields(hasLicence)),
 	}
 }

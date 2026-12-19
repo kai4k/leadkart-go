@@ -181,3 +181,18 @@ func TestLeadOwnersAmong_AreTheHolders(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"M1": true}, got)
 }
+
+// The whole billing block a document prints passes through the handler.
+func TestLeadParty_AnswersTheBillingBlock(t *testing.T) {
+	t.Parallel()
+	want := query.LeadParty{
+		Name: "Sharma Medicals", ContactPerson: "Ravi", PhoneE164: "+919876543210", Email: "a@sharma.test",
+		AddressLine1: "Shop 4", AddressLine2: "MG Road", City: "Pune", District: "Pune", StateCode: "27", Pincode: "411001",
+		GSTIN: "27AAPFU0939F1ZV", PAN: "AAPFU0939F", DrugLicenceNumbers: "20B-1",
+	}
+	h := query.NewLeadPartyHandler(&leadRows{party: map[string]query.LeadParty{"L1": want}})
+
+	got, err := h.Handle(t.Context(), query.LeadPartyQuery{TenantID: readersTenant, LeadID: "L1"})
+	require.NoError(t, err)
+	require.Equal(t, query.LeadPartyView{LeadParty: want, Found: true}, got)
+}

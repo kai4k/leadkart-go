@@ -50,6 +50,7 @@ func distinctBursts() config.RateLimitConfig {
 		Login:              slow(2),
 		Refresh:            slow(3),
 		TenantRegistration: slow(7),
+		SharedDocument:     slow(11),
 	}
 }
 

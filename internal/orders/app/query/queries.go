@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -75,6 +76,9 @@ type OrderView struct {
 	CustomerName      string
 	CustomerPhoneE164 string
 	State             string
+	// StockState is what is recorded about the stock, on every read; Stock explains it on the single read.
+	StockState        string
+	Stock             *StockView
 	Items             []LineItemView
 	SubtotalPaise     int64
 	TaxPaise          int64
@@ -113,6 +117,11 @@ type OrderView struct {
 	// StockRelease is the stock release the order waits for after it went back to quotation (nil when none): it cannot
 	// be confirmed until Inventory answers (ADR 0086 §5: pending is visible, never timed out).
 	StockRelease *StockReleaseView
+	// Advance is the order's advance and DispatchGate the company's dispatch rule judged on it, filled by the single
+	// read only ([GetOrderHandler]): the advance from quotation approved on (none on an order cancelled unconfirmed), the
+	// gate from invoiced on.
+	Advance      *AdvanceView
+	DispatchGate *GateAnswer
 }
 
 // StockReleaseView is an order's wait for Inventory to release its stock: asked at RequestedAt; Stalled once it has
@@ -120,6 +129,32 @@ type OrderView struct {
 type StockReleaseView struct {
 	RequestedAt time.Time
 	Stalled     bool
+}
+
+// StockView is what Inventory answered about a confirmed order's stock (single read): Shortfalls and Gap explain a
+// short answer; Stalled once the answer has been waited for past [messaging.SagaStallAfter].
+type StockView struct {
+	State       string
+	RequestedAt *time.Time
+	Shortfalls  []StockShortfallView
+	Gap         *StockGapView
+	Stalled     bool
+}
+
+// StockShortfallView is a line Inventory could not hold in full, named from the order's own line.
+type StockShortfallView struct {
+	ProductID         string
+	SKU               string
+	Description       string
+	RequestedQuantity int64
+	AvailableQuantity int64
+}
+
+// StockGapView is the batch that would serve the order once its missing Field is filled.
+type StockGapView struct {
+	BatchID     string
+	BatchNumber string
+	Field       string
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -227,6 +262,7 @@ type GetOrderHandler struct {
 	leads     LeadSource
 	customers customerNames
 	members   MemberNameReader
+	gate      GateFactsReader
 	now       func() time.Time
 }
 
@@ -239,7 +275,7 @@ func NewGetOrderHandler(orders OrderLoader, leads LeadSource, opts ...Option) Ge
 		panic("query: NewGetOrderHandler leads required")
 	}
 	st := newSettings(opts)
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, now: st.now}
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, gate: st.gate, now: st.now}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -260,13 +296,39 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 	}
 	one := []OrderView{OrderViewOf(o)}
 	markStalledReleases(one, h.now())
+	one[0].Stock = stockViewOf(o, h.now())
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
 	if err := nameOverriders(ctx, h.members, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
+	if err := h.judgeGate(ctx, q.TenantID, o, &one[0]); err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
 	return &one[0], nil
+}
+
+// judgeGate fills the view's advance and dispatch gate from the order's money; without a facts reader, or before the
+// order has either, they stay nil.
+func (h GetOrderHandler) judgeGate(ctx context.Context, tid tenant.ID, o *order.Order, v *OrderView) error {
+	cancelledUnconfirmed := o.State() == order.StateCancelled && o.ConfirmedAt() == nil
+	if h.gate == nil || o.State() == order.StateQuotationDraft || cancelledUnconfirmed {
+		return nil
+	}
+	f, err := h.gate.GateFacts(ctx, tid, o)
+	if err != nil {
+		return fmt.Errorf("read the order's gate facts: %w", err)
+	}
+	v.Advance = &AdvanceView{
+		Mode: f.Payment.AdvanceMode, RequiredPaise: f.AdvanceRequiredPaise, PaidPaise: f.AdvancePaidPaise,
+		Met: f.Waived || f.AdvancePaidPaise >= f.AdvanceRequiredPaise, Waived: f.Waived,
+	}
+	if o.InvoicedAt() != nil && o.State() != order.StateCancelled {
+		gate := f.DispatchGate()
+		v.DispatchGate = &gate
+	}
+	return nil
 }
 
 // ----- GetQuotation ---------------------------------------------------------
@@ -471,6 +533,7 @@ func OrderViewOf(o *order.Order) OrderView {
 		ApprovedQuotationID:  o.ApprovedQuotationID().String(),
 		CustomerLeadID:       o.CustomerLeadID().String(),
 		State:                o.State().String(),
+		StockState:           string(o.StockState()),
 		Items:                lineItemsView(o.ConfirmedItems()),
 		SubtotalPaise:        o.SubtotalPaise(),
 		TaxPaise:             o.TaxPaise(),
@@ -529,6 +592,26 @@ func markStalledReleases(views []OrderView, now time.Time) {
 			r.Stalled = stalled(StallStockRelease, true, r.RequestedAt, now)
 		}
 	}
+}
+
+// stockViewOf maps the order's reservation record, judging at now whether its answer has stalled.
+func stockViewOf(o *order.Order, now time.Time) *StockView {
+	v := &StockView{State: string(o.StockState()), RequestedAt: o.StockRequestedAt(), Shortfalls: []StockShortfallView{}}
+	items := o.ConfirmedItems()
+	for _, s := range o.StockShortfalls() {
+		line := StockShortfallView{ProductID: s.ProductID, RequestedQuantity: s.RequestedQuantity, AvailableQuantity: s.AvailableQuantity}
+		if i := slices.IndexFunc(items, func(it quotation.LineItem) bool { return it.ProductID == s.ProductID }); i >= 0 {
+			line.SKU, line.Description = items[i].SKU, items[i].Description
+		}
+		v.Shortfalls = append(v.Shortfalls, line)
+	}
+	if g := o.StockGap(); g != nil {
+		v.Gap = &StockGapView{BatchID: g.BatchID, BatchNumber: g.BatchNumber, Field: g.Field}
+	}
+	if v.RequestedAt != nil {
+		v.Stalled = stalled(StallStockReservation, o.StockState() == order.StockAwaiting, *v.RequestedAt, now)
+	}
+	return v
 }
 
 // cancelRequestedAt is when the cancel's request to the settlement was last sent, zero for an order that is not cancelled.

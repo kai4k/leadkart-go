@@ -52,6 +52,7 @@ type writeAuditRow struct {
 	FailureReason string
 	ActOperatorID string
 	ActReason     string
+	ActSessionID  string
 	CorrelationID string
 	Payload       struct {
 		Method       string            `json:"method"`
@@ -66,6 +67,9 @@ type writeAuditRow struct {
 		Reason       string            `json:"reason"`
 		Targets      map[string]string `json:"targets"`
 		Stage        string            `json:"stage"`
+		Format       string            `json:"format"`
+		Rows         *int              `json:"rows"`
+		Params       map[string]string `json:"params"`
 	}
 }
 
@@ -75,7 +79,7 @@ func writeAuditRows(t *testing.T, pool *pgxpool.Pool, route, name, value string)
 	t.Helper()
 	rows, err := pool.Query(t.Context(), `
 SELECT action, coalesce(user_id::text, ''), coalesce(tenant_id::text, ''), succeeded, coalesce(failure_reason, ''),
-       coalesce(act_operator_id::text, ''), coalesce(act_reason, ''), coalesce(correlation_id::text, ''), payload
+       coalesce(act_operator_id::text, ''), coalesce(act_reason, ''), coalesce(correlation_id::text, ''), payload, coalesce(act_session_id::text, '')
 FROM   common.audit_log_entry
 WHERE  payload->>'route' = $1 AND ($2 = '' OR payload->'path_ids'->>$2 = $3)
 ORDER  BY occurred_at_utc, id`, route, name, value)
@@ -90,7 +94,7 @@ ORDER  BY occurred_at_utc, id`, route, name, value)
 			payload []byte
 		)
 		if err := rows.Scan(&r.Action, &r.UserID, &r.TenantID, &r.Succeeded, &r.FailureReason, &r.ActOperatorID, &r.ActReason,
-			&r.CorrelationID, &payload); err != nil {
+			&r.CorrelationID, &payload, &r.ActSessionID); err != nil {
 			t.Fatalf("scan audit row: %v", err)
 		}
 		if err := json.Unmarshal(payload, &r.Payload); err != nil {

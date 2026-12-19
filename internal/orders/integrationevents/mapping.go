@@ -413,6 +413,26 @@ func fromTokenDrivenEvent(d any) (ev Event, known bool, err error) {
 			TenantIDClaim: tID, OrderID: oID.String(), ReservationRequestID: e.ReservationRequestID, ReleaseRequestID: e.ReleaseRequestID,
 			PriorState: e.PriorState.String(), Reason: e.Reason, ByMembershipID: e.ReopenedByMembership.String(), ReopenedAtUTC: e.ReopenedAt.UTC(),
 		}, true, nil
+	case order.ReservationRetriedEvent:
+		tID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, true, err
+		}
+		return OrderStockReservationRetriedV1{
+			TenantIDClaim: tID, OrderID: e.OrderID.String(), ReservationRequestID: e.ReservationRequestID, Items: LineItems(e.Items),
+			RetriedByMembershipID: e.RetriedBy.String(), RetriedAtUTC: e.RetriedAt.UTC(),
+		}, true, nil
 	}
 	return nil, false, nil
+}
+
+// LineItems is the wire shape of an order's confirmed lines.
+func LineItems(lines []quotation.LineItem) []OrderLineItem {
+	items := make([]OrderLineItem, len(lines))
+	for i, l := range lines {
+		items[i] = OrderLineItem{
+			ProductID: l.ProductID, SKU: l.SKU, Quantity: l.Quantity, UnitSalePaise: l.UnitSalePaise, GstRateBps: l.GstRateBps,
+		}
+	}
+	return items
 }

@@ -1,0 +1,35 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+{{if .Data.Cancelled}}<div class="band">Cancelled</div>{{end}}
+<h2>Purchase order</h2>
+<div class="facts">
+<div>Number: {{.Data.Meta.Number}}</div>
+<div>Date: {{date .Data.Meta.Date}}</div>
+{{with .Data.ExpectedOn}}<div>Wanted by: {{date .}}</div>{{end}}
+</div>
+<div class="parties">
+{{template "party" .Data.Supplier}}
+{{template "party" .Data.DeliverTo}}
+</div>
+<table class="lines">
+<thead>
+<tr><th>#</th><th>Item</th><th>HSN</th><th class="num">Qty</th><th class="num">Free</th><th class="num">Rate</th><th class="num">GST</th><th class="num">Amount</th></tr>
+</thead>
+<tbody>
+{{range $i, $l := .Data.Lines -}}
+<tr><td>{{inc $i}}</td><td>{{$l.Description}}</td><td>{{$l.HSN}}</td><td class="num">{{$l.Quantity}}</td><td class="num">{{$l.FreeQuantity}}</td><td class="num">{{money $l.RatePaise}}</td><td class="num">{{bps $l.GSTRateBps}}</td><td class="num">{{money $l.AmountPaise}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+<section class="totals">
+<table>
+<tr><th>Subtotal</th><td class="num">{{money .Data.TaxablePaise}}</td></tr>
+<tr><th>GST</th><td class="num">{{money .Data.TaxPaise}}</td></tr>
+<tr class="grand"><th>Total</th><td class="num">{{money .Data.TotalPaise}}</td></tr>
+</table>
+<div class="words">{{words .Data.TotalPaise}}</div>
+</section>
+{{with .Data.Notes}}<section class="terms">Notes: {{.}}</section>{{end}}
+<section class="terms">Please quote {{.Data.Meta.Number}} on your delivery challan and your invoice.</section>
+{{template "signature" .Data.Letterhead}}
+{{- end}}

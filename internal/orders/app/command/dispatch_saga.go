@@ -136,17 +136,46 @@ type StartDispatchCommand struct {
 	RequestedBy       membership.ID
 }
 
+// DispatchGateJudger says whether the company's dispatch rule lets an order's goods leave, on the money received for it.
+type DispatchGateJudger interface {
+	DispatchMet(ctx context.Context, tid tenant.ID, o *order.Order) (bool, error)
+}
+
 // StartDispatchHandler answers a dispatch request (`dispatch.consignment_dispatch_requested.v1`): it
 // locks an invoiced order (dispatching) and hands its confirmed items to Inventory, or refuses. Either
 // way the decision is written to the ledger first; a request already in it is answered again, so a stale
 // request redelivered later is never accepted.
-type StartDispatchHandler struct{ dispatchSaga }
+type StartDispatchHandler struct {
+	dispatchSaga
+	money MoneyLocker
+	gate  DispatchGateJudger
+}
 
 // NewStartDispatchHandler wires the handler; every dependency is required.
 func NewStartDispatchHandler(uow pg.TenantUnitOfWork, orders order.Repository, requests dispatchrequest.Repository,
-	events OutboxEnqueuer, now func() time.Time,
+	money MoneyLocker, gate DispatchGateJudger, events OutboxEnqueuer, now func() time.Time,
 ) StartDispatchHandler {
-	return StartDispatchHandler{newDispatchSaga(uow, orders, requests, events, now)}
+	if money == nil || gate == nil {
+		panic("command: NewStartDispatchHandler requires the money lock and the dispatch gate")
+	}
+	return StartDispatchHandler{dispatchSaga: newDispatchSaga(uow, orders, requests, events, now), money: money, gate: gate}
+}
+
+// gateRefusal judges the company's dispatch rule on the order's money: a plain read in the caller's transaction,
+// under the order's lock and then the customer's money lock (the confirm's order), so no money moves while it is judged.
+func (h StartDispatchHandler) gateRefusal(ctx context.Context, tid tenant.ID, o *order.Order) (dispatchrequest.Reason, error) {
+	// policy-reads: payment.dispatch_gate
+	if err := h.money.LockMoney(ctx, tid, o.CustomerLeadID().String()); err != nil {
+		return "", fmt.Errorf("lock the customer's money: %w", err)
+	}
+	met, err := h.gate.DispatchMet(ctx, tid, o)
+	if err != nil {
+		return "", fmt.Errorf("judge the dispatch gate: %w", err)
+	}
+	if !met {
+		return dispatchrequest.ReasonPaymentGateNotMet, nil
+	}
+	return "", nil
 }
 
 // Handle runs the decision in one tenant transaction. A domain refusal is an answer, not an error.
@@ -173,6 +202,10 @@ func (h StartDispatchHandler) Handle(ctx context.Context, cmd StartDispatchComma
 			case len(items) == 0:
 				reason = dispatchrequest.ReasonOrderStockMismatch
 			default:
+				var err error
+				if reason, err = h.gateRefusal(ctx, cmd.TenantID, o); err != nil || reason != "" {
+					return false, err
+				}
 				if err := o.StartDispatch(cmd.RequestedBy, now); err != nil {
 					return false, err
 				}

@@ -572,6 +572,12 @@ func mapMutationErr(w http.ResponseWriter, log *slog.Logger, r *http.Request, er
 	}
 }
 
+// extraText is one text entry of a lead's supplementary profile, "" when absent.
+func extraText(extra map[string]any, key string) string {
+	s, _ := extra[key].(string)
+	return s
+}
+
 // leadViewToDto maps the app-layer read View to the wire DTO (1:1).
 // Per STRICT CQRS the write aggregate never reaches the port — the
 // projection lives in query.projectLead; this is a trivial copy.
@@ -606,6 +612,8 @@ func leadViewToDto(v query.LeadView) LeadDto {
 		AddressLine2:            v.AddressLine2,
 		DrugLicenceNumbers:      v.DrugLicenceNumbers,
 		ContactPerson:           v.ContactPerson,
+		Email:                   extraText(v.ExtraProfile, "email"),
+		PanNumber:               extraText(v.ExtraProfile, "pan_number"),
 		ExtraProfile:            v.ExtraProfile,
 		AssigneeMembershipID:    v.AssigneeMembershipID,
 		AssignedAt:              v.AssignedAt,

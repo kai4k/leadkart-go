@@ -1,0 +1,25 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Debit note</h2>
+<div class="facts">
+<div>Number: {{.Data.Meta.Number}}</div>
+<div>Date: {{date .Data.Meta.Date}}</div>
+{{if .Data.BillNumber}}<div>Against bill: {{.Data.BillNumber}}{{with .Data.BillDate}} dated {{date .}}{{end}}</div>{{end}}
+<div>Reason: {{.Data.Reason}}</div>
+</div>
+<div class="parties">
+{{template "party" .Data.Supplier}}
+</div>
+<table class="lines">
+<thead>
+<tr><th>#</th><th>Item</th><th>HSN</th><th>Batch</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Amount</th></tr>
+</thead>
+<tbody>
+{{range $i, $l := .Data.Lines -}}
+<tr><td>{{inc $i}}</td><td>{{$l.Description}}</td><td>{{$l.HSN}}</td><td>{{$l.BatchNumber}}</td><td class="num">{{$l.Quantity}}</td><td class="num">{{money $l.RatePaise}}</td><td class="num">{{bps $l.GSTRateBps}}</td><td class="num">{{money $l.TaxablePaise}}</td><td class="num">{{money $l.CGSTPaise}}</td><td class="num">{{money $l.SGSTPaise}}</td><td class="num">{{money $l.IGSTPaise}}</td><td class="num">{{money $l.AmountPaise}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+{{template "totals" .Data.Totals}}
+{{template "signature" .Data.Letterhead}}
+{{- end}}

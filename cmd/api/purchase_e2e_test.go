@@ -64,7 +64,7 @@ func purchaseRigOn(t *testing.T, f e2eFixture) purchaseRig {
 	r := purchaseRig{f: f, tok: reg.AccessToken, reg: reg}
 	startPurchaseSagaStack(t, f.Pool) // Inventory answers the receipts and returns on the production outbox and router
 	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+reg.TenantID+"/statutory", r.tok,
-		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
+		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
 	}
 	rate := e2eRate(t, f, r.tok, 500) // GST 2.0: medicines at the 5% slab
@@ -389,12 +389,12 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	if sent, _ := itc["sent"].([]any); sent[0].(map[string]any)["igst_rate_bps"].(float64) != 1800 {
 		t.Fatalf("ITC-04 table 4 rates: %v", sent[0])
 	}
-	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv&table=4", r.tok, nil)
+	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns/export"+q+"&table=4", r.tok, nil)
 	if csv.status != http.StatusOK || !strings.HasPrefix(csv.header.Get("Content-Type"), "text/csv") ||
 		!strings.HasPrefix(string(csv.body), "GSTIN of Job Worker,") || !strings.Contains(string(csv.body), "800.00") {
 		t.Fatalf("ITC-04 csv table 4: %d %q %s", csv.status, csv.header.Get("Content-Type"), csv.body)
 	}
-	if no := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv", r.tok, nil); no.status != http.StatusBadRequest {
+	if no := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns/export"+q, r.tok, nil); no.status != http.StatusBadRequest {
 		t.Fatalf("a csv export without its table: %d", no.status)
 	}
 }

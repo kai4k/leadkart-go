@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/email"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
@@ -145,11 +144,7 @@ func newFullyPopulatedTenant(t *testing.T) *tenant.Tenant {
 	if err != nil {
 		t.Fatalf("gst.New: %v", err)
 	}
-	dl, err := druglicence.New("KA-MUM-2024-12345")
-	if err != nil {
-		t.Fatalf("druglicence.New: %v", err)
-	}
-	stat, err := tenant.NewStatutory(g, p, dl)
+	stat, err := tenant.NewStatutory(g, p)
 	if err != nil {
 		t.Fatalf("tenant.NewStatutory: %v", err)
 	}

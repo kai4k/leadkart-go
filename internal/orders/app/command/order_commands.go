@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/parcel"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -58,7 +59,7 @@ type ConfirmOrderHandler struct {
 	enqueuer   OutboxEnqueuer
 	accounts   customeraccount.Repository
 	exposure   customeraccount.ExposureReader
-	rules      CreditRulesReader
+	rules      ConfirmRules
 	now        func() time.Time
 	// newRequestID mints the reservation request a confirm asks Inventory to reserve the order's stock under.
 	newRequestID func() string
@@ -69,12 +70,12 @@ type HeldTokenReader interface {
 	GetHeldPaiseOfOrder(ctx context.Context, tenantID tenant.ID, orderID string) (int64, error)
 }
 
-// TokenLiveReader answers, in one statement in the caller's transaction, whether the money a token_paid order names as
-// its token still pays it: a token receipt not cancelled and still earmarked (pending, held or applied), or a cleared
+// TokenLiveReader answers, in one statement in the caller's transaction, how much the money an order names as its token
+// still pays it (0 when it does not): a token receipt not cancelled and still earmarked (pending, held or applied), or a cleared
 // cheque line no cheque_return of the same cheque and presentation reverses. The money side takes token money away
 // under the customer's money lock and the order's own step follows by event, so a confirm reads it under that lock.
 type TokenLiveReader interface {
-	IsTokenLive(ctx context.Context, tid tenant.ID, ref order.TokenRef) (bool, error)
+	LiveTokenPaise(ctx context.Context, tid tenant.ID, ref order.TokenRef) (int64, error)
 }
 
 // NewConfirmOrderHandler wires the handler. payments answers what this order has already been paid and held the
@@ -83,7 +84,7 @@ type TokenLiveReader interface {
 // each confirm (apply credit plan 2 T8).
 func NewConfirmOrderHandler(
 	uow pg.UnitOfWork, orders order.Repository, quotations quotation.Repository, payments payment.Repository, held HeldTokenReader, tokens TokenLiveReader,
-	enqueuer OutboxEnqueuer, accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules CreditRulesReader, now func() time.Time, newRequestID func() string,
+	enqueuer OutboxEnqueuer, accounts customeraccount.Repository, exposure customeraccount.ExposureReader, rules ConfirmRules, now func() time.Time, newRequestID func() string,
 ) ConfirmOrderHandler {
 	if accounts == nil || exposure == nil || rules == nil || quotations == nil || payments == nil || held == nil || tokens == nil {
 		panic("command: NewConfirmOrderHandler needs the quotations, the payments, the held tokens, the token liveness, the customer accounts, the exposure reader and the credit rules")
@@ -95,8 +96,9 @@ func NewConfirmOrderHandler(
 		exposure: exposure, rules: rules, now: now, newRequestID: newRequestID}
 }
 
-// Handle runs the credit gate, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
-// A [*CreditHoldError] is the gate stopping the confirm. An order whose stock is still being released after a return to
+// Handle judges the advance and the credit of an order at quotation_approved or token_paid, advances to confirmed and enqueues OrderConfirmedV1 in one tx.
+// An advance that is due and not paid is [*order.AdvanceNotMetError]; a [*CreditHoldError] is the gate stopping the
+// confirm. An override reason from a caller who may override waives both and is recorded once. An order whose stock is still being released after a return to
 // quotation is [order.ErrStockReleasePending], decided before the gate takes the customer's money lock.
 // A token_paid order whose token money is gone (taken away by the money side, the order's own step still on its way) is
 // [order.ErrTokenWithdrawn], decided under that lock before anything is written.
@@ -109,14 +111,15 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 			if pending, _ := o.StockReleasePending(); pending != "" {
 				return false, fmt.Errorf("confirm: %w", order.ErrStockReleasePending)
 			}
-			if o.State() == order.StateTokenPaid {
-				warnings, err := h.creditGate(ctx, cmd, o, now)
-				if err != nil {
+			in := order.ConfirmInput{Actor: cmd.ConfirmedByMembership, Now: now, ReservationRequestID: h.newRequestID()}
+			// any other state is not judged: a repeat of a confirm is a no-op, the rest the order refuses
+			if o.State() == order.StateQuotationApproved || o.State() == order.StateTokenPaid {
+				var err error
+				if result.CreditWarnings, err = h.judge(ctx, cmd, o, &in); err != nil {
 					return false, err
 				}
-				result.CreditWarnings = warnings
 			}
-			if err := o.Confirm(cmd.ConfirmedByMembership, now, h.newRequestID()); err != nil {
+			if err := o.Confirm(in); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
 			var err error
@@ -132,13 +135,36 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 	return result, err
 }
 
-// creditGate resolves the order's credit terms, judges the customer's credit and records the terms
-// and any override on the order. It returns the warnings of a company that warns.
-func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, now time.Time) ([]string, error) {
-	lead := o.CustomerLeadID().String()
-	if err := h.exposure.LockMoney(ctx, cmd.TenantID, lead); err != nil {
+// judge takes the customer's money lock (order then money), measures the order's advance into in under it, refuses a
+// short one that is not overridden and runs the credit gate.
+func (h ConfirmOrderHandler) judge(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, in *order.ConfirmInput) ([]string, error) {
+	if err := h.exposure.LockMoney(ctx, cmd.TenantID, o.CustomerLeadID().String()); err != nil {
 		return nil, fmt.Errorf("lock customer credit: %w", err)
 	}
+	rules, err := h.rules.AdvanceRules(ctx, cmd.TenantID)
+	if err != nil {
+		return nil, fmt.Errorf("read the advance rules: %w", err)
+	}
+	in.AdvanceRequiredPaise = commercepolicy.AdvanceRequiredPaise(rules, o.GrandTotalPaise())
+	if in.AdvancePaidPaise, err = advancePaid(ctx, h.tokens, o); err != nil {
+		return nil, err
+	}
+	short := in.AdvancePaidPaise < in.AdvanceRequiredPaise
+	switch {
+	case short && cmd.OverrideReason == "":
+		return nil, &order.AdvanceNotMetError{RequiredPaise: in.AdvanceRequiredPaise, PaidPaise: in.AdvancePaidPaise}
+	case short && !cmd.CanOverride:
+		return nil, ErrCreditOverrideDenied
+	}
+	in.Waive = short
+	return h.creditGate(ctx, cmd, o, short, in.Now)
+}
+
+// creditGate resolves the order's credit terms, judges the customer's credit and records the terms
+// and any override on the order: one override, when the advance is short (advanceShort) or the gate
+// blocks. It returns the warnings of a company that warns.
+func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCommand, o *order.Order, advanceShort bool, now time.Time) ([]string, error) {
+	lead := o.CustomerLeadID().String()
 	if err := h.requireLiveToken(ctx, cmd.TenantID, o); err != nil {
 		return nil, err
 	}
@@ -166,15 +192,8 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		return nil, err
 	}
 	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid))
-	switch {
-	case d.Blocked && cmd.OverrideReason != "" && cmd.CanOverride:
-		if err := o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now); err != nil {
-			return nil, err
-		}
-	case d.Blocked && cmd.OverrideReason != "":
-		return nil, ErrCreditOverrideDenied
-	case d.Blocked:
-		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise, CreditToApplyPaise: ex.CreditToApplyPaise}
+	if err := recordOverride(cmd, o, d, ex.CreditToApplyPaise, advanceShort, now); err != nil {
+		return nil, err
 	}
 	if !d.Warned {
 		return nil, nil
@@ -186,6 +205,21 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 	return warnings, nil
 }
 
+// recordOverride refuses a blocked customer without a permitted override, and records the override the order needs.
+func recordOverride(cmd ConfirmOrderCommand, o *order.Order, d customeraccount.Decision, creditToApplyPaise int64, advanceShort bool, now time.Time) error {
+	overridden := cmd.OverrideReason != "" && cmd.CanOverride
+	switch {
+	case d.Blocked && !overridden && cmd.OverrideReason != "":
+		return ErrCreditOverrideDenied
+	case d.Blocked && !overridden:
+		return &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise, CreditToApplyPaise: creditToApplyPaise}
+	}
+	if overridden && (advanceShort || d.Blocked) {
+		return o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now)
+	}
+	return nil
+}
+
 // requireLiveToken refuses, under the customer's money lock, a token_paid order whose token money is gone: its token
 // receipt cancelled, or the cheque line that paid it returned after clearance, while the order's own step (the receipt
 // cancel's, the cheque return's) is still on its way. The money side takes token money away under that lock, so the
@@ -195,11 +229,11 @@ func (h ConfirmOrderHandler) requireLiveToken(ctx context.Context, tid tenant.ID
 	if !ok {
 		return nil
 	}
-	live, err := h.tokens.IsTokenLive(ctx, tid, ref)
+	live, err := h.tokens.LiveTokenPaise(ctx, tid, ref)
 	if err != nil {
 		return fmt.Errorf("read the order's token money: %w", err)
 	}
-	if !live {
+	if live == 0 {
 		return fmt.Errorf("confirm: %w: %s %s", order.ErrTokenWithdrawn, ref.Kind, ref.ID)
 	}
 	return nil
@@ -261,19 +295,11 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (in
 	if err != nil {
 		return integrationevents.OrderConfirmedV1{}, fmt.Errorf("confirm: tenant id: %w", err)
 	}
-	items := o.ConfirmedItems()
-	wire := make([]integrationevents.OrderLineItem, len(items))
-	for i, li := range items {
-		wire[i] = integrationevents.OrderLineItem{
-			ProductID: li.ProductID, SKU: li.SKU, Quantity: li.Quantity,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
-		}
-	}
 	return integrationevents.OrderConfirmedV1{
 		OrderID:                 o.ID().String(),
 		TenantIDClaim:           tid,
 		CustomerLeadID:          o.CustomerLeadID().String(),
-		Items:                   wire,
+		Items:                   integrationevents.LineItems(o.ConfirmedItems()),
 		GrandTotalPaise:         o.GrandTotalPaise(),
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),

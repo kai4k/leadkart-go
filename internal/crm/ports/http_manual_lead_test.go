@@ -57,7 +57,7 @@ func TestCreateLead_RefusalsCarryTheCodeTheWebShowsOnTheField(t *testing.T) {
 	}{
 		{"bad json", `{`, "invalid_body", 400},
 		// RG2-M3: a field the route does not take is refused, as the PATCH refuses it, never dropped
-		{"unknown field", `{"contact_name":"A","phone_e164":"+919876543210","pincode":"452001","email":"a@b.in"}`, "invalid_body", 400},
+		{"unknown field", `{"contact_name":"A","phone_e164":"+919876543210","pincode":"452001","notes":"a note"}`, "invalid_body", 400},
 		{"assignee not a uuid", `{"contact_name":"A","phone_e164":"+919876543210","pincode":"452001","assignee_membership_id":"x"}`, "invalid_membership_id", 400},
 		{"phone", `{"contact_name":"A","phone_e164":"98765","pincode":"452001"}`, "phone_invalid", 422},
 		{"pincode missing", `{"contact_name":"A","phone_e164":"+919876543210"}`, "pincode_invalid", 422},

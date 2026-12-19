@@ -3,10 +3,13 @@ package ports
 import (
 	"context"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -22,7 +25,8 @@ import (
 //	GET  /api/v1/purchase/job-work-challans/{challanId}           read
 //	POST /api/v1/purchase/job-work-challans/{challanId}/receipts  book a receipt against a challan
 //	GET  /api/v1/purchase/job-work-balances                       what is with each job worker, per material
-//	GET  /api/v1/purchase/job-work-returns                        the ITC-04 return of a period (?from=&to=&format=json|csv)
+//	GET  /api/v1/purchase/job-work-returns                        the ITC-04 return of a period (?from=&to=)
+//	GET  /api/v1/purchase/job-work-returns/export                 one ITC-04 table as CSV (?from=&to=&table=4|5A)
 func (s server) jobWorkRoutes(mux *http.ServeMux, verifier authn.Verifier, validator authn.StampValidator) {
 	p := permission.IdentityPermissions.Purchase.JobWork
 	read := authn.RequirePermission(verifier, validator, p.Read)
@@ -33,6 +37,8 @@ func (s server) jobWorkRoutes(mux *http.ServeMux, verifier authn.Verifier, valid
 	mux.Handle("POST /api/v1/purchase/job-work-challans/{challanId}/receipts", manage(http.HandlerFunc(s.receiveJobWork)))
 	mux.Handle("GET /api/v1/purchase/job-work-balances", read(http.HandlerFunc(s.jobWorkBalances)))
 	mux.Handle("GET /api/v1/purchase/job-work-returns", read(http.HandlerFunc(s.itc04)))
+	export := authn.RequirePermission(verifier, validator, p.Export)
+	mux.Handle("GET /api/v1/purchase/job-work-returns/export", authn.RejectTenantScope(read(export(http.HandlerFunc(s.exportItc04)))))
 }
 
 func (s server) readChallan(ctx context.Context, tid tenant.ID, id string) (ChallanDto, error) {
@@ -183,32 +189,106 @@ func (s server) itc04(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	from, ok := dateField(w, "from", q.Get("from"))
+	if q.Has("format") || q.Has("table") {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter,
+			"the return is JSON; a table is downloaded from job-work-returns/export")
+		return
+	}
+	dto, ok := s.readItc04(w, r, tid)
 	if !ok {
 		return
+	}
+	writeOK(w, dto)
+}
+
+// readItc04 reads the return of the query's period. It answers the request itself on failure.
+func (s server) readItc04(w http.ResponseWriter, r *http.Request, tid tenant.ID) (Itc04Dto, bool) {
+	q := r.URL.Query()
+	from, ok := dateField(w, "from", q.Get("from"))
+	if !ok {
+		return Itc04Dto{}, false
 	}
 	to, ok := dateField(w, "to", q.Get("to"))
 	if !ok {
-		return
-	}
-	format, table := q.Get("format"), q.Get("table")
-	if format != "" && format != "json" && format != "csv" {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "format must be json or csv")
-		return
-	}
-	if format == "csv" && table != itc04Table4 && table != itc04Table5A {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "a csv export names its table: table=4 or table=5A")
-		return
+		return Itc04Dto{}, false
 	}
 	v, err := s.a.Queries.Itc04.Handle(r.Context(), query.Itc04Query{TenantID: tid, From: from, To: to})
 	if err != nil {
 		s.fail(w, r, err, "itc-04")
+		return Itc04Dto{}, false
+	}
+	return itc04Dto(v), true
+}
+
+// exportItc04 answers one ITC-04 table as a CSV file through the exporter, which reads the return inside
+// an export slot. A request refused before the file starts is noted on the audit row too.
+func (s server) exportItc04(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	params := itc04Params(q)
+	refused := func() {
+		authn.NoteExport(r.Context(), tablehttp.Outcome{Format: tablehttp.FormatCSV, Params: params, Refused: true})
+	}
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		refused()
 		return
 	}
-	dto := itc04Dto(v)
-	if format != "csv" {
-		writeOK(w, dto)
+	table := q.Get("table")
+	if table != itc04Table4 && table != itc04Table5A {
+		refused()
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "an export names its table: table=4 or table=5A")
 		return
 	}
-	writeItc04CSV(w, dto, table)
+	from, ok := dateField(w, "from", q.Get("from"))
+	if !ok {
+		refused()
+		return
+	}
+	to, ok := dateField(w, "to", q.Get("to"))
+	if !ok {
+		refused()
+		return
+	}
+	period := query.Itc04Query{TenantID: tid, From: from, To: to}
+	// before the slot: a period nobody can have is not answered "busy"
+	if err := period.Validate(); err != nil {
+		refused()
+		s.fail(w, r, err, "itc-04")
+		return
+	}
+	tablehttp.SendFile(s.exporter, w, r, tablehttp.File{
+		Name:        "itc-04-table-" + table + "-" + from.Format(time.DateOnly) + "-to-" + to.Format(time.DateOnly) + ".csv",
+		ContentType: "text/csv; charset=utf-8",
+		Format:      tablehttp.FormatCSV,
+		Fail:        func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "itc-04") },
+	}, func(ctx context.Context, _ int) (Itc04Dto, int, error) {
+		v, err := s.a.Queries.Itc04.Handle(ctx, period)
+		if err != nil {
+			return Itc04Dto{}, 0, err
+		}
+		dto := itc04Dto(v)
+		_, rows := itc04Table(dto, table)
+		return dto, len(rows), nil
+	}, func(_ context.Context, out io.Writer, dto Itc04Dto) (int, error) {
+		return writeItc04CSV(out, dto, table)
+	}, noteItc04Export(params))
+}
+
+// itc04Params is what the audit keeps of an ITC-04 export, refused or not: the period and the table. The
+// file is no list, so it has no spec for the exporter to read them from.
+func itc04Params(q url.Values) map[string]string {
+	params := tablehttp.AuditFilters(q, []string{"from", "to", "table"}, nil)
+	// "5A" is a table, though not the shape of a code
+	if t := q.Get("table"); t == itc04Table4 || t == itc04Table5A {
+		params["table"] = t
+	}
+	return params
+}
+
+// noteItc04Export is the export's audit note with params.
+func noteItc04Export(params map[string]string) tablehttp.Note {
+	return func(ctx context.Context, o tablehttp.Outcome) {
+		o.Params = params
+		authn.NoteExport(ctx, o)
+	}
 }

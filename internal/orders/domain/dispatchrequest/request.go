@@ -64,6 +64,8 @@ const (
 	ReasonOrderStockNotHeld Reason = "order_stock_not_held"
 	// ReasonOrderStockExpired (Inventory): a held batch is past its printed expiry month.
 	ReasonOrderStockExpired Reason = "order_stock_expired"
+	// ReasonPaymentGateNotMet (Orders): the company's dispatch rule asks money the order has not received yet.
+	ReasonPaymentGateNotMet Reason = "payment_gate_not_met"
 )
 
 // String returns the wire form.
@@ -75,7 +77,7 @@ func (r Reason) IsValid() bool { return slices.Contains(reasonCatalogue, r) }
 // reasonCatalogue is the closed list, in one place.
 var reasonCatalogue = []Reason{
 	ReasonOrderNotInvoiced, ReasonOrderNotDispatchable, ReasonOrderStockMismatch,
-	ReasonOrderStockNotHeld, ReasonOrderStockExpired,
+	ReasonOrderStockNotHeld, ReasonOrderStockExpired, ReasonPaymentGateNotMet,
 }
 
 // Reasons is the closed list of refusal reasons (a copy), for the contract test that compares it with

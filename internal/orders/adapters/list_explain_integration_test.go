@@ -243,3 +243,72 @@ func namedParams(params any) map[string]any {
 	}
 	return out
 }
+
+// TestOrdersList_StockShortReadsItsPartialIndex pins the plan of the order list filtered to short orders: for the whole
+// company, the partial index of the short ones, the keyset in its Index Cond and no Sort. Inside a scope of several
+// customers the planner reads the customer index and sorts what it returns, as the unfiltered list does (see
+// TestListPages_WalkTheirIndexes). Only the custom plan is pinned: the reader never plans the catch-all statement
+// generic, and a generic plan cannot use a partial index behind a parameter.
+func TestOrdersList_StockShortReadsItsPartialIndex(t *testing.T) {
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	if err != nil {
+		t.Fatalf("connect as owner: %v", err)
+	}
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('sk' || g)::uuid FROM generate_series(0, 57) g)"})
+	// 58 companies of 2,000 orders, one in four short (many pages of 51); a tenth of a company's orders are its large
+	// customer's, the rest a hundred others'
+	for _, stmt := range []string{
+		`SET session_replication_role = replica`,
+		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id,
+			number_seq, seller_membership_id, company_state_code, place_of_supply, round_off_rule,
+			stock_state, stock_requested_at, stock_requested_by_membership_id)
+		 SELECT gen_random_uuid(), md5('sk' || (g % 58))::uuid, gen_random_uuid(),
+		        CASE WHEN (g / 58) % 10 = 0 THEN md5('skbig' || (g % 58)) ELSE md5('skc' || (g % 5800)) END::uuid,
+		        'confirmed', timestamptz '2026-01-01 00:00:00Z' + (g || ' minutes')::interval, gen_random_uuid(), g, gen_random_uuid(),
+		        '29', '29', false,
+		        CASE WHEN (g / 58) % 4 = 1 THEN 'short' ELSE 'held' END, now(), gen_random_uuid()
+		 FROM generate_series(1, 116000) g`,
+		`ANALYZE orders.orders`,
+	} {
+		if _, err := owner.Exec(t.Context(), stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	var tidText string
+	if err := owner.QueryRow(t.Context(), `SELECT md5('sk1')::uuid::text`).Scan(&tidText); err != nil {
+		t.Fatalf("company id: %v", err)
+	}
+	// a wide scope (every customer of the company): a narrow one reads the customer index, as the unfiltered list does
+	rows, err := owner.Query(t.Context(), `SELECT md5('skc' || (1 + 58 * k))::uuid::text FROM generate_series(0, 99) k
+		UNION ALL SELECT md5('skbig1')::uuid::text`)
+	if err != nil {
+		t.Fatalf("scope ids: %v", err)
+	}
+	scope, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("scope ids: %v", err)
+	}
+	tid := tenant.ID(tidText)
+	later := pagination.Cursor{SortValue: time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}
+	for _, c := range []struct {
+		name   string
+		filter query.OrderListFilter
+		cursor pagination.Cursor
+		index  string // after idx_orders_orders_
+		sorts  bool
+	}{
+		{"the first page", query.OrderListFilter{StockShort: true}, pagination.Cursor{}, "tenant_stock_short", false},
+		{"a later page", query.OrderListFilter{StockShort: true}, later, "tenant_stock_short", false},
+		{"inside a scope", query.OrderListFilter{StockShort: true, RestrictToLeads: true, LeadIDs: scope}, pagination.Cursor{}, "tenant_lead_created", true},
+	} {
+		t.Run(c.name, func(t *testing.T) { // arch-test:serial — shares one seeded tenant
+			params, err := adapters.ListPageParams(tid, c.filter, c.cursor, 51)
+			if err != nil {
+				t.Fatalf("bind: %v", err)
+			}
+			plan := listPlan(t, tid, "sql/orders.sql", "ListOrdersPage", params)
+			requireIndexWalk(t, plan, "idx_orders_orders_"+c.index, "ROW(created_at, id) < ROW(", c.sorts)
+		})
+	}
+}

@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -90,7 +91,18 @@ func (r *LeadReads) LeadParty(ctx context.Context, tenantID tenant.ID, leadID cr
 		if qerr != nil {
 			return fmt.Errorf("crm lead reads: party: %w", qerr)
 		}
-		party = query.LeadParty{Name: row.ContactName, StateCode: deref(row.StateCode)}
+		var extra crmlead.ExtraProfile
+		if len(row.ExtraProfile) > 0 {
+			if uerr := json.Unmarshal(row.ExtraProfile, &extra); uerr != nil {
+				return fmt.Errorf("crm lead reads: party: decode extra_profile: %w", uerr)
+			}
+		}
+		party = query.LeadParty{
+			Name: row.ContactName, ContactPerson: deref(row.ContactPerson), PhoneE164: deref(row.PhoneE164), Email: extra.Email,
+			AddressLine1: deref(row.AddressLine1), AddressLine2: deref(row.AddressLine2), City: row.City, District: row.District,
+			StateCode: deref(row.StateCode), Pincode: row.Pincode, GSTIN: deref(row.Gstin), PAN: extra.PanNumber,
+			DrugLicenceNumbers: deref(row.DrugLicenceNumbers),
+		}
 		return nil
 	})
 	return party, err

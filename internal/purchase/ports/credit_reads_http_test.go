@@ -80,7 +80,7 @@ func newCreditReadRig(t *testing.T, reads creditReads, perms ...string) *creditR
 		ListPayments:           query.NewListPaymentsHandler(paymentRows(reads.payments)),
 	}}
 	r.mux = http.NewServeMux()
-	ports.AddRoutes(r.mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: perms}, stubStampValidator{})
+	ports.AddRoutes(r.mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: perms}, stubStampValidator{}, testExporter())
 	return r
 }
 
@@ -254,7 +254,7 @@ func TestPurchaseHTTP_PaymentListParsesItsQuery(t *testing.T) {
 	c := capturingPayments{filter: &f, sort: &s, got: &reads, suppl: []string{uuid.NewString()}}
 	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(c)}}
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{}, testExporter())
 	get := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, strings.NewReader(""))
 		req.Header.Set("Authorization", "Bearer t")
@@ -328,7 +328,7 @@ func TestPurchaseHTTP_PaymentListRefusesASearchThatIsTooBroad(t *testing.T) {
 			t.Parallel()
 			a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(c)}}
 			mux := http.NewServeMux()
-			ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+			ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{}, testExporter())
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?q=su", strings.NewReader(""))
 			req.Header.Set("Authorization", "Bearer t")
 			rec := httptest.NewRecorder()
@@ -355,7 +355,7 @@ func TestPurchaseHTTP_PaymentListRefusesACursorOfAnotherTenantOrList(t *testing.
 	two := []query.PaymentRow{{ID: uuid.NewString(), PaidOn: paid}, {ID: uuid.NewString(), PaidOn: paid.Add(-24 * time.Hour)}} // a page of one has a next page
 	a := app.Application{Now: func() time.Time { return creditNow }, Queries: app.Queries{ListPayments: query.NewListPaymentsHandler(capturingPayments{filter: &f, sort: &s, got: &reads, rows: two})}}
 	mux := http.NewServeMux()
-	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{})
+	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: []string{permission.IdentityPermissions.Purchase.Payments.Read}}, stubStampValidator{}, testExporter())
 	get := func(cursor string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/purchase/payments?page_size=1&cursor="+url.QueryEscape(cursor), strings.NewReader(""))
 		req.Header.Set("Authorization", "Bearer t")
