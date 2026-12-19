@@ -2,8 +2,11 @@ package ports
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +14,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
@@ -76,7 +80,8 @@ func handleListMyAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 // tenant; this handler only parses that path value (400 on a non-UUID).
 //
 // Filters, all optional (ADR 0076 A3): actor=<membership id> keeps what that member of the company
-// did, active or not ("everything X did"); from (inclusive) and to (exclusive) are RFC 3339 times.
+// did, active or not ("everything X did"); from (inclusive) and to (exclusive) are RFC 3339 times;
+// module (repeated) and record_id (repeated, at most 20) narrow to areas and to records; sort is created:desc.
 // A value that does not parse is 400 invalid_filter; an actor that is not the company's matches nothing.
 func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,12 +90,25 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 
-		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityAuditEvents, tid))
+		q := r.URL.Query()
+		opt, err := activitySpec.ParseSortQuery(q)
+		if httpanswer.ListQueryProblem(w, err) {
+			return
+		}
+		cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListIdentityAuditEvents, tid), opt.Sort.String(), opt.Kind)
+		if err != nil {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor,
+				"cursor failed to decode; retry without it to fetch first page")
+			return
+		}
+		pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
 		if !ok {
 			return
 		}
-
-		q := r.URL.Query()
+		modules, records, err := parseActivityFilters(q)
+		if httpanswer.ListQueryProblem(w, err) {
+			return
+		}
 		var actor membership.ID
 		if v := q.Get("actor"); v != "" {
 			id, ok := authn.CanonicalID(v)
@@ -119,6 +137,8 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 			ActorMembershipID: actor,
 			From:              from,
 			To:                to,
+			Modules:           modules,
+			RecordIDs:         records,
 		})
 		if err != nil {
 			log.ErrorContext(r.Context(), "audit/tenant failed", "err", err)
@@ -127,6 +147,31 @@ func handleListTenantAuditEvents(log *slog.Logger, a app.Application) http.Handl
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, projectAuditEventsPage(page))
 	})
+}
+
+// parseActivityFilters reads the feed's `module` (repeated, one of [audit.Modules]) and `record_id` (repeated,
+// at most [audit.MaxRecordIDs]) filters.
+func parseActivityFilters(q url.Values) ([]string, []uuid.UUID, error) {
+	modules, err := activitySpec.Multi(q, activityModuleFilter, func(m string) bool { return slices.Contains(audit.Modules, m) })
+	if err != nil {
+		return nil, nil, err
+	}
+	ids, err := activitySpec.Members(q, activityRecordFilter)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(ids) > audit.MaxRecordIDs {
+		return nil, nil, &listquery.Error{Code: listquery.CodeTooManyValues, Detail: fmt.Sprintf("%s: at most %d records", activityRecordFilter, audit.MaxRecordIDs)}
+	}
+	var records []uuid.UUID
+	for _, id := range ids {
+		record, err := uuid.Parse(id)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", activityRecordFilter, err)
+		}
+		records = append(records, record)
+	}
+	return modules, records, nil
 }
 
 // parsePaginationParams extracts the standard ?cursor= and
@@ -183,6 +228,7 @@ func projectAuditEventsPage(p pagination.Page[query.AuditEventView]) ListAuditEv
 		Events:     events,
 		HasMore:    p.HasMore,
 		NextCursor: p.NextCursor,
+		Sort:       query.AuditFeedSort,
 	}
 }
 

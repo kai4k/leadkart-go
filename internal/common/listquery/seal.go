@@ -7,6 +7,7 @@ import (
 	"hash/maphash"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 )
@@ -99,7 +100,7 @@ func refuseSpec(key, reason string) error {
 }
 
 // fingerprint hashes every field of the spec: the key, the route, each sort (key, direction, kind),
-// each view and its sorts (in any map order), the filters and the page keys. Each string is
+// each view and its sorts (in any map order), the filters, the page keys and the url values. Each string is
 // length-prefixed, so no two different specs write the same bytes.
 func (s *ListSpec) fingerprint() uint64 {
 	var h maphash.Hash
@@ -124,6 +125,15 @@ func (s *ListSpec) fingerprint() uint64 {
 	}
 	writeUint(&h, uint64(len(s.ViewSorts)))
 	writeUint(&h, views)
+	writeUint(&h, uint64(len(s.URLValues)))
+	for _, key := range slices.Sorted(maps.Keys(s.URLValues)) {
+		p := s.URLValues[key]
+		writeString(&h, key)
+		writeUint(&h, uint64(p.kind))
+		writeStrings(&h, p.values)
+		writeString(&h, strconv.FormatInt(p.min, 10))
+		writeString(&h, strconv.FormatInt(p.max, 10))
+	}
 	return h.Sum64()
 }
 

@@ -360,7 +360,7 @@ Answer order on every route below: 401, 403, 400, 404 (unknown or outside the sc
 | `POST /crm/leads/bulk-assign` | Moves leads to one member. Body `{ to_assignee_membership_id, reason, lead_ids[] (up to 500) }` or `{ to_assignee_membership_id, reason, from_assignee_membership_id, stages[]? }`; never both. Every stage moves. One transaction; one history row per lead, the rows share `batch_id`; the previous assignee's pending reminders move with each lead. Answer `200 { batch_id, assigned, skipped: [{ lead_id, code: "lead_not_found" }], remaining }`: `remaining` counts further matching leads of the source member (capped at 500), so call again while it is above zero. A lead already with the target counts as assigned. Gate `crm.leads.assign`; own envelope, not a lead (ADR 0074 section 4). | 400 `invalid_body`, `invalid_membership_id`, `invalid_lead_id`, `invalid_selection`, `too_many_leads`, `invalid_stage`; 403 `forbidden` (source member outside the scope); 422 `reason_required`, `assignee_not_eligible` (the whole call) | The leaver screen's "move everything to ..." button; repeat while `remaining` is above zero. |
 | `GET /crm/reminders` | A reminder is visible exactly when its lead is: the list holds the reminders on leads in the caller's lead scope, whoever each reminds. `?assignee=` (the member a reminder reminds) only narrows; a member outside the scope finds nothing and is no longer a `403`. New `?responsible=me`: the reminders that remind the caller plus those of every leaver in the caller's scope whose effective manager (the nearest active member above them) is the caller, until the leaver's leads are reassigned. | 400 `invalid_responsible` (any other value) | Use `responsible=me` for "my reminders" on Home so a leaver's reminders reach their manager. |
 | `POST /crm/reminders/{id}/sent`, `/cancel` | Follow the reminder's lead scope, not the reminder's assignee. Still `204`. | 404 `reminder_not_found` | none |
-| `GET /tasks/work-items` | Three tiers by permission. Own: the tasks assigned to the caller plus the ones the caller assigned to others. New `tasks.work_items.read_team` (Team Lead and the manager roles by default): the caller's whole reporting subtree, leavers included. `tasks.work_items.read_all` (and `tenant.admin`): the company. `?assignee=` outside the scope stays `403`. | 403 `forbidden`; 500 if the scope cannot be resolved (never an empty list) | none |
+| `GET /tasks/work-items` | Three tiers by permission. Own: the tasks assigned to the caller plus the ones the caller assigned to others. New `tasks.work_items.read_team` (Team Lead and the manager roles by default): the caller's whole reporting subtree, leavers included. `tasks.work_items.read_all` (and `tenant.admin`): the company. `?assignee=` and `?team=` only narrow: one outside the scope is not refused, it keeps just what the caller already sees (tasks they assigned), so rows or an empty page. | 500 if the scope cannot be resolved (never an empty list) | none |
 | `GET /tasks/work-items/dashboard` | `include_team=true` needs `tasks.work_items.read_team` or `read_all` and counts the caller's scope: the reporting subtree for a team caller, the whole company for an all-scope caller. | 403 `forbidden` | none |
 | `GET /tasks/work-items/{id}`, `POST .../start`, `/complete`, `/cancel`, `/reassign` | Scoped like the list (own includes "assigned by me"). A work item outside the scope is `404 work_item_not_found` on the detail and on every write, and the command does not run. A manager acts downward on a report's task. Answers unchanged (`200` work item, `204` for a writer who cannot read it, ADR 0074). | 404 `work_item_not_found` | none |
 | `POST /tasks/work-items/{id}/reassign` | The target must be a current member (active or switched off, not one who has left) inside the actor's scope (the actor and their subtree, or any current member for an all-scope actor). `422 assignee_not_eligible` replaces `403 reassign_forbidden` and `422 assignee_inactive` on this route (create keeps `422 assignee_inactive`, which now means the assignee has left; a switched-off member is accepted). | 404 before 422 `assignee_not_eligible` | Offer only eligible people. |
@@ -1936,6 +1936,21 @@ The document routes (printing and share links, above) now have four kinds; befor
 Each is A4 portrait on the company's letterhead (profile, drug licences in force on the document's date, logo,
 signature and contacts from the document settings). Put Print and Share on the four detail screens.
 
+## 5bs. Approvals queue: oldest first, filter by requester and date (branch `feat/w3-lists-5-e`, 2026-12-19; W3 lists plan 5, E5)
+
+- **`GET /permission-requests?role=approver` is on the shared list grammar** (key `identity.permission_requests`). **The default order is now oldest first** (`sort=created:asc`); `created:desc` is offered. The answer carries `sort` (both roles).
+- **Filters** (approver only): `requester` (membership ids, repeatable, at most 25), `created_from`, `created_to` (business days, `to` inclusive). Refusals: `400 invalid_sort`, `invalid_filter`, `invalid_created_from`, `invalid_created_to`, `invalid_created_range`, `invalid_cursor`. A requester outside what the caller may decide answers an empty page.
+- A cursor belongs to its sort; a cursor issued before this change is refused. **Keep asking while `has_more` is true**: a page may be short or empty.
+- `role=requester`: newest first, `sort: "created:desc"`, no filters. `sort` is now read: `created:asc` is `400 sort_not_offered` and an unknown value `400 invalid_sort` (before, both were ignored).
+
+## 5bt. Activity: filter by module and by record (branch `feat/w3-lists-5-e`, 2026-12-19; W3 lists plan 5, E2)
+
+`GET /api/v1/tenants/{tenantId}/audit/events` takes `module` (repeated; one of the areas in the OpenAPI enum), `record_id` (repeated, at most 20 ids; history of a lead and its merged losers) and `sort=created:desc` (the only one). The response adds `sort`. `record_id` matches a row whose request path names that id (first or second id of the route), so creates, whose path holds no id, are not in a record's history. A page may be short or empty with `has_more` true (module or actor filter over a long trail): keep loading. Cursors issued before this release are refused (`400 invalid_cursor`): restart from page 1. Refusals: `400 invalid_sort`, `invalid_filter`, `too_many_values`.
+
+## 5bu. Tasks: filters and three orders (branch `feat/w3-lists-5-e`, 2026-12-19; W3 lists plan 5, E4)
+
+`GET /api/v1/tasks/work-items` takes `state`, `type`, `priority` and `assignee` (each repeated), `team` (one membership id: that member and everyone under them, added to any `assignee`), `due_from` / `due_to` (dates, business days, inclusive) and `sort=due:asc` (default), `created:desc` or `priority:desc` (within a priority the latest due first). `lead_id`, `open`, `batch_id`, `due_before`, `due_after` stay. The response adds `sort`. **The default order changed from latest due first to soonest due first**, and cursors issued before this release are refused (`400 invalid_cursor`): restart from page 1. A page may be short or empty with `has_more` true: keep loading. An `assignee` outside the caller's scope is still 403; a `team` outside it reads nothing. Refusals: `400 invalid_sort`, `invalid_filter`, `too_many_values`, `invalid_cursor`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -2013,6 +2028,11 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `POST /api/v1/auth/company-switches` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/auth/me/preferences` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `PUT /api/v1/auth/me/preferences` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `GET /api/v1/saved-views` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/saved-views` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `PATCH /api/v1/saved-views/{viewId}` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/saved-views/{viewId}/archivals` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `PUT /api/v1/saved-view-defaults` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `DELETE /api/v1/auth/sessions/{familyId}` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `DELETE /api/v1/auth/sessions` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/tenants` | any of `identity.tenants.view`, `platform.tenants.view` | ignored: the header is never read, the route is always the caller's own |
@@ -2105,3 +2125,42 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 <!-- route-gates:end -->
 - **Fix wave 4: `search_too_broad` answers `400` on every list (AC3b I8).** `GET /crm/leads?name=` and `GET /crm/reminders?name=|phone=` answered `422 search_too_broad` while `GET /orders/receipts` and `GET /purchase/payments` answered `400`; all four are now `400 search_too_broad` (the list query refusal: the same code in the same shape). The web shows "type more of the name" on the code, never the status, so no copy changes; a client that branched on `422` for the two CRM lists branches on `400`. A search of receipts or payments that is a complete number (`RCT-1000`, `PAY-1000`) is answered even when other numbers start with it, and one narrowed by a customer, an order or a supplier over a broad prefix is still refused.
 
+
+## 5bv. Saved list views (lists lane E3)
+
+A member saves how a list looks and opens it again. Views are `private` or `team` (the creator and everyone who reports to them, at any depth), archived and never deleted, at most 50 per person per list, one default per person per list.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/v1/saved-views?list_key=` | | `200 {items: [{id, name, visibility, mine, is_default, payload, created_by_membership_id, updated_at}]}` |
+| `POST /api/v1/saved-views` | `{list_key, name, visibility, payload}` | `201 {id}` |
+| `PATCH /api/v1/saved-views/{viewId}` | any of `{name, visibility, payload}` | `204` (creator only; anyone else `404`) |
+| `POST /api/v1/saved-views/{viewId}/archivals` | | `204` (creator or company admin; repeating succeeds) |
+| `PUT /api/v1/saved-view-defaults` | `{list_key, view_id}` (`view_id: null` clears) | `200`, the list as the GET answers it |
+
+`payload`: `{v: 1, layout: "list"|"register", sort?: "key:asc|desc", url?: {name: string|string[]}, page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB, no other keys. `sort` must be one the list offers (drop a stale one before saving). `url` takes only the keys and value kinds in the table below; other keys are rejected (typed text such as `q`, `search`, `phone`, `name`; `city`, `district`, `state_geo`, `category`, `carrier`, `manufacturer`, `dosage_form`, `product_range`, `failure_reason` and similar free facets; `record_id`; the member keys, which belong in `page`; `view`, `role`, cursors), as is a value not of its key's kind. The web must leave such filters out of the payload: one of them refuses the whole save. A date-time has at most 3 fraction digits (`toISOString` is fine). The two web-only lists store no `url`. Each array element is checked; a comma-joined string is not split. `page` takes only the member keys the list declares, as lower-case UUIDs. `columns` are at most 64 unique column ids matching `^[A-Za-z][A-Za-z0-9_.-]{0,59}$`. Anything else is `422 invalid_payload`. Keys may come back in another order.
+
+Kinds: enum = the operation's own values; date = `YYYY-MM-DD`; instant = RFC 3339 with at most 3 fraction digits; bool = `"true"`/`"false"`; int = digits, no sign or leading zero, within range; id = lower-case record UUID. All values are JSON strings.
+
+| list | storable `url` keys |
+| --- | --- |
+| `crm.leads` | enum `stage`, `temperature`, `source`, `business_type`, `medicine_system`, `follow_up`, `state` (current GST state code); int `pincode` (100000–999999); date `created_from/to`, `converted_from/to`, `last_contacted_from/to`, `not_contacted_since`; bool `has_phone`, `has_gst`, `has_drug_licence` |
+| `crm.follow_ups` | enum `due`, `type`; date `due_from/to` |
+| `orders.receipts` | enum `status`, `method`; date `received_from/to`; id `customer_lead_id`, `order_id` |
+| `inventory.products` | enum `status`, `missing`; bool `low_stock`, `out_of_stock`, `quarantined`, `own_brand`; id `schedule`, `gst_rate`; digits `hsn` (1–8); int `expiring_within_days` (0–36500) |
+| `inventory.batches` | id `product_id`; enum `status`; bool `has_stock`; int `expiring_within_days` (0–36500); date `expiry_from/to` |
+| `inventory.movements` | enum `type`; id `product_id`, `batch_id`; date `occurred_from/to` |
+| `dispatch.consignment_notes` | enum `status`; date `created_from/to`, `dispatched_from/to` |
+| `purchase.supplier_payments` | enum `status`, `method`; date `paid_from/to`; id `supplier_id` |
+| `identity.permission_requests` | date `created_from/to` |
+| `identity.activity` | instant `from`, `to`; enum `module` |
+| `tasks.work_items` | enum `state`, `type`, `priority`; id `lead_id`, `batch_id`; bool `open`; instant `due_before/after`; date `due_from/to` |
+| `platform.catalogue_leads` | enum `listing_state`, `availability`, `tier`, `verified_via`; bool `gst_verified`; date `verified_from/to` |
+| `platform.unverified_contacts` | enum `state`; bool `callback_due`; date `created_from/to` |
+| `platform.lead_entitlements` | enum `mode`; bool `ended` |
+| `platform.marketplace_leads` | int `pincode_prefix` (100–999), `price_min/max` (0–999999999), `slots_min` (1–1000); enum `business_type`, `medicine_system`, `order_value`, `buy_timeline`, `tier`, `verified_within_days`; bool `has_drug_licence`, `has_gst`, `gst_verified`, `exclusive` |
+| `platform.marketplace_purchases` | enum `state`, `pricing_mode`, `tier`; date `purchased_from/to` |
+| `platform.lead_wallet_entries` | enum `kind`; date `at_from/to` |
+| other lists | none |
+
+Errors: `422 unknown_list | invalid_name | invalid_visibility | invalid_payload | payload_too_large | too_many_views`, `409 view_name_taken` (POST and PATCH: one live name per person per list, whatever the case; archiving frees it), `404 view_not_found`, `400 invalid_view_id`, `403 forbidden` for a write with no membership. No permission gates these routes. `X-Tenant-Id` is ignored: a member (or operator) always sees and writes their own views in their own company, whatever scope is entered.

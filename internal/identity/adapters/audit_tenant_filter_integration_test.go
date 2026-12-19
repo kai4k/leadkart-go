@@ -79,7 +79,7 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 
 	list := func(f audit.TenantFilter) []uuid.UUID {
 		t.Helper()
-		rows, err := reader.ListByTenant(t.Context(), uuid.MustParse(tn.String()), f, pagination.FirstPageSortValue(), uuid.Max, 100)
+		rows, _, err := reader.ListByTenant(t.Context(), uuid.MustParse(tn.String()), f, pagination.FirstPageSortValue(), uuid.Max, 100)
 		require.NoError(t, err)
 		out := make([]uuid.UUID, 0, len(rows))
 		for _, r := range rows {
@@ -100,8 +100,8 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 	require.Equal(t, []uuid.UUID{l1}, list(audit.TenantFilter{ActorMembershipID: mid(leaverM), To: t0.Add(2 * time.Hour)}), "actor and time combine")
 }
 
-// The actor-filtered feed statement, as it ships (ListAuditEventsByTenantPage, planned for one member
-// of the company), must read the (tenant_id, user_id, occurred_at_utc) index.
+// The actor-filtered feed statement, as it ships (WalkAuditEventsByActor, planned for one member's
+// person), must read the (tenant_id, user_id, occurred_at_utc) index.
 func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // serial: it ANALYZEs a shared table
 	pool := repoFixture(t)
 	tn, member, user := ids.NewV7(), ids.NewV7(), ids.NewV7()
@@ -145,10 +145,10 @@ func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // seri
 	// only a warning, which left the plan to whatever statistics an earlier test had left behind
 	sharedPG.Analyze(t, "common.audit_log_entry", "identity.tenant_memberships")
 
-	st := pgtest.ShippedStatement(t, "sql/audit.sql", "ListAuditEventsByTenantPage")
+	st := pgtest.ShippedStatement(t, "sql/audit.sql", "WalkAuditEventsByActor")
 	args := st.Args(t, nil, map[string]any{
-		"tenant_id": tn.String(), "actor_membership_id": member.String(),
-		"before_occurred": pagination.FirstPageSortValue(), "before_id": uuid.Max.String(), "limit": 51,
+		"walk_tenant": tn.String(), "actor_person_id": user.String(), "modules": []string{}, "from_at": nil, "to_at": nil,
+		"cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String(), "has_residual": true, "scan_budget": pagination.ScanBudget, "page_size": 51,
 	})
 	// the reader runs under platform scope (the table has no RLS; the member is resolved through RLS'd memberships)
 	dbtx, err := pool.Begin(t.Context())

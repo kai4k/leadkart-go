@@ -99,6 +99,13 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		// the token's subject is the only person it can reach, so it needs no permission.
 		mux.Handle("GET /api/v1/auth/me/preferences", auth(handleGetPreferences(log, a)))
 		mux.Handle("PUT /api/v1/auth/me/preferences", auth(handlePutPreferences(log, a)))
+		// Saved list views: a member's own, so no permission; the handlers refuse a session
+		// with no membership of the company.
+		mux.Handle("GET /api/v1/saved-views", auth(handleListSavedViews(log, a)))
+		mux.Handle("POST /api/v1/saved-views", auth(handleCreateSavedView(log, a)))
+		mux.Handle("PATCH /api/v1/saved-views/{viewId}", auth(handleUpdateSavedView(log, a)))
+		mux.Handle("POST /api/v1/saved-views/{viewId}/archivals", auth(handleArchiveSavedView(log, a)))
+		mux.Handle("PUT /api/v1/saved-view-defaults", auth(handleSetDefaultSavedView(log, a)))
 		mux.Handle("DELETE /api/v1/auth/sessions/{familyId}", auth(handleRevokeSession(log, a)))
 		mux.Handle("DELETE /api/v1/auth/sessions", auth(handleRevokeAllSessions(log, a)))
 

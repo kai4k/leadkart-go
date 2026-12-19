@@ -20,6 +20,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
 
+//go:generate go run ./worksqlgen/gen
+
 // WorkItemRepository is the pgx/sqlc-backed implementation of
 // [workitem.Repository]. Tenant-scoped — every read/write runs under
 // [pg.TxScopeTenant] so the connection's `app.tenant_id` GUC binds
@@ -159,6 +161,9 @@ func (r *WorkItemRepository) ListPage(
 	cursor pagination.Cursor,
 	pageSize int,
 ) (pagination.Page[*workitem.WorkItem], error) {
+	if filter.Order != "" {
+		return r.listSorted(ctx, tenantID, filter, cursor, pagination.ClampPageSize(pageSize))
+	}
 	clamped := pagination.ClampPageSize(pageSize)
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {

@@ -109,7 +109,13 @@ type ListAuditEventsByTenantQuery struct {
 	// inclusive and To exclusive. Zero values do not filter (ADR 0076 A3).
 	ActorMembershipID membership.ID
 	From, To          time.Time
+	// Modules and RecordIDs keep the rows of those modules and records ([audit.TenantFilter]).
+	Modules   []string
+	RecordIDs []uuid.UUID
 }
+
+// AuditFeedSort is the company feed's only order, newest first; its cursor is bound to it.
+const AuditFeedSort = "created:desc"
 
 // ListAuditEventsByTenantHandler depends on [audit.Reader] only; no
 // pgxpool/pgx/sqlc imports per ADR 0047 boundary discipline.
@@ -139,7 +145,7 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 		return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: parse tenant id: %w", err)
 	}
 
-	filter := audit.TenantFilter{From: q.From, To: q.To}
+	filter := audit.TenantFilter{From: q.From, To: q.To, Modules: q.Modules, RecordIDs: q.RecordIDs}
 	if !q.ActorMembershipID.IsZero() {
 		if filter.ActorMembershipID, err = uuid.Parse(q.ActorMembershipID.String()); err != nil {
 			return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: parse actor id: %w", err)
@@ -147,7 +153,7 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 	}
 
 	//nolint:gosec // pageSize capped at 200 by ClampPageSize
-	entries, err := h.reader.ListByTenant(ctx, tenantUUID, filter, beforeAt, beforeID, int32(pageSize+1))
+	entries, stop, err := h.reader.ListByTenant(ctx, tenantUUID, filter, beforeAt, beforeID, int32(pageSize+1))
 	if err != nil {
 		return pagination.Page[AuditEventView]{}, fmt.Errorf("list_audit_by_tenant: %w", err)
 	}
@@ -160,8 +166,12 @@ func (h ListAuditEventsByTenantHandler) Handle(ctx context.Context, q ListAuditE
 			views[i].ActorID = ""
 		}
 	}
-	page, err := pagination.BuildPage(views, pageSize, pagination.BindTenant(pagination.ListIdentityAuditEvents, q.TenantID), func(v AuditEventView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.OccurredAt, ID: v.ID}
+	var resume *pagination.Cursor
+	if stop != nil {
+		resume = &pagination.Cursor{Key: AuditFeedSort, SortValue: stop.At, ID: stop.ID.String()}
+	}
+	page, err := pagination.BuildWalkPage(views, pageSize, resume, pagination.BindTenant(pagination.ListIdentityAuditEvents, q.TenantID), func(v AuditEventView) pagination.Cursor {
+		return pagination.Cursor{Key: AuditFeedSort, SortValue: v.OccurredAt, ID: v.ID}
 	})
 	if err != nil {
 		return pagination.Page[AuditEventView]{}, err

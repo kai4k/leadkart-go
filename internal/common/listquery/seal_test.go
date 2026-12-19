@@ -27,6 +27,7 @@ func sealSpec(name string) *ListSpec {
 		ViewSorts: map[string][]string{"archived": {"name:asc"}},
 		Filters:   []string{"owner", "team"},
 		PageKeys:  []string{"owner"},
+		URLValues: map[string]Param{"stage": Enum("new"), "slots": Number(1, 9)},
 	}
 }
 
@@ -116,21 +117,25 @@ func TestSeal_ACopyIsRefused(t *testing.T) {
 func TestSeal_AMutationAfterSealIsRefused(t *testing.T) {
 	t.Parallel()
 	for name, mutate := range map[string]func(*ListSpec){
-		"Key":              func(s *ListSpec) { s.Key += "_x" },
-		"Route":            func(s *ListSpec) { s.Route = "GET /api/v1/other" },
-		"Sorts appended":   func(s *ListSpec) { s.Sorts = append(s.Sorts, SortOption{Sort: Sort{Key: "name", Dir: Desc}}) },
-		"Sorts truncated":  func(s *ListSpec) { s.Sorts = s.Sorts[:1] },
-		"a sort's key":     func(s *ListSpec) { s.Sorts[1].Sort.Key = "city" },
-		"a sort's dir":     func(s *ListSpec) { s.Sorts[0].Sort.Dir = Asc },
-		"a sort's kind":    func(s *ListSpec) { s.Sorts[0].Kind = pagination.ValueText },
-		"a view added":     func(s *ListSpec) { s.ViewSorts["handover"] = []string{"created:desc"} },
-		"a view removed":   func(s *ListSpec) { delete(s.ViewSorts, "archived") },
-		"a view's sorts":   func(s *ListSpec) { s.ViewSorts["archived"][0] = "created:desc" },
-		"a view renamed":   func(s *ListSpec) { s.ViewSorts["archive"] = s.ViewSorts["archived"]; delete(s.ViewSorts, "archived") },
-		"Filters appended": func(s *ListSpec) { s.Filters = append(s.Filters, "city") },
-		"a filter":         func(s *ListSpec) { s.Filters[0] = "seller" },
-		"PageKeys":         func(s *ListSpec) { s.PageKeys = append(s.PageKeys, "team") },
-		"a page key":       func(s *ListSpec) { s.PageKeys[0] = "team" },
+		"Key":               func(s *ListSpec) { s.Key += "_x" },
+		"Route":             func(s *ListSpec) { s.Route = "GET /api/v1/other" },
+		"Sorts appended":    func(s *ListSpec) { s.Sorts = append(s.Sorts, SortOption{Sort: Sort{Key: "name", Dir: Desc}}) },
+		"Sorts truncated":   func(s *ListSpec) { s.Sorts = s.Sorts[:1] },
+		"a sort's key":      func(s *ListSpec) { s.Sorts[1].Sort.Key = "city" },
+		"a sort's dir":      func(s *ListSpec) { s.Sorts[0].Sort.Dir = Asc },
+		"a sort's kind":     func(s *ListSpec) { s.Sorts[0].Kind = pagination.ValueText },
+		"a view added":      func(s *ListSpec) { s.ViewSorts["handover"] = []string{"created:desc"} },
+		"a view removed":    func(s *ListSpec) { delete(s.ViewSorts, "archived") },
+		"a view's sorts":    func(s *ListSpec) { s.ViewSorts["archived"][0] = "created:desc" },
+		"a view renamed":    func(s *ListSpec) { s.ViewSorts["archive"] = s.ViewSorts["archived"]; delete(s.ViewSorts, "archived") },
+		"Filters appended":  func(s *ListSpec) { s.Filters = append(s.Filters, "city") },
+		"a filter":          func(s *ListSpec) { s.Filters[0] = "seller" },
+		"PageKeys":          func(s *ListSpec) { s.PageKeys = append(s.PageKeys, "team") },
+		"a page key":        func(s *ListSpec) { s.PageKeys[0] = "team" },
+		"a url key added":   func(s *ListSpec) { s.URLValues["city"] = Date() },
+		"a url key's kind":  func(s *ListSpec) { s.URLValues["stage"] = Bool() },
+		"a url key's enum":  func(s *ListSpec) { s.URLValues["stage"].values[0] = "lost" },
+		"a url key's bound": func(s *ListSpec) { s.URLValues["slots"] = Number(1, 10) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

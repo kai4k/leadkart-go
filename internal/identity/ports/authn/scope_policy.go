@@ -35,6 +35,10 @@ var scopeIgnoreTable = func() *http.ServeMux {
 	// The caller's own notification inbox (recipient = the caller's membership).
 	ignore("/api/v1/notifications")
 	ignore("/api/v1/notifications/")
+	// The caller's own saved list views, like the inbox.
+	ignore("/api/v1/saved-views")
+	ignore("/api/v1/saved-views/")
+	ignore("/api/v1/saved-view-defaults")
 	// Tenant onboarding creates a NEW tenant; there is no target tenant.
 	ignore("POST /api/v1/tenants")
 	// Platform-wide lookups with no effective tenant: slug resolution and the

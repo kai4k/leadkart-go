@@ -11,76 +11,165 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const listAuditEventsByTenantPage = `-- name: ListAuditEventsByTenantPage :many
+const getAuditActorPerson = `-- name: GetAuditActorPerson :many
 
-SELECT id, action, user_id, tenant_id, correlation_id,
-       occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
-       act_operator_id, act_session_id, act_reason
-FROM   common.audit_log_entry
-WHERE  tenant_id = $1::uuid
-AND    action NOT LIKE '%.policy\_republished.v1'
-AND    action NOT IN ('platform.scope.read', 'platform.scope.write')
-AND    ($2::uuid IS NULL OR user_id = (
-           SELECT m.person_id FROM identity.tenant_memberships m
-           WHERE  m.id = $2::uuid AND m.tenant_id = $1::uuid))
-AND    ($3::timestamptz IS NULL OR occurred_at_utc >= $3::timestamptz)
-AND    ($4::timestamptz IS NULL OR occurred_at_utc < $4::timestamptz)
-AND    (occurred_at_utc, id) < ($5::timestamptz, $6::uuid)
-ORDER  BY occurred_at_utc DESC, id DESC
-LIMIT  $7
+SELECT person_id FROM identity.tenant_memberships
+WHERE  id = $1::uuid AND tenant_id = $2::uuid
 `
 
-type ListAuditEventsByTenantPageParams struct {
-	TenantID          pgtype.UUID
-	ActorMembershipID pgtype.UUID
-	FromAt            pgtype.Timestamptz
-	ToAt              pgtype.Timestamptz
-	BeforeOccurred    pgtype.Timestamptz
-	BeforeID          pgtype.UUID
-	Limit             int32
+type GetAuditActorPersonParams struct {
+	MembershipID pgtype.UUID
+	TenantID     pgtype.UUID
 }
 
-// Audit-log read queries — common.audit_log_entry.
-//
-// The table is auto-written per command by the Watermill
-// AuditLoggingMiddleware (per ADR 0027 outbox-doubles-as-audit + the
-// additive common audit table from migration
-// 20260507000001). Reads here are operator-facing — keyset paginated
-// per ADR 0038 + filtered by tenant_id / user_id / action.
-//
-// Cross-tenant queries run under TxScopePlatform (the table has no
-// RLS); per-tenant queries also run under platform scope so the
-// handler explicitly authorises before dispatching.
-// Keyset-paginated tenant-scoped events. Backed by
-// idx_audit_log_entry_tenant_occurred (tenant_id, occurred_at_utc DESC)
-// WHERE tenant_id IS NOT NULL.
-//
-// Cursor predicate: (occurred_at_utc, id) < ($2, $3) for tuple tie-
-// break. First page sentinel: future timestamp + max UUID.
-// A re-announcement of an unchanged stored state (the daily anti-entropy job) is
-// not an event in the tenant timeline.
-// What LeadKart staff read in the company is not the company's timeline: those rows are read
-// through the platform-access route (ADR 0076 P5, ListPlatformAccessPage).
-// ADR 0076 A3: what one member did, active or not. The member is resolved to the acting person
-// inside THIS tenant (a membership of another company resolves to nothing, so it matches nothing).
-// Backed by idx_audit_tenant_user_time (tenant_id, user_id, occurred_at_utc DESC).
-func (q *Queries) ListAuditEventsByTenantPage(ctx context.Context, arg ListAuditEventsByTenantPageParams) ([]CommonAuditLogEntry, error) {
-	rows, err := q.db.Query(ctx, listAuditEventsByTenantPage,
+// END generated
+// The person behind a membership of THIS company; a membership of another one resolves to nothing.
+func (q *Queries) GetAuditActorPerson(ctx context.Context, arg GetAuditActorPersonParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, getAuditActorPerson, arg.MembershipID, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var person_id pgtype.UUID
+		if err := rows.Scan(&person_id); err != nil {
+			return nil, err
+		}
+		items = append(items, person_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditEventIDsByRecord = `-- name: ListAuditEventIDsByRecord :many
+SELECT p.id, p.occurred_at_utc
+FROM  (
+    (SELECT id, occurred_at_utc
+     FROM   common.audit_log_entry
+     WHERE  tenant_id = $1::uuid
+     AND    record_id = $2::uuid
+     AND    action NOT IN ('platform.scope.read', 'platform.scope.write')
+     AND    action NOT LIKE '%.policy\_republished.v1'
+     AND    (cardinality($3::text[]) = 0 OR module = ANY($3::text[]))
+     AND    ($4::uuid IS NULL OR user_id = $4::uuid)
+     AND    occurred_at_utc >= coalesce($5::timestamptz, '-infinity'::timestamptz)
+     AND    occurred_at_utc < coalesce($6::timestamptz, 'infinity'::timestamptz)
+     AND    (occurred_at_utc, id) < ($7::timestamptz, $8::uuid)
+     ORDER  BY occurred_at_utc DESC, id DESC
+     LIMIT  $9::int)
+    UNION ALL
+    (SELECT id, occurred_at_utc
+     FROM   common.audit_log_entry
+     WHERE  tenant_id = $1::uuid
+     AND    sub_record_id = $2::uuid
+     AND    action NOT IN ('platform.scope.read', 'platform.scope.write')
+     AND    action NOT LIKE '%.policy\_republished.v1'
+     AND    (cardinality($3::text[]) = 0 OR module = ANY($3::text[]))
+     AND    ($4::uuid IS NULL OR user_id = $4::uuid)
+     AND    occurred_at_utc >= coalesce($5::timestamptz, '-infinity'::timestamptz)
+     AND    occurred_at_utc < coalesce($6::timestamptz, 'infinity'::timestamptz)
+     AND    (occurred_at_utc, id) < ($7::timestamptz, $8::uuid)
+     ORDER  BY occurred_at_utc DESC, id DESC
+     LIMIT  $9::int)
+) p
+ORDER  BY p.occurred_at_utc DESC, p.id DESC
+LIMIT  $9::int
+`
+
+type ListAuditEventIDsByRecordParams struct {
+	TenantID      pgtype.UUID
+	Record        pgtype.UUID
+	Modules       []string
+	ActorPersonID pgtype.UUID
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	CursorAt      pgtype.Timestamptz
+	CursorID      pgtype.UUID
+	PageSize      int32
+}
+
+type ListAuditEventIDsByRecordRow struct {
+	ID            pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+}
+
+// The newest rows of one record, as either id of its route. The reader asks once per record (at most 20) with
+// custom plans and merges: joined to a list of records, the planner knows no record's size and sorts a heavy
+// one's whole history.
+func (q *Queries) ListAuditEventIDsByRecord(ctx context.Context, arg ListAuditEventIDsByRecordParams) ([]ListAuditEventIDsByRecordRow, error) {
+	rows, err := q.db.Query(ctx, listAuditEventIDsByRecord,
 		arg.TenantID,
-		arg.ActorMembershipID,
+		arg.Record,
+		arg.Modules,
+		arg.ActorPersonID,
 		arg.FromAt,
 		arg.ToAt,
-		arg.BeforeOccurred,
-		arg.BeforeID,
-		arg.Limit,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.PageSize,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CommonAuditLogEntry
+	var items []ListAuditEventIDsByRecordRow
 	for rows.Next() {
-		var i CommonAuditLogEntry
+		var i ListAuditEventIDsByRecordRow
+		if err := rows.Scan(&i.ID, &i.OccurredAtUtc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditEventsByIDs = `-- name: ListAuditEventsByIDs :many
+SELECT id, action, user_id, tenant_id, correlation_id,
+       occurred_at_utc, duration_ms, succeeded, failure_reason, payload,
+       act_operator_id, act_session_id, act_reason
+FROM   common.audit_log_entry
+WHERE  id = ANY($1::uuid[])
+AND    coalesce(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid) = $2::uuid
+`
+
+type ListAuditEventsByIDsParams struct {
+	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+type ListAuditEventsByIDsRow struct {
+	ID            pgtype.UUID
+	Action        string
+	UserID        pgtype.UUID
+	TenantID      pgtype.UUID
+	CorrelationID pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+	DurationMs    int64
+	Succeeded     bool
+	FailureReason *string
+	Payload       []byte
+	ActOperatorID pgtype.UUID
+	ActSessionID  pgtype.UUID
+	ActReason     *string
+}
+
+// The rows of one page's ids, in no order. The tenant check is written so that no index can serve it: the
+// primary key does.
+func (q *Queries) ListAuditEventsByIDs(ctx context.Context, arg ListAuditEventsByIDsParams) ([]ListAuditEventsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listAuditEventsByIDs, arg.Ids, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAuditEventsByIDsRow
+	for rows.Next() {
+		var i ListAuditEventsByIDsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Action,
@@ -124,10 +213,26 @@ type ListAuditEventsByUserPageParams struct {
 	Limit          int32
 }
 
+type ListAuditEventsByUserPageRow struct {
+	ID            pgtype.UUID
+	Action        string
+	UserID        pgtype.UUID
+	TenantID      pgtype.UUID
+	CorrelationID pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+	DurationMs    int64
+	Succeeded     bool
+	FailureReason *string
+	Payload       []byte
+	ActOperatorID pgtype.UUID
+	ActSessionID  pgtype.UUID
+	ActReason     *string
+}
+
 // Keyset-paginated user-scoped events. Backed by
 // idx_audit_log_entry_user_occurred (user_id, occurred_at_utc DESC)
 // WHERE user_id IS NOT NULL.
-func (q *Queries) ListAuditEventsByUserPage(ctx context.Context, arg ListAuditEventsByUserPageParams) ([]CommonAuditLogEntry, error) {
+func (q *Queries) ListAuditEventsByUserPage(ctx context.Context, arg ListAuditEventsByUserPageParams) ([]ListAuditEventsByUserPageRow, error) {
 	rows, err := q.db.Query(ctx, listAuditEventsByUserPage,
 		arg.UserID,
 		arg.BeforeOccurred,
@@ -138,9 +243,9 @@ func (q *Queries) ListAuditEventsByUserPage(ctx context.Context, arg ListAuditEv
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CommonAuditLogEntry
+	var items []ListAuditEventsByUserPageRow
 	for rows.Next() {
-		var i CommonAuditLogEntry
+		var i ListAuditEventsByUserPageRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Action,
@@ -191,10 +296,26 @@ type ListPlatformAccessPageParams struct {
 	Limit          int32
 }
 
+type ListPlatformAccessPageRow struct {
+	ID            pgtype.UUID
+	Action        string
+	UserID        pgtype.UUID
+	TenantID      pgtype.UUID
+	CorrelationID pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+	DurationMs    int64
+	Succeeded     bool
+	FailureReason *string
+	Payload       []byte
+	ActOperatorID pgtype.UUID
+	ActSessionID  pgtype.UUID
+	ActReason     *string
+}
+
 // The platform-access trail (ADR 0076 P4/P5): one row per request an operator ran in a
 // foreign company. Keyset-paginated like the other audit reads; every filter is optional.
 // Backed by idx_audit_action_time (action, occurred_at_utc DESC).
-func (q *Queries) ListPlatformAccessPage(ctx context.Context, arg ListPlatformAccessPageParams) ([]CommonAuditLogEntry, error) {
+func (q *Queries) ListPlatformAccessPage(ctx context.Context, arg ListPlatformAccessPageParams) ([]ListPlatformAccessPageRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformAccessPage,
 		arg.OperatorID,
 		arg.TenantID,
@@ -208,9 +329,9 @@ func (q *Queries) ListPlatformAccessPage(ctx context.Context, arg ListPlatformAc
 		return nil, err
 	}
 	defer rows.Close()
-	var items []CommonAuditLogEntry
+	var items []ListPlatformAccessPageRow
 	for rows.Next() {
-		var i CommonAuditLogEntry
+		var i ListPlatformAccessPageRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Action,
@@ -225,6 +346,341 @@ func (q *Queries) ListPlatformAccessPage(ctx context.Context, arg ListPlatformAc
 			&i.ActOperatorID,
 			&i.ActSessionID,
 			&i.ActReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkAuditEventsByActor = `-- name: WalkAuditEventsByActor :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.occurred_at_utc, x.action, x.module, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS occurred_at_utc, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.occurred_at_utc, s.action, s.module, COALESCE((s.action NOT LIKE '%.policy\_republished.v1'
+            AND s.action NOT IN ('platform.scope.read', 'platform.scope.write')
+            AND (cardinality($4::text[]) = 0 OR s.module = ANY($4::text[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, occurred_at_utc, action, module
+                 FROM   common.audit_log_entry
+                 WHERE  tenant_id = $5::uuid
+             AND    coalesce(user_id, '00000000-0000-0000-0000-000000000000'::uuid) = $6::uuid
+             AND    occurred_at_utc >= coalesce($7::timestamptz, '-infinity'::timestamptz)
+             AND    occurred_at_utc < coalesce($8::timestamptz, 'infinity'::timestamptz)
+                 AND    (occurred_at_utc, id) < (c.occurred_at_utc, c.id)
+                 ORDER  BY occurred_at_utc DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.occurred_at_utc, x.action, x.module, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.occurred_at_utc, s.action, s.module, COALESCE((s.action NOT LIKE '%.policy\_republished.v1'
+            AND s.action NOT IN ('platform.scope.read', 'platform.scope.write')
+            AND (cardinality($4::text[]) = 0 OR s.module = ANY($4::text[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, occurred_at_utc, action, module
+                 FROM   common.audit_log_entry
+                 WHERE  tenant_id = $5::uuid
+             AND    coalesce(user_id, '00000000-0000-0000-0000-000000000000'::uuid) = $6::uuid
+             AND    occurred_at_utc >= coalesce($7::timestamptz, '-infinity'::timestamptz)
+             AND    occurred_at_utc < coalesce($8::timestamptz, 'infinity'::timestamptz)
+                 AND    (occurred_at_utc, id) < (w.occurred_at_utc, w.id)
+                 ORDER  BY occurred_at_utc DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $9::boolean THEN $1::int + 1 ELSE $10::int END
+    AND    w.m < $10::int
+)
+SELECT t.id, t.occurred_at_utc, t.action, t.module,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.occurred_at_utc, w.action, w.module, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkAuditEventsByActorParams struct {
+	ScanBudget    int32
+	CursorAt      pgtype.Timestamptz
+	CursorID      pgtype.UUID
+	Modules       []string
+	WalkTenant    pgtype.UUID
+	ActorPersonID pgtype.UUID
+	FromAt        pgtype.Timestamptz
+	ToAt          pgtype.Timestamptz
+	HasResidual   bool
+	PageSize      int32
+}
+
+type WalkAuditEventsByActorRow struct {
+	ID            pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+	Action        string
+	Module        *string
+	Matched       bool
+	IsLast        bool
+	Scanned       int64
+	N             int32
+}
+
+// What one person did in the company (ADR 0076 A3): a walk of idx_audit_tenant_user_time.
+func (q *Queries) WalkAuditEventsByActor(ctx context.Context, arg WalkAuditEventsByActorParams) ([]WalkAuditEventsByActorRow, error) {
+	rows, err := q.db.Query(ctx, walkAuditEventsByActor,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Modules,
+		arg.WalkTenant,
+		arg.ActorPersonID,
+		arg.FromAt,
+		arg.ToAt,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkAuditEventsByActorRow
+	for rows.Next() {
+		var i WalkAuditEventsByActorRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OccurredAtUtc,
+			&i.Action,
+			&i.Module,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkAuditEventsByModule = `-- name: WalkAuditEventsByModule :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.occurred_at_utc, x.action, x.module, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS occurred_at_utc, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.occurred_at_utc, s.action, s.module, COALESCE((s.action NOT LIKE '%.policy\_republished.v1'
+            AND s.action NOT IN ('platform.scope.read', 'platform.scope.write')), false)::boolean AS matched
+             FROM (
+                 SELECT id, occurred_at_utc, action, module
+                 FROM   common.audit_log_entry
+                 WHERE  tenant_id = $4::uuid
+             AND    module = $5::text
+             AND    occurred_at_utc >= coalesce($6::timestamptz, '-infinity'::timestamptz)
+             AND    occurred_at_utc < coalesce($7::timestamptz, 'infinity'::timestamptz)
+                 AND    (occurred_at_utc, id) < (c.occurred_at_utc, c.id)
+                 ORDER  BY occurred_at_utc DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.occurred_at_utc, x.action, x.module, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.occurred_at_utc, s.action, s.module, COALESCE((s.action NOT LIKE '%.policy\_republished.v1'
+            AND s.action NOT IN ('platform.scope.read', 'platform.scope.write')), false)::boolean AS matched
+             FROM (
+                 SELECT id, occurred_at_utc, action, module
+                 FROM   common.audit_log_entry
+                 WHERE  tenant_id = $4::uuid
+             AND    module = $5::text
+             AND    occurred_at_utc >= coalesce($6::timestamptz, '-infinity'::timestamptz)
+             AND    occurred_at_utc < coalesce($7::timestamptz, 'infinity'::timestamptz)
+                 AND    (occurred_at_utc, id) < (w.occurred_at_utc, w.id)
+                 ORDER  BY occurred_at_utc DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $8::boolean THEN $1::int + 1 ELSE $9::int END
+    AND    w.m < $9::int
+)
+SELECT t.id, t.occurred_at_utc, t.action, t.module,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.occurred_at_utc, w.action, w.module, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkAuditEventsByModuleParams struct {
+	ScanBudget  int32
+	CursorAt    pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	WalkTenant  pgtype.UUID
+	Module      string
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+	HasResidual bool
+	PageSize    int32
+}
+
+type WalkAuditEventsByModuleRow struct {
+	ID            pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+	Action        string
+	Module        *string
+	Matched       bool
+	IsLast        bool
+	Scanned       int64
+	N             int32
+}
+
+// The feed of one module: a walk of idx_audit_tenant_module_time.
+func (q *Queries) WalkAuditEventsByModule(ctx context.Context, arg WalkAuditEventsByModuleParams) ([]WalkAuditEventsByModuleRow, error) {
+	rows, err := q.db.Query(ctx, walkAuditEventsByModule,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.WalkTenant,
+		arg.Module,
+		arg.FromAt,
+		arg.ToAt,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkAuditEventsByModuleRow
+	for rows.Next() {
+		var i WalkAuditEventsByModuleRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OccurredAtUtc,
+			&i.Action,
+			&i.Module,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkAuditEventsByTenant = `-- name: WalkAuditEventsByTenant :many
+
+
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.occurred_at_utc, x.action, x.module, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS occurred_at_utc, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.occurred_at_utc, s.action, s.module, COALESCE((s.action NOT LIKE '%.policy\_republished.v1'
+            AND s.action NOT IN ('platform.scope.read', 'platform.scope.write')
+            AND (cardinality($4::text[]) = 0 OR s.module = ANY($4::text[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, occurred_at_utc, action, module
+                 FROM   common.audit_log_entry
+                 WHERE  tenant_id = $5::uuid
+             AND    occurred_at_utc >= coalesce($6::timestamptz, '-infinity'::timestamptz)
+             AND    occurred_at_utc < coalesce($7::timestamptz, 'infinity'::timestamptz)
+                 AND    (occurred_at_utc, id) < (c.occurred_at_utc, c.id)
+                 ORDER  BY occurred_at_utc DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.occurred_at_utc, x.action, x.module, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.occurred_at_utc, s.action, s.module, COALESCE((s.action NOT LIKE '%.policy\_republished.v1'
+            AND s.action NOT IN ('platform.scope.read', 'platform.scope.write')
+            AND (cardinality($4::text[]) = 0 OR s.module = ANY($4::text[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, occurred_at_utc, action, module
+                 FROM   common.audit_log_entry
+                 WHERE  tenant_id = $5::uuid
+             AND    occurred_at_utc >= coalesce($6::timestamptz, '-infinity'::timestamptz)
+             AND    occurred_at_utc < coalesce($7::timestamptz, 'infinity'::timestamptz)
+                 AND    (occurred_at_utc, id) < (w.occurred_at_utc, w.id)
+                 ORDER  BY occurred_at_utc DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $8::boolean THEN $1::int + 1 ELSE $9::int END
+    AND    w.m < $9::int
+)
+SELECT t.id, t.occurred_at_utc, t.action, t.module,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.occurred_at_utc, w.action, w.module, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkAuditEventsByTenantParams struct {
+	ScanBudget  int32
+	CursorAt    pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	Modules     []string
+	WalkTenant  pgtype.UUID
+	FromAt      pgtype.Timestamptz
+	ToAt        pgtype.Timestamptz
+	HasResidual bool
+	PageSize    int32
+}
+
+type WalkAuditEventsByTenantRow struct {
+	ID            pgtype.UUID
+	OccurredAtUtc pgtype.Timestamptz
+	Action        string
+	Module        *string
+	Matched       bool
+	IsLast        bool
+	Scanned       int64
+	N             int32
+}
+
+// Audit-log read queries — common.audit_log_entry.
+//
+// The table is auto-written per command by the Watermill
+// AuditLoggingMiddleware (per ADR 0027 outbox-doubles-as-audit + the
+// additive common audit table from migration
+// 20260507000001). Reads here are operator-facing — keyset paginated
+// per ADR 0038 + filtered by tenant_id / user_id / action.
+//
+// Cross-tenant queries run under TxScopePlatform (the table has no
+// RLS); per-tenant queries also run under platform scope so the
+// handler explicitly authorises before dispatching.
+// The company activity feed reads ids first, then the rows. The walks below pick the ids under the list
+// scan budget; the record filter has its own statement.
+// BEGIN generated by internal/identity/adapters/auditsqlgen (go generate ./internal/identity/adapters, then go tool sqlc generate)
+// The company activity feed, newest first: a walk of idx_audit_tenant_time.
+func (q *Queries) WalkAuditEventsByTenant(ctx context.Context, arg WalkAuditEventsByTenantParams) ([]WalkAuditEventsByTenantRow, error) {
+	rows, err := q.db.Query(ctx, walkAuditEventsByTenant,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Modules,
+		arg.WalkTenant,
+		arg.FromAt,
+		arg.ToAt,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkAuditEventsByTenantRow
+	for rows.Next() {
+		var i WalkAuditEventsByTenantRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OccurredAtUtc,
+			&i.Action,
+			&i.Module,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
 		); err != nil {
 			return nil, err
 		}

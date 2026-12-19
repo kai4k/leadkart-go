@@ -29,4 +29,12 @@ var receiptsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "amount", Dir: listquery.Asc}, Kind: pagination.ValueNum},
 	},
 	Filters: []string{"status", "method", "received_from", "received_to", "customer_lead_id", "order_id", "q"},
+	URLValues: map[string]listquery.Param{
+		"status":           listquery.Enum("cancelled", "pending", "held", "applied", "unapplied", "partly_applied"),
+		"method":           listquery.Enum("upi", "neft", "rtgs", "imps", "cash", "card_offline", "order_transfer"),
+		"received_from":    listquery.Date(),
+		"received_to":      listquery.Date(),
+		"customer_lead_id": listquery.ID(),
+		"order_id":         listquery.ID(),
+	},
 }

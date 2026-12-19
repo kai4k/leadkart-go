@@ -122,6 +122,7 @@ func (q *Queries) InsertPermissionRequest(ctx context.Context, arg InsertPermiss
 }
 
 const listOldestDecidablePermissionRequestsInTenant = `-- name: ListOldestDecidablePermissionRequestsInTenant :many
+
 WITH RECURSIVE under AS (
     SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $2::uuid
   UNION
@@ -187,6 +188,7 @@ type ListOldestDecidablePermissionRequestsInTenantRow struct {
 	Waiting               int64
 }
 
+// END generated
 // The Home's approvals widget (reviews FG-I1, FA-I4): the pending requests of the tenant that ONE
 // decider may decide, read once. `decidable` is that set, oldest first, cut at window_size (the
 // queue window plus one, to know whether more wait), so it reads the pending partial index
@@ -247,6 +249,58 @@ func (q *Queries) ListOldestDecidablePermissionRequestsInTenant(ctx context.Cont
 	return items, nil
 }
 
+const listPendingPermissionRequestsByIDs = `-- name: ListPendingPermissionRequestsByIDs :many
+SELECT id, tenant_id, requester_membership_id, permission_constant,
+       duration_days, reason, state, approver_membership_id,
+       decided_at, decision_reason, granted_override_id, expires_at,
+       created_at, updated_at
+FROM   identity.permission_requests
+WHERE  tenant_id = $1::uuid
+  AND  id = ANY($2::uuid[])
+`
+
+type ListPendingPermissionRequestsByIDsParams struct {
+	TenantID pgtype.UUID
+	Ids      []pgtype.UUID
+}
+
+// The rows of one page of the approver queue, by the ids its walk answered in the same snapshot. No state
+// predicate: with one, a generic plan reads them through the pending index.
+func (q *Queries) ListPendingPermissionRequestsByIDs(ctx context.Context, arg ListPendingPermissionRequestsByIDsParams) ([]IdentityPermissionRequest, error) {
+	rows, err := q.db.Query(ctx, listPendingPermissionRequestsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []IdentityPermissionRequest
+	for rows.Next() {
+		var i IdentityPermissionRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RequesterMembershipID,
+			&i.PermissionConstant,
+			&i.DurationDays,
+			&i.Reason,
+			&i.State,
+			&i.ApproverMembershipID,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.GrantedOverrideID,
+			&i.ExpiresAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingPermissionRequestsForMembership = `-- name: ListPendingPermissionRequestsForMembership :many
 SELECT id, tenant_id, requester_membership_id, permission_constant,
        duration_days, reason, state, approver_membership_id,
@@ -295,78 +349,36 @@ func (q *Queries) ListPendingPermissionRequestsForMembership(ctx context.Context
 	return items, nil
 }
 
-const listPendingPermissionRequestsInTenantPage = `-- name: ListPendingPermissionRequestsInTenantPage :many
+const listPermissionRequestUnder = `-- name: ListPermissionRequestUnder :many
 WITH RECURSIVE under AS (
-    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $5::uuid
+    SELECT m.id, m.status, m.tenant_id FROM identity.tenant_memberships m
+    WHERE m.reports_to = $1::uuid
   UNION
-    SELECT c.id, c.status
+    SELECT c.id, c.status, c.tenant_id
     FROM   identity.tenant_memberships c
     JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
 )
-SELECT pr.id, pr.tenant_id, pr.requester_membership_id, pr.permission_constant,
-       pr.duration_days, pr.reason, pr.state, pr.approver_membership_id,
-       pr.decided_at, pr.decision_reason, pr.granted_override_id, pr.expires_at,
-       pr.created_at, pr.updated_at
-FROM   identity.permission_requests pr
-WHERE  pr.tenant_id = $1
-  AND  pr.state     = 'pending'
-  AND  (pr.created_at, pr.id) < ($2::timestamptz, $3::uuid)
-  AND  ($5::uuid IS NULL OR pr.requester_membership_id IN (SELECT u.id FROM under u))
-ORDER  BY pr.created_at DESC, pr.id DESC
-LIMIT  $4
+SELECT u.id FROM under u WHERE u.tenant_id = app.current_tenant()
 `
 
-type ListPendingPermissionRequestsInTenantPageParams struct {
-	TenantID pgtype.UUID
-	Column2  pgtype.Timestamptz
-	Column3  pgtype.UUID
-	Limit    int32
-	Column5  pgtype.UUID
-}
-
-// The tenant's pending queue (state=pending), keyset-paginated (created_at
-// DESC, id DESC); the approver queue filters it through the authority policy.
-// Backed by idx_permission_requests_tenant_pending (migration 20261120000003).
-// RLS already scopes the rows to the transaction's tenant; the explicit
-// tenant_id predicate keeps the plan on the partial index.
-// $5 (nullable): only the requests of members whose EFFECTIVE manager is that membership
-// (the approver queue of a non-admin manager, ADR 0076 W10): the direct reports, plus
-// the reports of any report who has left, at any depth, through idx_memberships_reports_to.
-// UNION (not UNION ALL) dedupes, so a cycle written around the trigger still terminates.
-func (q *Queries) ListPendingPermissionRequestsInTenantPage(ctx context.Context, arg ListPendingPermissionRequestsInTenantPageParams) ([]IdentityPermissionRequest, error) {
-	rows, err := q.db.Query(ctx, listPendingPermissionRequestsInTenantPage,
-		arg.TenantID,
-		arg.Column2,
-		arg.Column3,
-		arg.Limit,
-		arg.Column5,
-	)
+// The members whose EFFECTIVE manager is manager_id (the approver queue of a non-admin manager, ADR 0076 W10):
+// the direct reports, plus the reports of any report who has left, at any depth, through
+// idx_memberships_reports_to. UNION (not UNION ALL) dedupes, so a cycle written around the trigger still
+// terminates. The queue's walk reads the answer as a residual. The company is filtered on the answer, not in the
+// walk, so the walk stays on idx_memberships_reports_to alone.
+func (q *Queries) ListPermissionRequestUnder(ctx context.Context, managerID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listPermissionRequestUnder, managerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []IdentityPermissionRequest
+	var items []pgtype.UUID
 	for rows.Next() {
-		var i IdentityPermissionRequest
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.RequesterMembershipID,
-			&i.PermissionConstant,
-			&i.DurationDays,
-			&i.Reason,
-			&i.State,
-			&i.ApproverMembershipID,
-			&i.DecidedAt,
-			&i.DecisionReason,
-			&i.GrantedOverrideID,
-			&i.ExpiresAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -474,4 +486,219 @@ func (q *Queries) UpdatePermissionRequestDecision(ctx context.Context, arg Updat
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const walkPendingPermissionRequestsAsc = `-- name: WalkPendingPermissionRequestsAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.requester_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.requester_membership_id, COALESCE(((cardinality($4::uuid[]) = 0 OR s.requester_membership_id = ANY($4::uuid[]))
+            AND (NOT $5::boolean OR s.requester_membership_id = ANY($6::uuid[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, requester_membership_id
+                 FROM   identity.permission_requests
+                 WHERE  tenant_id = $7::uuid
+             AND    state = 'pending'
+             AND    created_at >= coalesce($8::timestamptz, '-infinity'::timestamptz)
+             AND    created_at < coalesce($9::timestamptz, 'infinity'::timestamptz)
+                 AND    (created_at, id) > (c.created_at, c.id)
+                 ORDER  BY created_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.requester_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.requester_membership_id, COALESCE(((cardinality($4::uuid[]) = 0 OR s.requester_membership_id = ANY($4::uuid[]))
+            AND (NOT $5::boolean OR s.requester_membership_id = ANY($6::uuid[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, requester_membership_id
+                 FROM   identity.permission_requests
+                 WHERE  tenant_id = $7::uuid
+             AND    state = 'pending'
+             AND    created_at >= coalesce($8::timestamptz, '-infinity'::timestamptz)
+             AND    created_at < coalesce($9::timestamptz, 'infinity'::timestamptz)
+                 AND    (created_at, id) > (w.created_at, w.id)
+                 ORDER  BY created_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $10::boolean THEN $1::int + 1 ELSE $11::int END
+    AND    w.m < $11::int
+)
+SELECT t.id, t.created_at, t.requester_membership_id,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.requester_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkPendingPermissionRequestsAscParams struct {
+	ScanBudget    int32
+	CursorAt      pgtype.Timestamptz
+	CursorID      pgtype.UUID
+	RequesterIds  []pgtype.UUID
+	Narrowed      bool
+	UnderIds      []pgtype.UUID
+	WalkTenant    pgtype.UUID
+	CreatedFrom   pgtype.Timestamptz
+	CreatedBefore pgtype.Timestamptz
+	HasResidual   bool
+	PageSize      int32
+}
+
+type WalkPendingPermissionRequestsAscRow struct {
+	ID                    pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	RequesterMembershipID pgtype.UUID
+	Matched               bool
+	IsLast                bool
+	Scanned               int64
+	N                     int32
+}
+
+// BEGIN generated by internal/identity/adapters/permreqsqlgen (go generate ./internal/identity/adapters, then go tool sqlc generate)
+// The approver queue (GET /permission-requests?role=approver), oldest first: a walk of idx_permission_requests_tenant_pending.
+func (q *Queries) WalkPendingPermissionRequestsAsc(ctx context.Context, arg WalkPendingPermissionRequestsAscParams) ([]WalkPendingPermissionRequestsAscRow, error) {
+	rows, err := q.db.Query(ctx, walkPendingPermissionRequestsAsc,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RequesterIds,
+		arg.Narrowed,
+		arg.UnderIds,
+		arg.WalkTenant,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkPendingPermissionRequestsAscRow
+	for rows.Next() {
+		var i WalkPendingPermissionRequestsAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.RequesterMembershipID,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkPendingPermissionRequestsDesc = `-- name: WalkPendingPermissionRequestsDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.requester_membership_id, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.requester_membership_id, COALESCE(((cardinality($4::uuid[]) = 0 OR s.requester_membership_id = ANY($4::uuid[]))
+            AND (NOT $5::boolean OR s.requester_membership_id = ANY($6::uuid[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, requester_membership_id
+                 FROM   identity.permission_requests
+                 WHERE  tenant_id = $7::uuid
+             AND    state = 'pending'
+             AND    created_at >= coalesce($8::timestamptz, '-infinity'::timestamptz)
+             AND    created_at < coalesce($9::timestamptz, 'infinity'::timestamptz)
+                 AND    (created_at, id) < (c.created_at, c.id)
+                 ORDER  BY created_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.requester_membership_id, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.requester_membership_id, COALESCE(((cardinality($4::uuid[]) = 0 OR s.requester_membership_id = ANY($4::uuid[]))
+            AND (NOT $5::boolean OR s.requester_membership_id = ANY($6::uuid[]))), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, requester_membership_id
+                 FROM   identity.permission_requests
+                 WHERE  tenant_id = $7::uuid
+             AND    state = 'pending'
+             AND    created_at >= coalesce($8::timestamptz, '-infinity'::timestamptz)
+             AND    created_at < coalesce($9::timestamptz, 'infinity'::timestamptz)
+                 AND    (created_at, id) < (w.created_at, w.id)
+                 ORDER  BY created_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $10::boolean THEN $1::int + 1 ELSE $11::int END
+    AND    w.m < $11::int
+)
+SELECT t.id, t.created_at, t.requester_membership_id,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.requester_membership_id, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkPendingPermissionRequestsDescParams struct {
+	ScanBudget    int32
+	CursorAt      pgtype.Timestamptz
+	CursorID      pgtype.UUID
+	RequesterIds  []pgtype.UUID
+	Narrowed      bool
+	UnderIds      []pgtype.UUID
+	WalkTenant    pgtype.UUID
+	CreatedFrom   pgtype.Timestamptz
+	CreatedBefore pgtype.Timestamptz
+	HasResidual   bool
+	PageSize      int32
+}
+
+type WalkPendingPermissionRequestsDescRow struct {
+	ID                    pgtype.UUID
+	CreatedAt             pgtype.Timestamptz
+	RequesterMembershipID pgtype.UUID
+	Matched               bool
+	IsLast                bool
+	Scanned               int64
+	N                     int32
+}
+
+// The approver queue (GET /permission-requests?role=approver), newest first: a walk of idx_permission_requests_tenant_pending.
+func (q *Queries) WalkPendingPermissionRequestsDesc(ctx context.Context, arg WalkPendingPermissionRequestsDescParams) ([]WalkPendingPermissionRequestsDescRow, error) {
+	rows, err := q.db.Query(ctx, walkPendingPermissionRequestsDesc,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RequesterIds,
+		arg.Narrowed,
+		arg.UnderIds,
+		arg.WalkTenant,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkPendingPermissionRequestsDescRow
+	for rows.Next() {
+		var i WalkPendingPermissionRequestsDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.RequesterMembershipID,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -194,6 +194,8 @@ tags:
     description: Caller-self introspection (`/me/*`)
   - name: preferences
     description: The signed-in person's saved look, per person across companies
+  - name: saved-views
+    description: Saved list views, private or shared with the creator's team
   - name: sessions
     description: Refresh-token family management (per-device sign-out)
   - name: tenants
@@ -1163,6 +1165,125 @@ paths:
               schema: { $ref: '#/components/schemas/ListAuditEventsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
 
+  # ===== SAVED LIST VIEWS ===============================================
+  /api/v1/saved-views:
+    get:
+      tags: [saved-views]
+      summary: The views the caller may open one list with
+      description: |
+        The caller's own live views of the list and the `team` views of the managers above them,
+        by name. Needs only a signed-in session and ignores `X-Tenant-Id` (the views are the
+        caller's own); an impersonation session is refused writes.
+      parameters:
+        - { name: list_key, in: query, required: true, schema: { type: string } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The views
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedViewListDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/SessionRefused' }
+        '422': { description: "`unknown_list`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [saved-views]
+      summary: Save a view of a list
+      description: |
+        At most 50 live views per person per list. `payload` is the view document:
+        `{v: 1, layout: list|register, sort?: "key:asc|desc", url?: {name: string|string[]},
+        page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB. `sort` must be one the list offers.
+        `url` takes only the filters the list declares storable, each value of its declared kind (one of
+        a closed set, a date, a number, a flag or a record id): never typed text, a free facet, a
+        member or `record_id` key (docs/BFF_API_CHANGES.md lists the keys); `page` takes only the list's
+        declared member keys, as lower-case UUIDs. `columns` are at most 64 unique column ids
+        (`^[A-Za-z][A-Za-z0-9_.-]{0,59}$`). Anything else is `invalid_payload`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSavedViewRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedViewCreatedDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`view_name_taken` (a live view of yours on this list has the name, whatever the case)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`unknown_list`, `invalid_name`, `invalid_visibility`, `invalid_payload`, `payload_too_large` or `too_many_views`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-views/{viewId}:
+    patch:
+      tags: [saved-views]
+      summary: Rename, share or re-save a view (its creator only)
+      parameters:
+        - { name: viewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateSavedViewRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`view_not_found` (also someone else's view)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`view_name_taken`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_name`, `invalid_visibility`, `invalid_payload` or `payload_too_large`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-views/{viewId}/archivals:
+    post:
+      tags: [saved-views]
+      summary: Archive a view (its creator or a company admin; repeating succeeds)
+      parameters:
+        - { name: viewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '204': { description: Archived }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`view_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-view-defaults:
+    put:
+      tags: [saved-views]
+      summary: Choose or clear the view a list opens with
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetDefaultSavedViewRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The list's views as the GET answers them
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedViewListDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`view_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`unknown_list`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   # ===== SESSIONS =======================================================
   /api/v1/auth/sessions:
     get:
@@ -1724,6 +1845,7 @@ paths:
         Requires `identity.tenants.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). That is the Company Owner and the Administrator tier, and platform staff in the company: a manager does not read the raw log (ADR 0076 A4).
 
         Optional filters (ADR 0076 A3), combined with AND: `actor` is a membership id and keeps what that member of the company did ("everything X did in this company"), active or not, so a member who has left still has their trail; `from` (inclusive) and `to` (exclusive) are RFC 3339 times. An `actor` that is not a member of this company, or unknown, matches nothing (an empty page, the same answer for both). A value that does not parse is 400 `invalid_filter`. The platform-access rows (`platform.scope.read` / `.write`) are never part of this feed; they are read through `GET /platform/audit/access`.
+      x-list-key: identity.activity
       x-required-permissions: [identity.tenants.view]
       parameters:
         - $ref: '#/components/parameters/TenantId'
@@ -1745,6 +1867,33 @@ paths:
           required: false
           description: "Exclusive upper bound of `occurred_at` (RFC 3339)."
           schema: { type: string, format: date-time }
+        - name: module
+          in: query
+          required: false
+          description: "Keep the events of these modules (repeated). A write's module is its route's, an event's its action prefix."
+          schema:
+            type: array
+            items: { type: string, enum: [companysettings, crm, dispatch, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
+          style: form
+          explode: true
+        - name: record_id
+          in: query
+          required: false
+          description: "Keep the writes whose path named one of these records (repeated, at most 20; a lead and the leads merged into it)."
+          schema:
+            type: array
+            maxItems: 20
+            items: { type: string, format: uuid }
+          style: form
+          explode: true
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - { type: string, enum: ["created:desc"] }
+            default: "created:desc"
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1753,7 +1902,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListAuditEventsResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_filter` — `actor` is not a UUID or `from` / `to` is not an RFC 3339 time; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer; `invalid_tenant_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
 
   # ===== USERS ==========================================================
   /api/v1/users:
@@ -3794,6 +3943,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
     get:
+      x-list-key: identity.permission_requests
       tags: [permission-requests]
       summary: List the caller's requests (?role=requester|approver)
       description: |
@@ -3803,7 +3953,11 @@ paths:
         for authority reasons. One call examines a bounded window of the tenant's pending requests
         (at most `page_size`, capped at 100); a page may therefore hold fewer items than `page_size`
         while `has_more` is true, and `next_cursor` continues after the last request examined.
-        Keyset-paginated per ADR 0038.
+        The approver queue is oldest first by default, takes `sort`, `requester` and `created_from`/`created_to`, and
+        answers `sort`; the requester's own history is newest first and takes none of them. Keyset-paginated per
+        ADR 0038; a cursor belongs to its sort.
+        Refusals: `400 invalid_sort`, `invalid_filter`, `invalid_created_from`, `invalid_created_to`,
+        `invalid_created_range`, `invalid_cursor`.
         Every item of the approver queue carries `can_approve`: whether APPROVING it as asked would
         pass for the caller (the stored permission is requestable and within their authority, decided on
         the same stored facts approve uses). Deny is allowed for every listed item. A caller who can decide
@@ -3817,17 +3971,31 @@ paths:
             type: string
             enum: [requester, approver]
             default: requester
+        - name: sort
+          in: query
+          required: false
+          description: The approver queue sorts either way; the requester's history is newest first only.
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:asc', 'created:desc']
+            default: 'created:asc'
+          x-view-sorts:
+            requester: ['created:desc']
+        - { name: requester,    in: query, required: false, description: 'Approver queue only; membership ids.', schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: created_from, in: query, required: false, description: 'Approver queue only; a business day.', schema: { type: string, format: date } }
+        - { name: created_to,   in: query, required: false, description: 'Approver queue only; a business day, inclusive.', schema: { type: string, format: date } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
           description: Page of requests
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListPermissionRequestsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
 
   /api/v1/permission-requests/{requestId}:
@@ -7104,24 +7272,39 @@ paths:
     get:
       tags: [tasks]
       summary: List work items (cursor-paginated, filterable)
+      x-list-key: tasks.work_items
       description: |
         Cursor-paginated list, scoped by permission (ADR 0076 section 2.3). Own (no
         scope permission): the tasks assigned to the caller plus the ones the caller assigned
         to someone else. `tasks.work_items.read_team` adds the caller's whole reporting subtree
         at any depth, leavers included. `tasks.work_items.read_all` (or `tenant.admin`,
-        operator reach) sees the company. A `?assignee=` outside the caller's scope is 403.
+        operator reach) sees the company. `?assignee=` and `?team=` only narrow: one outside the
+        caller's scope is not refused, it keeps just what the caller already sees (the tasks they
+        assigned), so it may return rows or an empty page.
         A scope that cannot be resolved is 500, never an empty list.
 
         `lead_id` keeps the tasks raised for one CRM lead and `open=true` keeps only the tasks that are
         not finished (pending, in progress or overdue). Both only narrow: they never widen what the
         caller's scope shows (a task on the lead assigned outside the scope stays hidden), and both
-        are served by an index with the keyset order (`due_at`, `id`, newest first) unchanged, so a
-        handover page never receives pages of finished tasks. A `lead_id` that is not a UUID or an
+        keep the list's sort. A `lead_id` that is not a UUID or an
         `open` that is not `true` or `false` is 400. A `page_size` that is not a positive integer is
         400 `invalid_page_size`.
+
+        `sort` is `due:asc` (default, soonest due first), `created:desc` or `priority:desc` (urgent first; within a
+        priority the latest due first). The page answers it, and `cursor` belongs to it (another sort's cursor is 400
+        `invalid_cursor`). A read that stops at its scan budget answers a short, even empty, page with `has_more`:
+        keep loading.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['due:asc', 'created:desc', 'priority:desc']
+            default: 'due:asc'
         - name: lead_id
           in: query
           required: false
@@ -7131,21 +7314,14 @@ paths:
           required: false
           description: "`true` keeps only open tasks (pending, in_progress, overdue)."
           schema: { type: boolean }
-        - name: state
+        - { name: state, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [pending, in_progress, completed, overdue, cancelled] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [manual, follow_up, custom] } } }
+        - { name: priority, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [low, medium, high, urgent] } } }
+        - { name: assignee, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, format: uuid } } }
+        - name: team
           in: query
           required: false
-          schema: { type: string, enum: [pending, in_progress, completed, overdue, cancelled] }
-        - name: type
-          in: query
-          required: false
-          schema: { type: string, enum: [manual, follow_up, custom] }
-        - name: priority
-          in: query
-          required: false
-          schema: { type: string, enum: [low, medium, high, urgent] }
-        - name: assignee
-          in: query
-          required: false
+          description: "A member and everyone under them, cut to the caller's scope; adds to `assignee`."
           schema: { type: string, format: uuid }
         - name: batch_id
           in: query
@@ -7159,6 +7335,8 @@ paths:
           in: query
           required: false
           schema: { type: string, format: date-time }
+        - { name: due_from, in: query, required: false, description: "First business day due, inclusive.", schema: { type: string, format: date } }
+        - { name: due_to, in: query, required: false, description: "Last business day due, inclusive.", schema: { type: string, format: date } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -7167,7 +7345,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListWorkItemsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -15860,6 +16038,54 @@ components:
         transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
         shortcuts:      { type: boolean, description: 'Single-key shortcuts on or off; on by default.' }
 
+    SavedViewDto:
+      type: object
+      required: [id, name, visibility, mine, is_default, payload, created_by_membership_id, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        visibility: { type: string, enum: [private, team] }
+        mine: { type: boolean }
+        is_default: { type: boolean }
+        payload: { type: object, additionalProperties: true }
+        created_by_membership_id: { type: string, format: uuid }
+        updated_at: { type: string, format: date-time }
+
+    SavedViewListDto:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SavedViewDto' } }
+
+    CreateSavedViewRequest:
+      type: object
+      required: [list_key, name, visibility, payload]
+      properties:
+        list_key: { type: string }
+        name: { type: string, maxLength: 60 }
+        visibility: { type: string, enum: [private, team] }
+        payload: { type: object, additionalProperties: true }
+
+    SavedViewCreatedDto:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    UpdateSavedViewRequest:
+      type: object
+      properties:
+        name: { type: string, maxLength: 60 }
+        visibility: { type: string, enum: [private, team] }
+        payload: { type: object, additionalProperties: true }
+
+    SetDefaultSavedViewRequest:
+      type: object
+      required: [list_key, view_id]
+      properties:
+        list_key: { type: string }
+        view_id: { type: string, format: uuid, nullable: true }
+
     PreferencesDto:
       description: |
         The look as GET and PUT answer it. The enum lists are also CHECK constraints in the
@@ -17322,13 +17548,14 @@ components:
 
     ListAuditEventsResponse:
       type: object
-      required: [events, has_more]
+      required: [events, has_more, sort]
       properties:
         events:
           type: array
           items: { $ref: '#/components/schemas/AuditEventDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, enum: ["created:desc"], description: "The applied order." }
 
     # ===== Permission requests (ADR 0055) ==============================
     CreatePermissionRequestRequest:
@@ -17399,12 +17626,13 @@ components:
 
     ListPermissionRequestsResponse:
       type: object
-      required: [requests, has_more]
+      required: [requests, has_more, sort]
       properties:
         requests:
           type: array
           items: { $ref: '#/components/schemas/PermissionRequestDto' }
         has_more:    { type: boolean }
+        sort:        { type: string, enum: ['created:asc', 'created:desc'] }
         next_cursor: { type: string }
 
     # =========================================================================
@@ -19003,13 +19231,14 @@ components:
 
     ListWorkItemsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/WorkItemDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, enum: ['due:asc', 'created:desc', 'priority:desc'] }
 
     CreateWorkItemRequest:
       type: object
@@ -19059,7 +19288,7 @@ components:
         items:       { type: array, items: { $ref: '#/components/schemas/ConsignmentNoteDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
-        sort:        { type: string, enum: ['created:desc'], description: 'The sort applied.' }
+        sort:        { type: string, enum: ['created:desc', 'dispatched:desc', 'expected_delivery:asc'], description: 'The sort applied.' }
 
     ConsignmentNoteDto:
       type: object

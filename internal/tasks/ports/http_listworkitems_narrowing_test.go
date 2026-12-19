@@ -84,22 +84,20 @@ func TestHandleListWorkItems_LeadAndOpenFilters(t *testing.T) {
 }
 
 // Platform-tenant membership is not scope authority: a zero-permission platform
-// member is narrowed to their own work items (probing another assignee is 403),
+// member is narrowed to their own work items (another assignee only narrows that),
 // a super user and an operator holding platform.tenants.view are not.
 func TestHandleListWorkItems_PlatformMemberNarrowing(t *testing.T) {
 	t.Parallel()
 	view := permission.IdentityPermissions.Platform.TenantsView
 	other := uuid.NewString()
 	tests := []struct {
-		name         string
-		claims       func(self string) *jwt.Claims
-		wantSelf     bool
-		probeOther   int
-		probeOtherOK bool
+		name     string
+		claims   func(self string) *jwt.Claims
+		wantSelf bool
 	}{
-		{"zero-permission platform member is narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false) }, true, http.StatusForbidden, false},
-		{"super user is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, true) }, false, http.StatusOK, true},
-		{"operator with platform.tenants.view is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false, view) }, false, http.StatusOK, true},
+		{"zero-permission platform member is narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false) }, true},
+		{"super user is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, true) }, false},
+		{"operator with platform.tenants.view is not narrowed", func(m string) *jwt.Claims { return operatorClaims(m, false, view) }, false},
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	run := func(t *testing.T, c *jwt.Claims, target string) (*httptest.ResponseRecorder, *recordingWorkItems) {
@@ -123,8 +121,8 @@ func TestHandleListWorkItems_PlatformMemberNarrowing(t *testing.T) {
 				t.Fatalf("SelfFilter forwarded = %q, narrowed=%v, want narrowed=%v", repo.last.SelfFilter, gotSelf, tc.wantSelf)
 			}
 			rec, repo = run(t, tc.claims(self), "/api/v1/tasks/work-items?assignee="+other)
-			if rec.Code != tc.probeOther || (repo.calls == 1) != tc.probeOtherOK {
-				t.Fatalf("?assignee=other: %d %s (repo calls %d), want %d reached=%v", rec.Code, rec.Body.String(), repo.calls, tc.probeOther, tc.probeOtherOK)
+			if rec.Code != http.StatusOK || repo.last.AssignedToMembershipID != other || slices.Equal(repo.last.SelfFilter, []string{self}) != tc.wantSelf {
+				t.Fatalf("?assignee=other: %d %s, assignee %q scope %q: the filter must reach the store beside the scope", rec.Code, rec.Body.String(), repo.last.AssignedToMembershipID, repo.last.SelfFilter)
 			}
 		})
 	}

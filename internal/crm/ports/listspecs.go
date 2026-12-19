@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 )
@@ -13,6 +14,15 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{leadsList, followUpsList} }
+
+func currentStateCodes() []string {
+	states := gststate.Current()
+	codes := make([]string, len(states))
+	for i, s := range states {
+		codes[i] = s.GSTCode
+	}
+	return codes
+}
 
 // the views a list serves from a statement of its own, which offer only their default order
 var createdOnly = []string{"created:desc"}
@@ -49,6 +59,26 @@ var leadsList = &listquery.ListSpec{
 		"not_contacted_since", "follow_up", "has_phone", "has_gst", "has_drug_licence", "owner", "team",
 	},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"stage":               listquery.Enum("new", "contacted", "interested", "negotiation", "converted", "lost"),
+		"temperature":         listquery.Enum("hot", "warm", "cold", "dead"),
+		"source":              listquery.Enum("purchased", "manual", "imported"),
+		"state":               listquery.Enum(currentStateCodes()...),
+		"pincode":             listquery.Number(100_000, 999_999),
+		"business_type":       listquery.Enum("PCD", "ThirdParty"),
+		"medicine_system":     listquery.Enum("Allopathic", "Ayurvedic"),
+		"created_from":        listquery.Date(),
+		"created_to":          listquery.Date(),
+		"converted_from":      listquery.Date(),
+		"converted_to":        listquery.Date(),
+		"last_contacted_from": listquery.Date(),
+		"last_contacted_to":   listquery.Date(),
+		"not_contacted_since": listquery.Date(),
+		"follow_up":           listquery.Enum("overdue", "today", "week", "none"),
+		"has_phone":           listquery.Bool(),
+		"has_gst":             listquery.Bool(),
+		"has_drug_licence":    listquery.Bool(),
+	},
 }
 
 // followUpsList is GET /api/v1/crm/reminders, the follow-ups worklist: the pending reminders by due time,
@@ -62,4 +92,10 @@ var followUpsList = &listquery.ListSpec{
 	},
 	Filters:  []string{"due", "due_from", "due_to", "type", "owner", "team", "phone", "name"},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"due":      listquery.Enum("overdue", "today", "upcoming"),
+		"due_from": listquery.Date(),
+		"due_to":   listquery.Date(),
+		"type":     listquery.Enum("callback", "mature_lead", "manual", "first_call"),
+	},
 }

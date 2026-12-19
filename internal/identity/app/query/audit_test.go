@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
@@ -28,6 +29,7 @@ type fakeAuditReader struct {
 	accessArgs    []accessArgs
 	accessEntries []audit.Entry
 	accessErr     error
+	tenantStop    *audit.Position
 }
 
 type readerArgs struct {
@@ -38,12 +40,12 @@ type readerArgs struct {
 	limit    int32
 }
 
-func (f *fakeAuditReader) ListByTenant(_ context.Context, tID uuid.UUID, flt audit.TenantFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]audit.Entry, error) {
+func (f *fakeAuditReader) ListByTenant(_ context.Context, tID uuid.UUID, flt audit.TenantFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]audit.Entry, *audit.Position, error) {
 	f.tenantArgs = append(f.tenantArgs, readerArgs{id: tID, filter: flt, before: before, beforeID: beforeID, limit: limit})
 	if f.tenantErr != nil {
-		return nil, f.tenantErr
+		return nil, nil, f.tenantErr
 	}
-	return f.tenantEntries, nil
+	return f.tenantEntries, f.tenantStop, nil
 }
 
 func (f *fakeAuditReader) ListByUser(_ context.Context, uID uuid.UUID, before time.Time, beforeID uuid.UUID, limit int32) ([]audit.Entry, error) {
@@ -184,7 +186,7 @@ func TestListAuditByTenant_ForwardsTheActorAndTimeFilter(t *testing.T) {
 	if _, err := query.NewListAuditEventsByTenantHandler(r2).Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)}); err != nil {
 		t.Fatal(err)
 	}
-	if f := r2.tenantArgs[0].filter; f != (audit.TenantFilter{}) {
+	if f := r2.tenantArgs[0].filter; cmp.Diff(audit.TenantFilter{}, f) != "" {
 		t.Errorf("filter = %+v, want the zero filter", f)
 	}
 	// a malformed actor id is refused before the reader is asked
@@ -471,5 +473,20 @@ func TestListAuditEventsByTenant_HidesTheOperatorPersonIdOfImpersonatedRows(t *t
 	}
 	if page.Items[1].ActorID != member.String() || page.Items[1].BySupport {
 		t.Fatalf("an ordinary row keeps its actor: %+v", page.Items[1])
+	}
+}
+
+// A reader whose walk stopped at the scan budget answers a short page that still has more, with a
+// cursor at the stop position (the list scan budget).
+func TestListAuditByTenant_AStoppedWalkAnswersItsPosition(t *testing.T) {
+	t.Parallel()
+	stop := &audit.Position{At: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), ID: uuid.MustParse(auditUserUUID)}
+	h := query.NewListAuditEventsByTenantHandler(&fakeAuditReader{tenantStop: stop})
+	page, err := h.Handle(t.Context(), query.ListAuditEventsByTenantQuery{TenantID: tenant.ID(auditTenantUUID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 0 || !page.HasMore || page.NextCursor == "" {
+		t.Errorf("page = %+v, want an empty page with more and a cursor", page)
 	}
 }

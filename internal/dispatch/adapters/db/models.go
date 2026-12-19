@@ -39,7 +39,10 @@ type CommonAuditLogEntry struct {
 	// Impersonation session ID — joins to the impersonation store (Redis). NULL for non-impersonation rows.
 	ActSessionID pgtype.UUID
 	// Denormalised reason from the impersonation session — captured at-rest for forensic queryability without needing to re-resolve the session record. NULL for non-impersonation rows.
-	ActReason *string
+	ActReason   *string
+	Module      *string
+	RecordID    pgtype.UUID
+	SubRecordID pgtype.UUID
 }
 
 // X-Command-Id replay store per Stripe Idempotency-Key canon. 24h default TTL; background purge.
@@ -799,6 +802,29 @@ type IdentityRoleHierarchyEdge struct {
 	RemovedAt                 pgtype.Timestamptz
 	RemovedByMembershipID     pgtype.UUID
 	RemovalReason             *string
+}
+
+// SavedView aggregate (W3 lists 5). Archived, never deleted. Tenant-scoped FORCE RLS.
+type IdentitySavedView struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ListKey               string
+	Name                  string
+	Visibility            string
+	Payload               []byte
+	ArchivedAt            pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+// Which saved view a member opens a list with. view_id NULL: cleared. Tenant-scoped FORCE RLS.
+type IdentitySavedViewDefault struct {
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ListKey               string
+	ViewID                pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
 }
 
 // Tenant aggregate root. Each row IS a tenant; not tenant-scoped (no RLS).
@@ -2224,7 +2250,8 @@ type TasksWorkItem struct {
 	IsDeleted              bool
 	DeletedAt              pgtype.Timestamptz
 	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
-	LeadID pgtype.UUID
+	LeadID       pgtype.UUID
+	PriorityRank int64
 }
 
 // ADR 0076 A1. Append-only: one row per reassignment of a task (previous, new, by, reason, batch, when). Never updated, never deleted.
