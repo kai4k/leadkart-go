@@ -177,17 +177,21 @@ type OrderDto struct {
 	TaxPaise            int64         `json:"tax_paise"`
 	GrandTotalPaise     int64         `json:"grand_total_paise"`
 	SalesTaxDto
-	InvoiceID          string     `json:"invoice_id,omitzero"`
-	ConsignmentNoteID  string     `json:"consignment_note_id,omitzero"`
-	ConfirmedAt        *time.Time `json:"confirmed_at,omitzero"`
-	PackedAt           *time.Time `json:"packed_at,omitzero"`
-	InvoicedAt         *time.Time `json:"invoiced_at,omitzero"`
-	DispatchedAt       *time.Time `json:"dispatched_at,omitzero"`
-	DeliveredAt        *time.Time `json:"delivered_at,omitzero"`
-	CompletedAt        *time.Time `json:"completed_at,omitzero"`
-	CancelledAt        *time.Time `json:"cancelled_at,omitzero"`
-	CancellationReason string     `json:"cancellation_reason,omitzero"`
-	CreatedAt          time.Time  `json:"created_at"`
+	// StockState is none, awaiting, held or short, on every read; Stock explains it on the single read and the order write
+	// answers, absent from the list.
+	StockState         string         `json:"stock_state"`
+	Stock              *OrderStockDto `json:"stock,omitzero"`
+	InvoiceID          string         `json:"invoice_id,omitzero"`
+	ConsignmentNoteID  string         `json:"consignment_note_id,omitzero"`
+	ConfirmedAt        *time.Time     `json:"confirmed_at,omitzero"`
+	PackedAt           *time.Time     `json:"packed_at,omitzero"`
+	InvoicedAt         *time.Time     `json:"invoiced_at,omitzero"`
+	DispatchedAt       *time.Time     `json:"dispatched_at,omitzero"`
+	DeliveredAt        *time.Time     `json:"delivered_at,omitzero"`
+	CompletedAt        *time.Time     `json:"completed_at,omitzero"`
+	CancelledAt        *time.Time     `json:"cancelled_at,omitzero"`
+	CancellationReason string         `json:"cancellation_reason,omitzero"`
+	CreatedAt          time.Time      `json:"created_at"`
 	// Receivable is what the order's invoice owes, from Go's receivables projection: present on the
 	// single read (and the order write answers) once the order is invoiced, to a caller holding
 	// orders.invoices.read; absent from the list.
@@ -225,6 +229,32 @@ type OrderDto struct {
 	Advance *OrderAdvanceDto `json:"advance,omitzero"`
 	// DispatchGate says whether the company's dispatch rule is met: on the same reads once the order is invoiced.
 	DispatchGate *OrderDispatchGateDto `json:"dispatch_gate,omitzero"`
+}
+
+// OrderStockDto is what Inventory answered about an order's stock. Stalled: the reservation has waited unanswered past
+// the saga's stall time; POST .../stock-reservations asks again.
+type OrderStockDto struct {
+	State       string              `json:"state"`
+	RequestedAt *time.Time          `json:"requested_at,omitzero"`
+	Shortfalls  []StockShortfallDto `json:"shortfalls"`
+	Gap         *StockGapDto        `json:"gap,omitzero"`
+	Stalled     bool                `json:"stalled"`
+}
+
+// StockShortfallDto is a line Inventory could not hold in full.
+type StockShortfallDto struct {
+	ProductID         string `json:"product_id"`
+	SKU               string `json:"sku"`
+	Description       string `json:"description"`
+	RequestedQuantity int64  `json:"requested_quantity"`
+	AvailableQuantity int64  `json:"available_quantity"`
+}
+
+// StockGapDto is the batch that would serve the order once its missing Field is filled.
+type StockGapDto struct {
+	BatchID     string `json:"batch_id"`
+	BatchNumber string `json:"batch_number"`
+	Field       string `json:"field"`
 }
 
 // OrderAdvanceDto is the advance of one order. RequiredPaise is the amount kept at confirm, or the live policy's before

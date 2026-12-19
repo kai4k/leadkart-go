@@ -112,7 +112,7 @@ func handleRetryReceiptCancel(log *slog.Logger, a app.Application) http.Handler 
 	})
 }
 
-// handleRetryReservation is POST /orders/orders/{orderId}/stock-reservations: a short order asks Inventory for its
+// handleRetryReservation is POST /orders/orders/{orderId}/stock-reservations: a short or unanswered order asks Inventory for its
 // stock again; 200 the order as its GET.
 func handleRetryReservation(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

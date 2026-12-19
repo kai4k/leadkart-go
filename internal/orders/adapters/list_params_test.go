@@ -31,9 +31,8 @@ func TestListPageParams_BindEveryFilterField(t *testing.T) {
 	})
 	t.Run("quotations", func(t *testing.T) {
 		t.Parallel()
-		// the quotation reader converts its filter to the order filter (the same fields, compile-checked)
 		requireEveryFieldBinds(t, func(f query.QuotationListFilter) (any, error) {
-			return adapters.ListPageParams(tid, query.OrderListFilter(f), pagination.Cursor{}, 51)
+			return adapters.QuotationPageParams(tid, f, pagination.Cursor{}, 51)
 		}, carriedByLeadIDs)
 	})
 	t.Run("receivables", func(t *testing.T) {

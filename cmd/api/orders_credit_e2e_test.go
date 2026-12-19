@@ -1127,7 +1127,7 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 		running func()
 		paused  func() scenario
 	}
-	var receiptCancelled, heldOrder, stockOrder string
+	var receiptCancelled, heldOrder, stockOrder, unansweredOrder string
 	states := map[string]state{
 		"token_pending": {paused: func() scenario {
 			pendingOrder := ordersApprovedOrder(t, f, tok)
@@ -1189,6 +1189,17 @@ func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
 				}}
 			},
 		},
+		"stock_reservation": {paused: func() scenario {
+			unansweredOrder = ordersApprovedOrder(t, f, tok)
+			id := idOf(unansweredOrder)
+			if r := f.authedJSON(t, http.MethodPost, unansweredOrder+"/confirm", tok, nil); r.status != http.StatusOK {
+				t.Fatalf("confirm: %d %s", r.status, r.body)
+			}
+			return scenario{unansweredOrder + "/stock-reservations", func() bool {
+				s := readOrder(t, f, tok, id).Stock
+				return s != nil && s.Stalled
+			}}
+		}},
 	}
 	registered := map[string]string{}
 	for _, s := range ordersports.StalledStates {

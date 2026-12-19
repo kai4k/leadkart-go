@@ -40,8 +40,8 @@ type StockGap struct {
 var (
 	// ErrStockNotHeld is returned when a confirmed order is packed or invoiced while Inventory does not hold its stock.
 	ErrStockNotHeld = errors.New("order: the stock is not held")
-	// ErrStockNotShort is returned by [Order.RetryReservation] for an order that is not confirmed and short.
-	ErrStockNotShort = errors.New("order: the order is not short of stock")
+	// ErrStockNotShort is returned by [Order.RetryReservation] for an order that is not confirmed and short or awaiting.
+	ErrStockNotShort = errors.New("order: the order has no stock to ask for again")
 )
 
 // orderStock is the order's side of its reservation: the state, when and by whom it was asked and why it is short.
@@ -92,19 +92,22 @@ func (o *Order) awaitsStock(requestID string) bool {
 	return o.stock.state == StockAwaiting && requestID != "" && requestID == o.reservationRequestID
 }
 
-// RetryReservation asks Inventory again for the whole stock of a confirmed, short order under newRequestID, typically
-// after goods came in. Any other order is [ErrStockNotShort].
+// RetryReservation asks Inventory again for the whole stock of a confirmed order that is not held: a short one under
+// newRequestID, typically after goods came in; one still awaiting its answer sends the same request again (Inventory
+// decides a request once, so nothing is held twice) and restarts the wait. Any other order is [ErrStockNotShort].
 func (o *Order) RetryReservation(newRequestID string, actor membership.ID, now time.Time) error {
-	if o.state != StateConfirmed || o.stock.state != StockShort {
+	if o.state != StateConfirmed || (o.stock.state != StockShort && o.stock.state != StockAwaiting) {
 		return ErrStockNotShort
 	}
 	if strings.TrimSpace(newRequestID) == "" || actor == "" || now.IsZero() {
 		return fmt.Errorf("%w: a request, an actor and a time are required", ErrInvalid)
 	}
-	o.reservationRequestID = newRequestID
+	if o.stock.state == StockShort {
+		o.reservationRequestID = newRequestID
+	}
 	o.askStock(actor, now)
 	o.recordEvent(ReservationRetriedEvent{
-		OrderID: o.id, TenantID: o.tenantID, ReservationRequestID: newRequestID, Items: o.ConfirmedItems(),
+		OrderID: o.id, TenantID: o.tenantID, ReservationRequestID: o.reservationRequestID, Items: o.ConfirmedItems(),
 		RetriedBy: actor, RetriedAt: now,
 	})
 	return nil

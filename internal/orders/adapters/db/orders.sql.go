@@ -453,11 +453,12 @@ WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
 AND    ($3::uuid IS NULL OR customer_lead_id = $3)
 AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
-AND    ($6::timestamptz IS NULL OR created_at >= $6)
-AND    ($7::timestamptz IS NULL OR created_at < $7)
-AND    (created_at, id) < ($8::timestamptz, $9::uuid)
+AND    ($6::boolean IS FALSE OR stock_state = 'short')
+AND    ($7::timestamptz IS NULL OR created_at >= $7)
+AND    ($8::timestamptz IS NULL OR created_at < $8)
+AND    (created_at, id) < ($9::timestamptz, $10::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $10
+LIMIT  $11
 `
 
 type ListOrdersPageParams struct {
@@ -466,6 +467,7 @@ type ListOrdersPageParams struct {
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
+	StockShort      bool
 	PlacedFrom      pgtype.Timestamptz
 	PlacedTo        pgtype.Timestamptz
 	CursorCreatedAt pgtype.Timestamptz
@@ -488,6 +490,7 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
+		arg.StockShort,
 		arg.PlacedFrom,
 		arg.PlacedTo,
 		arg.CursorCreatedAt,

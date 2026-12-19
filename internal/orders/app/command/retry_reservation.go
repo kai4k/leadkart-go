@@ -10,15 +10,15 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 )
 
-// RetryReservationCommand names the short order whose stock is asked of Inventory again, and who asks.
+// RetryReservationCommand names the order whose stock is asked of Inventory again, and who asks.
 type RetryReservationCommand struct {
 	TenantID tenant.ID
 	OrderID  order.ID
 	By       membership.ID
 }
 
-// RetryReservationHandler asks Inventory again for the stock of a short order, typically after goods came in. It takes
-// the order's lock only; the event it records carries the lines and the new request.
+// RetryReservationHandler asks Inventory again for the stock of an order that is short or still unanswered. It takes
+// the order's lock only; the event it records carries the lines and the request.
 type RetryReservationHandler struct {
 	orders       order.Repository
 	newRequestID func() string
@@ -33,7 +33,7 @@ func NewRetryReservationHandler(orders order.Repository, newRequestID func() str
 	return RetryReservationHandler{orders: orders, newRequestID: newRequestID, now: now}
 }
 
-// Handle asks again. An order that is not there is [order.ErrNotFound]; one that is not confirmed and short is
+// Handle asks again. An order that is not there is [order.ErrNotFound]; one that is not confirmed and short or awaiting is
 // [order.ErrStockNotShort].
 func (h RetryReservationHandler) Handle(ctx context.Context, cmd RetryReservationCommand) error {
 	if cmd.TenantID == "" || cmd.OrderID == "" {

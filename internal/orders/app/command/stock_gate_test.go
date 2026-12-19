@@ -46,7 +46,8 @@ func TestRetryReservation_AsksAgainUnderANewRequest(t *testing.T) {
 	h := command.NewRetryReservationHandler(r.orders, func() string { return next }, now)
 	cmd := command.RetryReservationCommand{TenantID: r.tid, OrderID: r.orderID, By: r.by}
 
-	require.ErrorIs(t, h.Handle(t.Context(), cmd), order.ErrStockNotShort, "awaiting")
+	require.NoError(t, h.Handle(t.Context(), cmd), "awaiting")
+	require.Equal(t, requestID, stored(t, r).ReservationRequestID(), "an unanswered request is sent again")
 	require.True(t, stored(t, r).StockShort(requestID, []order.Shortfall{{ProductID: uuid.NewString(), RequestedQuantity: 1}}, nil, now()))
 	require.NoError(t, h.Handle(t.Context(), cmd))
 

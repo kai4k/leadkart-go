@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -75,6 +76,9 @@ type OrderView struct {
 	CustomerName      string
 	CustomerPhoneE164 string
 	State             string
+	// StockState is what is recorded about the stock, on every read; Stock explains it on the single read.
+	StockState        string
+	Stock             *StockView
 	Items             []LineItemView
 	SubtotalPaise     int64
 	TaxPaise          int64
@@ -125,6 +129,32 @@ type OrderView struct {
 type StockReleaseView struct {
 	RequestedAt time.Time
 	Stalled     bool
+}
+
+// StockView is what Inventory answered about a confirmed order's stock (single read): Shortfalls and Gap explain a
+// short answer; Stalled once the answer has been waited for past [messaging.SagaStallAfter].
+type StockView struct {
+	State       string
+	RequestedAt *time.Time
+	Shortfalls  []StockShortfallView
+	Gap         *StockGapView
+	Stalled     bool
+}
+
+// StockShortfallView is a line Inventory could not hold in full, named from the order's own line.
+type StockShortfallView struct {
+	ProductID         string
+	SKU               string
+	Description       string
+	RequestedQuantity int64
+	AvailableQuantity int64
+}
+
+// StockGapView is the batch that would serve the order once its missing Field is filled.
+type StockGapView struct {
+	BatchID     string
+	BatchNumber string
+	Field       string
 }
 
 // QuotationView is the read projection of a Quotation aggregate (current
@@ -266,6 +296,7 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 	}
 	one := []OrderView{OrderViewOf(o)}
 	markStalledReleases(one, h.now())
+	one[0].Stock = stockViewOf(o, h.now())
 	if err := h.customers.nameOrders(ctx, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
@@ -502,6 +533,7 @@ func OrderViewOf(o *order.Order) OrderView {
 		ApprovedQuotationID:  o.ApprovedQuotationID().String(),
 		CustomerLeadID:       o.CustomerLeadID().String(),
 		State:                o.State().String(),
+		StockState:           string(o.StockState()),
 		Items:                lineItemsView(o.ConfirmedItems()),
 		SubtotalPaise:        o.SubtotalPaise(),
 		TaxPaise:             o.TaxPaise(),
@@ -560,6 +592,26 @@ func markStalledReleases(views []OrderView, now time.Time) {
 			r.Stalled = stalled(StallStockRelease, true, r.RequestedAt, now)
 		}
 	}
+}
+
+// stockViewOf maps the order's reservation record, judging at now whether its answer has stalled.
+func stockViewOf(o *order.Order, now time.Time) *StockView {
+	v := &StockView{State: string(o.StockState()), RequestedAt: o.StockRequestedAt(), Shortfalls: []StockShortfallView{}}
+	items := o.ConfirmedItems()
+	for _, s := range o.StockShortfalls() {
+		line := StockShortfallView{ProductID: s.ProductID, RequestedQuantity: s.RequestedQuantity, AvailableQuantity: s.AvailableQuantity}
+		if i := slices.IndexFunc(items, func(it quotation.LineItem) bool { return it.ProductID == s.ProductID }); i >= 0 {
+			line.SKU, line.Description = items[i].SKU, items[i].Description
+		}
+		v.Shortfalls = append(v.Shortfalls, line)
+	}
+	if g := o.StockGap(); g != nil {
+		v.Gap = &StockGapView{BatchID: g.BatchID, BatchNumber: g.BatchNumber, Field: g.Field}
+	}
+	if v.RequestedAt != nil {
+		v.Stalled = stalled(StallStockReservation, o.StockState() == order.StockAwaiting, *v.RequestedAt, now)
+	}
+	return v
 }
 
 // cancelRequestedAt is when the cancel's request to the settlement was last sent, zero for an order that is not cancelled.

@@ -612,6 +612,7 @@ func orderToDto(v query.OrderView) OrderDto {
 		gate = &dto
 	}
 	return OrderDto{
+		StockState: v.StockState, Stock: stockToDto(v.Stock),
 		Advance: advance, DispatchGate: gate,
 		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
@@ -623,6 +624,22 @@ func orderToDto(v query.OrderView) OrderDto {
 		DispatchedAt: v.DispatchedAt, DeliveredAt: v.DeliveredAt, CompletedAt: v.CompletedAt,
 		CancelledAt: v.CancelledAt, CancellationReason: v.CancellationReason, CreatedAt: v.CreatedAt,
 	}
+}
+
+// stockToDto maps the single read's stock record; nil on the list.
+func stockToDto(v *query.StockView) *OrderStockDto {
+	if v == nil {
+		return nil
+	}
+	out := &OrderStockDto{State: v.State, RequestedAt: v.RequestedAt, Stalled: v.Stalled, Shortfalls: make([]StockShortfallDto, len(v.Shortfalls))}
+	for i, s := range v.Shortfalls {
+		out.Shortfalls[i] = StockShortfallDto(s)
+	}
+	if v.Gap != nil {
+		gap := StockGapDto(*v.Gap)
+		out.Gap = &gap
+	}
+	return out
 }
 
 func invoiceToDto(v query.InvoiceView) InvoiceDto {

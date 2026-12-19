@@ -117,6 +117,11 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
+		stock := r.URL.Query().Get("stock")
+		if stock != "" && stock != string(order.StockShort) {
+			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidFilter, map[string][]string{"stock": {"not_allowed"}})
+			return
+		}
 		scope, err := orderScope(r.Context(), a)
 		if err != nil {
 			internal(w, log, r, "list orders: resolve scope", err)
@@ -127,7 +132,7 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter:   query.OrderListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
+			Filter:   query.OrderListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, StockShort: stock != ""},
 			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {

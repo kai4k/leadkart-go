@@ -113,7 +113,7 @@ const (
 	// target, is not there (404; the target keyed applications[i].target_id).
 	errCodeCreditSourceNotFound = "credit_source_not_found"
 	errCodeCreditTargetNotFound = "credit_target_not_found"
-	// errCodeInvalidFilter: the credit-application list asked with none or several of party_id, source_id and target_id
+	// errCodeInvalidFilter: the order list asked for a stock filter it does not know, or the credit-application list asked with none or several of party_id, source_id and target_id
 	// (400; it takes exactly one).
 	errCodeInvalidFilter = "invalid_filter"
 	// errCodeOrderNotAwaitingToken: a receipt for an order that is not waiting for its token (409).

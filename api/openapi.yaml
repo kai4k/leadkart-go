@@ -9746,6 +9746,7 @@ paths:
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 }, description: "LB-10: orders whose customer's name STARTS with this text; same rules and errors as on the quotation list." }
         - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
         - { name: placed_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: stock, in: query, required: false, schema: { type: string, enum: [short] }, description: "Only orders whose stock Inventory could not hold in full (`stock_state` = `short`). Anything else is 400 `invalid_filter` with `errors.stock` = `[\"not_allowed\"]`." }
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -9877,7 +9878,7 @@ paths:
     post:
       tags: [orders]
       summary: Ask Inventory again to hold a short order
-      description: For a `confirmed` order whose stock state is `short` (after a goods receipt). Inventory answers later, `held` or `short` again.
+      description: For a `confirmed` order whose stock is not held. A `short` order asks under a new request (after a goods receipt); an `awaiting` order sends the same request again (the Try again of `stock.stalled`; nothing is held twice). Inventory answers later, `held` or `short`.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - { $ref: '#/components/parameters/XCommandId' }
@@ -9895,7 +9896,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "`order_stock_not_short` — the order is not `confirmed` with stock state `short` (held, still awaiting, or past confirmation)."
+          description: "`order_stock_not_short` — the order is not `confirmed` with stock state `short` or `awaiting` (held, or past confirmation)."
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -18840,11 +18841,15 @@ components:
 
     OrderDto:
       type: object
-      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at]
+      required: [id, tenant_id, number_display, approved_quotation_id, customer_lead_id, customer_name, state, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, created_at, stock_state]
       properties:
         id:                    { type: string, format: uuid }
         tenant_id:             { type: string, format: uuid }
         number_display:        { type: string, example: 'SO-1042', description: 'LB-8: the company''s sales-order number, gap-free, never reset; its own sequence, not the quotation''s' }
+        stock_state: { type: string, enum: [none, awaiting, held, short], description: "What Inventory answered about the order's stock, on every read: `none` before confirm (and after the order is sent back), `awaiting` until the answer arrives, `held`, or `short`. Pack and the invoice refuse until `held` (409 `order_stock_not_held`)." }
+        stock:
+          $ref: '#/components/schemas/OrderStockDto'
+          description: "Explains `stock_state`: on the single read and the order write answers; absent from the list."
         approved_quotation_id: { type: string, format: uuid }
         customer_lead_id:      { type: string, format: uuid }
         customer_name:         { type: string, description: 'LB-7: the lead''s contact name; empty when the lead is gone' }
@@ -18929,6 +18934,38 @@ components:
         paid_paise: { type: integer, format: int64, minimum: 0 }
         met: { type: boolean }
         waived: { type: boolean, description: 'Confirmed past the advance with a credit override.' }
+
+    OrderStockDto:
+      type: object
+      description: "The stock of one confirmed order. `shortfalls` and `gap` explain a `short` answer (`shortfalls` is empty otherwise). `stalled` is true when an `awaiting` answer has waited past the saga's stall time; `POST .../stock-reservations` asks again."
+      required: [state, shortfalls, stalled]
+      properties:
+        state: { type: string, enum: [none, awaiting, held, short] }
+        requested_at: { type: string, format: date-time, description: 'When Inventory was last asked.' }
+        shortfalls: { type: array, items: { $ref: '#/components/schemas/StockShortfallDto' } }
+        gap:
+          $ref: '#/components/schemas/StockGapDto'
+          description: 'Present when a batch would serve the order once its missing field is filled.'
+        stalled: { type: boolean }
+
+    StockShortfallDto:
+      type: object
+      description: "A line Inventory could not hold in full, named from the order's own line."
+      required: [product_id, sku, description, requested_quantity, available_quantity]
+      properties:
+        product_id: { type: string, format: uuid }
+        sku: { type: string }
+        description: { type: string }
+        requested_quantity: { type: integer, format: int64, minimum: 0 }
+        available_quantity: { type: integer, format: int64, minimum: 0 }
+
+    StockGapDto:
+      type: object
+      required: [batch_id, batch_number, field]
+      properties:
+        batch_id: { type: string, format: uuid }
+        batch_number: { type: string }
+        field: { type: string, description: 'The batch field to fill.' }
 
     OrderDispatchGateDto:
       type: object

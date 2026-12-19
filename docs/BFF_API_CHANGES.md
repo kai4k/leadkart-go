@@ -1,4 +1,4 @@
-# What the web BFF (leadkart-web) must handle after ADRs 0068 and 0069
+Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) request again. 200 with the order, `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order (after goods are received) and "Try again" on `stock.stalled`, then poll the order. |# What the web BFF (leadkart-web) must handle after ADRs 0068 and 0069
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
@@ -212,6 +212,12 @@ A confirmed order is now packed and invoiced only once Inventory holds its stock
 |---|---|---|
 | `POST .../orders/{orderId}/pack`, `POST .../orders/{orderId}/invoice` | 409 `order_stock_not_held` while the stock is awaited or short. No invoice number is taken. | Offer Pack only when the order's stock state is `held`; on the 409 refetch the order. |
 | `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, after goods are received, then poll the order. |
+
+### Stock state and the short-orders filter (W1 sales rules)
+
+- Every order (single read, write answers, list rows) carries `stock_state`: `none | awaiting | held | short`.
+- The single read and the write answers also add `stock`: `{state, requested_at?, shortfalls: [{product_id, sku, description, requested_quantity, available_quantity}], gap?: {batch_id, batch_number, field}, stalled}`. The list never carries it.
+- `GET /api/v1/orders/orders?stock=short` lists only short orders; any other value is 400 `invalid_filter` with `errors.stock: ["not_allowed"]`.
 
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
