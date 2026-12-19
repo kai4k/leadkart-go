@@ -1821,6 +1821,10 @@ OpenAPI is the contract; this is what the web must do:
 - A cursor belongs to its sort; a cursor issued before this change is refused. **Keep asking while `has_more` is true**: a page may be short or empty.
 - `role=requester` is unchanged: newest first, `sort: "created:desc"`, no filters.
 
+## 5bt. Activity: filter by module and by record (branch `feat/w3-lists-5-e`, 2026-12-19; W3 lists plan 5, E2)
+
+`GET /api/v1/tenants/{tenantId}/audit/events` takes `module` (repeated; one of the areas in the OpenAPI enum), `record_id` (repeated, at most 20 ids; history of a lead and its merged losers) and `sort=created:desc` (the only one). The response adds `sort`. `record_id` matches a row whose request path names that id (first or second id of the route), so creates, whose path holds no id, are not in a record's history. A page may be short or empty with `has_more` true (module or actor filter over a long trail): keep loading. Cursors issued before this release are refused (`400 invalid_cursor`): restart from page 1. Refusals: `400 invalid_sort`, `invalid_filter`, `too_many_values`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

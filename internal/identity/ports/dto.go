@@ -199,6 +199,8 @@ type ListAuditEventsResponse struct {
 	Events     []AuditEventDto `json:"events"`
 	HasMore    bool            `json:"has_more"`
 	NextCursor string          `json:"next_cursor,omitzero"`
+	// Sort is the applied order, always `created:desc`.
+	Sort string `json:"sort"`
 }
 
 // PlatformAccessDto is one row of the platform-access trail (ADR 0076 P4): a request a LeadKart

@@ -39,7 +39,10 @@ type CommonAuditLogEntry struct {
 	// Impersonation session ID — joins to the impersonation store (Redis). NULL for non-impersonation rows.
 	ActSessionID pgtype.UUID
 	// Denormalised reason from the impersonation session — captured at-rest for forensic queryability without needing to re-resolve the session record. NULL for non-impersonation rows.
-	ActReason *string
+	ActReason   *string
+	Module      *string
+	RecordID    pgtype.UUID
+	SubRecordID pgtype.UUID
 }
 
 // X-Command-Id replay store per Stripe Idempotency-Key canon. 24h default TTL; background purge.

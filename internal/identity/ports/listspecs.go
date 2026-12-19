@@ -12,7 +12,9 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{permissionRequestsSpec} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{permissionRequestsSpec, activitySpec}
+}
 
 const permReqRequesterFilter = "requester"
 
@@ -25,4 +27,17 @@ var permissionRequestsSpec = &listquery.ListSpec{
 	},
 	Filters:  []string{permReqRequesterFilter, "created_from", "created_to"},
 	PageKeys: []string{permReqRequesterFilter},
+}
+
+const (
+	activityModuleFilter = "module"
+	activityRecordFilter = "record_id"
+)
+
+var activitySpec = &listquery.ListSpec{
+	Key:      pagination.ListIdentityAuditEvents,
+	Route:    "GET /api/v1/tenants/{tenantId}/audit/events",
+	Sorts:    []listquery.SortOption{{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime}},
+	Filters:  []string{"actor", "from", "to", activityModuleFilter, activityRecordFilter},
+	PageKeys: []string{"actor"},
 }

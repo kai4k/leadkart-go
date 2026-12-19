@@ -1584,6 +1584,7 @@ paths:
         Requires `identity.tenants.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068). That is the Company Owner and the Administrator tier, and platform staff in the company: a manager does not read the raw log (ADR 0076 A4).
 
         Optional filters (ADR 0076 A3), combined with AND: `actor` is a membership id and keeps what that member of the company did ("everything X did in this company"), active or not, so a member who has left still has their trail; `from` (inclusive) and `to` (exclusive) are RFC 3339 times. An `actor` that is not a member of this company, or unknown, matches nothing (an empty page, the same answer for both). A value that does not parse is 400 `invalid_filter`. The platform-access rows (`platform.scope.read` / `.write`) are never part of this feed; they are read through `GET /platform/audit/access`.
+      x-list-key: identity.activity
       x-required-permissions: [identity.tenants.view]
       parameters:
         - $ref: '#/components/parameters/TenantId'
@@ -1605,6 +1606,33 @@ paths:
           required: false
           description: "Exclusive upper bound of `occurred_at` (RFC 3339)."
           schema: { type: string, format: date-time }
+        - name: module
+          in: query
+          required: false
+          description: "Keep the events of these modules (repeated). A write's module is its route's, an event's its action prefix."
+          schema:
+            type: array
+            items: { type: string, enum: [companysettings, crm, dispatch, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
+          style: form
+          explode: true
+        - name: record_id
+          in: query
+          required: false
+          description: "Keep the writes whose path named one of these records (repeated, at most 20; a lead and the leads merged into it)."
+          schema:
+            type: array
+            maxItems: 20
+            items: { type: string, format: uuid }
+          style: form
+          explode: true
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - { type: string, enum: ["created:desc"] }
+            default: "created:desc"
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
@@ -1613,7 +1641,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListAuditEventsResponse' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
-        '400': { description: "`invalid_filter` — `actor` is not a UUID or `from` / `to` is not an RFC 3339 time; `invalid_cursor`; `invalid_page_size` — `page_size` is not a positive integer; `invalid_tenant_id`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
 
   # ===== USERS ==========================================================
   /api/v1/users:
@@ -16623,13 +16651,14 @@ components:
 
     ListAuditEventsResponse:
       type: object
-      required: [events, has_more]
+      required: [events, has_more, sort]
       properties:
         events:
           type: array
           items: { $ref: '#/components/schemas/AuditEventDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, enum: ["created:desc"], description: "The applied order." }
 
     # ===== Permission requests (ADR 0055) ==============================
     CreatePermissionRequestRequest:

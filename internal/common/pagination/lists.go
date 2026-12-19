@@ -18,7 +18,7 @@ const (
 	// identity
 	ListIdentityTenants                  = "identity.tenants"
 	ListIdentityUsers                    = "identity.users"
-	ListIdentityAuditEvents              = "identity.audit_events"
+	ListIdentityAuditEvents              = "identity.activity"
 	ListIdentityMyAuditEvents            = "identity.my_audit_events"
 	ListIdentityPlatformAccess           = "identity.platform_access"
 	ListIdentityReportingHistory         = "identity.reporting_history"

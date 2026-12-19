@@ -30,7 +30,7 @@ func TestListAuditEventsByTenant_TheCursorItIssuesOpensUnderItsOwnList(t *testin
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListIdentityAuditEvents, tid))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListIdentityAuditEvents, tid), query.AuditFeedSort, pagination.ValueTime)
 }
 
 func TestListPlatformAccess_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
