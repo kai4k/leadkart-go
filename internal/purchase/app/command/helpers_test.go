@@ -46,6 +46,11 @@ func (u *passThroughUoW) WithinTenantTx(ctx context.Context, _ string, fn func(c
 
 var _ pg.TenantUnitOfWork = (*passThroughUoW)(nil)
 
+// fakeMaterialLock takes no lock: there is no transaction here (the integration tests prove the locking).
+type fakeMaterialLock struct{}
+
+func (fakeMaterialLock) LockMaterials(context.Context, tenant.ID) error { return nil }
+
 // counter is the gap-free allocator, in memory.
 type counter struct{ next map[docnumber.Kind]int64 }
 
@@ -204,7 +209,7 @@ func (w *world) carton(onHand int64) material.ID {
 		Details: material.Details{Name: "Carton 10x10", Unit: "nos", HSN: "4819", GSTRateBps: 1800}})
 	require.NoError(w.t, err)
 	if onHand > 0 {
-		adj := command.NewChangeMaterialHandler(w.materials, clock, newID)
+		adj := command.NewChangeMaterialHandler(w.uow, fakeMaterialLock{}, w.materials, clock, newID)
 		_, err = adj.Handle(w.t.Context(), command.ChangeMaterialCommand{TenantID: w.tenantID, Actor: w.actor, MaterialID: out.MaterialID,
 			Change: command.MaterialAdjust, Delta: onHand, Reason: "opening stock"})
 		require.NoError(w.t, err)

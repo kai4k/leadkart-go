@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
@@ -172,16 +173,29 @@ func billDto(v query.BillView) BillDto {
 	lines := make([]BillLineDto, 0, len(b.Lines()))
 	for _, l := range b.Lines() {
 		lines = append(lines, BillLineDto{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
+			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise,
+			GrossPaise: l.GrossPaise, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: l.DiscountPaise})
+	}
+	charges := make([]BillChargeDto, 0, len(b.Charges()))
+	for _, c := range b.Charges() {
+		charges = append(charges, BillChargeDto{Kind: string(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps,
+			CGSTPaise: c.Tax.CGST, SGSTPaise: c.Tax.SGST, IGSTPaise: c.Tax.IGST})
 	}
 	t := b.Tax()
-	return BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
+	out := BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
 		InvoiceNo: b.InvoiceNo(), FiscalYear: b.FiscalYear(), BillDate: day(b.BillDate()), DueOn: day(b.DueOn()), Review: string(b.Review()),
 		ITCEligible: b.ITCEligible(), SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
 		CGSTPaise: t.CGST, SGSTPaise: t.SGST, IGSTPaise: t.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(), PaidPaise: b.Paid(),
 		DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), CreatedBy: b.CreatedBy().String(),
 		VarianceAcceptedBy: b.VarianceAcceptedBy().String(), VarianceAcceptedAt: instantPtr(b.VarianceAcceptedAt()),
 		Version: b.Version(), CreatedAt: b.CreatedAt(), UpdatedAt: b.UpdatedAt()}
+	out.Charges, out.DiscountPaise, out.ChargesTaxablePaise, out.ChargesExemptPaise, out.TCSPaise = charges, b.Discount(), b.ChargesTaxable(), b.ChargesExempt(), b.TCS()
+	out.Status = string(b.Status())
+	if b.Status() == bill.StatusCancelled {
+		c := b.Cancellation()
+		out.Cancellation = &BillCancellationDto{Reason: c.Reason, CancelledAt: c.At, CancelledByName: v.CancelledByName, ReceiptsReleased: v.ReceiptsReleased}
+	}
+	return out
 }
 
 // instantPtr is nil for the zero time (a value that never happened), else the instant.
@@ -265,13 +279,13 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	lines := make([]DebitNoteLineDto, 0, len(d.Lines()))
 	for _, l := range d.Lines() {
 		lines = append(lines, DebitNoteLineDto{LineNo: l.LineNo, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
-			BillLineNo: l.BillLineNo, Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise,
+			BillLineNo: l.BillLineNo, Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise,
 			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
 	cgst, sgst, igst := d.Heads()
 	return DebitNoteDto{ID: d.ID().String(), Number: number(docnumber.KindDebitNote, d.NumberSeq()), SupplierID: d.SupplierID(), SupplierName: v.SupplierName,
 		BillID: d.BillID(), Reason: string(d.Reason()), SupplierCreditRef: d.SupplierCreditRef(), Lines: lines, TaxablePaise: d.Taxable(),
-		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, AmountPaise: d.Amount(), UnappliedPaise: d.UnappliedPaise(), Version: d.Version(), CreatedAt: d.CreatedAt(),
+		CGSTPaise: cgst, SGSTPaise: sgst, IGSTPaise: igst, RoundOffPaise: d.RoundOff(), AmountPaise: d.Amount(), UnappliedPaise: d.UnappliedPaise(), Version: d.Version(), CreatedAt: d.CreatedAt(),
 		Status: string(d.Status()), Stalled: messaging.SagaStalled(d.Status() == debitnote.StatusPending, d.RequestedAt(), now), Failure: debitNoteFailure(d.Status(), d.Failure(), d.FailedAt())}
 }
 

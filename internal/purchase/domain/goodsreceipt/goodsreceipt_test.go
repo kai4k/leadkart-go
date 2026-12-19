@@ -82,6 +82,7 @@ func TestApplyBilling(t *testing.T) {
 	t.Parallel()
 	g, err := goodsreceipt.New(input(medicine()))
 	require.NoError(t, err)
+	require.NoError(t, g.Confirm([]goodsreceipt.BatchOfLine{{LineNo: 1, BatchID: "batch-1"}}, now), "only a received receipt is billed")
 	g.PullEvents()
 	require.NoError(t, g.ApplyBilling([]goodsreceipt.BillQty{{LineNo: 1, Qty: 60}}, now))
 	require.Equal(t, goodsreceipt.PartBilled, g.Billing())

@@ -30,6 +30,10 @@ func (f fixedPurchaseRecipients) PaymentAlertRecipients(context.Context, tenant.
 	return f.people, nil
 }
 
+func (f fixedPurchaseRecipients) JobWorkAlertRecipients(context.Context, tenant.ID) ([]membership.ID, error) {
+	return f.people, nil
+}
+
 // A bill coming due opens the bill; an opening payable from the old books (preflight M4) opens
 // its own page, /purchase/payables/opening/{id}; its alert, in the same category, names the old bill.
 func TestPurchaseAlerts_ABillOpensItselfAndAnOpeningPayableItself(t *testing.T) {
@@ -91,4 +95,36 @@ func TestPurchaseAlerts_AnOpeningBillWithoutANumberAndMoneyPaidOnAccount(t *test
 		"Opening bill of 10 Apr 2026 (no number, Carton Co) is 40 days overdue": "Rs 80.00 is still owed. Rs 25.00 credit with this supplier (advances, on-account payments, debit notes) is not yet applied.",
 		"PB-0004 (Box Co, BC-1) is 2 days overdue":                              "Rs 50.00 is still owed.",
 	}, bodies)
+}
+
+// Job-work inputs due back: the alert opens the challan and says whether the date is coming or has come.
+func TestPurchaseAlerts_JobWorkReachesJobWorkReaders(t *testing.T) {
+	t.Parallel()
+	repo := notificationtest.NewFakeRepository()
+	tid := uuid.New()
+	acct := membership.ID(ids.NewV7().String())
+	create := command.NewCreateNotificationHandler(repo, func() time.Time { return alertNow }, func() notification.ID { return notification.ID(ids.NewV7().String()) })
+	sub := subscribers.NewPurchaseAlertSubscriber(create, fixedPurchaseRecipients{people: []membership.ID{acct}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	soon, late := uuid.New(), uuid.New()
+	due := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, sub.HandleJobWorkReturnDue(t.Context(), &purchaseevents.JobWorkReturnDueV1{ChallanID: soon, TenantIDClaim: tid,
+		Number: "JW-0004", JobWorkerName: "Sai Labs", ReturnDueOn: due, OccurredAtUTC: alertNow}))
+	require.NoError(t, sub.HandleJobWorkReturnDue(t.Context(), &purchaseevents.JobWorkReturnDueV1{ChallanID: late, TenantIDClaim: tid,
+		Number: "JW-0005", JobWorkerName: "Sai Labs", ReturnDueOn: due, Overdue: true, OccurredAtUTC: alertNow}))
+
+	byTitle := map[string]*notification.Notification{}
+	for _, n := range inbox(t, repo, tid, acct) {
+		byTitle[n.Title()] = n
+	}
+	for title, id := range map[string]uuid.UUID{"Job work due back: JW-0004": soon, "Job work overdue: JW-0005": late} {
+		n := byTitle[title]
+		require.NotNil(t, n, "titles: %v", byTitle)
+		require.Equal(t, notification.CategoryPurchaseJobWorkReturnDue, n.Category())
+		target, ok := n.Target()
+		require.True(t, ok)
+		require.Equal(t, notification.Target{Kind: notification.TargetJobWorkChallan, ID: id.String()}, target)
+		require.Equal(t, "/purchase/job-work/"+id.String(), n.DeepLink())
+		require.Contains(t, n.Body(), "Sai Labs")
+	}
 }

@@ -471,7 +471,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 			return err
 		},
 		"bills of a search": func(ctx context.Context) error {
-			_, err := adapters.BillReader{Reader: base}.ListPage(ctx, tid, "", searched)
+			_, err := adapters.BillReader{Reader: base}.ListPage(ctx, tid, query.BillFilter{}, searched)
 			return err
 		},
 		"payables": func(ctx context.Context) error {
@@ -491,7 +491,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 			return err
 		},
 		"bills of a supplier": func(ctx context.Context) error {
-			_, err := adapters.BillReader{Reader: base}.ListPage(ctx, tid, uuid.NewString(), page)
+			_, err := adapters.BillReader{Reader: base}.ListPage(ctx, tid, query.BillFilter{Supplier: uuid.NewString()}, page)
 			return err
 		},
 		"debit notes of a search": func(ctx context.Context) error {
@@ -503,7 +503,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 			return err
 		},
 		"challans of a search": func(ctx context.Context) error {
-			_, err := adapters.JobWorkReader{Reader: base}.ListPage(ctx, tid, true, "", searched)
+			_, err := adapters.JobWorkReader{Reader: base}.ListPage(ctx, tid, query.ChallanFilter{OpenOnly: true}, searched)
 			return err
 		},
 		"ITC-04": func(ctx context.Context) error {
@@ -628,9 +628,9 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	}
 	base := adapters.NewReader(pool, pg.NewTransactor(pool))
 	bills := func(supplier string, search query.Search) []string {
-		return collectPages(t, pagination.BindTenant(pagination.ListPurchaseBills, tid), func(p query.Page) (pagination.Page[query.BillRow], error) {
+		return collectPages(t, query.BillFilter{Supplier: supplier}.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tid), ""), func(p query.Page) (pagination.Page[query.BillRow], error) {
 			p.Search = search
-			return adapters.BillReader{Reader: base}.ListPage(ctx, tid, supplier, p)
+			return adapters.BillReader{Reader: base}.ListPage(ctx, tid, query.BillFilter{Supplier: supplier}, p)
 		}, func(x query.BillRow) string { return x.ID })
 	}
 	const newest = ` ORDER BY created_at DESC, id DESC`
@@ -662,7 +662,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	require.NoError(t, owner.QueryRow(ctx, `SELECT count(*) FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2 AND cancelled_at IS NOT NULL`,
 		tidS, a).Scan(&cancelled))
 	require.Positive(t, cancelled, "the seed cancels some of the supplier's payments, which the statement leaves out")
-	statement := collectPages(t, pagination.BindTenant(pagination.ListPurchaseStatement, tid), func(p query.Page) (pagination.Page[query.LedgerRow], error) {
+	statement := collectPages(t, query.StatementFiltered(pagination.BindTenant(pagination.ListPurchaseStatement, tid), a), func(p query.Page) (pagination.Page[query.LedgerRow], error) {
 		return adapters.StatementReader{Reader: base}.Statement(ctx, tid, a, p)
 	}, func(x query.LedgerRow) string { return x.DocID })
 	require.Equal(t, pages(`SELECT id::text FROM (
@@ -677,7 +677,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	today := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	payables := func(f query.PayablesFilter) []string {
 		f.Today = today
-		return collectPages(t, pagination.BindTenant(pagination.ListPurchasePayables, tid), func(p query.Page) (pagination.Page[query.PayableRow], error) {
+		return collectPages(t, f.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tid)), func(p query.Page) (pagination.Page[query.PayableRow], error) {
 			return adapters.BillReader{Reader: base}.Payables(ctx, tid, f, p)
 		}, func(x query.PayableRow) string { return x.ID })
 	}
@@ -703,12 +703,12 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 
 	// receipts and receipts to bill, orders in a state and awaiting goods: a supplier's ($2) or the company's
 	receipts := func(f query.ReceiptFilter) []string {
-		return collectPages(t, pagination.BindTenant(pagination.ListPurchaseReceipts, tid), func(p query.Page) (pagination.Page[query.ReceiptRow], error) {
+		return collectPages(t, f.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tid), ""), func(p query.Page) (pagination.Page[query.ReceiptRow], error) {
 			return adapters.ReceiptReader{Reader: base}.ListPage(ctx, tid, f, p)
 		}, func(x query.ReceiptRow) string { return x.ID })
 	}
 	orders := func(states []string, supplier string) []string {
-		return collectPages(t, pagination.BindTenant(pagination.ListPurchaseOrders, tid), func(p query.Page) (pagination.Page[query.OrderRow], error) {
+		return collectPages(t, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tid), states, supplier, ""), func(p query.Page) (pagination.Page[query.OrderRow], error) {
 			return adapters.OrderReader{Reader: base}.ListPage(ctx, tid, states, supplier, p)
 		}, func(x query.OrderRow) string { return x.ID })
 	}
@@ -729,8 +729,8 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 			orders([]string{"placed", "part_received"}, s.of), s.name+" orders awaiting goods")
 	}
 
-	challans := collectPages(t, pagination.BindTenant(pagination.ListPurchaseJobWork, tid), func(p query.Page) (pagination.Page[query.ChallanRow], error) {
-		return adapters.JobWorkReader{Reader: base}.ListPage(ctx, tid, true, a, p)
+	challans := collectPages(t, query.ChallanFilter{OpenOnly: true, JobWorker: a}.Filtered(pagination.BindTenant(pagination.ListPurchaseJobWork, tid), ""), func(p query.Page) (pagination.Page[query.ChallanRow], error) {
+		return adapters.JobWorkReader{Reader: base}.ListPage(ctx, tid, query.ChallanFilter{OpenOnly: true, JobWorker: a}, p)
 	}, func(x query.ChallanRow) string { return x.ID })
 	require.Equal(t, want(`SELECT id::text FROM purchase.jobwork_challans WHERE tenant_id = $1 AND job_worker_id = $2 AND state = 'open'`+newest, tidS, a),
 		challans, "one job worker's open challans")

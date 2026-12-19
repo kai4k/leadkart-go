@@ -70,12 +70,15 @@ LIMIT  sqlc.arg('row_limit');
 
 -- name: ListTenantsWithOpenPurchaseWork :many
 -- The daily scan's companies: those with an open order (idx_purchase_po_awaiting), an unpaid bill
--- (idx_purchase_bills_payables) or an open opening payable (preflight M4). Read as the platform.
+-- (idx_purchase_bills_payables), an open opening payable (preflight M4) or an open job-work challan. Read as
+-- the platform.
 SELECT DISTINCT tenant_id FROM purchase.purchase_orders WHERE state IN ('placed', 'part_received')
 UNION
 SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0
 UNION
-SELECT DISTINCT tenant_id FROM purchase.opening_payables WHERE outstanding_paise > 0;
+SELECT DISTINCT tenant_id FROM purchase.opening_payables WHERE outstanding_paise > 0
+UNION
+SELECT DISTINCT tenant_id FROM purchase.jobwork_challans WHERE state = 'open';
 
 -- name: LateOrderAlertRows :many
 -- The daily scan: open orders past their expected date (idx_purchase_po_awaiting).

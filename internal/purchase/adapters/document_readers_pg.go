@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -47,7 +48,7 @@ func (r OrderReader) ListPage(ctx context.Context, tenantID tenant.ID, states []
 	default:
 		return pagination.Page[query.OrderRow]{}, fmt.Errorf("purchase order list: states %v are not a view", states)
 	}
-	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseOrders, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.OrderRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, query.OrdersFiltered(pagination.BindTenant(pagination.ListPurchaseOrders, tenantID), states, supplierID, p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.OrderRow, error) {
 		rows, qerr := orderRows(ctx, q, sc, awaiting, state, tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListPurchaseOrdersPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.OrderRow, 0, len(rows))
@@ -125,8 +126,8 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 	if err != nil {
 		return pagination.Page[query.ReceiptRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseReceipts, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ReceiptRow, error) {
-		rows, qerr := receiptRows(ctx, q, sc, f.ToBill, tid, at, id, limit(p))
+	return readKeyset(ctx, r.Reader, tenantID, f.Filtered(pagination.BindTenant(pagination.ListPurchaseReceipts, tenantID), p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ReceiptRow, error) {
+		rows, qerr := receiptRows(ctx, q, sc, f.ToBill, textOrNil(f.Status), tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListGoodsReceiptsPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.ReceiptRow, 0, len(rows))
 		for _, x := range rows {
@@ -146,7 +147,7 @@ func (r ReceiptReader) ListPage(ctx context.Context, tenantID tenant.ID, f query
 // receiptRows reads one page of receipts through the statement of its scope: the receipts pending for a
 // bill have their own partial indexes (bounded by them, not by the history); one supplier, or the suppliers a
 // search named, are walked a seek at a time (the OfSuppliers statements).
-func receiptRows(ctx context.Context, q *db.Queries, sc listScope, toBill bool,
+func receiptRows(ctx context.Context, q *db.Queries, sc listScope, toBill bool, status *string,
 	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListGoodsReceiptsPageRow, error) {
 	switch {
 	case sc.empty:
@@ -164,13 +165,13 @@ func receiptRows(ctx context.Context, q *db.Queries, sc listScope, toBill bool,
 			return db.ListGoodsReceiptsPageRow(x)
 		}), err
 	case sc.suppliers != nil:
-		got, err := q.ListGoodsReceiptsPageOfSuppliers(ctx, db.ListGoodsReceiptsPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
+		got, err := q.ListGoodsReceiptsPageOfSuppliers(ctx, db.ListGoodsReceiptsPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid, Status: status,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListGoodsReceiptsPageOfSuppliersRow) db.ListGoodsReceiptsPageRow {
 			return db.ListGoodsReceiptsPageRow(x)
 		}), err
 	default:
-		return q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, NumberSeq: sc.number,
+		return q.ListGoodsReceiptsPage(ctx, db.ListGoodsReceiptsPageParams{TenantID: tid, Status: status, NumberSeq: sc.number,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 	}
 }
@@ -204,18 +205,18 @@ type BillReader struct{ *Reader }
 var _ query.BillReader = BillReader{}
 
 // ListPage lists bills, newest first.
-func (r BillReader) ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p query.Page) (pagination.Page[query.BillRow], error) {
-	sc, err := scopeOf(supplierID, p.Search)
+func (r BillReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.BillFilter, p query.Page) (pagination.Page[query.BillRow], error) {
+	sc, err := scopeOf(f.Supplier, p.Search)
 	if err != nil {
 		return pagination.Page[query.BillRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseBills, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.BillRow, error) {
-		rows, qerr := billRows(ctx, q, sc, tid, at, id, limit(p))
+	return readKeyset(ctx, r.Reader, tenantID, f.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tenantID), p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.BillRow, error) {
+		rows, qerr := billRows(ctx, q, sc, textOrNil(f.Status), tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListBillsPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.BillRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.BillRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review,
+				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review, Status: x.Status,
 				TotalPaise: x.TotalPaise, OutstandingPaise: x.OutstandingPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
 		}
 		return out, qerr
@@ -224,17 +225,17 @@ func (r BillReader) ListPage(ctx context.Context, tenantID tenant.ID, supplierID
 
 // billRows reads one page of bills through the statement of its scope: one supplier, or the suppliers a
 // search named, are walked a seek at a time (ListBillsPageOfSuppliers).
-func billRows(ctx context.Context, q *db.Queries, sc listScope,
+func billRows(ctx context.Context, q *db.Queries, sc listScope, status *string,
 	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListBillsPageRow, error) {
 	switch {
 	case sc.empty:
 		return nil, nil
 	case sc.suppliers != nil:
-		got, err := q.ListBillsPageOfSuppliers(ctx, db.ListBillsPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
+		got, err := q.ListBillsPageOfSuppliers(ctx, db.ListBillsPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid, Status: status,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListBillsPageOfSuppliersRow) db.ListBillsPageRow { return db.ListBillsPageRow(x) }), err
 	default:
-		return q.ListBillsPage(ctx, db.ListBillsPageParams{TenantID: tid, NumberSeq: sc.number, CursorCreatedAt: at, CursorID: id, RowLimit: n})
+		return q.ListBillsPage(ctx, db.ListBillsPageParams{TenantID: tid, Status: status, NumberSeq: sc.number, CursorCreatedAt: at, CursorID: id, RowLimit: n})
 	}
 }
 
@@ -278,7 +279,7 @@ func (r BillReader) Payables(ctx context.Context, tenantID tenant.ID, f query.Pa
 	if err != nil {
 		return pagination.Page[query.PayableRow]{}, err
 	}
-	return pageOf(rows, p, pagination.BindTenant(pagination.ListPurchasePayables, tenantID), func(x query.PayableRow) pagination.Cursor { return pagination.Cursor{SortValue: x.DueOn, ID: x.ID} })
+	return pageOf(rows, p, f.Filtered(pagination.BindTenant(pagination.ListPurchasePayables, tenantID)), func(x query.PayableRow) pagination.Cursor { return pagination.Cursor{SortValue: x.DueOn, ID: x.ID} })
 }
 
 // payableRows reads one page of payables: the company's, or one supplier's walked a seek at a time
@@ -362,7 +363,7 @@ func (r DebitNoteReader) ListPage(ctx context.Context, tenantID tenant.ID, suppl
 	if err != nil {
 		return pagination.Page[query.DebitNoteRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseDebitNotes, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.DebitNoteRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, query.DebitNotesFiltered(pagination.BindTenant(pagination.ListPurchaseDebitNotes, tenantID), supplierID, p.Q), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.DebitNoteRow, error) {
 		rows, qerr := debitNoteRows(ctx, q, sc, tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListDebitNotesPageRow) pgtype.UUID { return x.SupplierID })
 		out := make([]query.DebitNoteRow, 0, len(rows))
@@ -413,7 +414,7 @@ func (r StatementReader) Statement(ctx context.Context, tenantID tenant.ID, supp
 	if err != nil {
 		return pagination.Page[query.LedgerRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseStatement, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.LedgerRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, query.StatementFiltered(pagination.BindTenant(pagination.ListPurchaseStatement, tenantID), supplierID), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.LedgerRow, error) {
 		rows, qerr := q.SupplierStatement(ctx, db.SupplierStatementParams{TenantID: tid, SupplierID: sid, CursorCreatedAt: at, CursorID: id, RowLimit: limit(p),
 			BusinessDayOffsetMinutes: businessDayOffset()})
 		out := make([]query.LedgerRow, 0, len(rows))
@@ -458,4 +459,34 @@ func fillSupplierCredit(ctx context.Context, q *db.Queries, tenant pgtype.UUID, 
 		rows[i].SupplierCreditPaise = credit[rows[i].SupplierID]
 	}
 	return nil
+}
+
+// ReleasedReceiptCount satisfies [query.ReleaseCounter].
+func (r *Reader) ReleasedReceiptCount(ctx context.Context, tenantID tenant.ID, billID bill.ID, receiptIDs []string) (int, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	bid, err := optUUID(billID.String())
+	if err != nil {
+		return 0, err
+	}
+	rids := make([]pgtype.UUID, 0, len(receiptIDs))
+	for _, id := range receiptIDs {
+		rid, err := optUUID(id)
+		if err != nil {
+			return 0, err
+		}
+		rids = append(rids, rid)
+	}
+	var n int64
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		var qerr error
+		n, qerr = q.CountReceiptsReleasedOfBill(ctx, db.CountReceiptsReleasedOfBillParams{TenantID: tid, ReceiptIds: rids, BillID: bid})
+		return qerr
+	})
+	if err != nil {
+		return 0, fmt.Errorf("purchase reader: released receipts: %w", err)
+	}
+	return int(n), nil
 }

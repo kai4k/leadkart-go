@@ -259,12 +259,12 @@ func TestRecordCreditNoteHandler_RecordsTheSuppliersReference(t *testing.T) {
 }
 
 func (w *world) sendHandler() command.SendJobWorkHandler {
-	return command.NewSendJobWorkHandler(w.uow, w.challans, w.materials, w.suppliers, w.nums, clock,
+	return command.NewSendJobWorkHandler(w.uow, fakeMaterialLock{}, w.challans, w.materials, w.suppliers, w.nums, clock,
 		func() jobwork.ID { return jobwork.ID(newID()) }, newID)
 }
 
 func (w *world) receiveBackHandler() command.ReceiveJobWorkHandler {
-	return command.NewReceiveJobWorkHandler(w.uow, w.challans, w.materials, w.receipts, clock, newID)
+	return command.NewReceiveJobWorkHandler(w.uow, fakeMaterialLock{}, w.challans, w.materials, w.receipts, clock, newID)
 }
 
 func TestSendJobWorkHandler_MaterialLeavesStockAndTheChallanKeepsTheBalance(t *testing.T) {

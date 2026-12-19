@@ -369,10 +369,13 @@ UNION
 SELECT DISTINCT tenant_id FROM purchase.bills WHERE outstanding_paise > 0
 UNION
 SELECT DISTINCT tenant_id FROM purchase.opening_payables WHERE outstanding_paise > 0
+UNION
+SELECT DISTINCT tenant_id FROM purchase.jobwork_challans WHERE state = 'open'
 `
 
 // The daily scan's companies: those with an open order (idx_purchase_po_awaiting), an unpaid bill
-// (idx_purchase_bills_payables) or an open opening payable (preflight M4). Read as the platform.
+// (idx_purchase_bills_payables), an open opening payable (preflight M4) or an open job-work challan. Read as
+// the platform.
 func (q *Queries) ListTenantsWithOpenPurchaseWork(ctx context.Context) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listTenantsWithOpenPurchaseWork)
 	if err != nil {

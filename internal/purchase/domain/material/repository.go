@@ -10,6 +10,10 @@ import (
 // ErrNotFound — no material for the (tenant, id) pair (404).
 var ErrNotFound = errors.New("material: not found")
 
+// ErrMaterialLockNotHeld — a stock movement written without the company's packing-material lock: a programming
+// error of the writer, refused so the transaction rolls back.
+var ErrMaterialLockNotHeld = errors.New("material: stock moved without the company's packing-material lock")
+
 // ErrNameTaken — the company already has a material with this name (409).
 var ErrNameTaken = errors.New("material: a material with this name already exists")
 

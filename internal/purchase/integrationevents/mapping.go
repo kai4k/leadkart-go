@@ -44,7 +44,7 @@ func ids(doc, company, supplierID string) (d, t, s uuid.UUID, err error) {
 // an UNKNOWN domain event type: programmer error, fail loud (the same stance as the other modules' mappers).
 // A supplier's Registered maps to a [SuppliersRegisteredV1] of one item; [FromDomainEvents] batches them.
 func FromDomainEvent(d any) (Event, error) {
-	for _, from := range []func(any) (Event, bool, error){fromSupplier, fromMaterial, fromPurchaseOrder, fromReceiptAndBill, fromPaymentNoteAndJobWork, fromOpeningPayable, fromCreditApplication} {
+	for _, from := range []func(any) (Event, bool, error){fromSupplier, fromMaterial, fromPurchaseOrder, fromReceiptAndBill, fromReceiptCancel, fromPaymentNoteAndJobWork, fromOpeningPayable, fromCreditApplication} {
 		if ev, ok, err := from(d); ok {
 			return ev, err
 		}

@@ -1949,6 +1949,15 @@ type PurchaseBill struct {
 	CreatedAt                      pgtype.Timestamptz
 	UpdatedAt                      pgtype.Timestamptz
 	CreatedByMembershipID          pgtype.UUID
+	Status                         string
+	CancelReason                   string
+	CancelledAt                    pgtype.Timestamptz
+	CancelledByMembershipID        pgtype.UUID
+	Charges                        []byte
+	DiscountPaise                  int64
+	ChargesTaxablePaise            int64
+	ChargesExemptPaise             int64
+	TcsPaise                       int64
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
@@ -2002,6 +2011,7 @@ type PurchaseDebitNote struct {
 	FailedAt       pgtype.Timestamptz
 	RequestedAt    pgtype.Timestamptz
 	UnappliedPaise int64
+	RoundOffPaise  int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -2025,14 +2035,26 @@ type PurchaseGoodsReceipt struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
-	// pending (Inventory has not answered) | received | failed; saga of design X4E §3.
-	Status           string
-	FailureCode      string
-	FailureLineNo    int32
-	FailureField     string
-	FailureFieldCode string
-	FailedAt         pgtype.Timestamptz
-	RequestedAt      pgtype.Timestamptz
+	// pending (Inventory has not answered) | received | failed | cancelling (a step has not answered) | cancelled.
+	Status                        string
+	FailureCode                   string
+	FailureLineNo                 int32
+	FailureField                  string
+	FailureFieldCode              string
+	FailedAt                      pgtype.Timestamptz
+	RequestedAt                   pgtype.Timestamptz
+	CancelReason                  string
+	CancelRequestedAt             pgtype.Timestamptz
+	CancelRequestedByMembershipID pgtype.UUID
+	CancelAttemptID               pgtype.UUID
+	CancelStep                    *string
+	CancelMaterialsOut            bool
+	CancelFailureCode             string
+	CancelFailureBatchID          pgtype.UUID
+	CancelFailureBatchNumber      string
+	CancelFailureShortQty         int64
+	CancelledAt                   pgtype.Timestamptz
+	ReleasedBillIds               []pgtype.UUID
 }
 
 type PurchaseGoodsReceiptKey struct {

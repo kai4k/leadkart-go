@@ -84,7 +84,8 @@ func (r *MaterialRepository) GetByID(ctx context.Context, tenantID tenant.ID, id
 }
 
 // UpdateByID row-locks the material, runs mutator and persists the row, the queued ledger rows and
-// the events.
+// the events. A mutator that queued a stock movement needs the company's packing-material lock on the
+// transaction ([material.ErrMaterialLockNotHeld]); a change of the master alone does not.
 func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id material.ID, mutator func(*material.Material) (bool, error)) error {
 	return runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		uid, err := parseID("material id", id.String())
@@ -100,6 +101,16 @@ func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenant.ID,
 		persist, err := mutator(m)
 		if err != nil || !persist {
 			return err
+		}
+		movements := m.PullMovements()
+		if len(movements) > 0 {
+			lockTenant, err := pgconv.ParseUUID("tenant id", tenantID.String())
+			if err != nil {
+				return err
+			}
+			if err := requireMaterialLock(ctx, tx, lockTenant); err != nil {
+				return err
+			}
 		}
 		d := m.Details()
 		err = q.UpdateMaterial(ctx, db.UpdateMaterialParams{
@@ -117,7 +128,7 @@ func (r *MaterialRepository) UpdateByID(ctx context.Context, tenantID tenant.ID,
 		if err != nil {
 			return err
 		}
-		for _, mv := range m.PullMovements() {
+		for _, mv := range movements {
 			mid, perr := parseID("movement id", mv.MovementID)
 			if perr != nil {
 				return perr

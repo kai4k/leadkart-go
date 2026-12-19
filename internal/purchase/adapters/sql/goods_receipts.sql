@@ -10,23 +10,33 @@ INSERT INTO purchase.goods_receipts (
 -- name: GetGoodsReceiptByID :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  id = $1;
 
 -- name: GetGoodsReceiptByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE;
 
 -- name: UpdateGoodsReceipt :exec
--- What moves after a receipt is posted: the billing progress, and the saga (status, failure, the request time) with
+-- What moves after a receipt is posted: the billing progress, and the posting and cancellation sagas (status,
+-- failure, the request time, the cancel_* attempt) with
 -- the batches Inventory attached to the lines. The received facts of a receipt are never rewritten.
 UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4, status = $5, failure_code = $6,
-       failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11
+       failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11,
+       cancel_reason = $12, cancel_requested_at = $13, cancel_requested_by_membership_id = $14, cancel_attempt_id = $15,
+       cancel_step = $16, cancel_materials_out = $17, cancel_failure_code = $18, cancel_failure_batch_id = $19,
+       cancel_failure_batch_number = $20, cancel_failure_short_qty = $21, cancelled_at = $22, released_bill_ids = $23
 WHERE id = $1;
 
 -- name: ListGoodsReceiptsPage :many
@@ -39,6 +49,7 @@ SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_or
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('status')::text IS NULL OR g.status = sqlc.narg('status')::text)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
@@ -66,6 +77,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.goods_receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
+             AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -77,6 +89,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.goods_receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
+             AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -167,7 +180,7 @@ INSERT INTO purchase.goods_receipt_keys (tenant_id, supplier_id, ref_key, line_k
 VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: GoodsReceiptKeyBookedBy :one
--- Only a live key books a delivery: a failed receipt released its keys (released_at).
+-- Only a live key books a delivery: a failed or cancelled receipt released its keys (released_at).
 -- The receipt that already booked one of the delivered lines of the supplier's challan (the live-key index range).
 SELECT (coalesce(min(number_seq), 0))::bigint AS number_seq
 FROM   purchase.goods_receipt_keys
@@ -178,7 +191,7 @@ AND    released_at IS NULL
 AND    line_key = ANY (sqlc.arg('line_keys')::text[]);
 
 -- name: ReleaseGoodsReceiptKeys :exec
--- A failed receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
+-- A failed or cancelled receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
 UPDATE purchase.goods_receipt_keys SET released_at = $3
 WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL;
 
@@ -187,7 +200,10 @@ WHERE tenant_id = $1 AND goods_receipt_id = $2 AND released_at IS NULL;
 -- the containment): a return is valued and taxed from that receipt line.
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status = 'received'
@@ -203,3 +219,12 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    purchase_order_id = sqlc.arg('purchase_order_id')
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: CountReceiptsReleasedOfBill :one
+-- How many of a cancelled bill's receipts have taken their billed quantities back (each by primary key): the
+-- release happens by event, one receipt at a time.
+SELECT count(*)::bigint AS released
+FROM   purchase.goods_receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY (sqlc.arg('receipt_ids')::uuid[])
+AND    sqlc.arg('bill_id')::uuid = ANY (released_bill_ids);

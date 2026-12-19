@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -24,6 +25,8 @@ import (
 const (
 	AlertKindOrderOverdue = "order_overdue"
 	AlertKindBillDue      = "bill_due"
+	// AlertKindJobWorkReturnDue is keyed soon:<due date> or overdue:<due date>: once each per challan.
+	AlertKindJobWorkReturnDue = "job_work_return_due"
 )
 
 // DueSoonDays is how far ahead a bill coming due is announced.
@@ -59,12 +62,24 @@ type DueBill struct {
 	SupplierOnAccountPaise int64
 }
 
+// DueChallan is an open job-work challan whose inputs are due back by the window's end (overdue included).
+type DueChallan struct {
+	ChallanID     uuid.UUID
+	JobWorkerID   uuid.UUID
+	JobWorkerName string
+	Number        string
+	ChallanDate   time.Time
+	ReturnDueOn   time.Time
+}
+
 // DueScanRepo is the scan's read and emit port.
 type DueScanRepo interface {
-	// ListTenants lists the companies with an open order or an unpaid bill.
+	// ListTenants lists the companies with an open order, an unpaid bill or an open job-work challan.
 	ListTenants(ctx context.Context) ([]uuid.UUID, error)
 	ListLateOrders(ctx context.Context, tenantID uuid.UUID, today time.Time) ([]LateOrder, error)
 	ListDueBills(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]DueBill, error)
+	// ListChallansDueBack lists the open challans whose return is due by until, the oldest first.
+	ListChallansDueBack(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]DueChallan, error)
 	// EmitIfNew writes the alert to the outbox unless (kind, subject, key) was already emitted; reports
 	// whether it was.
 	EmitIfNew(ctx context.Context, tenantID uuid.UUID, kind string, subjectID uuid.UUID, key string, evt integrationevents.Event) (bool, error)
@@ -84,7 +99,8 @@ func NewScanner(repo DueScanRepo, now func() time.Time) *Scanner {
 	return &Scanner{repo: repo, now: now}
 }
 
-// Scan raises the late-order and due-bill alerts of one company, once per business day each.
+// Scan raises one company's alerts: late orders and due bills once per business day each, job-work returns
+// once when 30 days off and once when due.
 func (s *Scanner) Scan(ctx context.Context, tid uuid.UUID) (int, error) {
 	at := s.now().UTC()
 	today := company.BusinessDay(at)
@@ -122,6 +138,34 @@ func (s *Scanner) Scan(ctx context.Context, tid uuid.UUID) (int, error) {
 		ok, err := s.repo.EmitIfNew(ctx, tid, AlertKindBillDue, subject, key, evt)
 		if err != nil {
 			return emitted, fmt.Errorf("purchase due scan: emit %s %s: %w", kind, subject, err)
+		}
+		if ok {
+			emitted++
+		}
+	}
+	returns, err := s.scanReturns(ctx, tid, today, at)
+	return emitted + returns, err
+}
+
+// scanReturns announces the job-work challans due back. A challan first seen on or after its date is
+// announced as overdue only.
+func (s *Scanner) scanReturns(ctx context.Context, tid uuid.UUID, today, at time.Time) (int, error) {
+	challans, err := s.repo.ListChallansDueBack(ctx, tid, today.AddDate(0, 0, jobwork.ReturnDueSoonDays))
+	if err != nil {
+		return 0, fmt.Errorf("purchase due scan: tenant %s job work: %w", tid, err)
+	}
+	emitted := 0
+	for _, c := range challans {
+		overdue := !today.Before(c.ReturnDueOn)
+		key := "soon:" + c.ReturnDueOn.Format(time.DateOnly)
+		if overdue {
+			key = "overdue:" + c.ReturnDueOn.Format(time.DateOnly)
+		}
+		evt := integrationevents.JobWorkReturnDueV1{ChallanID: c.ChallanID, TenantIDClaim: tid, JobWorkerID: c.JobWorkerID,
+			JobWorkerName: c.JobWorkerName, Number: c.Number, ReturnDueOn: c.ReturnDueOn, Overdue: overdue, OccurredAtUTC: at}
+		ok, err := s.repo.EmitIfNew(ctx, tid, AlertKindJobWorkReturnDue, c.ChallanID, key, evt)
+		if err != nil {
+			return emitted, fmt.Errorf("purchase due scan: emit %s: %w", c.ChallanID, err)
 		}
 		if ok {
 			emitted++

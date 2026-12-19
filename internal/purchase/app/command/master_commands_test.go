@@ -78,7 +78,7 @@ func TestChangeMaterialHandler_AdjustAndSwitch(t *testing.T) {
 	require.EqualValues(t, 100, w.materials.Materials[id].OnHand())
 	require.Len(t, w.materials.Ledger[id], 1)
 
-	h := command.NewChangeMaterialHandler(w.materials, clock, newID)
+	h := command.NewChangeMaterialHandler(w.uow, fakeMaterialLock{}, w.materials, clock, newID)
 	_, err := h.Handle(t.Context(), command.ChangeMaterialCommand{TenantID: w.tenantID, Actor: w.actor, MaterialID: id, Change: command.MaterialAdjust, Delta: -150})
 	require.ErrorIs(t, err, material.ErrInsufficientStock)
 	require.EqualValues(t, 100, w.materials.Materials[id].OnHand())

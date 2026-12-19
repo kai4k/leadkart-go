@@ -1970,6 +1970,13 @@ signature and contacts from the document settings). Put Print and Share on the f
 - **`PATCH /api/v1/inventory/products/{productId}`** takes `own_brand` (boolean; omitted or null leaves it). `hsn_code`, `pack_size` and `dosage_form` stay fill-only there.
 - New event `inventory.product_corrected.v1`.
 
+## 5bl. Cancel a purchase bill (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 4)
+
+- **`POST /purchase/bills/{billId}/cancellations`** (`purchase.bills.manage`), body `{reason}` (1 to 500 characters): `200` the bill as `GET` returns it. `409 bill_has_settlements` when anything was paid, applied or debited against it (reverse those first), `409 already_cancelled`, `422 invalid_bill` on the reason, `404 bill_not_found`.
+- **`PurchaseBill`** gains `status` (`live`, `cancelled`) and, when cancelled, `cancellation {reason, cancelled_at, cancelled_by_name, receipts_released}`. The list rows gain `status`; a cancelled bill stays in the list with `outstanding_paise: 0` and leaves the payables, the ageing and the supplier ledger.
+- **`receipts_released`** is `false` right after the cancel: each receipt takes its quantities back by event (normally within seconds). Poll the bill until it is `true` before offering to bill those receipts again.
+- **`409 bill_cancelled`** answers a variance acceptance or a debit note against a cancelled bill. Its supplier invoice number is free to be entered again.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
@@ -2183,3 +2190,32 @@ Kinds: enum = the operation's own values; date = `YYYY-MM-DD`; instant = RFC 333
 | other lists | none |
 
 Errors: `422 unknown_list | invalid_name | invalid_visibility | invalid_payload | payload_too_large | too_many_views`, `409 view_name_taken` (POST and PATCH: one live name per person per list, whatever the case; archiving frees it), `404 view_not_found`, `400 invalid_view_id`, `403 forbidden` for a write with no membership. No permission gates these routes. `X-Tenant-Id` is ignored: a member (or operator) always sees and writes their own views in their own company, whatever scope is entered.
+
+## 5bm. Bill line discounts, header charges and TCS (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 8)
+
+| Route | Change | Web |
+|---|---|---|
+| `POST /purchase/bills` | Lines take `trade_discount_bps`, `scheme_discount_paise`, `cash_discount_bps` (applied in that order to quantity x rate; all optional). Header takes `charges[]` (max 10: `kind` freight/packing/insurance/other, `label` up to 60 characters and required for `other`, `amount_paise` >= 1, `gst_rate_bps` or null for no GST) and `tcs_paise` (at most 1% of the value before it, else `422 validation_failed` `errors.tcs_paise: [tcs_too_high]`). The invoice total is matched against lines + charges + tax + TCS. | Bill form: discount columns, a charges repeater, a TCS field; show the running computed total. |
+| `POST /purchase/bills` `422 invoice_total_mismatch` | Gains `computed{lines_taxable_paise, discount_paise, charges_taxable_paise, charges_exempt_paise, tax_paise, tcs_paise, round_off_paise, total_paise}`. | Show the breakdown so the user finds the wrong figure. |
+| `GET /purchase/bills/{id}` | Bill gains `charges[]` (with `cgst_paise`/`sgst_paise`/`igst_paise`), `discount_paise`, `charges_taxable_paise`, `charges_exempt_paise`, `tcs_paise`; `taxable_paise` includes the taxable charges. Lines gain `gross_paise`, the three discounts and `discount_paise`. | Show them on the bill. |
+| `POST /purchase/debit-notes` | Units of a bill line are worth their pro-rata share of the line's exact `taxable_paise`, counted over the bill's live notes (the tax likewise), so returning every unit reverses the line to the paisa. `rate_paise` is the post-discount unit rate (half up) and `qty * rate_paise` only approximates `taxable_paise`. A `short` note for more units than are still billed is `422 invalid_debit_note` (a goods return may hold more, free units included, and is worth the billed ones). The tax of every note is counted over all the value debited before it, rate differences included. A `rate_difference` is at most the billed unit rate and at most what is left of the line, and a return with nothing left of the line is `422 invalid_debit_note`. Note lines always carry `taxable_paise`. A goods return with no bill line still takes the receipt's rate. The note (`GET` too) gains `round_off_paise` (signed, else 0): the bill's invoice round-off, added to `amount_paise` on the note that debits the last units of the whole bill, so a fully returned bill owes nothing (charges and TCS stay owed; a rounded-up total only as far as is still owed). A failed note restores all of `amount_paise`. Migration `20261230160000`. | Show `taxable_paise`; never recompute it from qty x rate. Show a round-off row when non-zero; `amount_paise` is not the sum of the lines then. Prefill the net rate. |
+
+A variance is still judged on the gross rate (`rate_paise`), so a discount alone never holds a bill. Migration `20261230120000`. A charge's `gst_rate_bps` must be a GST slab also for a supplier without a GSTIN (`422 invalid_bill`).
+
+## 5bn. Job-work return alerts (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 15)
+
+No new route. The daily scan raises a notification for an open job-work challan 30 days before its inputs are due back (`challan_date` + 365 days) and once more on the date, to the administrators and the holders of `purchase.job_work.read`.
+
+- New notification category `purchase_job_work_return_due`; titles `Job work due back: {number}` / `Job work overdue: {number}`.
+- New notification target kind `job_work_challan` with `id` = challan id; deep link `/purchase/job-work/{challanId}`.
+- New event `purchase.job_work_return_due.v1`.
+
+## 5bo. Status and return-due list filters (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 16)
+
+New optional query params; keyset order (newest created first) and cursors are unchanged. An unknown value is 400 `invalid_filter`.
+
+- `GET /api/v1/purchase/goods-receipts?status=pending|received|failed|cancelling|cancelled`. With `to_bill=true`, any status but `received` is an empty page.
+- `GET /api/v1/purchase/bills?status=live|cancelled`.
+- `GET /api/v1/purchase/job-work-challans?return_due=soon|overdue`: open challans only. `soon` = due (challan date + 365) after today, within 30 days; `overdue` = due today or earlier.
+
+All three combine with `supplier_id` (`job_worker_id`) and `q`. Every purchase list cursor (suppliers and their ledger, materials and their movements, orders, goods receipts, bills, payables, payments, credit applications, debit notes, job-work challans) is bound to the request's filters and search text: replayed under others it is `400 invalid_cursor`, so drop it on any filter or search change. A `return_due` cursor, and a payables cursor with a `bucket`, also expire when the day changes.

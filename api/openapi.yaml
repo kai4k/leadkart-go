@@ -11761,7 +11761,7 @@ paths:
           required: false
           schema:
             type: string
-            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance]
+            enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due]
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '403': { $ref: '#/components/responses/PasswordChangeRequired' }
@@ -13241,9 +13241,13 @@ paths:
     get:
       tags: [purchase]
       summary: List goods receipts
-      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
+      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. `status` narrows to one status (400 `invalid_filter` otherwise); with `to_bill=true` any status but `received` is an empty page. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, received, failed, cancelling, cancelled] }
         - name: to_bill
           in: query
           required: false
@@ -13327,15 +13331,19 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`, `receipt_not_received` (a receipt still waiting for Inventory, or failed, is not billable)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, the bill takes its tax heads from it, set it first); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `lines[i].grn_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise`, `computed` (PurchaseBillComputedParts) and the company's `tolerance_paise`), `validation_failed` `errors.tcs_paise: [tcs_too_high]`, `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, the bill takes its tax heads from it, set it first); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `lines[i].grn_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [purchase]
       summary: List bills
-      description: Newest first (keyset). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
+      description: Newest first (keyset). `status` narrows to `live` or `cancelled` bills (400 `invalid_filter` otherwise). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [live, cancelled] }
         - name: supplier_id
           in: query
           required: false
@@ -13385,7 +13393,34 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`no_variance_to_accept`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`no_variance_to_accept`, `bill_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/bills/{billId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel a purchase bill
+      description: |
+        Cancels a bill nothing has settled (no payment, credit application or debit note), gate
+        `purchase.bills.manage`. The bill is kept: `status` turns `cancelled`, `outstanding_paise` 0, and the
+        supplier's invoice number may be entered again. Its receipts take the billed quantities back by event;
+        `cancellation.receipts_released` turns true once all have.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseReasonRequest' } } }
+      responses:
+        '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
+        '204': { description: Written; the caller may not read bills }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`bill_has_settlements`, `already_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`: the reason is missing or over 500 characters", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/payments:
@@ -13989,9 +14024,13 @@ paths:
     get:
       tags: [purchase]
       summary: List job-work challans
-      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. Gate `purchase.jobwork.read`. `q` is a challan number (`JW-0012`) or the start of the job worker's name.
+      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. `return_due` narrows to the open challans whose inputs are due back within 30 days (`soon`) or are due today or past it (`overdue`); 400 `invalid_filter` otherwise. Gate `purchase.jobwork.read`. `q` is a challan number (`JW-0012`) or the start of the job worker's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
+        - name: return_due
+          in: query
+          required: false
+          schema: { type: string, enum: [soon, overdue] }
         - name: open
           in: query
           required: false
@@ -21496,7 +21535,7 @@ components:
       required: [id, category, title, state, created_at]
       properties:
         id:                 { type: string, format: uuid }
-        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance] }
+        category:           { type: string, enum: [lead_assigned, lead_converted, order_confirmed, order_delivered, work_item_assigned, work_item_overdue, stock_expiring, stock_below_reorder, reminder, member_handover, target_set, approval_requested, approval_decided, invoice_due_soon, invoice_overdue, cheque_bounced, purchase_order_overdue, purchase_bill_due, email_change, members_added, member_signed_in_elsewhere, account_security, marketplace_allowance, purchase_job_work_return_due] }
         title:              { type: string }
         body:               { type: string }
         state:              { type: string, enum: [unread, read, dismissed] }
@@ -21521,11 +21560,12 @@ components:
             `opening_receivable` (the due-soon and overdue alerts of an opening receivable, what a customer owed at
             the cut-over; categories `invoice_due_soon` / `invoice_overdue`, preflight M4) carries its id: open it
             with GET /orders/opening-receivables/{openingReceivableId}. `opening_payable` (the due alert of an
-            opening payable, category `purchase_bill_due`, preflight M4) carries its id: open it with GET /purchase/opening-payables/{openingPayableId}.
+            opening payable, category `purchase_bill_due`, preflight M4) carries its id: open it with GET /purchase/opening-payables/{openingPayableId}. A job-work challan (kind
+            `job_work_challan`, category `purchase_job_work_return_due`) carries its id: GET /purchase/job-work-challans/{challanId}.
             Absent for a notice with no page (a manual one, or a source this list does not know yet).
           required: [kind]
           properties:
-            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace] }
+            kind: { type: string, enum: [lead, leads, lead_batch, lead_handover, work_item, tasks, order, invoice, cheque, approval_request, targets, batch, product, purchase_order, purchase_bill, team, permission_requests, account, email_change_request, staff_email_change_request, team_member, opening_receivable, opening_payable, marketplace, job_work_challan] }
             id:   { type: string, format: uuid }
         created_at:         { type: string, format: date-time }
         read_at:            { type: string, format: date-time }
@@ -21987,6 +22027,9 @@ components:
         grn_line_no: { type: integer, minimum: 1 }
         qty: { type: integer, format: int64, minimum: 1 }
         rate_paise: { type: integer, format: int64, minimum: 0, description: Absent takes the receipt's rate; 0 bills the line free }
+        trade_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: "Off quantity x rate, first" }
+        scheme_discount_paise: { type: integer, format: int64, minimum: 0, default: 0, description: An amount off what the trade discount left }
+        cash_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: Off what the trade and scheme discounts left }
 
     PurchaseBillRequest:
       type: object
@@ -22004,14 +22047,51 @@ components:
             The total printed on the supplier's invoice. The lines and their tax (each head on its own) must
             come within the company's `purchase.invoice_total_tolerance_paise` of it (commerce policy, default
             100 = one rupee, at most 10000); the difference is `round_off_paise` and the bill owes exactly this
-            total. Beyond it: 422 `invoice_total_mismatch` with `invoice_total_paise`, `computed_total_paise`
+            total. Beyond it: 422 `invoice_total_mismatch` with `invoice_total_paise`, `computed_total_paise`, `computed` (PurchaseBillComputedParts)
             and `tolerance_paise`. A rate further than `purchase.rate_tolerance_bps` (default 200) from its
             reference rate holds the bill for review.
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/PurchaseBillLineRequest' } }
+        charges: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/PurchaseBillChargeRequest' }, description: Header charges of the invoice }
+        tcs_paise: { type: integer, format: int64, minimum: 0, default: 0, description: "Tax collected at source, outside GST; at most 1% of the value before it (422 `tcs_too_high`)" }
+
+    PurchaseBillChargeRequest:
+      type: object
+      required: [kind, amount_paise]
+      properties:
+        kind: { type: string, enum: [freight, packing, insurance, other] }
+        label: { type: string, maxLength: 60, description: Required for `other` }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        gst_rate_bps: { type: [integer, 'null'], description: "The GST slab; null or absent is a charge without GST" }
+
+    PurchaseBillCharge:
+      type: object
+      required: [kind, label, amount_paise, gst_rate_bps, cgst_paise, sgst_paise, igst_paise]
+      properties:
+        kind: { type: string, enum: [freight, packing, insurance, other] }
+        label: { type: string }
+        amount_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: [integer, 'null'] }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+
+    PurchaseBillComputedParts:
+      type: object
+      description: "lines_taxable + charges_taxable + charges_exempt + tax + tcs + round_off = total (discount is already off the lines)"
+      required: [lines_taxable_paise, discount_paise, charges_taxable_paise, charges_exempt_paise, tax_paise, tcs_paise, round_off_paise, total_paise]
+      properties:
+        lines_taxable_paise: { type: integer, format: int64 }
+        discount_paise: { type: integer, format: int64 }
+        charges_taxable_paise: { type: integer, format: int64 }
+        charges_exempt_paise: { type: integer, format: int64 }
+        tax_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
+        round_off_paise: { type: integer, format: int64 }
+        total_paise: { type: integer, format: int64 }
 
     PurchaseBillLine:
       type: object
-      required: [grn_id, grn_line_no, kind, item_id, description, gst_rate_bps, qty, rate_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise]
+      required: [grn_id, grn_line_no, kind, item_id, description, gst_rate_bps, qty, rate_paise, gross_paise, trade_discount_bps, scheme_discount_paise, cash_discount_bps, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise]
       properties:
         grn_id: { type: string, format: uuid }
         grn_line_no: { type: integer }
@@ -22022,6 +22102,11 @@ components:
         gst_rate_bps: { type: integer }
         qty: { type: integer, format: int64 }
         rate_paise: { type: integer, format: int64 }
+        gross_paise: { type: integer, format: int64, description: Quantity x rate }
+        trade_discount_bps: { type: integer }
+        scheme_discount_paise: { type: integer, format: int64 }
+        cash_discount_bps: { type: integer }
+        discount_paise: { type: integer, format: int64, description: What the three discounts took off gross_paise }
         taxable_paise: { type: integer, format: int64 }
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
@@ -22029,7 +22114,7 @@ components:
 
     PurchaseBill:
       type: object
-      required: [id, number, supplier_id, supplier_name, invoice_no, fiscal_year, bill_date, due_on, review, itc_eligible, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at]
+      required: [id, number, supplier_id, supplier_name, invoice_no, fiscal_year, bill_date, due_on, review, itc_eligible, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, status, version, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: PB-0003 }
@@ -22040,6 +22125,16 @@ components:
         bill_date: { type: string, format: date }
         due_on: { type: string, format: date }
         review: { type: string, enum: [ok, needs_review] }
+        status: { type: string, enum: [live, cancelled] }
+        cancellation:
+          type: object
+          description: Present on a cancelled bill only
+          required: [reason, cancelled_at, cancelled_by_name, receipts_released]
+          properties:
+            reason: { type: string }
+            cancelled_at: { type: string, format: date-time }
+            cancelled_by_name: { type: string }
+            receipts_released: { type: boolean, description: True once every receipt the bill billed has taken the quantities back }
         itc_eligible: { type: boolean }
         supplier_state: { type: string }
         company_state: { type: string }
@@ -22048,7 +22143,12 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
-        round_off_paise: { type: integer, format: int64, minimum: -100, maximum: 100, description: The supplier's invoice total less the lines and their tax }
+        round_off_paise: { type: integer, format: int64, minimum: -10000, maximum: 10000, description: The supplier's invoice total less the computed total }
+        charges: { type: array, items: { $ref: '#/components/schemas/PurchaseBillCharge' } }
+        discount_paise: { type: integer, format: int64, description: The line discounts in total }
+        charges_taxable_paise: { type: integer, format: int64, description: Charges with GST (already inside taxable_paise) }
+        charges_exempt_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
         total_paise: { type: integer, format: int64, description: The supplier's invoice total }
         paid_paise: { type: integer, format: int64 }
         debited_paise: { type: integer, format: int64 }
@@ -22068,7 +22168,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, created_at]
+            required: [id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, status, total_paise, outstanding_paise, created_at]
             properties:
               id: { type: string, format: uuid }
               number: { type: string }
@@ -22078,6 +22178,7 @@ components:
               bill_date: { type: string, format: date }
               due_on: { type: string, format: date }
               review: { type: string, enum: [ok, needs_review] }
+              status: { type: string, enum: [live, cancelled] }
               total_paise: { type: integer, format: int64 }
               outstanding_paise: { type: integer, format: int64 }
               created_at: { type: string, format: date-time }
@@ -22266,7 +22367,7 @@ components:
     PurchaseDebitNoteLine:
       type: object
       description: A line as the server stamped it, with its tax by head.
-      required: [line_no, description, gst_rate_bps, qty, rate_paise, cgst_paise, sgst_paise, igst_paise]
+      required: [line_no, description, gst_rate_bps, qty, rate_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise]
       properties:
         line_no: { type: integer }
         product_id: { type: string, format: uuid }
@@ -22279,6 +22380,12 @@ components:
         gst_rate_bps: { type: integer, enum: [0, 500, 1800, 4000] }
         qty: { type: integer, format: int64, minimum: 1 }
         rate_paise: { type: integer, format: int64, minimum: 1 }
+        taxable_paise:
+          type: integer
+          format: int64
+          description: |
+            The line's value before GST. For units of a bill line it is their pro-rata share of that line's exact
+            taxable value, counted over the bill's live notes, so `qty * rate_paise` only approximates it.
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
@@ -22291,7 +22398,8 @@ components:
         given, must be the batch's, else 422 `item_mismatch`); its rate, HSN and GST come from that receipt
         line (the bill's rate when the note's bill billed it). A short or rate_difference line names
         `bill_line_no` of the note's bill (else 422 `bill_line_required`); a rate_difference line states
-        `rate_paise`, the difference per unit (at most the billed rate).
+        `rate_paise`, the difference per unit (at most the billed rate, and `qty * rate_paise` at most what is left
+        of the billed line's taxable value).
       required: [qty]
       properties:
         batch_id: { type: string, format: uuid }
@@ -22318,7 +22426,7 @@ components:
 
     PurchaseDebitNote:
       type: object
-      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, amount_paise, unapplied_paise, created_at, status, stalled]
+      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, round_off_paise, amount_paise, unapplied_paise, created_at, status, stalled]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: DN-0002 }
@@ -22332,7 +22440,13 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
-        amount_paise: { type: integer, format: int64, description: 'The value with GST, what comes off the bill' }
+        round_off_paise:
+          type: integer
+          format: int64
+          description: |
+            The bill's invoice round-off (signed), on the note that debits the last units of the whole bill, so a
+            fully returned bill owes nothing (a rounded-up total only as far as is still owed); 0 on any other note.
+        amount_paise: { type: integer, format: int64, description: 'What comes off the bill: the value with GST plus `round_off_paise`' }
         unapplied_paise: { type: integer, format: int64, minimum: 0, description: 'The credit an issued note that names no bill still holds to apply (POST /purchase/credit-applications, `source_kind: debit_note`); 0 for any other note.' }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }

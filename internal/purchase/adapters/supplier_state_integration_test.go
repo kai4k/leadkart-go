@@ -109,7 +109,7 @@ func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
 		Handle(ctx, command.IssueDebitNoteCommand{TenantID: tid, Actor: member, SupplierID: sid.String(), Reason: debitnote.ReasonDamaged,
 			Lines: []command.DebitNoteLine{{BatchID: uuid.NewString(), Qty: 1}}})
 	requireGap(err)
-	_, err = command.NewSendJobWorkHandler(tx, adapters.NewJobWorkRepository(pool, tx), adapters.NewMaterialRepository(pool, tx), repo, numbers, now,
+	_, err = command.NewSendJobWorkHandler(tx, adapters.NewMaterialLock(pool), adapters.NewJobWorkRepository(pool, tx), adapters.NewMaterialRepository(pool, tx), repo, numbers, now,
 		func() jobwork.ID { return jobwork.ID(ids.NewV7().String()) }, func() string { return ids.NewV7().String() }).
 		Handle(ctx, command.SendJobWorkCommand{TenantID: tid, Actor: member, JobWorkerID: sid.String(), ChallanDate: supplierImportedAt,
 			Lines: []command.JobWorkLine{{MaterialID: uuid.NewString(), QtySent: 1}}})

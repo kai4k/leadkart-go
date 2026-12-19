@@ -34,6 +34,7 @@ type ConfirmReceiptCommand struct {
 // deactivated since, so this step cannot refuse). The receipt becomes billable.
 type ConfirmReceiptHandler struct {
 	uow       pg.TenantUnitOfWork
+	lock      MaterialLocker
 	receipts  goodsreceipt.Repository
 	materials material.Repository
 	now       func() time.Time
@@ -41,17 +42,20 @@ type ConfirmReceiptHandler struct {
 }
 
 // NewConfirmReceiptHandler wires the handler; every dependency is required.
-func NewConfirmReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, materials material.Repository, now func() time.Time, newMoveID func() string) ConfirmReceiptHandler {
-	if uow == nil || receipts == nil || materials == nil || now == nil || newMoveID == nil {
+func NewConfirmReceiptHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, receipts goodsreceipt.Repository, materials material.Repository, now func() time.Time, newMoveID func() string) ConfirmReceiptHandler {
+	if uow == nil || lock == nil || receipts == nil || materials == nil || now == nil || newMoveID == nil {
 		panic("command: NewConfirmReceiptHandler requires every dependency")
 	}
-	return ConfirmReceiptHandler{uow: uow, receipts: receipts, materials: materials, now: now, newMoveID: newMoveID}
+	return ConfirmReceiptHandler{uow: uow, lock: lock, receipts: receipts, materials: materials, now: now, newMoveID: newMoveID}
 }
 
 // Handle confirms the receipt. A receipt that is no longer pending is left as it is (a repeated answer).
 func (h ConfirmReceiptHandler) Handle(ctx context.Context, cmd ConfirmReceiptCommand) error {
 	return h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
 		now := h.now().UTC()
+		if err := h.lockMaterialsOf(ctx, cmd); err != nil {
+			return fmt.Errorf("purchase confirm receipt: %w", err)
+		}
 		err := h.receipts.UpdateByID(ctx, cmd.TenantID, cmd.ReceiptID, func(g *goodsreceipt.GoodsReceipt) (bool, error) {
 			if g.Status() != goodsreceipt.StatusPending {
 				return false, nil
@@ -66,6 +70,21 @@ func (h ConfirmReceiptHandler) Handle(ctx context.Context, cmd ConfirmReceiptCom
 		}
 		return nil
 	})
+}
+
+// lockMaterialsOf takes the company's packing-material lock before the receipt's when the receipt has material lines
+// to move ([MaterialLocker]); its lines never change, so they are read unlocked.
+// The unlocked read only chooses whether to take the lock: the UpdateByID closure reads the receipt again FOR
+// UPDATE and is the authority on what happens to it.
+func (h ConfirmReceiptHandler) lockMaterialsOf(ctx context.Context, cmd ConfirmReceiptCommand) error {
+	g, err := h.receipts.GetByID(ctx, cmd.TenantID, cmd.ReceiptID)
+	if err != nil {
+		return err
+	}
+	if len(g.MaterialLines()) == 0 {
+		return nil
+	}
+	return h.lock.LockMaterials(ctx, cmd.TenantID)
 }
 
 // ----- goods receipt: failed -------------------------------------------------------

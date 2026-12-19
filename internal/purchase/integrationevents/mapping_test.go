@@ -244,3 +244,47 @@ func TestMapping_CreditEvents(t *testing.T) {
 		require.NotEqual(t, "purchase.advance_applied.v1", e.Topic(), "retired under ADR 0082: its fact is purchase.credit_applied.v1")
 	}
 }
+
+// The receipt-cancel saga's facts map field by field: the cancel attempt is Inventory's request id, a receipt
+// without an order carries none, and a refusal carries the batch it names.
+func TestMapping_GoodsReceiptCancelEvents(t *testing.T) {
+	t.Parallel()
+	rid, tid, attempt, member, batch, mat := newID(), newID(), newID(), newID(), newID(), newID()
+	materials := []goodsreceipt.MaterialQty{{MaterialID: mat, Quantity: 3}}
+	wantMaterials := []integrationevents.ReceiptMaterial{{MaterialID: uuid.MustParse(mat), Quantity: 3}}
+	for _, tc := range []struct {
+		event goodsreceipt.Event
+		want  integrationevents.Event
+	}{
+		{
+			goodsreceipt.CancelStarted{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, AttemptID: attempt,
+				Materials: materials, RequestedBy: membership.ID(member), At: at},
+			integrationevents.GoodsReceiptCancelStartedV1{AttemptID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
+				Materials: wantMaterials, RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
+			goodsreceipt.CancelRequested{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, AttemptID: attempt,
+				Batches: []goodsreceipt.ReversedBatch{{BatchID: batch, Quantity: 5}}, RequestedBy: membership.ID(member), At: at},
+			integrationevents.GoodsReceiptCancelRequestedV1{RequestID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
+				Batches:               []integrationevents.ReversedBatch{{BatchID: uuid.MustParse(batch), Quantity: 5}},
+				RequestedByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
+			goodsreceipt.Cancelled{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, Reason: "wrong supplier",
+				CancelledBy: membership.ID(member), At: at},
+			integrationevents.GoodsReceiptCancelledV1{ReceiptID: uuid.MustParse(rid), Number: "GRN-0007", Reason: "wrong supplier",
+				CancelledByMembership: uuid.MustParse(member), TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+		{
+			goodsreceipt.CancelFailed{ReceiptID: goodsreceipt.ID(rid), TenantID: tenant.ID(tid), NumberSeq: 7, AttemptID: attempt,
+				Code: "insufficient_stock", BatchID: batch, BatchNumber: "B1", ShortQty: 2, RestoreMaterials: true, Materials: materials, At: at},
+			integrationevents.GoodsReceiptCancelFailedV1{AttemptID: uuid.MustParse(attempt), ReceiptID: uuid.MustParse(rid), Number: "GRN-0007",
+				Reason: "insufficient_stock", BatchID: uuid.MustParse(batch), BatchNumber: "B1", ShortQty: 2, RestoreMaterials: true,
+				Materials: wantMaterials, TenantIDClaim: uuid.MustParse(tid), OccurredAtUTC: at},
+		},
+	} {
+		got, err := integrationevents.FromDomainEvent(tc.event)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+	}
+}

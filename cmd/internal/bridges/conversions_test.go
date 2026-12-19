@@ -190,6 +190,9 @@ func TestAlertRecipients_AskForTheirPermissionSets(t *testing.T) {
 		{"purchase payments", func(h identityquery.ActiveHoldersOfHandler) ([]membership.ID, error) {
 			return bridges.PurchaseAlertRecipients{Holders: h}.PaymentAlertRecipients(t.Context(), convTenant)
 		}, []string{admin, p.Purchase.Payments.Read}},
+		{"purchase job work", func(h identityquery.ActiveHoldersOfHandler) ([]membership.ID, error) {
+			return bridges.PurchaseAlertRecipients{Holders: h}.JobWorkAlertRecipients(t.Context(), convTenant)
+		}, []string{admin, p.Purchase.JobWork.Read}},
 		{"marketplace allowance", func(h identityquery.ActiveHoldersOfHandler) ([]membership.ID, error) {
 			return bridges.MarketplaceAlertRecipients{Holders: h}.MarketplaceAlertRecipients(t.Context(), convTenant)
 		}, []string{admin, p.Marketplace.Leads.Purchase}}, // the administrators hold the permission by implication: they are told too

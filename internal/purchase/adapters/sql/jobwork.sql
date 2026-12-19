@@ -29,12 +29,17 @@ WHERE id = $1;
 -- the optional filter folds away and each walks its own index to the page (lane PL): the company
 -- idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created. number_seq is the search by
 -- number (a key probe). One job worker, or the job workers a search named, read
--- ListJobworkChallansPageOfSuppliers.
+-- ListJobworkChallansPageOfSuppliers. sent_after and sent_by bound the challan date for the return-due filter
+-- (open challans only): the company reads just the due challans from idx_purchase_jw_tenant_open_date and
+-- sorts them (or walks the open index when most are due); a job worker's walk filters them on its own open
+-- index, the bounds written as date differences so no index range competes with the walk.
 SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date, c.state, c.total_value_paise, c.created_at
 FROM   purchase.jobwork_challans c
 JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = sqlc.arg('tenant_id')
 AND    (NOT sqlc.arg('open_only')::boolean OR c.state = 'open')
+AND    (sqlc.narg('sent_after')::date IS NULL OR c.challan_date > sqlc.narg('sent_after')::date)
+AND    (sqlc.narg('sent_by')::date IS NULL OR c.challan_date <= sqlc.narg('sent_by')::date)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR c.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
@@ -64,6 +69,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.job_worker_id = f.supplier_id
              AND    (NOT sqlc.arg('open_only')::boolean OR y.state = 'open')
+             AND    (sqlc.narg('sent_after')::date IS NULL OR y.challan_date - sqlc.narg('sent_after')::date > 0)
+             AND    (sqlc.narg('sent_by')::date IS NULL OR y.challan_date - sqlc.narg('sent_by')::date <= 0)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -76,6 +83,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.job_worker_id = w.supplier_id
              AND    (NOT sqlc.arg('open_only')::boolean OR y.state = 'open')
+             AND    (sqlc.narg('sent_after')::date IS NULL OR y.challan_date - sqlc.narg('sent_after')::date > 0)
+             AND    (sqlc.narg('sent_by')::date IS NULL OR y.challan_date - sqlc.narg('sent_by')::date <= 0)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -163,3 +172,12 @@ FROM (
 WHERE  x.received_on::date BETWEEN sqlc.arg('from_date')::date AND sqlc.arg('to_date')::date
 ORDER  BY x.received_on, x.number_seq, x.line_no
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ChallanReturnAlertRows :many
+-- The daily scan: open challans sent on or before sent_by, so due back within the alert window
+-- (idx_purchase_jw_tenant_open_date).
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date
+FROM   purchase.jobwork_challans c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+WHERE  c.tenant_id = sqlc.arg('tenant_id') AND c.state = 'open' AND c.challan_date <= sqlc.arg('sent_by')::date
+ORDER  BY c.challan_date, c.id;

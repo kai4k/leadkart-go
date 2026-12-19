@@ -41,7 +41,7 @@ func (r CreditReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.
 	if err != nil {
 		return pagination.Page[query.CreditApplicationRow]{}, err
 	}
-	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseCreditApps, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, cur pgtype.UUID) ([]query.CreditApplicationRow, error) {
+	return readKeyset(ctx, r.Reader, tenantID, f.Filtered(pagination.BindTenant(pagination.ListPurchaseCreditApps, tenantID)), p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, cur pgtype.UUID) ([]query.CreditApplicationRow, error) {
 		rows, qerr := listCreditApplications(ctx, q, f, tid, pgconv.PgUUID(id), at, cur, limit(p))
 		out := make([]query.CreditApplicationRow, 0, len(rows))
 		for _, x := range rows {
