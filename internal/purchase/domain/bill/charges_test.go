@@ -145,3 +145,15 @@ func TestBill_VarianceStillOnGrossRate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, bill.ReviewNeedsReview, b.Review())
 }
+
+func TestBill_ChargeSlabIsCheckedWhoeverTheSupplierIs(t *testing.T) {
+	t.Parallel()
+	for name, terms := range map[string]bill.Terms{"registered": inState, "unregistered": unregistered} {
+		for _, bps := range []int{-5, 999999, 700} {
+			in := input(terms, 510000, line(5000, 5000))
+			in.Charges = []bill.ChargeInput{{Kind: bill.ChargeFreight, AmountPaise: 10000, GSTRateBps: slab(bps)}}
+			_, err := bill.New(in)
+			require.ErrorIs(t, err, bill.ErrInvalid, "%s supplier, %d bps", name, bps)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
@@ -116,6 +117,10 @@ func buildCharges(in []ChargeInput, t Terms) (charged, error) {
 		if c.GSTRateBps == nil {
 			out.exempt += c.AmountPaise
 		} else {
+			// An unregistered supplier charges no tax, but the slab is stored and shown either way.
+			if !commercepolicy.IsGSTSlab(*c.GSTRateBps) {
+				return out, fmt.Errorf("%w: %s: gst_rate_bps %d is not a GST slab", ErrInvalid, pre, *c.GSTRateBps)
+			}
 			if t.SupplierRegistered {
 				tax, terr := t.TaxOf(c.AmountPaise, *c.GSTRateBps)
 				if terr != nil {
@@ -132,6 +137,8 @@ func buildCharges(in []ChargeInput, t Terms) (charged, error) {
 }
 
 // checkTCS refuses a negative TCS, or one above one percent of value (rounded up to the rupee).
+// Callers pass the invoice before TCS and before round-off. Leaving the round-off (under one rupee) out
+// is intentional: it moves the one percent cap by at most a paisa.
 func checkTCS(tcs, value int64) error {
 	if err := validate.NonNegative(ErrInvalid, "tcs_paise", tcs); err != nil {
 		return err
