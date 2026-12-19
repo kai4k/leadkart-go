@@ -79,6 +79,8 @@ func writeSavedViewError(w http.ResponseWriter, r *http.Request, log *slog.Logge
 	switch {
 	case errors.Is(err, savedview.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeSavedViewNotFound, "")
+	case errors.Is(err, savedview.ErrNameTaken):
+		httpanswer.WriteProblem(w, http.StatusConflict, ErrCodeViewNameTaken, "")
 	case errors.Is(err, savedview.ErrUnknownList):
 		writeInvalid(w, ErrCodeUnknownList, err)
 	case errors.Is(err, savedview.ErrInvalidName):

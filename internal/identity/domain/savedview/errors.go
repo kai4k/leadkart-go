@@ -19,6 +19,8 @@ var (
 	ErrPayloadTooLarge = errors.New("savedview: payload too large")
 	// ErrTooManyViews: the owner already has [MaxLivePerList] live views of the list.
 	ErrTooManyViews = errors.New("savedview: too many views")
+	// ErrNameTaken: the owner already has a live view of the list by that name, whatever the case.
+	ErrNameTaken = errors.New("savedview: name taken")
 	// ErrAlreadyExists: the owner already has a default row for the list.
 	ErrAlreadyExists = errors.New("savedview: default already exists")
 )

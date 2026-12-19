@@ -183,23 +183,29 @@ func (h SavedViewCommands) SetDefault(ctx context.Context, c SetDefaultSavedView
 	if _, ok := lists[c.ListKey]; !ok {
 		return savedview.ErrUnknownList
 	}
+	// The owner-list lock serialises the choices, so the update-or-add cannot race.
+	return h.uow.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
+		if err := h.locker.LockOwnerList(ctx, c.TenantID, c.Actor, c.ListKey); err != nil {
+			return err
+		}
+		return h.chooseDefault(ctx, c)
+	})
+}
+
+func (h SavedViewCommands) chooseDefault(ctx context.Context, c SetDefaultSavedViewCommand) error {
 	if !c.ViewID.IsZero() {
 		if err := h.mustSee(ctx, c); err != nil {
 			return err
 		}
 	}
 	mutate := func(d *savedview.Default) (bool, error) { return d.Choose(c.ViewID, h.now()), nil }
-	err = h.defaults.UpdateByKeys(ctx, c.TenantID, c.Actor, c.ListKey, mutate)
+	err := h.defaults.UpdateByKeys(ctx, c.TenantID, c.Actor, c.ListKey, mutate)
 	if !errors.Is(err, savedview.ErrNotFound) {
 		return err
 	}
 	d := savedview.NewDefault(c.TenantID, c.Actor, c.ListKey, h.now())
 	d.Choose(c.ViewID, h.now())
-	err = h.defaults.Add(ctx, d)
-	if errors.Is(err, savedview.ErrAlreadyExists) {
-		return h.defaults.UpdateByKeys(ctx, c.TenantID, c.Actor, c.ListKey, mutate)
-	}
-	return err
+	return h.defaults.Add(ctx, d)
 }
 
 // mustSee refuses a default the actor cannot open: not this list's, archived, or not shared.

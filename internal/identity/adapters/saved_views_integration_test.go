@@ -157,7 +157,7 @@ func TestSavedViews_OneDefaultPerList(t *testing.T) {
 	require.Equal(t, []string{"one", "two"}, w.seen(t, rep))
 
 	for range savedview.MaxLivePerList - 2 {
-		w.save(t, rep, "more", "private")
+		w.save(t, rep, "more "+ids.NewV7().String(), "private")
 	}
 	_, err := w.commands.Create(w.ctx, command.CreateSavedViewCommand{
 		TenantID: w.company, Actor: membership.ID(rep), ListKey: savedViewList, Name: "over",
@@ -183,6 +183,33 @@ func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
 		Name: "visible", Statement: pgtest.ShippedStatement(t, "sql/saved_views.sql", "ListVisibleSavedViews"),
 		Named:  map[string]any{"tenant_id": w.owner.TenantID, "owner_ids": []string{mine}, "list_key": savedViewList, "owner_id": mine},
 		Tenant: w.owner.TenantID, Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
-		WantIndexes: []string{"idx_saved_views_tenant_owner_list"}, MinRows: 40,
+		WantIndexes: []string{"uq_identity_saved_views_tenant_owner_list_name"}, MinRows: 40,
 	}})
+}
+
+func TestSavedViews_StorageHoldsOneNamePerListAndTheDefaultInItsCompany(t *testing.T) {
+	w := newViewWorld(t)
+	rep := w.member(t, "rep")
+	one := w.save(t, rep, "Hot leads", "private")
+	two := w.save(t, rep, "Other", "private")
+
+	_, err := w.commands.Create(w.ctx, command.CreateSavedViewCommand{
+		TenantID: w.company, Actor: membership.ID(rep), ListKey: savedViewList, Name: "hot LEADS",
+		Visibility: "private", Payload: []byte(`{"v":1,"layout":"list"}`),
+	})
+	require.ErrorIs(t, err, savedview.ErrNameTaken)
+	name := "HOT LEADS"
+	rename := command.UpdateSavedViewCommand{TenantID: w.company, Actor: membership.ID(rep), ViewID: two, Name: &name}
+	require.ErrorIs(t, w.commands.Update(w.ctx, rename), savedview.ErrNameTaken)
+	require.NoError(t, w.commands.Archive(w.ctx, command.ArchiveSavedViewCommand{TenantID: w.company, Actor: membership.ID(rep), ViewID: one}))
+	require.NoError(t, w.commands.Update(w.ctx, rename), "an archived view's name is free")
+
+	// a default names a view of its own company
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	_, err = owner.Exec(t.Context(), `INSERT INTO identity.saved_view_defaults
+		(tenant_id, created_by_membership_id, list_key, view_id, updated_at)
+		VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, now())`, savedViewList, two.String())
+	require.ErrorContains(t, err, "foreign key")
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -110,6 +109,9 @@ func (r *SavedViewRepository) Add(ctx context.Context, v *savedview.View) error 
 			UpdatedAt:  pgconv.PgRequiredTimestamp(v.UpdatedAt()),
 		})
 	})
+	if isUniqueViolation(err) {
+		return savedview.ErrNameTaken
+	}
 	if err != nil {
 		return fmt.Errorf("saved view repo: insert: %w", err)
 	}
@@ -199,6 +201,9 @@ func (r *SavedViewRepository) UpdateByID(ctx context.Context, tenantID tenant.ID
 			TenantID: tid, ID: vid, Name: v.Name(), Visibility: string(v.Visibility()), Payload: v.Payload(),
 			ArchivedAt: pgconv.PgTimestamp(v.ArchivedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(v.UpdatedAt()),
 		}); uerr != nil {
+			if isUniqueViolation(uerr) {
+				return savedview.ErrNameTaken
+			}
 			return fmt.Errorf("saved view repo: update: %w", uerr)
 		}
 		return nil
@@ -238,8 +243,7 @@ func (r *SavedViewDefaultRepository) Add(ctx context.Context, d *savedview.Defau
 			UpdatedAt: pgconv.PgRequiredTimestamp(d.UpdatedAt()),
 		})
 	})
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == pg.SQLStateUniqueViolation {
+	if isUniqueViolation(err) {
 		return savedview.ErrAlreadyExists
 	}
 	if err != nil {

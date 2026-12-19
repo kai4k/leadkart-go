@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
@@ -99,8 +100,61 @@ func TestE2E_Identity_SavedViews(t *testing.T) {
 		http.StatusUnprocessableEntity, "invalid_payload")
 	refused(http.MethodGet, "/api/v1/saved-views?list_key=nope", repToken, nil, http.StatusUnprocessableEntity, "unknown_list")
 
+	refused(http.MethodPost, "/api/v1/saved-views", headToken,
+		ports.CreateSavedViewRequest{ListKey: list, Name: "team QUEUE", Visibility: "private", Payload: document},
+		http.StatusConflict, "view_name_taken")
+
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/saved-views/"+team+"/archivals", owner.AccessToken, nil); r.status != http.StatusNoContent {
 		t.Fatalf("admin archive: %d %s", r.status, r.body)
 	}
 	want("rep", repToken)
+}
+
+// Each of the four saved-view writes, sent twice under one X-Command-Id, answers the first answer
+// again and writes once.
+func TestE2E_Identity_SavedViewWritesReplay(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil)
+	tok := f.registerAndLogin(t, "savedviewreplay").AccessToken
+	const list = "identity.permission_requests"
+	document := json.RawMessage(`{"v":1,"layout":"list"}`)
+
+	replayed := func(method, path string, body any, status int) []byte {
+		t.Helper()
+		headers := map[string]string{"X-Forwarded-For": "198.51.100.78", "X-Command-Id": uuid.NewString()}
+		first := f.doWithHeaders(t, method, path, tok, body, headers)
+		again := f.doWithHeaders(t, method, path, tok, body, headers)
+		if first.status != status || again.status != status || string(again.body) != string(first.body) ||
+			again.header.Get("X-Idempotent-Replay") != "true" {
+			t.Fatalf("%s %s: %d %s, then %d %s replay=%q", method, path, first.status, first.body,
+				again.status, again.body, again.header.Get("X-Idempotent-Replay"))
+		}
+		return first.body
+	}
+
+	var saved ports.SavedViewCreatedDto
+	body := replayed(http.MethodPost, "/api/v1/saved-views",
+		ports.CreateSavedViewRequest{ListKey: list, Name: "Retried", Visibility: "private", Payload: document}, http.StatusCreated)
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatalf("created: %v", err)
+	}
+	renamed := "Retried twice"
+	replayed(http.MethodPatch, "/api/v1/saved-views/"+saved.ID, ports.UpdateSavedViewRequest{Name: &renamed}, http.StatusNoContent)
+	replayed(http.MethodPut, "/api/v1/saved-view-defaults", ports.SetDefaultSavedViewRequest{ListKey: list, ViewID: &saved.ID}, http.StatusOK)
+
+	items := func() []ports.SavedViewDto {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/saved-views?list_key="+list, tok, nil)
+		var page ports.SavedViewListDto
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+			t.Fatalf("list: %d %s", r.status, r.body)
+		}
+		return page.Items
+	}
+	if got := items(); len(got) != 1 || got[0].Name != renamed || !got[0].IsDefault {
+		t.Errorf("after the retries: %+v", got)
+	}
+	replayed(http.MethodPost, "/api/v1/saved-views/"+saved.ID+"/archivals", nil, http.StatusNoContent)
+	if got := items(); len(got) != 0 {
+		t.Errorf("after the archive: %+v", got)
+	}
 }

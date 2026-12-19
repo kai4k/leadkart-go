@@ -646,4 +646,6 @@ const (
 	ErrCodePayloadTooLarge = "payload_too_large"
 	// ErrCodeTooManyViews: the caller already holds the most views one list takes.
 	ErrCodeTooManyViews = "too_many_views"
+	// ErrCodeViewNameTaken: the caller already has a live view of the list by that name.
+	ErrCodeViewNameTaken = "view_name_taken"
 )

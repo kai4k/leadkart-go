@@ -1213,6 +1213,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`view_name_taken` (a live view of yours on this list has the name, whatever the case)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`unknown_list`, `invalid_name`, `invalid_visibility`, `invalid_payload`, `payload_too_large` or `too_many_views`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
@@ -1235,6 +1236,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '404': { description: "`view_not_found` (also someone else's view)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`view_name_taken`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: "`invalid_name`, `invalid_visibility`, `invalid_payload` or `payload_too_large`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 

@@ -21,12 +21,13 @@ CREATE TABLE identity.saved_views (
     payload                  jsonb       NOT NULL,
     archived_at              timestamptz NULL,
     created_at               timestamptz NOT NULL,
-    updated_at               timestamptz NOT NULL
+    updated_at               timestamptz NOT NULL,
+    UNIQUE (tenant_id, id)
 );
 
--- One member's live views of one list (the list read, the cap).
-CREATE INDEX idx_saved_views_tenant_owner_list
-    ON identity.saved_views (tenant_id, created_by_membership_id, list_key, visibility)
+-- One member's live views of one list (the list read, the cap), one name each whatever the case.
+CREATE UNIQUE INDEX uq_identity_saved_views_tenant_owner_list_name
+    ON identity.saved_views (tenant_id, created_by_membership_id, list_key, lower(name))
     WHERE archived_at IS NULL;
 
 ALTER TABLE identity.saved_views ENABLE ROW LEVEL SECURITY;
@@ -52,9 +53,10 @@ CREATE TABLE identity.saved_view_defaults (
     tenant_id                uuid        NOT NULL,
     created_by_membership_id uuid        NOT NULL,
     list_key                 text        NOT NULL CHECK (char_length(list_key) BETWEEN 1 AND 100),
-    view_id                  uuid        NULL REFERENCES identity.saved_views (id) ON DELETE RESTRICT,
+    view_id                  uuid        NULL,
     updated_at               timestamptz NOT NULL,
-    PRIMARY KEY (tenant_id, created_by_membership_id, list_key)
+    PRIMARY KEY (tenant_id, created_by_membership_id, list_key),
+    FOREIGN KEY (tenant_id, view_id) REFERENCES identity.saved_views (tenant_id, id) ON DELETE RESTRICT
 );
 
 ALTER TABLE identity.saved_view_defaults ENABLE ROW LEVEL SECURITY;

@@ -4,6 +4,7 @@ package savedviewtest
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
@@ -33,8 +34,19 @@ func (f *FakeRepository) CountLive(_ context.Context, tenantID tenant.ID, owner 
 	return n, nil
 }
 
+// nameTaken is the unique live name per owner and list, whatever the case.
+func (f *FakeRepository) nameTaken(v *savedview.View) bool {
+	return !v.IsArchived() && slices.ContainsFunc(f.Views, func(o *savedview.View) bool {
+		return o.ID() != v.ID() && !o.IsArchived() && o.TenantID() == v.TenantID() && o.Owner() == v.Owner() &&
+			o.ListKey() == v.ListKey() && strings.ToLower(o.Name()) == strings.ToLower(v.Name())
+	})
+}
+
 // Add stores the view.
 func (f *FakeRepository) Add(_ context.Context, v *savedview.View) error {
+	if f.nameTaken(v) {
+		return savedview.ErrNameTaken
+	}
 	f.Views = append(f.Views, v)
 	return nil
 }
@@ -73,6 +85,9 @@ func (f *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 	persist, err := mutator(&next)
 	if err != nil || !persist {
 		return err
+	}
+	if f.nameTaken(&next) {
+		return savedview.ErrNameTaken
 	}
 	*v = next
 	return nil

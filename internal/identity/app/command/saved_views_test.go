@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,8 +13,10 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview/savedviewtest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 const savedViewMember = "0190a000-0000-7000-8000-0000000000a1"
@@ -31,7 +34,16 @@ func savedViewCommands(views *savedviewtest.FakeRepository, defaults *savedviewt
 		}}, nil
 	}
 	return command.NewSavedViewCommands(fakeUoW{}, views, views, defaults, fakeManagerChain(nil), lists,
-		func() savedview.ID { return "v1" }, func() time.Time { return time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC) })
+		newSavedViewID(), func() time.Time { return time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC) })
+}
+
+// newSavedViewID numbers the views v1, v2 and on.
+func newSavedViewID() func() savedview.ID {
+	n := 0
+	return func() savedview.ID {
+		n++
+		return savedview.ID("v" + strconv.Itoa(n))
+	}
 }
 
 func createSavedView(payload string) command.CreateSavedViewCommand {
@@ -123,4 +135,113 @@ func canonicalJSON(t *testing.T, raw []byte) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(out)
+}
+
+func TestSavedViews_OneLiveNamePerList(t *testing.T) {
+	t.Parallel()
+	views := &savedviewtest.FakeRepository{}
+	commands := savedViewCommands(views, &savedviewtest.FakeDefaultRepository{})
+	create := func(actor, name string) (savedview.ID, error) {
+		c := createSavedView(`{"v":1,"layout":"list"}`)
+		c.Actor, c.Name = membership.ID(actor), name
+		return commands.Create(t.Context(), c)
+	}
+	rename := func(id savedview.ID, name string) error {
+		return commands.Update(t.Context(), command.UpdateSavedViewCommand{TenantID: "t1", Actor: "m1", ViewID: id, Name: &name})
+	}
+	mine, err := create("m1", "Hot leads")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := create("m1", "  hot LEADS "); !errors.Is(err, savedview.ErrNameTaken) {
+		t.Errorf("same name again: %v", err)
+	}
+	if _, err := create("m2", "Hot leads"); err != nil {
+		t.Errorf("another member's name: %v", err)
+	}
+	other, err := create("m1", "Other")
+	if err != nil {
+		t.Fatalf("create other: %v", err)
+	}
+	if err := rename(other, "HOT LEADS"); !errors.Is(err, savedview.ErrNameTaken) {
+		t.Errorf("rename onto a live name: %v", err)
+	}
+	if err := rename(mine, "HOT leads"); err != nil {
+		t.Errorf("rename to its own name: %v", err)
+	}
+	if err := commands.Archive(t.Context(), command.ArchiveSavedViewCommand{TenantID: "t1", Actor: "m1", ViewID: mine}); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if err := rename(other, "Hot leads"); err != nil {
+		t.Errorf("an archived view's name is free: %v", err)
+	}
+}
+
+// txSpy records each step of SetDefault that ran outside the transaction, and the steps run.
+type txSpy struct{ steps []string }
+
+func (s *txSpy) note(ctx context.Context, step string) {
+	if !inGuardTx(ctx) {
+		step += " outside tx"
+	}
+	s.steps = append(s.steps, step)
+}
+
+type txSpyViews struct {
+	*savedviewtest.FakeRepository
+	spy *txSpy
+}
+
+func (s txSpyViews) LockOwnerList(ctx context.Context, _ tenant.ID, _ membership.ID, _ string) error {
+	s.spy.note(ctx, "lock")
+	return nil
+}
+
+func (s txSpyViews) GetByID(ctx context.Context, tenantID tenant.ID, id savedview.ID) (*savedview.View, error) {
+	s.spy.note(ctx, "see")
+	return s.FakeRepository.GetByID(ctx, tenantID, id)
+}
+
+type txSpyDefaults struct {
+	*savedviewtest.FakeDefaultRepository
+	spy *txSpy
+}
+
+func (s txSpyDefaults) Add(ctx context.Context, d *savedview.Default) error {
+	s.spy.note(ctx, "add")
+	return s.FakeDefaultRepository.Add(ctx, d)
+}
+
+func (s txSpyDefaults) GetByList(ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string) (*savedview.Default, error) {
+	return s.FakeDefaultRepository.GetByList(ctx, tenantID, owner, listKey)
+}
+
+func (s txSpyDefaults) UpdateByKeys(
+	ctx context.Context, tenantID tenant.ID, owner membership.ID, listKey string, mutator func(*savedview.Default) (bool, error),
+) error {
+	s.spy.note(ctx, "update")
+	return s.FakeDefaultRepository.UpdateByKeys(ctx, tenantID, owner, listKey, mutator)
+}
+
+func TestSavedViews_DefaultIsChosenInOneLockedTransaction(t *testing.T) {
+	t.Parallel()
+	spy := &txSpy{}
+	fake, defaults := &savedviewtest.FakeRepository{}, &savedviewtest.FakeDefaultRepository{}
+	seed := savedViewCommands(fake, defaults)
+	id, err := seed.Create(t.Context(), createSavedView(`{"v":1,"layout":"list"}`))
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	lists := func() (savedview.Lists, error) { return savedview.Lists{"identity.permission_requests": {}}, nil }
+	commands := command.NewSavedViewCommands(markingUoW{}, txSpyViews{fake, spy}, txSpyViews{fake, spy}, txSpyDefaults{defaults, spy},
+		fakeManagerChain(nil), lists, newSavedViewID(), time.Now)
+	err = commands.SetDefault(t.Context(), command.SetDefaultSavedViewCommand{
+		TenantID: "t1", Actor: "m1", ListKey: "identity.permission_requests", ViewID: id,
+	})
+	if err != nil {
+		t.Fatalf("set default: %v", err)
+	}
+	if want := []string{"lock", "see", "update", "add"}; !slices.Equal(spy.steps, want) {
+		t.Errorf("steps %v, want %v", spy.steps, want)
+	}
 }
