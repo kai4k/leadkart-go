@@ -728,6 +728,8 @@ type ListChequesResponse struct {
 	Items      []ChequeDto `json:"items"`
 	HasMore    bool        `json:"has_more"`
 	NextCursor string      `json:"next_cursor"`
+	// Sort is the sort the list applied (ADR 0089).
+	Sort string `json:"sort"`
 }
 
 // RecordChequeRequest is the body of POST /orders/cheques. Dates are YYYY-MM-DD.

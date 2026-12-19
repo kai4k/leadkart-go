@@ -9692,7 +9692,7 @@ paths:
   /api/v1/orders/cheques:
     get:
       tags: [orders]
-      summary: The cheque register (cursor-paginated; work lists oldest cheque date first, history lists newest first)
+      summary: The cheque register, sorted and filtered (cursor-paginated)
       description: |
         A cheque is an instrument with a life before it is money: `in_hand`, `deposited`, then `cleared`
         or `bounced` (or `returned` to the drawer). The payment rows are written only when it clears.
@@ -9700,16 +9700,44 @@ paths:
         arrived and it is not stale), `post_dated` (in hand, its date is ahead), `stale` (in hand, more
         than three months past its date: it can only be handed back), `in_clearing` (deposited),
         `bounced` (open bounces only), `cleared`, `returned`, `settled` (bounced, then paid); anything
-        else is 400 `invalid_cheque_view`. The work lists (`to_deposit`, `post_dated`, `stale`,
-        `in_clearing`, no view) are oldest cheque date first; the history lists (`bounced`, `cleared`,
-        `returned`, `settled`) are newest first, so the latest are on the first page. Follows the
-        caller's orders lead scope (ADR 0075). Gate `orders.payments.read`.
+        else is 400 `invalid_cheque_view`. Follows the caller's orders lead scope (ADR 0075). Gate
+        `orders.payments.read`.
+
+        `sort` (ADR 0089): by `cheque_date` (oldest first by default; the history lists `bounced`,
+        `cleared`, `returned` and `settled` default to newest first) or by `amount_paise`, then id; the
+        answer names the sort applied. A cursor belongs to its sort: sent with another it is 400
+        `invalid_cursor`. Filters (all optional): `cheque_from` and `cheque_to` (calendar days,
+        `YYYY-MM-DD`, inclusive; 400 `invalid_cheque_from`, `invalid_cheque_to`, `invalid_cheque_range`;
+        inside a view they narrow it), `amount_min` and `amount_max` (paise, inclusive; 400
+        `invalid_amount_min`, `invalid_amount_max`, `invalid_amount_range`), `bank` (the start of the
+        drawee bank's name, any case), `number` (the start of the cheque number, 1 to 6 digits; anything
+        else is 400 `invalid_filter` or `search_query_too_long`).
+      x-list-key: orders.cheques
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
         - { name: view, in: query, required: false, schema: { type: string, enum: [to_deposit, post_dated, stale, in_clearing, bounced, cleared, returned, settled] } }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['cheque_date:asc', 'cheque_date:desc', 'amount:desc']
+            default: 'cheque_date:asc'
+          x-view-sorts:
+            bounced: ['cheque_date:desc', 'cheque_date:asc', 'amount:desc']
+            cleared: ['cheque_date:desc', 'cheque_date:asc', 'amount:desc']
+            returned: ['cheque_date:desc', 'cheque_date:asc', 'amount:desc']
+            settled: ['cheque_date:desc', 'cheque_date:asc', 'amount:desc']
+        - { name: cheque_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: cheque_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: amount_min, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: amount_max, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: bank, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: number, in: query, required: false, schema: { type: string, pattern: '^[0-9]{1,6}$' } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
       responses:
@@ -9719,7 +9747,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListChequesResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -21041,11 +21069,12 @@ components:
 
     ListChequesResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/ChequeDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, description: 'The sort the list applied (ADR 0089).' }
 
     RecordChequeRequest:
       type: object

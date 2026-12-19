@@ -168,13 +168,8 @@ func handleListCheques(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersCheques, tid), func(string) bool { return true })
+		p, ok := parseChequeList(w, r, log, pagination.BindTenant(pagination.ListOrdersCheques, tid))
 		if !ok {
-			return
-		}
-		view := strings.TrimSpace(r.URL.Query().Get("view"))
-		if view != "" && !query.IsValidChequeView(view) {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidChequeView, "view is not a known cheque list")
 			return
 		}
 		scope, err := orderScope(r.Context(), a)
@@ -183,7 +178,8 @@ func handleListCheques(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		page, err := a.Queries.ListCheques.Handle(r.Context(), query.ListChequesPageQuery{
-			TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize, View: view, CustomerLeadID: p.customerLeadID, Customer: p.customer, Scope: scope,
+			TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize, View: p.view, CustomerLeadID: p.customerLeadID, Customer: p.customer, Scope: scope,
+			Sort: p.sort, Dated: p.dated, Amount: p.amount, Bank: p.bank, Number: p.number,
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
@@ -193,7 +189,7 @@ func handleListCheques(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list cheques", err)
 			return
 		}
-		out := ListChequesResponse{Items: make([]ChequeDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListChequesResponse{Items: make([]ChequeDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, chequeToDto(v))
 		}

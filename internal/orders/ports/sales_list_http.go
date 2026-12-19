@@ -5,12 +5,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 )
 
@@ -69,22 +67,8 @@ func parseSalesList(w http.ResponseWriter, r *http.Request, log *slog.Logger, sp
 	if refused(err) {
 		return p, false
 	}
-	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
-		if p.customerLeadID, ok = authn.CanonicalID(raw); !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
-			return p, false
-		}
-	}
-	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
-		switch n := utf8.RuneCountInString(raw); {
-		case n < minCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
-			return p, false
-		case n > maxCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
-			return p, false
-		}
-		p.customer = raw
+	if p.customerLeadID, p.customer, ok = parseCustomerFilters(w, q); !ok {
+		return p, false
 	}
 	p.placed, err = spec.ParseDateRange(q, "placed")
 	if refused(err) {

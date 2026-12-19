@@ -43,7 +43,7 @@ func TestListChequesPage_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
 	page, err := h.Handle(t.Context(), query.ListChequesPageQuery{TenantID: recTenant, Scope: leadscope.All(), PageSize: 1})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCheques, recTenant))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCheques, recTenant), "cheque_date:asc", pagination.ValueTime)
 }
 
 func TestListReceivablesPage_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {

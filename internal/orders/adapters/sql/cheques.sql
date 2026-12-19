@@ -56,9 +56,12 @@ SET    state = sqlc.arg('state'), presentations = sqlc.arg('presentations'),
        returned_reason = sqlc.arg('returned_reason'), updated_at = now()
 WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
+-- The register's pages (ADR 0089), one statement per order, keyset from bounds bound by the adapter (the first page
+-- binds the order's own end). due_by keeps cheques dated on or before it, dated_after those after it (a view's range
+-- and the asked one intersected); the lead scope is bound as a uuid array.
+
 -- name: ListChequesPage :many
--- Oldest cheque date first, keyset (cheque_date, id). due_by keeps cheques dated on or before it
--- (the "to deposit" read); the lead scope is bound as a uuid array.
+-- Oldest cheque date first.
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
@@ -68,15 +71,19 @@ AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state')::text)
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
 AND    (sqlc.narg('due_by')::date IS NULL OR cheque_date <= sqlc.narg('due_by')::date)
 AND    (sqlc.narg('dated_after')::date IS NULL OR cheque_date > sqlc.narg('dated_after')::date)
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR amount_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR amount_paise <= sqlc.narg('amount_max')::bigint)
+AND    (sqlc.arg('bank_prefix')::text = ''
+        OR (drawee_key COLLATE "C" >= sqlc.arg('bank_prefix')::text AND drawee_key COLLATE "C" < sqlc.arg('bank_prefix')::text || chr(1114111)))
+AND    (sqlc.arg('number_prefix')::text = ''
+        OR (cheque_number COLLATE "C" >= sqlc.arg('number_prefix')::text AND cheque_number COLLATE "C" < sqlc.arg('number_prefix')::text || chr(1114111)))
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-AND    (NOT sqlc.arg('has_cursor')::boolean
-        OR (cheque_date, id) > (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid))
+AND    (cheque_date, id) > (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid)
 ORDER  BY cheque_date, id
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListChequesPageNewest :many
--- The history lists (cleared, bounced, handed back, settled): NEWEST cheque date first, keyset
--- (cheque_date, id) descending, a backward walk of idx_orders_cheques_tenant_state for one state.
+-- Newest first within one state (the history lists): a backward walk of idx_orders_cheques_tenant_state.
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
@@ -84,10 +91,60 @@ FROM orders.cheques
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    state = sqlc.arg('state')::text
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('due_by')::date IS NULL OR cheque_date <= sqlc.narg('due_by')::date)
+AND    (sqlc.narg('dated_after')::date IS NULL OR cheque_date > sqlc.narg('dated_after')::date)
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR amount_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR amount_paise <= sqlc.narg('amount_max')::bigint)
+AND    (sqlc.arg('bank_prefix')::text = ''
+        OR (drawee_key COLLATE "C" >= sqlc.arg('bank_prefix')::text AND drawee_key COLLATE "C" < sqlc.arg('bank_prefix')::text || chr(1114111)))
+AND    (sqlc.arg('number_prefix')::text = ''
+        OR (cheque_number COLLATE "C" >= sqlc.arg('number_prefix')::text AND cheque_number COLLATE "C" < sqlc.arg('number_prefix')::text || chr(1114111)))
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
-AND    (NOT sqlc.arg('has_cursor')::boolean
-        OR (cheque_date, id) < (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid))
+AND    (cheque_date, id) < (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid)
 ORDER  BY cheque_date DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListChequesByDateDesc :many
+-- Newest first across every state.
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('due_by')::date IS NULL OR cheque_date <= sqlc.narg('due_by')::date)
+AND    (sqlc.narg('dated_after')::date IS NULL OR cheque_date > sqlc.narg('dated_after')::date)
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR amount_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR amount_paise <= sqlc.narg('amount_max')::bigint)
+AND    (sqlc.arg('bank_prefix')::text = ''
+        OR (drawee_key COLLATE "C" >= sqlc.arg('bank_prefix')::text AND drawee_key COLLATE "C" < sqlc.arg('bank_prefix')::text || chr(1114111)))
+AND    (sqlc.arg('number_prefix')::text = ''
+        OR (cheque_number COLLATE "C" >= sqlc.arg('number_prefix')::text AND cheque_number COLLATE "C" < sqlc.arg('number_prefix')::text || chr(1114111)))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (cheque_date, id) < (sqlc.arg('cursor_date')::date, sqlc.arg('cursor_id')::uuid)
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListChequesByAmountDesc :many
+-- Largest amount first.
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state')::text)
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
+AND    (sqlc.narg('due_by')::date IS NULL OR cheque_date <= sqlc.narg('due_by')::date)
+AND    (sqlc.narg('dated_after')::date IS NULL OR cheque_date > sqlc.narg('dated_after')::date)
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR amount_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR amount_paise <= sqlc.narg('amount_max')::bigint)
+AND    (sqlc.arg('bank_prefix')::text = ''
+        OR (drawee_key COLLATE "C" >= sqlc.arg('bank_prefix')::text AND drawee_key COLLATE "C" < sqlc.arg('bank_prefix')::text || chr(1114111)))
+AND    (sqlc.arg('number_prefix')::text = ''
+        OR (cheque_number COLLATE "C" >= sqlc.arg('number_prefix')::text AND cheque_number COLLATE "C" < sqlc.arg('number_prefix')::text || chr(1114111)))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (amount_paise, id) < (sqlc.arg('cursor_amount')::bigint, sqlc.arg('cursor_id')::uuid)
+ORDER  BY amount_paise DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ChequeAllocationOrderRefs :many

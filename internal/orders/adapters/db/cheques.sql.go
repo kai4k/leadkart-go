@@ -358,6 +358,201 @@ func (q *Queries) ListChequeReturns(ctx context.Context, arg ListChequeReturnsPa
 	return items, nil
 }
 
+const listChequesByAmountDesc = `-- name: ListChequesByAmountDesc :many
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR state = $2::text)
+AND    ($3::uuid IS NULL OR customer_lead_id = $3::uuid)
+AND    ($4::date IS NULL OR cheque_date <= $4::date)
+AND    ($5::date IS NULL OR cheque_date > $5::date)
+AND    ($6::bigint IS NULL OR amount_paise >= $6::bigint)
+AND    ($7::bigint IS NULL OR amount_paise <= $7::bigint)
+AND    ($8::text = ''
+        OR (drawee_key COLLATE "C" >= $8::text AND drawee_key COLLATE "C" < $8::text || chr(1114111)))
+AND    ($9::text = ''
+        OR (cheque_number COLLATE "C" >= $9::text AND cheque_number COLLATE "C" < $9::text || chr(1114111)))
+AND    (NOT $10::boolean OR customer_lead_id = ANY($11::uuid[]))
+AND    (amount_paise, id) < ($12::bigint, $13::uuid)
+ORDER  BY amount_paise DESC, id DESC
+LIMIT  $14
+`
+
+type ListChequesByAmountDescParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	CustomerLeadID pgtype.UUID
+	DueBy          pgtype.Date
+	DatedAfter     pgtype.Date
+	AmountMin      *int64
+	AmountMax      *int64
+	BankPrefix     string
+	NumberPrefix   string
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CursorAmount   int64
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+// Largest amount first.
+func (q *Queries) ListChequesByAmountDesc(ctx context.Context, arg ListChequesByAmountDescParams) ([]OrdersCheque, error) {
+	rows, err := q.db.Query(ctx, listChequesByAmountDesc,
+		arg.TenantID,
+		arg.State,
+		arg.CustomerLeadID,
+		arg.DueBy,
+		arg.DatedAfter,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.BankPrefix,
+		arg.NumberPrefix,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CursorAmount,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersCheque
+	for rows.Next() {
+		var i OrdersCheque
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.DraweeKey,
+			&i.DraweeIfsc,
+			&i.DraweeMicr,
+			&i.DrawerName,
+			&i.AmountPaise,
+			&i.ChequeDate,
+			&i.ReceivedOn,
+			&i.State,
+			&i.Presentations,
+			&i.DepositedOn,
+			&i.ClearedOn,
+			&i.BouncedOn,
+			&i.ReturnedOn,
+			&i.ReturnedReason,
+			&i.Notes,
+			&i.CreatedByMembershipID,
+			&i.RecordedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChequesByDateDesc = `-- name: ListChequesByDateDesc :many
+SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
+       drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
+       bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
+FROM orders.cheques
+WHERE  tenant_id = $1
+AND    ($2::uuid IS NULL OR customer_lead_id = $2::uuid)
+AND    ($3::date IS NULL OR cheque_date <= $3::date)
+AND    ($4::date IS NULL OR cheque_date > $4::date)
+AND    ($5::bigint IS NULL OR amount_paise >= $5::bigint)
+AND    ($6::bigint IS NULL OR amount_paise <= $6::bigint)
+AND    ($7::text = ''
+        OR (drawee_key COLLATE "C" >= $7::text AND drawee_key COLLATE "C" < $7::text || chr(1114111)))
+AND    ($8::text = ''
+        OR (cheque_number COLLATE "C" >= $8::text AND cheque_number COLLATE "C" < $8::text || chr(1114111)))
+AND    (NOT $9::boolean OR customer_lead_id = ANY($10::uuid[]))
+AND    (cheque_date, id) < ($11::date, $12::uuid)
+ORDER  BY cheque_date DESC, id DESC
+LIMIT  $13
+`
+
+type ListChequesByDateDescParams struct {
+	TenantID       pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	DueBy          pgtype.Date
+	DatedAfter     pgtype.Date
+	AmountMin      *int64
+	AmountMax      *int64
+	BankPrefix     string
+	NumberPrefix   string
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CursorDate     pgtype.Date
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+// Newest first across every state.
+func (q *Queries) ListChequesByDateDesc(ctx context.Context, arg ListChequesByDateDescParams) ([]OrdersCheque, error) {
+	rows, err := q.db.Query(ctx, listChequesByDateDesc,
+		arg.TenantID,
+		arg.CustomerLeadID,
+		arg.DueBy,
+		arg.DatedAfter,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.BankPrefix,
+		arg.NumberPrefix,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CursorDate,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersCheque
+	for rows.Next() {
+		var i OrdersCheque
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.ChequeNumber,
+			&i.DraweeBank,
+			&i.DraweeKey,
+			&i.DraweeIfsc,
+			&i.DraweeMicr,
+			&i.DrawerName,
+			&i.AmountPaise,
+			&i.ChequeDate,
+			&i.ReceivedOn,
+			&i.State,
+			&i.Presentations,
+			&i.DepositedOn,
+			&i.ClearedOn,
+			&i.BouncedOn,
+			&i.ReturnedOn,
+			&i.ReturnedReason,
+			&i.Notes,
+			&i.CreatedByMembershipID,
+			&i.RecordedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChequesByIDs = `-- name: ListChequesByIDs :many
 SELECT c.id, c.tenant_id, c.customer_lead_id, c.cheque_number, c.drawee_bank, c.drawee_key, c.drawee_ifsc, c.drawee_micr,
        c.drawer_name, c.amount_paise, c.cheque_date, c.received_on, c.state, c.presentations, c.deposited_on, c.cleared_on,
@@ -424,6 +619,7 @@ func (q *Queries) ListChequesByIDs(ctx context.Context, arg ListChequesByIDsPara
 }
 
 const listChequesPage = `-- name: ListChequesPage :many
+
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at
@@ -433,11 +629,16 @@ AND    ($2::text = '' OR state = $2::text)
 AND    ($3::uuid IS NULL OR customer_lead_id = $3::uuid)
 AND    ($4::date IS NULL OR cheque_date <= $4::date)
 AND    ($5::date IS NULL OR cheque_date > $5::date)
-AND    (NOT $6::boolean OR customer_lead_id = ANY($7::uuid[]))
-AND    (NOT $8::boolean
-        OR (cheque_date, id) > ($9::date, $10::uuid))
+AND    ($6::bigint IS NULL OR amount_paise >= $6::bigint)
+AND    ($7::bigint IS NULL OR amount_paise <= $7::bigint)
+AND    ($8::text = ''
+        OR (drawee_key COLLATE "C" >= $8::text AND drawee_key COLLATE "C" < $8::text || chr(1114111)))
+AND    ($9::text = ''
+        OR (cheque_number COLLATE "C" >= $9::text AND cheque_number COLLATE "C" < $9::text || chr(1114111)))
+AND    (NOT $10::boolean OR customer_lead_id = ANY($11::uuid[]))
+AND    (cheque_date, id) > ($12::date, $13::uuid)
 ORDER  BY cheque_date, id
-LIMIT  $11
+LIMIT  $14
 `
 
 type ListChequesPageParams struct {
@@ -446,16 +647,21 @@ type ListChequesPageParams struct {
 	CustomerLeadID pgtype.UUID
 	DueBy          pgtype.Date
 	DatedAfter     pgtype.Date
+	AmountMin      *int64
+	AmountMax      *int64
+	BankPrefix     string
+	NumberPrefix   string
 	RestrictLeads  bool
 	LeadIds        []pgtype.UUID
-	HasCursor      bool
 	CursorDate     pgtype.Date
 	CursorID       pgtype.UUID
 	RowLimit       int32
 }
 
-// Oldest cheque date first, keyset (cheque_date, id). due_by keeps cheques dated on or before it
-// (the "to deposit" read); the lead scope is bound as a uuid array.
+// The register's pages (ADR 0089), one statement per order, keyset from bounds bound by the adapter (the first page
+// binds the order's own end). due_by keeps cheques dated on or before it, dated_after those after it (a view's range
+// and the asked one intersected); the lead scope is bound as a uuid array.
+// Oldest cheque date first.
 func (q *Queries) ListChequesPage(ctx context.Context, arg ListChequesPageParams) ([]OrdersCheque, error) {
 	rows, err := q.db.Query(ctx, listChequesPage,
 		arg.TenantID,
@@ -463,9 +669,12 @@ func (q *Queries) ListChequesPage(ctx context.Context, arg ListChequesPageParams
 		arg.CustomerLeadID,
 		arg.DueBy,
 		arg.DatedAfter,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.BankPrefix,
+		arg.NumberPrefix,
 		arg.RestrictLeads,
 		arg.LeadIds,
-		arg.HasCursor,
 		arg.CursorDate,
 		arg.CursorID,
 		arg.RowLimit,
@@ -520,35 +729,51 @@ FROM orders.cheques
 WHERE  tenant_id = $1
 AND    state = $2::text
 AND    ($3::uuid IS NULL OR customer_lead_id = $3::uuid)
-AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
-AND    (NOT $6::boolean
-        OR (cheque_date, id) < ($7::date, $8::uuid))
+AND    ($4::date IS NULL OR cheque_date <= $4::date)
+AND    ($5::date IS NULL OR cheque_date > $5::date)
+AND    ($6::bigint IS NULL OR amount_paise >= $6::bigint)
+AND    ($7::bigint IS NULL OR amount_paise <= $7::bigint)
+AND    ($8::text = ''
+        OR (drawee_key COLLATE "C" >= $8::text AND drawee_key COLLATE "C" < $8::text || chr(1114111)))
+AND    ($9::text = ''
+        OR (cheque_number COLLATE "C" >= $9::text AND cheque_number COLLATE "C" < $9::text || chr(1114111)))
+AND    (NOT $10::boolean OR customer_lead_id = ANY($11::uuid[]))
+AND    (cheque_date, id) < ($12::date, $13::uuid)
 ORDER  BY cheque_date DESC, id DESC
-LIMIT  $9
+LIMIT  $14
 `
 
 type ListChequesPageNewestParams struct {
 	TenantID       pgtype.UUID
 	State          string
 	CustomerLeadID pgtype.UUID
+	DueBy          pgtype.Date
+	DatedAfter     pgtype.Date
+	AmountMin      *int64
+	AmountMax      *int64
+	BankPrefix     string
+	NumberPrefix   string
 	RestrictLeads  bool
 	LeadIds        []pgtype.UUID
-	HasCursor      bool
 	CursorDate     pgtype.Date
 	CursorID       pgtype.UUID
 	RowLimit       int32
 }
 
-// The history lists (cleared, bounced, handed back, settled): NEWEST cheque date first, keyset
-// (cheque_date, id) descending, a backward walk of idx_orders_cheques_tenant_state for one state.
+// Newest first within one state (the history lists): a backward walk of idx_orders_cheques_tenant_state.
 func (q *Queries) ListChequesPageNewest(ctx context.Context, arg ListChequesPageNewestParams) ([]OrdersCheque, error) {
 	rows, err := q.db.Query(ctx, listChequesPageNewest,
 		arg.TenantID,
 		arg.State,
 		arg.CustomerLeadID,
+		arg.DueBy,
+		arg.DatedAfter,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.BankPrefix,
+		arg.NumberPrefix,
 		arg.RestrictLeads,
 		arg.LeadIds,
-		arg.HasCursor,
 		arg.CursorDate,
 		arg.CursorID,
 		arg.RowLimit,

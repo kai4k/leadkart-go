@@ -14,7 +14,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec}
 }
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its
@@ -67,4 +67,29 @@ var ordersSpec = &listquery.ListSpec{
 		"customer_lead_id", "placed_from", "placed_to",
 	},
 	PageKeys: []string{"owner", "team"},
+}
+
+var (
+	chequeDateAsc  = listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Asc}
+	chequeDateDesc = listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Desc}
+	chequeAmount   = listquery.Sort{Key: query.ChequeSortAmount, Dir: listquery.Desc}
+	// historySorts: the history views offer every sort, newest first by default.
+	historySorts = []string{chequeDateDesc.String(), chequeDateAsc.String(), chequeAmount.String()}
+)
+
+// chequesSpec is GET /orders/cheques (ADR 0089): filtered by view, cheque date, amount, bank and cheque number prefix,
+// one customer and the customer's name.
+var chequesSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersCheques,
+	Route: "GET /api/v1/orders/cheques",
+	Sorts: []listquery.SortOption{
+		{Sort: chequeDateAsc, Kind: pagination.ValueTime},
+		{Sort: chequeDateDesc, Kind: pagination.ValueTime},
+		{Sort: chequeAmount, Kind: pagination.ValueNum},
+	},
+	ViewSorts: map[string][]string{
+		query.ChequeViewBounced: historySorts, query.ChequeViewCleared: historySorts,
+		query.ChequeViewReturned: historySorts, query.ChequeViewSettled: historySorts,
+	},
+	Filters: []string{"cheque_from", "cheque_to", "amount_min", "amount_max", "bank", "number", "customer", "customer_lead_id"},
 }

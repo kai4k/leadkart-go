@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -65,24 +66,8 @@ func parseListParams(w http.ResponseWriter, r *http.Request, bind pagination.Bin
 		}
 		p.state = s
 	}
-	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
-		id, ok := authn.CanonicalID(raw)
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
-			return p, false
-		}
-		p.customerLeadID = id
-	}
-	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
-		switch n := utf8.RuneCountInString(raw); {
-		case n < minCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
-			return p, false
-		case n > maxCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
-			return p, false
-		}
-		p.customer = raw
+	if p.customerLeadID, p.customer, ok = parseCustomerFilters(w, q); !ok {
+		return p, false
 	}
 	if raw := strings.TrimSpace(q.Get("placed_from")); raw != "" {
 		d, perr := time.Parse(dateLayout, raw)
@@ -226,4 +211,26 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// parseCustomerFilters reads `customer_lead_id` (a canonical id) and `customer` (a name, 3 to 100 characters).
+func parseCustomerFilters(w http.ResponseWriter, q url.Values) (leadID, customer string, ok bool) {
+	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
+		if leadID, ok = authn.CanonicalID(raw); !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
+			return "", "", false
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
+		switch n := utf8.RuneCountInString(raw); {
+		case n < minCustomerQueryChars:
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
+			return "", "", false
+		case n > maxCustomerQueryChars:
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
+			return "", "", false
+		}
+		customer = raw
+	}
+	return leadID, customer, true
 }
