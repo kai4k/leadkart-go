@@ -58,6 +58,7 @@ type TotalMismatchError struct {
 	InvoiceTotalPaise  int64
 	ComputedTotalPaise int64
 	TolerancePaise     int64
+	Parts              ComputedParts
 }
 
 func (e *TotalMismatchError) Error() string {
@@ -96,32 +97,41 @@ const (
 
 // Line is one billed line, with its tax by head.
 type Line struct {
-	GRNID        string `json:"grn_id"`
-	GRNLineNo    int    `json:"grn_line_no"`
-	Kind         string `json:"kind"`
-	ItemID       string `json:"item_id"`
-	Description  string `json:"description"`
-	HSN          string `json:"hsn"`
-	GSTRateBps   int    `json:"gst_rate_bps"`
-	Qty          int64  `json:"qty"`
-	RatePaise    int64  `json:"rate_paise"`
-	TaxablePaise int64  `json:"taxable_paise"`
-	CGSTPaise    int64  `json:"cgst_paise"`
-	SGSTPaise    int64  `json:"sgst_paise"`
-	IGSTPaise    int64  `json:"igst_paise"`
+	GRNID       string `json:"grn_id"`
+	GRNLineNo   int    `json:"grn_line_no"`
+	Kind        string `json:"kind"`
+	ItemID      string `json:"item_id"`
+	Description string `json:"description"`
+	HSN         string `json:"hsn"`
+	GSTRateBps  int    `json:"gst_rate_bps"`
+	Qty         int64  `json:"qty"`
+	RatePaise   int64  `json:"rate_paise"`
+	// GrossPaise is qty × rate before the three discounts; TaxablePaise is after them.
+	GrossPaise          int64 `json:"gross_paise"`
+	TradeDiscountBps    int   `json:"trade_discount_bps"`
+	SchemeDiscountPaise int64 `json:"scheme_discount_paise"`
+	CashDiscountBps     int   `json:"cash_discount_bps"`
+	DiscountPaise       int64 `json:"discount_paise"`
+	TaxablePaise        int64 `json:"taxable_paise"`
+	CGSTPaise           int64 `json:"cgst_paise"`
+	SGSTPaise           int64 `json:"sgst_paise"`
+	IGSTPaise           int64 `json:"igst_paise"`
 }
 
 // LineInput is what the caller states of a line; the handler stamps the rest from the receipt.
 type LineInput struct {
-	GRNID       string
-	GRNLineNo   int
-	Kind        string
-	ItemID      string
-	Description string
-	HSN         string
-	GSTRateBps  int
-	Qty         int64
-	RatePaise   int64
+	GRNID               string
+	GRNLineNo           int
+	Kind                string
+	ItemID              string
+	Description         string
+	HSN                 string
+	GSTRateBps          int
+	Qty                 int64
+	RatePaise           int64
+	TradeDiscountBps    int
+	SchemeDiscountPaise int64
+	CashDiscountBps     int
 	// ReferenceRatePaise is the rate the billed rate is compared with: the order line's rate, or the
 	// receipt line's rate when the receipt had no order.
 	ReferenceRatePaise int64
@@ -129,9 +139,9 @@ type LineInput struct {
 
 // Tax is the GST of a line or of a bill, by head.
 type Tax struct {
-	CGST int64
-	SGST int64
-	IGST int64
+	CGST int64 `json:"cgst_paise"`
+	SGST int64 `json:"sgst_paise"`
+	IGST int64 `json:"igst_paise"`
 }
 
 // Total is the sum of the three heads.
@@ -174,7 +184,10 @@ type NewInput struct {
 	InvoiceTotalPaise int64
 	Terms             Terms
 	Lines             []LineInput
-	Now               time.Time
+	Charges           []ChargeInput
+	// TCSPaise is the tax the supplier collected at source on this invoice.
+	TCSPaise int64
+	Now      time.Time
 }
 
 // Bill is the aggregate root.
@@ -196,6 +209,11 @@ type Bill struct {
 	tax                Tax
 	taxable            int64
 	roundOff           int64
+	charges            []Charge
+	discount           int64
+	chargesTaxable     int64
+	chargesExempt      int64
+	tcs                int64
 	paid               int64
 	debited            int64
 	outstanding        int64
@@ -268,7 +286,10 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, 
 		if err := checkLine(pre, l); err != nil {
 			return nil, tax, 0, false, err
 		}
-		base := l.Qty * l.RatePaise
+		gross, discount, base, derr := lineTaxable(l.Qty, l.RatePaise, l.TradeDiscountBps, l.SchemeDiscountPaise, l.CashDiscountBps)
+		if derr != nil {
+			return nil, tax, 0, false, fmt.Errorf("%s: %w", pre, derr)
+		}
 		var sp Tax
 		if t.SupplierRegistered {
 			var gerr error
@@ -286,9 +307,18 @@ func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, 
 		taxable += base
 		lines = append(lines, Line{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description,
 			HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: base,
+			GrossPaise: gross, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: discount,
 			CGSTPaise: sp.CGST, SGSTPaise: sp.SGST, IGSTPaise: sp.IGST})
 	}
 	return lines, tax, taxable, held, nil
+}
+
+// NetRatePaise is the line's unit value after its discounts, half up: what a debit note values a unit at.
+func (l Line) NetRatePaise() int64 {
+	if l.Qty <= 0 {
+		return 0
+	}
+	return (l.TaxablePaise*2 + l.Qty) / (l.Qty * 2)
 }
 
 // varies reports whether rate differs from the reference rate by more than tolBps of it. A reference
@@ -350,10 +380,25 @@ func New(in NewInput) (*Bill, error) {
 	if err != nil {
 		return nil, err
 	}
-	computed := taxable + tax.Total()
+	ch, err := buildCharges(in.Charges, in.Terms)
+	if err != nil {
+		return nil, err
+	}
+	var discount int64
+	for _, l := range lines {
+		discount += l.DiscountPaise
+	}
+	parts := ComputedParts{LinesTaxablePaise: taxable, DiscountPaise: discount, ChargesTaxablePaise: ch.taxable, ChargesExemptPaise: ch.exempt, TCSPaise: in.TCSPaise}
+	tax, taxable = tax.add(ch.tax), taxable+ch.taxable
+	parts.TaxPaise = tax.Total()
+	if err := checkTCS(in.TCSPaise, taxable+tax.Total()+ch.exempt); err != nil {
+		return nil, err
+	}
+	computed := taxable + tax.Total() + ch.exempt + in.TCSPaise
+	parts.TotalPaise = computed
 	roundOff := in.InvoiceTotalPaise - computed
 	if tol := in.Terms.InvoiceTotalTolerancePaise; roundOff > tol || roundOff < -tol {
-		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: computed, TolerancePaise: tol}
+		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: computed, TolerancePaise: tol, Parts: parts}
 	}
 	now := in.Now.UTC()
 	review := ReviewOK
@@ -365,7 +410,8 @@ func New(in NewInput) (*Bill, error) {
 		dueOn:  DueOn(in.BillDate.UTC(), in.Terms.PaymentTermsDays, in.Terms.MSMECapped),
 		review: review, itcEligible: in.ITCEligible && in.Terms.SupplierRegistered,
 		supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
-		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff, outstanding: in.InvoiceTotalPaise,
+		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff,
+		charges: ch.charges, discount: discount, chargesTaxable: ch.taxable, chargesExempt: ch.exempt, tcs: in.TCSPaise, outstanding: in.InvoiceTotalPaise,
 		createdAt: now, updatedAt: now, createdBy: in.Actor, status: StatusLive}
 	b.recordEvent(Posted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: now})
 	return b, nil
@@ -515,6 +561,11 @@ type Snapshot struct {
 	Tax                Tax
 	Taxable            int64
 	RoundOff           int64
+	Charges            []Charge
+	Discount           int64
+	ChargesTaxable     int64
+	ChargesExempt      int64
+	TCS                int64
 	Paid               int64
 	Debited            int64
 	Outstanding        int64
@@ -533,7 +584,7 @@ func UnmarshalFromDB(s Snapshot) *Bill {
 	return &Bill{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, invoiceNo: s.InvoiceNo,
 		invoiceKey: s.InvoiceKey, fiscalYear: s.FiscalYear, billDate: s.BillDate, dueOn: s.DueOn, review: s.Review,
 		itcEligible: s.ITCEligible, supplierState: s.SupplierState, companyState: s.CompanyState, lines: s.Lines, tax: s.Tax,
-		taxable: s.Taxable, roundOff: s.RoundOff, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,
+		taxable: s.Taxable, roundOff: s.RoundOff, charges: s.Charges, discount: s.Discount, chargesTaxable: s.ChargesTaxable, chargesExempt: s.ChargesExempt, tcs: s.TCS, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,
 		varianceAcceptedBy: s.VarianceAcceptedBy, varianceAcceptedAt: s.VarianceAcceptedAt, version: s.Version,
 		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy, status: s.Status, cancellation: s.Cancellation}
 }
@@ -583,14 +634,30 @@ func (b *Bill) Lines() []Line { return append([]Line(nil), b.lines...) }
 // Tax returns the GST by head.
 func (b *Bill) Tax() Tax { return b.tax }
 
-// Taxable returns the amount before GST.
+// Taxable returns the value GST is charged on: the lines after discount and the taxable charges.
 func (b *Bill) Taxable() int64 { return b.taxable }
 
 // RoundOff is the round-off line: the supplier's invoice total less the lines and their tax.
 func (b *Bill) RoundOff() int64 { return b.roundOff }
 
-// Total is the invoice value as the supplier's invoice states it (lines, tax and round-off).
-func (b *Bill) Total() int64 { return b.taxable + b.tax.Total() + b.roundOff }
+// Total is the invoice value as the supplier's invoice states it (taxable value, tax, exempt charges, TCS and
+// round-off).
+func (b *Bill) Total() int64 { return b.taxable + b.tax.Total() + b.chargesExempt + b.tcs + b.roundOff }
+
+// Charges returns a copy of the header charges.
+func (b *Bill) Charges() []Charge { return append([]Charge(nil), b.charges...) }
+
+// Discount returns the sum of the lines' discounts.
+func (b *Bill) Discount() int64 { return b.discount }
+
+// ChargesTaxable returns the charges GST is worked out on (part of [Bill.Taxable]).
+func (b *Bill) ChargesTaxable() int64 { return b.chargesTaxable }
+
+// ChargesExempt returns the charges without GST.
+func (b *Bill) ChargesExempt() int64 { return b.chargesExempt }
+
+// TCS returns the tax collected at source on the invoice.
+func (b *Bill) TCS() int64 { return b.tcs }
 
 // Paid returns what payments have settled.
 func (b *Bill) Paid() int64 { return b.paid }

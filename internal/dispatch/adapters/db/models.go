@@ -1792,6 +1792,11 @@ type PurchaseBill struct {
 	CancelReason                   string
 	CancelledAt                    pgtype.Timestamptz
 	CancelledByMembershipID        pgtype.UUID
+	Charges                        []byte
+	DiscountPaise                  int64
+	ChargesTaxablePaise            int64
+	ChargesExemptPaise             int64
+	TcsPaise                       int64
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.

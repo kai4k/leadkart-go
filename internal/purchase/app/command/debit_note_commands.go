@@ -210,14 +210,14 @@ func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNote
 	rate := gl.RatePaise
 	if b != nil {
 		if bl := slices.IndexFunc(b.Lines(), func(x bill.Line) bool { return x.GRNID == g.ID().String() && x.GRNLineNo == gl.LineNo }); bl >= 0 {
-			rate = b.Lines()[bl].RatePaise
+			rate = b.Lines()[bl].NetRatePaise()
 		}
 	}
 	return debitnote.LineInput{ProductID: gl.ItemID, BatchID: l.BatchID, GRNID: g.ID().String(), GRNLineNo: gl.LineNo,
 		Description: gl.Description, HSN: gl.HSN, GSTRateBps: gl.GSTRateBps, Qty: l.Qty, RatePaise: rate}, nil
 }
 
-// billLine stamps a short or rate-difference line from the bill line it names.
+// billLine stamps a short or rate-difference line from the bill line it names, at its rate after discounts.
 func billLine(reason debitnote.Reason, l DebitNoteLine, b *bill.Bill) (debitnote.LineInput, error) {
 	if l.BatchID != "" {
 		return debitnote.LineInput{}, fmt.Errorf("%w: a %s note has no stock lines", debitnote.ErrInvalid, reason)
@@ -229,10 +229,11 @@ func billLine(reason debitnote.Reason, l DebitNoteLine, b *bill.Bill) (debitnote
 	if l.Qty > bl.Qty {
 		return debitnote.LineInput{}, fmt.Errorf("%w: %d debited of %d billed", debitnote.ErrInvalid, l.Qty, bl.Qty)
 	}
-	rate := bl.RatePaise
+	net := bl.NetRatePaise()
+	rate := net
 	if reason == debitnote.ReasonRateDifference {
-		if l.RatePaise <= 0 || l.RatePaise > bl.RatePaise {
-			return debitnote.LineInput{}, fmt.Errorf("%w: the rate difference must be above 0 and at most the billed rate %d", debitnote.ErrInvalid, bl.RatePaise)
+		if l.RatePaise <= 0 || l.RatePaise > net {
+			return debitnote.LineInput{}, fmt.Errorf("%w: the rate difference must be above 0 and at most the billed rate after discount %d", debitnote.ErrInvalid, net)
 		}
 		rate = l.RatePaise
 	}

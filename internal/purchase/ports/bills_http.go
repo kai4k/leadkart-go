@@ -77,10 +77,16 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise})
+		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise,
+			TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps})
+	}
+	charges := make([]bill.ChargeInput, 0, len(req.Charges))
+	for _, c := range req.Charges {
+		charges = append(charges, bill.ChargeInput{Kind: bill.ChargeKind(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps})
 	}
 	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
-		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines})
+		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines,
+		Charges: charges, TCSPaise: req.TCSPaise})
 	if err != nil {
 		s.fail(w, r, err, "post bill")
 		return

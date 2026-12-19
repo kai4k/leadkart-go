@@ -12580,7 +12580,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: "`duplicate_bill`, `over_billed`, `receipt_not_received` (a receipt still waiting for Inventory, or failed, is not billable)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise` and the company's `tolerance_paise`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, the bill takes its tax heads from it, set it first); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `lines[i].grn_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`, `invoice_total_mismatch` (carries `invoice_total_paise`, `computed_total_paise`, `computed` (PurchaseBillComputedParts) and the company's `tolerance_paise`), `validation_failed` `errors.tcs_paise: [tcs_too_high]`, `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: record the company GSTIN, the problem the sales side answers too; `missing{kind: supplier, field: state, action: purchasing}`: a supplier an import brought without its state, the bill takes its tax heads from it, set it first); `validation_failed` with `errors.<field>: [invalid_id]` for a body id that is no UUID (`supplier_id`, `lines[i].grn_id`; read canonical, so an upper-case UUID names the same record)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
@@ -20493,6 +20493,9 @@ components:
         grn_line_no: { type: integer, minimum: 1 }
         qty: { type: integer, format: int64, minimum: 1 }
         rate_paise: { type: integer, format: int64, minimum: 0, description: Absent takes the receipt's rate; 0 bills the line free }
+        trade_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: "Off quantity x rate, first" }
+        scheme_discount_paise: { type: integer, format: int64, minimum: 0, default: 0, description: An amount off what the trade discount left }
+        cash_discount_bps: { type: integer, minimum: 0, maximum: 10000, default: 0, description: Off what the trade and scheme discounts left }
 
     PurchaseBillRequest:
       type: object
@@ -20510,14 +20513,51 @@ components:
             The total printed on the supplier's invoice. The lines and their tax (each head on its own) must
             come within the company's `purchase.invoice_total_tolerance_paise` of it (commerce policy, default
             100 = one rupee, at most 10000); the difference is `round_off_paise` and the bill owes exactly this
-            total. Beyond it: 422 `invoice_total_mismatch` with `invoice_total_paise`, `computed_total_paise`
+            total. Beyond it: 422 `invoice_total_mismatch` with `invoice_total_paise`, `computed_total_paise`, `computed` (PurchaseBillComputedParts)
             and `tolerance_paise`. A rate further than `purchase.rate_tolerance_bps` (default 200) from its
             reference rate holds the bill for review.
         lines: { type: array, minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/PurchaseBillLineRequest' } }
+        charges: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/PurchaseBillChargeRequest' }, description: Header charges of the invoice }
+        tcs_paise: { type: integer, format: int64, minimum: 0, default: 0, description: "Tax collected at source, outside GST; at most 1% of the value before it (422 `tcs_too_high`)" }
+
+    PurchaseBillChargeRequest:
+      type: object
+      required: [kind, amount_paise]
+      properties:
+        kind: { type: string, enum: [freight, packing, insurance, other] }
+        label: { type: string, maxLength: 60, description: Required for `other` }
+        amount_paise: { type: integer, format: int64, minimum: 1 }
+        gst_rate_bps: { type: [integer, 'null'], description: "The GST slab; null or absent is a charge without GST" }
+
+    PurchaseBillCharge:
+      type: object
+      required: [kind, label, amount_paise, gst_rate_bps, cgst_paise, sgst_paise, igst_paise]
+      properties:
+        kind: { type: string, enum: [freight, packing, insurance, other] }
+        label: { type: string }
+        amount_paise: { type: integer, format: int64 }
+        gst_rate_bps: { type: [integer, 'null'] }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+
+    PurchaseBillComputedParts:
+      type: object
+      description: "lines_taxable + charges_taxable + charges_exempt + tax + tcs + round_off = total (discount is already off the lines)"
+      required: [lines_taxable_paise, discount_paise, charges_taxable_paise, charges_exempt_paise, tax_paise, tcs_paise, round_off_paise, total_paise]
+      properties:
+        lines_taxable_paise: { type: integer, format: int64 }
+        discount_paise: { type: integer, format: int64 }
+        charges_taxable_paise: { type: integer, format: int64 }
+        charges_exempt_paise: { type: integer, format: int64 }
+        tax_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
+        round_off_paise: { type: integer, format: int64 }
+        total_paise: { type: integer, format: int64 }
 
     PurchaseBillLine:
       type: object
-      required: [grn_id, grn_line_no, kind, item_id, description, gst_rate_bps, qty, rate_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise]
+      required: [grn_id, grn_line_no, kind, item_id, description, gst_rate_bps, qty, rate_paise, gross_paise, trade_discount_bps, scheme_discount_paise, cash_discount_bps, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise]
       properties:
         grn_id: { type: string, format: uuid }
         grn_line_no: { type: integer }
@@ -20528,6 +20568,11 @@ components:
         gst_rate_bps: { type: integer }
         qty: { type: integer, format: int64 }
         rate_paise: { type: integer, format: int64 }
+        gross_paise: { type: integer, format: int64, description: Quantity x rate }
+        trade_discount_bps: { type: integer }
+        scheme_discount_paise: { type: integer, format: int64 }
+        cash_discount_bps: { type: integer }
+        discount_paise: { type: integer, format: int64, description: What the three discounts took off gross_paise }
         taxable_paise: { type: integer, format: int64 }
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
@@ -20535,7 +20580,7 @@ components:
 
     PurchaseBill:
       type: object
-      required: [id, number, supplier_id, supplier_name, invoice_no, fiscal_year, bill_date, due_on, review, itc_eligible, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, status, version, created_at, updated_at]
+      required: [id, number, supplier_id, supplier_name, invoice_no, fiscal_year, bill_date, due_on, review, itc_eligible, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, status, version, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: PB-0003 }
@@ -20564,7 +20609,12 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
-        round_off_paise: { type: integer, format: int64, minimum: -100, maximum: 100, description: The supplier's invoice total less the lines and their tax }
+        round_off_paise: { type: integer, format: int64, minimum: -10000, maximum: 10000, description: The supplier's invoice total less the computed total }
+        charges: { type: array, items: { $ref: '#/components/schemas/PurchaseBillCharge' } }
+        discount_paise: { type: integer, format: int64, description: The line discounts in total }
+        charges_taxable_paise: { type: integer, format: int64, description: Charges with GST (already inside taxable_paise) }
+        charges_exempt_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
         total_paise: { type: integer, format: int64, description: The supplier's invoice total }
         paid_paise: { type: integer, format: int64 }
         debited_paise: { type: integer, format: int64 }

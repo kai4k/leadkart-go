@@ -18,12 +18,16 @@ import (
 )
 
 // BillLine is one received line a bill takes. Qty is at most what was received and not yet billed; a
-// nil rate takes the rate the receipt carries (0 is a line billed free).
+// nil rate takes the rate the receipt carries (0 is a line billed free). The discounts are applied to
+// Qty x rate in the order trade, scheme, cash.
 type BillLine struct {
-	GRNID     string
-	GRNLineNo int
-	Qty       int64
-	RatePaise *int64
+	GRNID               string
+	GRNLineNo           int
+	Qty                 int64
+	RatePaise           *int64
+	TradeDiscountBps    int
+	SchemeDiscountPaise int64
+	CashDiscountBps     int
 }
 
 // PostBillCommand is the input of POST /purchase/bills.
@@ -37,6 +41,9 @@ type PostBillCommand struct {
 	// InvoiceTotalPaise is the total printed on the supplier's invoice.
 	InvoiceTotalPaise int64
 	Lines             []BillLine
+	// Charges and TCSPaise are the invoice header's freight-like charges and tax collected at source.
+	Charges  []bill.ChargeInput
+	TCSPaise int64
 }
 
 // PostBillResult carries the bill's id, its number and whether it is held for a rate variance.
@@ -124,7 +131,7 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		// (reverse charge is out of scope)
 		b, err := bill.New(bill.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
 			InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible, InvoiceTotalPaise: cmd.InvoiceTotalPaise,
-			Lines: lines, Now: h.now(),
+			Lines: lines, Charges: cmd.Charges, TCSPaise: cmd.TCSPaise, Now: h.now(),
 			Terms: bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, SupplierRegistered: d.GSTIN != "",
 				TaxOf: billTax(d.StateCode, companyState), PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(),
 				RateToleranceBps: limits.RateToleranceBps, InvoiceTotalTolerancePaise: limits.InvoiceTotalTolerancePaise}})
@@ -200,7 +207,8 @@ func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillComman
 			// the reference rate is the receipt's own rate; a line received against an order takes the
 			// order's rate below
 			out = append(out, bill.LineInput{GRNID: grnID, GRNLineNo: w.GRNLineNo, Kind: string(l.Kind), ItemID: l.ItemID,
-				Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: w.Qty, RatePaise: rate, ReferenceRatePaise: l.RatePaise})
+				Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: w.Qty, RatePaise: rate, ReferenceRatePaise: l.RatePaise,
+				TradeDiscountBps: w.TradeDiscountBps, SchemeDiscountPaise: w.SchemeDiscountPaise, CashDiscountBps: w.CashDiscountBps})
 			if l.POLineNo > 0 {
 				poRefs = append(poRefs, poRef{idx: len(out) - 1, poLineNo: l.POLineNo})
 			}

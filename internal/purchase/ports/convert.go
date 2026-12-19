@@ -173,7 +173,13 @@ func billDto(v query.BillView) BillDto {
 	lines := make([]BillLineDto, 0, len(b.Lines()))
 	for _, l := range b.Lines() {
 		lines = append(lines, BillLineDto{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
+			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise,
+			GrossPaise: l.GrossPaise, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: l.DiscountPaise})
+	}
+	charges := make([]BillChargeDto, 0, len(b.Charges()))
+	for _, c := range b.Charges() {
+		charges = append(charges, BillChargeDto{Kind: string(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps,
+			CGSTPaise: c.Tax.CGST, SGSTPaise: c.Tax.SGST, IGSTPaise: c.Tax.IGST})
 	}
 	t := b.Tax()
 	out := BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
@@ -183,6 +189,7 @@ func billDto(v query.BillView) BillDto {
 		DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), CreatedBy: b.CreatedBy().String(),
 		VarianceAcceptedBy: b.VarianceAcceptedBy().String(), VarianceAcceptedAt: instantPtr(b.VarianceAcceptedAt()),
 		Version: b.Version(), CreatedAt: b.CreatedAt(), UpdatedAt: b.UpdatedAt()}
+	out.Charges, out.DiscountPaise, out.ChargesTaxablePaise, out.ChargesExemptPaise, out.TCSPaise = charges, b.Discount(), b.ChargesTaxable(), b.ChargesExempt(), b.TCS()
 	out.Status = string(b.Status())
 	if b.Status() == bill.StatusCancelled {
 		c := b.Cancellation()

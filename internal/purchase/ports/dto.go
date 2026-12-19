@@ -380,19 +380,25 @@ type GoodsReceiptRequest struct {
 
 // BillLineDto is one billed line with its tax by head.
 type BillLineDto struct {
-	GRNID        string `json:"grn_id"`
-	GRNLineNo    int    `json:"grn_line_no"`
-	Kind         string `json:"kind"`
-	ItemID       string `json:"item_id"`
-	Description  string `json:"description"`
-	HSN          string `json:"hsn"`
-	GSTRateBps   int    `json:"gst_rate_bps"`
-	Qty          int64  `json:"qty"`
-	RatePaise    int64  `json:"rate_paise"`
-	TaxablePaise int64  `json:"taxable_paise"`
-	CGSTPaise    int64  `json:"cgst_paise"`
-	SGSTPaise    int64  `json:"sgst_paise"`
-	IGSTPaise    int64  `json:"igst_paise"`
+	GRNID       string `json:"grn_id"`
+	GRNLineNo   int    `json:"grn_line_no"`
+	Kind        string `json:"kind"`
+	ItemID      string `json:"item_id"`
+	Description string `json:"description"`
+	HSN         string `json:"hsn"`
+	GSTRateBps  int    `json:"gst_rate_bps"`
+	Qty         int64  `json:"qty"`
+	RatePaise   int64  `json:"rate_paise"`
+	// GrossPaise is qty x rate; DiscountPaise what the three discounts took off it, leaving TaxablePaise.
+	GrossPaise          int64 `json:"gross_paise"`
+	TradeDiscountBps    int   `json:"trade_discount_bps"`
+	SchemeDiscountPaise int64 `json:"scheme_discount_paise"`
+	CashDiscountBps     int   `json:"cash_discount_bps"`
+	DiscountPaise       int64 `json:"discount_paise"`
+	TaxablePaise        int64 `json:"taxable_paise"`
+	CGSTPaise           int64 `json:"cgst_paise"`
+	SGSTPaise           int64 `json:"sgst_paise"`
+	IGSTPaise           int64 `json:"igst_paise"`
 }
 
 // BillCancellationDto says why and by whom a bill was cancelled. ReceiptsReleased turns true once every
@@ -404,30 +410,47 @@ type BillCancellationDto struct {
 	ReceiptsReleased bool      `json:"receipts_released"`
 }
 
+// BillChargeDto is one header charge as entered, with the GST worked out on it (all zero without a slab).
+type BillChargeDto struct {
+	Kind        string `json:"kind"`
+	Label       string `json:"label"`
+	AmountPaise int64  `json:"amount_paise"`
+	GSTRateBps  *int   `json:"gst_rate_bps"`
+	CGSTPaise   int64  `json:"cgst_paise"`
+	SGSTPaise   int64  `json:"sgst_paise"`
+	IGSTPaise   int64  `json:"igst_paise"`
+}
+
 // BillDto is the wire shape of a purchase bill.
 type BillDto struct {
-	ID               string        `json:"id"`
-	Number           string        `json:"number"`
-	SupplierID       string        `json:"supplier_id"`
-	SupplierName     string        `json:"supplier_name"`
-	InvoiceNo        string        `json:"invoice_no"`
-	FiscalYear       string        `json:"fiscal_year"`
-	BillDate         string        `json:"bill_date"`
-	DueOn            string        `json:"due_on"`
-	Review           string        `json:"review"`
-	ITCEligible      bool          `json:"itc_eligible"`
-	SupplierState    string        `json:"supplier_state"`
-	CompanyState     string        `json:"company_state"`
-	Lines            []BillLineDto `json:"lines"`
-	TaxablePaise     int64         `json:"taxable_paise"`
-	CGSTPaise        int64         `json:"cgst_paise"`
-	SGSTPaise        int64         `json:"sgst_paise"`
-	IGSTPaise        int64         `json:"igst_paise"`
-	RoundOffPaise    int64         `json:"round_off_paise"`
-	TotalPaise       int64         `json:"total_paise"`
-	PaidPaise        int64         `json:"paid_paise"`
-	DebitedPaise     int64         `json:"debited_paise"`
-	OutstandingPaise int64         `json:"outstanding_paise"`
+	ID            string        `json:"id"`
+	Number        string        `json:"number"`
+	SupplierID    string        `json:"supplier_id"`
+	SupplierName  string        `json:"supplier_name"`
+	InvoiceNo     string        `json:"invoice_no"`
+	FiscalYear    string        `json:"fiscal_year"`
+	BillDate      string        `json:"bill_date"`
+	DueOn         string        `json:"due_on"`
+	Review        string        `json:"review"`
+	ITCEligible   bool          `json:"itc_eligible"`
+	SupplierState string        `json:"supplier_state"`
+	CompanyState  string        `json:"company_state"`
+	Lines         []BillLineDto `json:"lines"`
+	TaxablePaise  int64         `json:"taxable_paise"`
+	CGSTPaise     int64         `json:"cgst_paise"`
+	SGSTPaise     int64         `json:"sgst_paise"`
+	IGSTPaise     int64         `json:"igst_paise"`
+	RoundOffPaise int64         `json:"round_off_paise"`
+	// taxable_paise includes charges_taxable_paise; total_paise adds charges_exempt_paise and tcs_paise.
+	Charges             []BillChargeDto `json:"charges"`
+	DiscountPaise       int64           `json:"discount_paise"`
+	ChargesTaxablePaise int64           `json:"charges_taxable_paise"`
+	ChargesExemptPaise  int64           `json:"charges_exempt_paise"`
+	TCSPaise            int64           `json:"tcs_paise"`
+	TotalPaise          int64           `json:"total_paise"`
+	PaidPaise           int64           `json:"paid_paise"`
+	DebitedPaise        int64           `json:"debited_paise"`
+	OutstandingPaise    int64           `json:"outstanding_paise"`
 	// CreatedBy is who entered the bill; VarianceAcceptedBy who released it when it was held (never the same person).
 	CreatedBy          string     `json:"created_by_membership_id"`
 	VarianceAcceptedBy string     `json:"variance_accepted_by_membership_id,omitzero"`
@@ -499,17 +522,32 @@ type BillLineRequest struct {
 	Qty       int64  `json:"qty"`
 	// RatePaise absent takes the receipt line's rate; 0 bills the line free.
 	RatePaise *int64 `json:"rate_paise"`
+	// The discounts come off qty x rate in the order trade (bps), scheme (paise), cash (bps of what is left).
+	TradeDiscountBps    int   `json:"trade_discount_bps"`
+	SchemeDiscountPaise int64 `json:"scheme_discount_paise"`
+	CashDiscountBps     int   `json:"cash_discount_bps"`
+}
+
+// BillChargeRequest is one charge on the invoice header: kind freight, packing, insurance or other (which needs a
+// label). A null or absent gst_rate_bps is a charge without GST.
+type BillChargeRequest struct {
+	Kind        string `json:"kind"`
+	Label       string `json:"label"`
+	AmountPaise int64  `json:"amount_paise"`
+	GSTRateBps  *int   `json:"gst_rate_bps"`
 }
 
 // BillRequest is the body of POST /bills. itc_eligible defaults to true (always false for a supplier
 // without a GSTIN); invoice_total_paise, the total printed on the supplier's invoice, is required.
 type BillRequest struct {
-	SupplierID        string            `json:"supplier_id"`
-	InvoiceNo         string            `json:"invoice_no"`
-	BillDate          string            `json:"bill_date"`
-	ITCEligible       *bool             `json:"itc_eligible"`
-	InvoiceTotalPaise *int64            `json:"invoice_total_paise"`
-	Lines             []BillLineRequest `json:"lines"`
+	SupplierID        string              `json:"supplier_id"`
+	InvoiceNo         string              `json:"invoice_no"`
+	BillDate          string              `json:"bill_date"`
+	ITCEligible       *bool               `json:"itc_eligible"`
+	InvoiceTotalPaise *int64              `json:"invoice_total_paise"`
+	Lines             []BillLineRequest   `json:"lines"`
+	Charges           []BillChargeRequest `json:"charges"`
+	TCSPaise          int64               `json:"tcs_paise"`
 }
 
 // ----- payments ---------------------------------------------------------------------------

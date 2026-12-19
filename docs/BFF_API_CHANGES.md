@@ -1944,3 +1944,14 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 <!-- route-gates:end -->
 - **Fix wave 4: `search_too_broad` answers `400` on every list (AC3b I8).** `GET /crm/leads?name=` and `GET /crm/reminders?name=|phone=` answered `422 search_too_broad` while `GET /orders/receipts` and `GET /purchase/payments` answered `400`; all four are now `400 search_too_broad` (the list query refusal: the same code in the same shape). The web shows "type more of the name" on the code, never the status, so no copy changes; a client that branched on `422` for the two CRM lists branches on `400`. A search of receipts or payments that is a complete number (`RCT-1000`, `PAY-1000`) is answered even when other numbers start with it, and one narrowed by a customer, an order or a supplier over a broad prefix is still refused.
 
+
+## 5bm. Bill line discounts, header charges and TCS (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 8)
+
+| Route | Change | Web |
+|---|---|---|
+| `POST /purchase/bills` | Lines take `trade_discount_bps`, `scheme_discount_paise`, `cash_discount_bps` (applied in that order to quantity x rate; all optional). Header takes `charges[]` (max 10: `kind` freight/packing/insurance/other, `label` up to 60 characters and required for `other`, `amount_paise` >= 1, `gst_rate_bps` or null for no GST) and `tcs_paise` (at most 1% of the value before it, else `422 validation_failed` `errors.tcs_paise: [tcs_too_high]`). The invoice total is matched against lines + charges + tax + TCS. | Bill form: discount columns, a charges repeater, a TCS field; show the running computed total. |
+| `POST /purchase/bills` `422 invoice_total_mismatch` | Gains `computed{lines_taxable_paise, discount_paise, charges_taxable_paise, charges_exempt_paise, tax_paise, tcs_paise, round_off_paise, total_paise}`. | Show the breakdown so the user finds the wrong figure. |
+| `GET /purchase/bills/{id}` | Bill gains `charges[]` (with `cgst_paise`/`sgst_paise`/`igst_paise`), `discount_paise`, `charges_taxable_paise`, `charges_exempt_paise`, `tcs_paise`; `taxable_paise` includes the taxable charges. Lines gain `gross_paise`, the three discounts and `discount_paise`. | Show them on the bill. |
+| `POST /purchase/debit-notes` | A note that names a bill debits at the line's rate after discounts (`taxable_paise / qty`, half up); a `rate_difference` rate is at most that. A goods return with no bill line still takes the receipt's rate. | Prefill the net rate. |
+
+A variance is still judged on the gross rate (`rate_paise`), so a discount alone never holds a bill. Migration `20261230120000`.

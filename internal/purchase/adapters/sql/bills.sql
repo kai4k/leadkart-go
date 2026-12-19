@@ -6,11 +6,13 @@
 INSERT INTO purchase.bills (
     id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
     itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id,
+    charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22, $23, $24, $25, $26, $27
+    $19, $20, $21, $22, $23, $24, $25, $26, $27,
+    $28, $29, $30, $31, $32
 );
 
 -- name: GetBillByID :one
@@ -18,7 +20,8 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
-       status, cancel_reason, cancelled_at, cancelled_by_membership_id
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id,
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
 WHERE  id = $1;
 
@@ -40,7 +43,8 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
        variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
-       status, cancel_reason, cancelled_at, cancelled_by_membership_id
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id,
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
 WHERE  id = $1
 FOR UPDATE;
