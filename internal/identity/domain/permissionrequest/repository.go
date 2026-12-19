@@ -79,17 +79,15 @@ type Repository interface {
 	GetPendingForMembership(ctx context.Context, tenantID tenant.ID, m membership.ID) ([]*Request, error)
 
 	// ListPendingInTenant returns the keyset-paginated queue of Pending
-	// requests of the whole tenant, newest first (created_at DESC, id DESC),
-	// scoped to tenantID. Who may DECIDE a request is the authority policy's
-	// call, not the store's: the approver queue filters this list through it
-	// (ADR 0069 A6). reportsTo, when non-zero, keeps only the requests of
-	// members whose manager is that membership (the queue of a manager who is
-	// below the Admin tier, so it does not scan requests it can never decide).
-	// First page passes the zero pagination.Cursor.
+	// requests of the tenant that filter keeps, in filter's order, scoped to
+	// tenantID. Who may DECIDE a request is the authority policy's call, not
+	// the store's: the approver queue filters this list through it (ADR 0069
+	// A6). The read is scan-budgeted: a page may be short, even empty, with
+	// HasMore true. First page passes the zero pagination.Cursor.
 	ListPendingInTenant(
 		ctx context.Context,
 		tenantID tenant.ID,
-		reportsTo membership.ID,
+		filter QueueFilter,
 		pageSize int,
 		cursor pagination.Cursor,
 	) (pagination.Page[*Request], error)

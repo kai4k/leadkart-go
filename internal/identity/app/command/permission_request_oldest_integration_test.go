@@ -183,7 +183,7 @@ func TestOldestDecidable_CountIsTheQueueTheSQLAndThePolicyAgree(t *testing.T) {
 			t.Parallel() // reads only, in the parent's tenant
 			res, err := oldest.Handle(ctx, query.OldestDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, Rows: 50})
 			require.NoError(t, err)
-			page, err := queue.Handle(ctx, command.ListDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, PageSize: 50})
+			page, err := queue.Handle(ctx, command.ListDecidablePermissionRequestsQuery{TenantID: tid, Actor: c.a, PageSize: 50, NewestFirst: true})
 			require.NoError(t, err)
 			require.False(t, page.Page.HasMore)
 			var got, policy []permissionrequest.ID

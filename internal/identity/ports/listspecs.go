@@ -1,6 +1,9 @@
 package ports
 
-import "github.com/leadkart/leadkart-go/internal/common/listquery"
+import (
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+)
 
 // ListSpecs are the identity module's lists in the one list-key namespace (ADR 0089, list sort and
 // filter): each list's key, route, offered sorts, view sorts, filters and saved-view page keys, plus
@@ -9,4 +12,17 @@ import "github.com/leadkart/leadkart-go/internal/common/listquery"
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{} }
+func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{permissionRequestsSpec} }
+
+const permReqRequesterFilter = "requester"
+
+var permissionRequestsSpec = &listquery.ListSpec{
+	Key:   pagination.ListIdentityPermissionRequests,
+	Route: "GET /api/v1/permission-requests",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "created", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+	},
+	Filters:  []string{permReqRequesterFilter, "created_from", "created_to"},
+	PageKeys: []string{permReqRequesterFilter},
+}

@@ -184,31 +184,43 @@ func (f *FakeRepository) GetPendingForMembership(_ context.Context, tenantID ten
 }
 
 // ListPendingInTenant returns the keyset-paginated queue of Pending requests
-// of the tenant (scoped to tenantID), newest first. The fake delegates page
+// of the tenant (scoped to tenantID) that filter keeps, in its order. The fake delegates page
 // assembly to [pagination.BuildPage] using (CreatedAt, ID) as the sort tuple
 // and ignores the cursor like the other list fakes.
 //
-// reportsTo, when non-zero, keeps the requests whose requester reports to that
+// filter.ReportsTo, when non-zero, keeps the requests whose requester reports to that
 // membership, as the SQL does; the fake has no membership store, so the test
 // that uses it installs [FakeRepository.ManagerLookup].
-func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.ID, reportsTo membership.ID, pageSize int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
+func (f *FakeRepository) ListPendingInTenant(_ context.Context, tenantID tenant.ID, filter permissionrequest.QueueFilter, pageSize int, _ pagination.Cursor) (pagination.Page[*permissionrequest.Request], error) {
 	f.listPendingCalls++
 	var items []*permissionrequest.Request
 	for _, x := range f.requests {
 		if x.TenantID() != tenantID || x.State() != permissionrequest.StatePending {
 			continue
 		}
-		if !reportsTo.IsZero() && (f.managerOf == nil || f.managerOf(x.RequesterMembershipID()) != reportsTo) {
+		if !f.queueKeeps(filter, x) {
 			continue
 		}
 		items = append(items, x)
 	}
 	slices.SortFunc(items, func(a, b *permissionrequest.Request) int {
-		return cmp.Or(b.CreatedAt().Compare(a.CreatedAt()), cmp.Compare(b.ID().String(), a.ID().String()))
+		c := cmp.Or(a.CreatedAt().Compare(b.CreatedAt()), cmp.Compare(a.ID().String(), b.ID().String()))
+		if filter.NewestFirst {
+			return -c
+		}
+		return c
 	})
 	return pagination.BuildPage(items, pageSize, pagination.BindTenant(pagination.ListIdentityPermissionRequests, tenantID), func(req *permissionrequest.Request) pagination.Cursor {
-		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
+		return pagination.Cursor{Key: filter.Sort(), SortValue: req.CreatedAt(), ID: req.ID().String()}
 	})
+}
+
+func (f *FakeRepository) queueKeeps(filter permissionrequest.QueueFilter, x *permissionrequest.Request) bool {
+	rid, at := x.RequesterMembershipID(), x.CreatedAt()
+	return (filter.ReportsTo.IsZero() || (f.managerOf != nil && f.managerOf(rid) == filter.ReportsTo)) &&
+		(len(filter.Requesters) == 0 || slices.Contains(filter.Requesters, rid)) &&
+		(filter.CreatedFrom == nil || !at.Before(*filter.CreatedFrom)) &&
+		(filter.CreatedBefore == nil || at.Before(*filter.CreatedBefore))
 }
 
 // ListOldestPending keeps the tenant's Pending requests that filter keeps (the reportsTo half as

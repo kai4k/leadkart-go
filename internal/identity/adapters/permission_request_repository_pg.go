@@ -22,6 +22,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
+//go:generate go run ./permreqsqlgen/gen
+
 // PermissionRequestRepository is the pgx/sqlc-backed [permissionrequest.Repository].
 // Tenant-scoped: all reads and writes run under [pg.TxScopeTenant].
 // Joins an ambient UoW tx when present (ADR 0047).
@@ -169,62 +171,166 @@ func (r *PermissionRequestRepository) GetPendingForMembership(
 	return out, nil
 }
 
-// ListPendingInTenant satisfies [permissionrequest.Repository]. Keyset-paginated
-// pending queue of the tenant (ADR 0038). Zero cursor uses a far-future
-// sentinel to admit all rows. GUC bound from tenantID (ADR 0062).
+// ListPendingInTenant satisfies [permissionrequest.Repository]: a scan-budgeted walk of the tenant's pending index
+// in either direction, the filters as residuals, then the walked rows by id. A walk that stops at its budget
+// before the page fills answers the short page with a cursor at the last row it looked at.
 func (r *PermissionRequestRepository) ListPendingInTenant(
 	ctx context.Context,
 	tenantID tenant.ID,
-	reportsTo membership.ID,
+	filter permissionrequest.QueueFilter,
 	pageSize int,
 	cursor pagination.Cursor,
 ) (pagination.Page[*permissionrequest.Request], error) {
+	none := pagination.Page[*permissionrequest.Request]{}
+	if pageSize <= 0 {
+		pageSize = pagination.DefaultPageSize
+	}
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
-		return pagination.Page[*permissionrequest.Request]{},
-			fmt.Errorf("permreq repo: parse tenant id %q: %w", tenantID, err)
+		return none, fmt.Errorf("permreq repo: parse tenant id %q: %w", tenantID, err)
 	}
-	beforeAt, beforeID := cursorOrPermReqSentinel(cursor)
+	// A first page starts at the date bound it walks away from: two bounds on one column leave a generic plan reading
+	// from the cursor's and testing the other on every row.
+	at, afterID := pagination.FirstPageTime(filter.NewestFirst), uuid.Nil
+	if filter.NewestFirst {
+		afterID = uuid.Max
+		if filter.CreatedBefore != nil {
+			at, afterID = *filter.CreatedBefore, uuid.Nil
+		}
+	} else if filter.CreatedFrom != nil {
+		at = *filter.CreatedFrom
+	}
+	if cursor.ID != "" {
+		if afterID, err = uuid.Parse(cursor.ID); err != nil {
+			return none, fmt.Errorf("permreq repo: %w", pagination.ErrInvalidCursor)
+		}
+		at = cursor.SortValue
+	}
+	requesters, err := membershipUUIDs(filter.Requesters)
+	if err != nil {
+		return none, err
+	}
 	limit := pageSize + 1
-	var manager pgtype.UUID // NULL: the whole tenant
-	if !reportsTo.IsZero() {
-		mgr, perr := uuid.Parse(reportsTo.String())
-		if perr != nil {
-			return pagination.Page[*permissionrequest.Request]{},
-				fmt.Errorf("permreq repo: parse manager id %q: %w", reportsTo, perr)
-		}
-		manager = pgconv.PgUUID(mgr)
+	arg := db.WalkPendingPermissionRequestsAscParams{
+		WalkTenant: pgconv.PgUUID(tid), CursorAt: pgconv.PgRequiredTimestamp(at), CursorID: pgconv.PgUUID(afterID),
+		CreatedFrom: pgconv.PgTimestampPtr(filter.CreatedFrom), CreatedBefore: pgconv.PgTimestampPtr(filter.CreatedBefore),
+		RequesterIds: requesters, Narrowed: !filter.ReportsTo.IsZero(),
+		HasResidual: len(requesters) > 0 || !filter.ReportsTo.IsZero(),
+		ScanBudget:  int32(pagination.ScanBudget), PageSize: int32(limit), //nolint:gosec // bounded by pagination.ClampPageSize (≤200)
 	}
-	var rows []db.IdentityPermissionRequest
-	err = r.runInTxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+
+	var items []*permissionrequest.Request
+	var resume *pagination.Cursor
+	err = r.tx.JoinTxPgxTenantSnapshot(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		q := r.q.WithTx(tx)
-		got, qerr := q.ListPendingPermissionRequestsInTenantPage(ctx, db.ListPendingPermissionRequestsInTenantPageParams{
-			TenantID: pgconv.PgUUID(tid),
-			Column2:  pgconv.PgRequiredTimestamp(beforeAt),
-			Column3:  pgconv.PgUUID(beforeID),
-			Limit:    int32(limit), //nolint:gosec // bounded by the caller's page size (<=200)
-			Column5:  manager,
-		})
-		if qerr != nil {
-			return fmt.Errorf("permreq repo: list pending in tenant: %w", qerr)
+		if arg.Narrowed {
+			manager, perr := uuid.Parse(filter.ReportsTo.String())
+			if perr != nil {
+				return fmt.Errorf("permreq repo: parse manager id %q: %w", filter.ReportsTo, perr)
+			}
+			under, qerr := q.ListPermissionRequestUnder(ctx, pgconv.PgUUID(manager))
+			if qerr != nil {
+				return fmt.Errorf("permreq repo: list reports: %w", qerr)
+			}
+			if len(under) == 0 {
+				return nil // nobody is under this manager, so no request can match
+			}
+			arg.UnderIds = under
 		}
-		rows = got
-		return nil
+		keys, stop, qerr := walkPending(ctx, q, arg, filter.NewestFirst, limit)
+		if qerr != nil {
+			return fmt.Errorf("permreq repo: walk pending: %w", qerr)
+		}
+		if stop != nil {
+			resume = &pagination.Cursor{Key: filter.Sort(), SortValue: stop.at, ID: stop.id.String()}
+		}
+		items, qerr = pendingByKeys(ctx, q, arg.WalkTenant, keys)
+		return qerr
 	})
 	if err != nil {
-		return pagination.Page[*permissionrequest.Request]{}, err
+		return none, err
 	}
-	items := make([]*permissionrequest.Request, 0, len(rows))
-	for _, row := range rows {
-		got, perr := rowToPermissionRequest(row)
-		if perr != nil {
-			return pagination.Page[*permissionrequest.Request]{}, perr
+	return pagination.BuildWalkPage(items, pageSize, resume, pagination.BindTenant(pagination.ListIdentityPermissionRequests, tenantID),
+		func(req *permissionrequest.Request) pagination.Cursor {
+			return pagination.Cursor{Key: filter.Sort(), SortValue: req.CreatedAt(), ID: req.ID().String()}
+		})
+}
+
+// pendingWalkKey is a position in the pending index.
+type pendingWalkKey struct {
+	at time.Time
+	id uuid.UUID
+}
+
+// walkPending runs the walk of one direction and resolves it: the matching keys in order and where it stopped early.
+func walkPending(ctx context.Context, q *db.Queries, a db.WalkPendingPermissionRequestsAscParams, desc bool, limit int) ([]pendingWalkKey, *pendingWalkKey, error) {
+	var rows []db.WalkPendingPermissionRequestsAscRow
+	var err error
+	if desc {
+		var got []db.WalkPendingPermissionRequestsDescRow
+		got, err = q.WalkPendingPermissionRequestsDesc(ctx, db.WalkPendingPermissionRequestsDescParams(a))
+		for _, x := range got {
+			rows = append(rows, db.WalkPendingPermissionRequestsAscRow(x))
 		}
-		items = append(items, got)
+	} else {
+		rows, err = q.WalkPendingPermissionRequestsAsc(ctx, a)
 	}
-	return pagination.BuildPage(items, pageSize, pagination.BindTenant(pagination.ListIdentityPermissionRequests, tenantID), func(req *permissionrequest.Request) pagination.Cursor {
-		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
-	})
+	if err != nil {
+		return nil, nil, err
+	}
+	walk := make([]pagination.WalkRow[pendingWalkKey], len(rows))
+	for i, x := range rows {
+		walk[i] = pagination.WalkRow[pendingWalkKey]{
+			Key:     pendingWalkKey{at: pgconv.TimeFromPg(x.CreatedAt), id: pgconv.UUIDFromPg(x.ID)},
+			Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N,
+		}
+	}
+	keys, stop := pagination.ResolveWalk(walk, limit, pagination.ScanBudget)
+	return keys, stop, nil
+}
+
+// pendingByKeys reads the walked requests, in the walk's order.
+func pendingByKeys(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, keys []pendingWalkKey) ([]*permissionrequest.Request, error) {
+	out := make([]*permissionrequest.Request, 0, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	ids := make([]pgtype.UUID, len(keys))
+	for i, k := range keys {
+		ids[i] = pgconv.PgUUID(k.id)
+	}
+	rows, err := q.ListPendingPermissionRequestsByIDs(ctx, db.ListPendingPermissionRequestsByIDsParams{TenantID: tenantID, Ids: ids})
+	if err != nil {
+		return nil, fmt.Errorf("permreq repo: read walked requests: %w", err)
+	}
+	byID := make(map[uuid.UUID]db.IdentityPermissionRequest, len(rows))
+	for _, row := range rows {
+		byID[pgconv.UUIDFromPg(row.ID)] = db.IdentityPermissionRequest(row)
+	}
+	for _, k := range keys {
+		row, ok := byID[k.id]
+		if !ok {
+			continue // decided between the walk and this read
+		}
+		req, err := rowToPermissionRequest(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, req)
+	}
+	return out, nil
+}
+
+func membershipUUIDs(members []membership.ID) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, len(members))
+	for i, m := range members {
+		u, err := uuid.Parse(m.String())
+		if err != nil {
+			return nil, fmt.Errorf("permreq repo: parse member id %q: %w", m, err)
+		}
+		out[i] = pgconv.PgUUID(u)
+	}
+	return out, nil
 }
 
 // ListOldestPending satisfies [permissionrequest.Repository]: ONE statement reads the set filter

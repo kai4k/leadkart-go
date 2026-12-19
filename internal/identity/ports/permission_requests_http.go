@@ -138,11 +138,15 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			return
 		}
 
-		listKey := pagination.ListIdentityMyPermissionRequests
+		var approver command.ListDecidablePermissionRequestsQuery
+		var cursor pagination.Cursor
+		var pageSize int
+		sort := "created:desc" // the requester's own history has one order
 		if role == "approver" {
-			listKey = pagination.ListIdentityPermissionRequests
+			approver, sort, ok = parseApproverQueue(w, r, tid.String())
+		} else {
+			cursor, pageSize, ok = parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tid))
 		}
-		cursor, pageSize, ok := parsePaginationParams(w, r, pagination.BindTenant(listKey, tid))
 		if !ok {
 			return
 		}
@@ -156,13 +160,8 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			// of the tenant's queue per call (see command.approverQueueWindow),
 			// so a page may hold fewer items than page_size while has_more is true.
 			var decidable command.ListDecidablePermissionRequestsResult
-			decidable, qerr = a.Commands.ListDecidablePermissionRequests.Handle(r.Context(),
-				command.ListDecidablePermissionRequestsQuery{
-					TenantID: tenant.ID(tid),
-					Cursor:   cursor,
-					PageSize: pageSize,
-					Actor:    authn.AuthorityFrom(r.Context()),
-				})
+			approver.Actor = authn.AuthorityFrom(r.Context())
+			decidable, qerr = a.Commands.ListDecidablePermissionRequests.Handle(r.Context(), approver)
 			reqs := pagination.Page[*permissionrequest.Request]{HasMore: decidable.Page.HasMore, NextCursor: decidable.Page.NextCursor}
 			for _, d := range decidable.Page.Items {
 				reqs.Items = append(reqs.Items, d.Request)
@@ -191,6 +190,7 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 			Requests:   make([]PermissionRequestDto, 0, len(page.Items)),
 			HasMore:    page.HasMore,
 			NextCursor: page.NextCursor,
+			Sort:       sort,
 		}
 		for i, v := range page.Items {
 			dto := projectPermissionRequestViewToDto(v)

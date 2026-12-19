@@ -3647,6 +3647,7 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '422': { $ref: '#/components/responses/Unprocessable' }
     get:
+      x-list-key: identity.permission_requests
       tags: [permission-requests]
       summary: List the caller's requests (?role=requester|approver)
       description: |
@@ -3656,7 +3657,11 @@ paths:
         for authority reasons. One call examines a bounded window of the tenant's pending requests
         (at most `page_size`, capped at 100); a page may therefore hold fewer items than `page_size`
         while `has_more` is true, and `next_cursor` continues after the last request examined.
-        Keyset-paginated per ADR 0038.
+        The approver queue is oldest first by default, takes `sort`, `requester` and `created_from`/`created_to`, and
+        answers `sort`; the requester's own history is newest first and takes none of them. Keyset-paginated per
+        ADR 0038; a cursor belongs to its sort.
+        Refusals: `400 invalid_sort`, `invalid_filter`, `invalid_created_from`, `invalid_created_to`,
+        `invalid_created_range`, `invalid_cursor`.
         Every item of the approver queue carries `can_approve`: whether APPROVING it as asked would
         pass for the caller (the stored permission is requestable and within their authority, decided on
         the same stored facts approve uses). Deny is allowed for every listed item. A caller who can decide
@@ -3670,17 +3675,29 @@ paths:
             type: string
             enum: [requester, approver]
             default: requester
+        - name: sort
+          in: query
+          required: false
+          description: Approver queue only. The requester's history takes no sort.
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:asc', 'created:desc']
+            default: 'created:asc'
+        - { name: requester,    in: query, required: false, description: 'Approver queue only; membership ids.', schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }, style: form, explode: true }
+        - { name: created_from, in: query, required: false, description: 'Approver queue only; a business day.', schema: { type: string, format: date } }
+        - { name: created_to,   in: query, required: false, description: 'Approver queue only; a business day, inclusive.', schema: { type: string, format: date } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
       responses:
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200':
           description: Page of requests
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListPermissionRequestsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/TenantScopeNotSupported' }
 
   /api/v1/permission-requests/{requestId}:
@@ -16683,12 +16700,13 @@ components:
 
     ListPermissionRequestsResponse:
       type: object
-      required: [requests, has_more]
+      required: [requests, has_more, sort]
       properties:
         requests:
           type: array
           items: { $ref: '#/components/schemas/PermissionRequestDto' }
         has_more:    { type: boolean }
+        sort:        { type: string, enum: ['created:asc', 'created:desc'] }
         next_cursor: { type: string }
 
     # =========================================================================

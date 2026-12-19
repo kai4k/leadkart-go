@@ -1082,6 +1082,8 @@ type ListPermissionRequestsResponse struct {
 	Requests   []PermissionRequestDto `json:"requests"`
 	HasMore    bool                   `json:"has_more"`
 	NextCursor string                 `json:"next_cursor,omitzero"`
+	// Sort is the applied order: the approver queue's `created:asc` (default) or `created:desc`; the requester's history is `created:desc`.
+	Sort string `json:"sort"`
 }
 
 // ----- Errors ----------------------------------------------------------------
