@@ -2,7 +2,6 @@ package ports
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"slices"
 	"strconv"
@@ -11,15 +10,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
-	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	"github.com/leadkart/leadkart-go/internal/tasks/domain/workitem"
 )
-
-// errOutsideScope is an `assignee` the caller may not ask for (403).
-var errOutsideScope = errors.New("?assignee must be the caller's own membership or, with tasks.work_items.read_team, one of their team")
 
 // valueError is a filter value the list refuses; its text is the problem's detail.
 type valueError string
@@ -139,19 +134,10 @@ func parseSet[T any](params url.Values, key string, parse func(string) (T, error
 	return out, nil
 }
 
-// narrowToScope applies `assignee` and `team` against the caller's scope: an assignee outside it is refused, a team is
-// the member and everyone under them, cut to what the caller sees. The two add up; a team that leaves nobody reads
-// nothing.
-func narrowToScope(ctx context.Context, team command.TeamReader, tenantID tenancy.ID, scope leadscope.Scope, params url.Values, f *workitem.ListFilter) error {
-	requested := slices.Clone(f.Assignees)
-	if f.AssignedToMembershipID != "" {
-		requested = append(requested, f.AssignedToMembershipID)
-	}
-	for _, id := range requested {
-		if !scope.Allows(id) {
-			return errOutsideScope
-		}
-	}
+// addTeam reads `team`, the member and everyone under them, and adds them to the named assignees as one set; a team
+// that leaves nobody reads nothing. Neither is checked against the caller's scope: the list cuts the result with it
+// (ADR 0076 section 2.3, what the caller assigned included), so the filters only narrow.
+func addTeam(ctx context.Context, team command.TeamReader, tenantID tenancy.ID, params url.Values, f *workitem.ListFilter) error {
 	heads, err := workItemsSpec.Members(params, "team")
 	if err != nil {
 		return err
@@ -166,11 +152,13 @@ func narrowToScope(ctx context.Context, team command.TeamReader, tenantID tenanc
 	if err != nil {
 		return &teamReadError{err}
 	}
-	// a team and named assignees add up, as one set
-	f.AssignedToMembershipID = ""
-	f.Assignees = append([]string{}, requested...)
+	set := append([]string{}, f.Assignees...)
+	if f.AssignedToMembershipID != "" {
+		set = append(set, f.AssignedToMembershipID)
+	}
+	f.AssignedToMembershipID, f.Assignees = "", set
 	for _, n := range nodes {
-		if id, ok := authn.CanonicalID(n.ID); ok && scope.Allows(id) && !slices.Contains(f.Assignees, id) {
+		if id, ok := authn.CanonicalID(n.ID); ok && !slices.Contains(f.Assignees, id) {
 			f.Assignees = append(f.Assignees, id)
 		}
 	}

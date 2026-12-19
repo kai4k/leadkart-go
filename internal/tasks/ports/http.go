@@ -179,8 +179,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		selfFilter := scopeMembers(scope)
-		// Privilege-probe rejection (mirrors CRM H8 pattern).
-		if err := narrowToScope(r.Context(), a.Team, tenancy.ID(effTenant), scope, params, &filter); err != nil {
+		if err := addTeam(r.Context(), a.Team, tenancy.ID(effTenant), params, &filter); err != nil {
 			writeListProblem(w, log, r, err)
 			return
 		}
@@ -474,8 +473,6 @@ func writeListProblem(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 	case httpanswer.ListQueryProblem(w, err):
 	case errors.As(err, &bad):
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidState, bad.Error())
-	case errors.Is(err, errOutsideScope):
-		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden, err.Error())
 	default:
 		log.ErrorContext(r.Context(), "tasks: list work items", "err", err)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")

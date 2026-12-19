@@ -7125,7 +7125,9 @@ paths:
         scope permission): the tasks assigned to the caller plus the ones the caller assigned
         to someone else. `tasks.work_items.read_team` adds the caller's whole reporting subtree
         at any depth, leavers included. `tasks.work_items.read_all` (or `tenant.admin`,
-        operator reach) sees the company. A `?assignee=` outside the caller's scope is 403.
+        operator reach) sees the company. `?assignee=` and `?team=` only narrow: one outside the
+        caller's scope is not refused, it keeps just what the caller already sees (the tasks they
+        assigned), so it may return rows or an empty page.
         A scope that cannot be resolved is 500, never an empty list.
 
         `lead_id` keeps the tasks raised for one CRM lead and `open=true` keeps only the tasks that are

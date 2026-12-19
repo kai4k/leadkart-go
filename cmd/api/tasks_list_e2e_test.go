@@ -106,6 +106,30 @@ func TestE2E_Tasks_FiltersAndSorts(t *testing.T) {
 		t.Fatalf("first page: %d %s", one.status, one.body)
 	}
 	refused("sort=created:desc&cursor="+page.NextCursor, "invalid_cursor")
+
+	// A filter outside the scope is not refused and widens nothing, over the real walks.
+	repTok := f.loginToken(t, rep.email, rep.password)
+	for query, want := range map[string][]string{
+		"assignee=" + other.membershipID:                                    {},
+		"assignee=" + head.membershipID + "&assignee=" + other.membershipID: {},
+		"assignee=" + rep.membershipID + "&assignee=" + other.membershipID:  {second},
+		"team=" + head.membershipID:                                         {second},
+		"team=" + other.membershipID + "&sort=created:desc":                 {},
+	} {
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/tasks/work-items?"+query, repTok, nil)
+		var got tasksports.ListWorkItemsResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &got) != nil {
+			t.Errorf("own scope ?%s: %d %s, want 200", query, r.status, r.body)
+			continue
+		}
+		ids := []string{}
+		for _, it := range got.Items {
+			ids = append(ids, it.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("own scope ?%s: %v, want %v", query, ids, want)
+		}
+	}
 }
 
 // W3 lists plan 5, E6: every view of the task list is a filter of one statement, so each answers
