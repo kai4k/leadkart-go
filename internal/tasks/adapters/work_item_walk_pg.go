@@ -179,7 +179,7 @@ func walkBase(tenantID tenant.ID, f workitem.ListFilter, cursor pagination.Curso
 		rank = *cursor.Num
 	}
 	a.CursorRank = rank
-	a.CursorAt = pgtype.Timestamptz{Time: at, Valid: true}
+	a.CursorAt = pgconv.PgRequiredTimestamp(at)
 	a.CursorID, err = pgconv.ParseUUID("cursor id", id)
 	return a, false, err
 }
