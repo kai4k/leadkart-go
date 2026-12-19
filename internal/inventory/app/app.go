@@ -22,6 +22,7 @@ type Application struct {
 type Commands struct {
 	CreateProduct     command.CreateProductHandler
 	UpdateProduct     command.UpdateProductHandler
+	CorrectProduct    command.CorrectProductHandler
 	DeactivateProduct command.DeactivateProductHandler
 	BulkProductState  command.BulkProductStateHandler
 	ReactivateProduct command.ReactivateProductHandler

@@ -86,3 +86,40 @@ func TestE2E_BatchCorrection_ReplayWritesOnce(t *testing.T) {
 	require.Equal(t, "B-TWO", invObj(t, first.body)["batch_number"])
 	require.EqualValues(t, version+1, e2eBatch(t, f, tok, id)["version"])
 }
+
+func TestE2E_ProductCorrection_AndOwnBrand(t *testing.T) {
+	f, _ := newFilesFixture(t) // behind the public chain: the replay needs the idempotency inbox
+	tok := f.registerAndLogin(t, "productcorr").AccessToken
+	id := invCreateProduct(t, f, tok, "PCORR-1", nil)
+	url := "/api/v1/inventory/products/" + id + "/corrections"
+	before := invGetProduct(t, f, tok, id)
+
+	first := f.sendOnceThenReplay(t, http.MethodPost, url, tok, "0190f1e2-0000-7000-8000-0000000d7001",
+		map[string]any{"reason": "typed wrong", "hsn_code": "30049099", "pack_size": "10x15"}, http.StatusOK)
+	after := invObj(t, first.body)
+	require.Equal(t, "30049099", after["hsn_code"])
+	require.Equal(t, "10x15", after["pack_size"])
+	require.Equal(t, before["dosage_form"], after["dosage_form"])
+	require.Equal(t, after, invGetProduct(t, f, tok, id))
+
+	refused := func(body map[string]any, status int, code string) {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodPost, url, tok, body)
+		require.Equal(t, status, r.status, "%v: %s", body, r.body)
+		require.Equal(t, code, decodeErrorCode(t, r.body), "%v", body)
+	}
+	refused(map[string]any{"reason": "x", "pack_size": "10x15"}, http.StatusUnprocessableEntity, "nothing_to_correct")
+	refused(map[string]any{"reason": "x", "hsn_code": "12345"}, http.StatusUnprocessableEntity, "validation_failed")
+	refused(map[string]any{"pack_size": "20x10"}, http.StatusUnprocessableEntity, "validation_failed")
+	require.Equal(t, after, invGetProduct(t, f, tok, id), "a refusal writes nothing")
+
+	other := f.registerAndLogin(t, "productcorr2").AccessToken
+	r := f.authedJSON(t, http.MethodPost, url, other, map[string]any{"reason": "x"})
+	require.Equal(t, http.StatusNotFound, r.status, "%s", r.body)
+
+	for _, own := range []bool{true, false} {
+		r = f.authedJSON(t, http.MethodPatch, "/api/v1/inventory/products/"+id, tok, map[string]any{"own_brand": own})
+		require.Equal(t, http.StatusOK, r.status, "%s", r.body)
+		require.Equal(t, own, invGetProduct(t, f, tok, id)["own_brand"])
+	}
+}

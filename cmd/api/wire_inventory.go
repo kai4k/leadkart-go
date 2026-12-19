@@ -52,6 +52,7 @@ func wireInventory(deps hostDeps) inventoryapp.Application {
 		Commands: inventoryapp.Commands{
 			CreateProduct:     inventorycommand.NewCreateProductHandler(products, policyReplica, time.Now, newProductID),
 			UpdateProduct:     inventorycommand.NewUpdateProductHandler(products, policyReplica, time.Now),
+			CorrectProduct:    inventorycommand.NewCorrectProductHandler(products, time.Now),
 			DeactivateProduct: inventorycommand.NewDeactivateProductHandler(products, time.Now),
 			ReactivateProduct: inventorycommand.NewReactivateProductHandler(products, time.Now),
 			BulkProductState: inventorycommand.NewBulkProductStateHandler(

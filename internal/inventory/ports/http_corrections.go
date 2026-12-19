@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 // handleCorrectBatch is POST /inventory/batches/{batchId}/corrections: changes printed details typed
@@ -99,4 +100,36 @@ func writeCorrectBatchError(ctx context.Context, w http.ResponseWriter, log *slo
 		log.ErrorContext(ctx, "correct batch failed", "err", err)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
 	}
+}
+
+// handleCorrectProduct is POST /inventory/products/{productId}/corrections: changes an HSN code, pack
+// size or dosage form typed wrong, with a reason.
+func handleCorrectProduct(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		effTenant, ok := authn.EffectiveTenantID(r.Context())
+		if !ok {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			return
+		}
+		c, signedIn := authn.ClaimsFromContext(r.Context())
+		if !signedIn {
+			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
+			return
+		}
+		id, ok := parsePathUUID(w, r, "productId")
+		if !ok {
+			return
+		}
+		var req CorrectProductRequest
+		if !decodeStrict(w, r, &req) {
+			return
+		}
+		tid, pid := tenant.ID(effTenant), product.ID(id.String())
+		err := a.Commands.CorrectProduct.Handle(r.Context(), command.CorrectProductCommand{
+			TenantID: tid, ProductID: pid, ActorMembershipID: membership.ID(c.MembershipID),
+			Correction: product.Correction{HSNCode: req.HSNCode, PackSize: req.PackSize, DosageForm: req.DosageForm},
+			Reason:     req.Reason,
+		})
+		writeProductResult(w, log, r, a, tid, pid, "correct product", err)
+	})
 }

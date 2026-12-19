@@ -126,6 +126,8 @@ type UpdateSpec struct {
 	StorageCondition     *string
 	// DrugScheduleClassID sets the class; a pointer to "" clears it.
 	DrugScheduleClassID *string
+	// OwnBrand says whether the company sells the product under its own brand.
+	OwnBrand *bool
 }
 
 // Product is the aggregate root.
@@ -433,6 +435,7 @@ func (p *Product) Update(actorID membership.ID, spec UpdateSpec, now time.Time) 
 		return err
 	}
 	changed = append(changed, cat...)
+	changed = append(changed, p.applyOwnBrand(spec.OwnBrand)...)
 	if len(changed) == 0 {
 		return nil
 	}
@@ -754,3 +757,13 @@ func validateBoundedTrim(raw, field string, min, max int) (string, error) {
 // record records the fact that the aggregate was registered: the one thing a factory records, whatever
 // path made it (design 2026-12-12 section 4.8).
 func (p *Product) record(e Registered) { p.recordEvent(e) }
+
+// applyOwnBrand is the own-brand part of [Product.Update]; nil leaves it as it is.
+func (p *Product) applyOwnBrand(v *bool) []string {
+	if v == nil || (p.ownBrand != nil && *p.ownBrand == *v) {
+		return nil
+	}
+	own := *v
+	p.ownBrand = &own
+	return []string{"own_brand"}
+}

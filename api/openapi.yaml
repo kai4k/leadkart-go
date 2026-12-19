@@ -5850,6 +5850,37 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /api/v1/inventory/products/{productId}/corrections:
+    post:
+      tags: [inventory]
+      summary: Correct a Product's HSN code, pack size or dosage form
+      description: |
+        Requires `inventory.catalog.manage`. Changes an identity field typed wrong, with a reason. Only the
+        members sent change; `PATCH` only fills these fields. Documents already issued keep the values
+        they were issued with.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/ProductId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectProductRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The product, as `GET /inventory/products/{productId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: '`concurrency_conflict`: the product changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`nothing_to_correct` (no member differs from the product) or `validation_failed` (rules on `CorrectProductRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
   /api/v1/inventory/products/{productId}/deactivate:
     post:
       tags: [inventory]
@@ -18677,7 +18708,7 @@ components:
       type: object
       required: [id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, is_active, created_at, updated_at, product_category, reorder_level, expiry_alert_threshold_days, stock_on_hand, stock_reserved, stock_available, stock_unsellable, stock_quarantined, default_sale_rate_paise, gst_rate_id, own_brand, missing_fields, incomplete]
       description: |
-        A product a workbook import created may be INCOMPLETE: `dosage_form`, `pack_size`, `hsn_code`, `gst_rate_bps` and `gst_rate_id` are then null, and `missing_fields` names each gap with the actions it blocks (a missing `hsn_code` or `gst_rate` blocks quoting and invoicing; `gst_rate` also purchasing). `drug_schedule` is a gap only where the company requires a schedule. `PATCH /inventory/products/{productId}` fills `dosage_form`, `pack_size` and `hsn_code` once.
+        A product a workbook import created may be INCOMPLETE: `dosage_form`, `pack_size`, `hsn_code`, `gst_rate_bps` and `gst_rate_id` are then null, and `missing_fields` names each gap with the actions it blocks (a missing `hsn_code` or `gst_rate` blocks quoting and invoicing; `gst_rate` also purchasing). `drug_schedule` is a gap only where the company requires a schedule. `PATCH /inventory/products/{productId}` fills `dosage_form`, `pack_size` and `hsn_code` once; a value typed wrong is changed by `POST /inventory/products/{productId}/corrections`.
       properties:
         id:            { type: string, format: uuid }
         tenant_id:     { type: string, format: uuid }
@@ -18761,6 +18792,18 @@ components:
         dosage_form:   { type: string, minLength: 1, maxLength: 50, description: 'Fill-only: fills a dosage form an import left missing. A product that has another one answers 422 `field_already_set` (`errors.dosage_form: [field_already_set]`); the same value again changes nothing.' }
         pack_size:     { type: string, minLength: 1, maxLength: 100, description: 'Fill-only, as `dosage_form`.' }
         hsn_code:      { type: string, minLength: 4, maxLength: 8, pattern: '^([0-9]{4}|[0-9]{6}|[0-9]{8})$', description: 'Fill-only, as `dosage_form`.' }
+        own_brand:     { type: boolean, description: 'Whether the company sells the product under its own brand. Omitted or null leaves it.' }
+
+    CorrectProductRequest:
+      type: object
+      required: [reason]
+      description: |
+        Omitted or null members stay as they are.
+      properties:
+        reason:       { type: string, minLength: 1, maxLength: 500, description: 'Why the details are changed; kept in the audit trail.' }
+        hsn_code:     { type: [string, 'null'], minLength: 4, maxLength: 8, pattern: '^([0-9]{4}|[0-9]{6}|[0-9]{8})$' }
+        pack_size:    { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        dosage_form:  { type: [string, 'null'], minLength: 1, maxLength: 50 }
 
     BulkProductsRequest:
       type: object

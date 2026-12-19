@@ -1936,7 +1936,7 @@ The document routes (printing and share links, above) now have four kinds; befor
 Each is A4 portrait on the company's letterhead (profile, drug licences in force on the document's date, logo,
 signature and contacts from the document settings). Put Print and Share on the four detail screens.
 
-## 5bp. Correct a batch's printed details before first use (branch `feat/w1-purchase-stock-inventory`)
+## 5bs. Correct a batch's printed details before first use (branch `feat/w1-purchase-stock-inventory`)
 
 - **`POST /api/v1/inventory/batches/{batchId}/corrections`** (new; gate `inventory.stock.manage`; `X-Command-Id` replayed). Body `{reason, batch_number?, expiry?, manufacture_date?, mrp_paise?, manufacturer_name?, manufacturing_licence_number?}`; `reason` 1-500 characters; `expiry` is the printed month (`2027-03`). Omitted members stay. `200` the batch as its `GET`.
   - `409 batch_committed`: the batch has been reserved, sold or returned to its maker.
@@ -1945,6 +1945,12 @@ signature and contacts from the document settings). Put Print and Share on the f
   - `422 validation_failed` (`errors.expiry: invalid_format`, `errors.manufacture_date: in_future`, or a bad value).
 - **`BatchDto`** (every batch read, the register rows included) gains `committed` (bool), `replaced_by_batch_id` and `rebatch_in_transit` (both null for now). Offer "Correct" only while `committed` is false.
 - Event `inventory.batch_corrected.v1` (additive).
+
+## 5bt. Correct a product's HSN code, pack size and dosage form; own brand editable (branch `feat/w1-purchase-stock-inventory`)
+
+- **`POST /api/v1/inventory/products/{productId}/corrections`** (new; gate `inventory.catalog.manage`; `X-Command-Id` replayed). Body `{reason, hsn_code?, pack_size?, dosage_form?}`; `reason` 1-500 characters. Omitted members stay. `200` the product as its `GET`. `404` not found; `422 nothing_to_correct`; `422 validation_failed` (field errors); `409 concurrency_conflict`.
+- **`PATCH /api/v1/inventory/products/{productId}`** takes `own_brand` (boolean; omitted or null leaves it). `hsn_code`, `pack_size` and `dosage_form` stay fill-only there.
+- New event `inventory.product_corrected.v1`.
 
 ## 5. Not decided yet (do not build around these)
 

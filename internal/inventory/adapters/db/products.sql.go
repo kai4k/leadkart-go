@@ -1393,7 +1393,8 @@ SET    name                        = $2,
        dosage_form                 = $16,
        pack_size                   = $17,
        hsn_code                    = $18,
-       pending_maker_key           = $19
+       pending_maker_key           = $19,
+       own_brand                   = $20
 WHERE  id = $1
 `
 
@@ -1417,11 +1418,12 @@ type UpdateProductParams struct {
 	PackSize                 *string
 	HsnCode                  *string
 	PendingMakerKey          *string
+	OwnBrand                 *bool
 }
 
 // General-purpose update covering the Product.Update and Product.Fill mutators and the activate /
-// deactivate transitions. dosage_form, pack_size and hsn_code only ever go from NULL to a value
-// (Product.Fill: fill-only); the aggregate writes its whole state.
+// deactivate transitions. dosage_form, pack_size and hsn_code go from NULL to a value (Product.Fill)
+// or are changed by Product.Correct; the aggregate writes its whole state.
 // The aggregate persists ALL its current state on every write; the
 // repo doesn't try to compute a partial UPDATE.
 func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) error {
@@ -1445,6 +1447,7 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) er
 		arg.PackSize,
 		arg.HsnCode,
 		arg.PendingMakerKey,
+		arg.OwnBrand,
 	)
 	return err
 }

@@ -43,8 +43,8 @@ WHERE  id = $1;
 
 -- name: UpdateProduct :exec
 -- General-purpose update covering the Product.Update and Product.Fill mutators and the activate /
--- deactivate transitions. dosage_form, pack_size and hsn_code only ever go from NULL to a value
--- (Product.Fill: fill-only); the aggregate writes its whole state.
+-- deactivate transitions. dosage_form, pack_size and hsn_code go from NULL to a value (Product.Fill)
+-- or are changed by Product.Correct; the aggregate writes its whole state.
 -- The aggregate persists ALL its current state on every write; the
 -- repo doesn't try to compute a partial UPDATE.
 UPDATE inventory.products
@@ -65,7 +65,8 @@ SET    name                        = $2,
        dosage_form                 = sqlc.narg(dosage_form),
        pack_size                   = sqlc.narg(pack_size),
        hsn_code                    = sqlc.narg(hsn_code),
-       pending_maker_key           = sqlc.narg(pending_maker_key)
+       pending_maker_key           = sqlc.narg(pending_maker_key),
+       own_brand                   = sqlc.narg(own_brand)
 WHERE  id = $1;
 
 -- name: ListProductsByTenantPage :many
