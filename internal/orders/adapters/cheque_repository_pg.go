@@ -563,7 +563,7 @@ func chequePageParams(tenantID tenant.ID, f query.ChequeFilter, cursor paginatio
 	switch {
 	case !desc:
 		return p, nil
-	case p.State != "": // one state walks the state index backwards
+	case len(p.State) > 0: // one state walks the state index backwards
 		return db.ListChequesPageNewestParams(p), nil
 	}
 	return db.ListChequesByDateDescParams{

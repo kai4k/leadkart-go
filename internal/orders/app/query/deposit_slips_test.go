@@ -20,7 +20,7 @@ type slipRows struct{ n int }
 func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ query.DepositSlipFilter, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	out := make([]query.DepositSlipView, 0, min(s.n, limit))
 	for range min(s.n, limit) {
-		out = append(out, query.DepositSlipView{ID: uuid.NewString(), CreatedAt: time.Now()})
+		out = append(out, query.DepositSlipView{ID: uuid.NewString(), CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)})
 	}
 	return out, nil
 }

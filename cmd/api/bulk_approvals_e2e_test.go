@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:no-timeout-needed — newE2E*Fixture → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
+
 package main
 
 import (
