@@ -11,13 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countReceiptsReleasedOfBill = `-- name: CountReceiptsReleasedOfBill :one
+SELECT count(*)::bigint AS released
+FROM   purchase.goods_receipts
+WHERE  tenant_id = $1
+AND    id = ANY ($2::uuid[])
+AND    $3::uuid = ANY (released_bill_ids)
+`
+
+type CountReceiptsReleasedOfBillParams struct {
+	TenantID   pgtype.UUID
+	ReceiptIds []pgtype.UUID
+	BillID     pgtype.UUID
+}
+
+// How many of a cancelled bill's receipts have taken their billed quantities back (each by primary key): the
+// release happens by event, one receipt at a time.
+func (q *Queries) CountReceiptsReleasedOfBill(ctx context.Context, arg CountReceiptsReleasedOfBillParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countReceiptsReleasedOfBill, arg.TenantID, arg.ReceiptIds, arg.BillID)
+	var released int64
+	err := row.Scan(&released)
+	return released, err
+}
+
 const getGoodsReceiptByID = `-- name: GetGoodsReceiptByID :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  id = $1
 `
@@ -57,6 +80,7 @@ func (q *Queries) GetGoodsReceiptByID(ctx context.Context, id pgtype.UUID) (Purc
 		&i.CancelFailureBatchNumber,
 		&i.CancelFailureShortQty,
 		&i.CancelledAt,
+		&i.ReleasedBillIds,
 	)
 	return i, err
 }
@@ -67,7 +91,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE
@@ -108,6 +132,7 @@ func (q *Queries) GetGoodsReceiptByIDForUpdate(ctx context.Context, id pgtype.UU
 		&i.CancelFailureBatchNumber,
 		&i.CancelFailureShortQty,
 		&i.CancelledAt,
+		&i.ReleasedBillIds,
 	)
 	return i, err
 }
@@ -237,7 +262,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
 AND    status = 'received'
@@ -290,6 +315,7 @@ func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoo
 		&i.CancelFailureBatchNumber,
 		&i.CancelFailureShortQty,
 		&i.CancelledAt,
+		&i.ReleasedBillIds,
 	)
 	return i, err
 }
@@ -791,7 +817,7 @@ UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4, statu
        failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11,
        cancel_reason = $12, cancel_requested_at = $13, cancel_requested_by_membership_id = $14, cancel_attempt_id = $15,
        cancel_step = $16, cancel_materials_out = $17, cancel_failure_code = $18, cancel_failure_batch_id = $19,
-       cancel_failure_batch_number = $20, cancel_failure_short_qty = $21, cancelled_at = $22
+       cancel_failure_batch_number = $20, cancel_failure_short_qty = $21, cancelled_at = $22, released_bill_ids = $23
 WHERE id = $1
 `
 
@@ -818,6 +844,7 @@ type UpdateGoodsReceiptParams struct {
 	CancelFailureBatchNumber      string
 	CancelFailureShortQty         int64
 	CancelledAt                   pgtype.Timestamptz
+	ReleasedBillIds               []pgtype.UUID
 }
 
 // What moves after a receipt is posted: the billing progress, and the posting and cancellation sagas (status,
@@ -847,6 +874,7 @@ func (q *Queries) UpdateGoodsReceipt(ctx context.Context, arg UpdateGoodsReceipt
 		arg.CancelFailureBatchNumber,
 		arg.CancelFailureShortQty,
 		arg.CancelledAt,
+		arg.ReleasedBillIds,
 	)
 	return err
 }

@@ -3,6 +3,7 @@ package bill
 import (
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -75,3 +76,18 @@ type PaymentReversed struct {
 }
 
 func (PaymentReversed) isBillEvent() {}
+
+// Cancelled — the bill was cancelled; each receipt it billed takes its quantities back.
+type Cancelled struct {
+	BillID     ID
+	TenantID   tenant.ID
+	SupplierID string
+	NumberSeq  int64
+	InvoiceNo  string
+	Reason     string
+	By         membership.ID
+	At         time.Time
+	Receipts   []ReceiptRelease
+}
+
+func (Cancelled) isBillEvent() {}

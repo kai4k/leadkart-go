@@ -56,7 +56,7 @@ type purchaseSagaStack struct {
 var purchaseSagaStacks sync.Map // *pgxpool.Pool -> *purchaseSagaStack
 
 // startPurchaseSagaStack runs the production outbox forwarder and a router with Inventory's two request handlers
-// and Purchase's four answer handlers, as cmd/worker wires them. It is started once per pool.
+// Purchase's four answer handlers and its bill-cancelled release, as cmd/worker wires them. It is started once per pool.
 func startPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack {
 	t.Helper()
 	if v, loaded := purchaseSagaStacks.Load(pool); loaded {
@@ -94,6 +94,8 @@ func startPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 	var handlers []cqrs.EventHandler
 	handlers = append(handlers, inventorysubscribers.Handlers(nil, nil, nil, nil, nil, receiptRecorded, noteRecorded)...)
 	handlers = append(handlers, purchasesubscribers.StockOutcomeHandlers(outcomes)...)
+	handlers = append(handlers, purchasesubscribers.BillCancelledHandlers(purchasesubscribers.NewBillCancelledSubscriber(
+		purchasecommand.NewReleaseReceiptBillingHandler(receipts, time.Now)))...)
 	s.runRouter(t, handlers)
 
 	st := &purchaseSagaStack{}

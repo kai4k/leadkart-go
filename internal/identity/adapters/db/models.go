@@ -1788,6 +1788,10 @@ type PurchaseBill struct {
 	CreatedAt                      pgtype.Timestamptz
 	UpdatedAt                      pgtype.Timestamptz
 	CreatedByMembershipID          pgtype.UUID
+	Status                         string
+	CancelReason                   string
+	CancelledAt                    pgtype.Timestamptz
+	CancelledByMembershipID        pgtype.UUID
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
@@ -1883,6 +1887,7 @@ type PurchaseGoodsReceipt struct {
 	CancelFailureBatchNumber      string
 	CancelFailureShortQty         int64
 	CancelledAt                   pgtype.Timestamptz
+	ReleasedBillIds               []pgtype.UUID
 }
 
 type PurchaseGoodsReceiptKey struct {

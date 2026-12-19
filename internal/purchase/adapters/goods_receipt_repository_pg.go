@@ -257,6 +257,9 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 			params.FailureCode, params.FailureLineNo = string(g.Failure().Code), lineNo32(g.Failure().LineNo)
 			params.FailureField, params.FailureFieldCode = g.Failure().Field, g.Failure().FieldCode
 			params.FailedAt, params.RequestedAt = pgconv.PgTimestamp(g.FailedAt()), pgconv.PgRequiredTimestamp(g.RequestedAt())
+			if params.ReleasedBillIds, perr = releasedBillIDs(g.ReleasedBills()); perr != nil {
+				return perr
+			}
 			if perr := r.q.WithTx(tx).UpdateGoodsReceipt(ctx, params); perr != nil {
 				return fmt.Errorf("goods receipt repo: update: %w", perr)
 			}
@@ -348,6 +351,10 @@ func goodsReceiptLookupErr(err error) error {
 }
 
 func rowToGoodsReceipt(row db.PurchaseGoodsReceipt) (*goodsreceipt.GoodsReceipt, error) {
+	var released []string
+	for _, b := range row.ReleasedBillIds {
+		released = append(released, pgconv.UUIDFromPg(b).String())
+	}
 	var lines []goodsreceipt.Line
 	if err := json.Unmarshal(row.Lines, &lines); err != nil {
 		return nil, fmt.Errorf("goods receipt repo: lines: %w", err)
@@ -362,10 +369,24 @@ func rowToGoodsReceipt(row db.PurchaseGoodsReceipt) (*goodsreceipt.GoodsReceipt,
 		SupplierRef: row.SupplierRef, ReceivedOn: pgconv.TimeFromPgDate(row.ReceivedOn), Billing: goodsreceipt.Billing(row.Billing),
 		Notes: row.Notes, Lines: lines, Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt),
 		Status: goodsreceipt.Status(row.Status), FailedAt: pgconv.TimeFromPg(row.FailedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
-		Failure:   goodsreceipt.Failure{Code: goodsreceipt.FailureCode(row.FailureCode), LineNo: int(row.FailureLineNo), Field: row.FailureField, FieldCode: row.FailureFieldCode},
-		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
-		Cancel:    rowToCancellation(row),
+		Failure:       goodsreceipt.Failure{Code: goodsreceipt.FailureCode(row.FailureCode), LineNo: int(row.FailureLineNo), Field: row.FailureField, FieldCode: row.FailureFieldCode},
+		CreatedBy:     membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		Cancel:        rowToCancellation(row),
+		ReleasedBills: released,
 	}), nil
+}
+
+// releasedBillIDs is the released_bill_ids column: never NULL.
+func releasedBillIDs(bills []string) ([]pgtype.UUID, error) {
+	out := make([]pgtype.UUID, 0, len(bills))
+	for _, b := range bills {
+		id, err := parseID("released bill id", b)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pgconv.PgUUID(id))
+	}
+	return out, nil
 }
 
 // lineNo32 is a line number as the column holds it; a receipt has at most a few hundred lines, so the range check never fails.

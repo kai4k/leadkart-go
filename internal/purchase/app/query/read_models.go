@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -41,6 +42,16 @@ type ReceiptGetter interface {
 // BillGetter reads one purchase bill.
 type BillGetter interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id bill.ID) (*bill.Bill, error)
+}
+
+// MemberNamer answers the display names of the company's memberships; an id it does not have is absent.
+type MemberNamer interface {
+	MemberNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
+}
+
+// ReleaseCounter counts which of a cancelled bill's receipts have already taken its quantities back.
+type ReleaseCounter interface {
+	ReleasedReceiptCount(ctx context.Context, tenantID tenant.ID, billID bill.ID, receiptIDs []string) (int, error)
 }
 
 // PaymentGetter reads one supplier payment.

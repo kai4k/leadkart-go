@@ -130,6 +130,9 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			if b.SupplierID() != cmd.SupplierID {
 				return ErrBillNotOfSupplier
 			}
+			if b.Status() == bill.StatusCancelled {
+				return bill.ErrCancelled
+			}
 		}
 		lines, err := h.stampLines(ctx, cmd, b)
 		if err != nil {

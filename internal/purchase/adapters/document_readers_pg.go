@@ -15,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
@@ -215,7 +216,7 @@ func (r BillReader) ListPage(ctx context.Context, tenantID tenant.ID, supplierID
 		out := make([]query.BillRow, 0, len(rows))
 		for _, x := range rows {
 			out = append(out, query.BillRow{ID: idStr(x.ID), Number: x.NumberSeq, SupplierID: idStr(x.SupplierID), SupplierName: x.SupplierName,
-				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review,
+				InvoiceNo: x.InvoiceNo, BillDate: pgconv.TimeFromPgDate(x.BillDate), DueOn: pgconv.TimeFromPgDate(x.DueOn), Review: x.Review, Status: x.Status,
 				TotalPaise: x.TotalPaise, OutstandingPaise: x.OutstandingPaise, CreatedAt: pgconv.TimeFromPg(x.CreatedAt)})
 		}
 		return out, qerr
@@ -458,4 +459,34 @@ func fillSupplierCredit(ctx context.Context, q *db.Queries, tenant pgtype.UUID, 
 		rows[i].SupplierCreditPaise = credit[rows[i].SupplierID]
 	}
 	return nil
+}
+
+// ReleasedReceiptCount satisfies [query.ReleaseCounter].
+func (r *Reader) ReleasedReceiptCount(ctx context.Context, tenantID tenant.ID, billID bill.ID, receiptIDs []string) (int, error) {
+	tid, err := tenantUUID(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	bid, err := optUUID(billID.String())
+	if err != nil {
+		return 0, err
+	}
+	rids := make([]pgtype.UUID, 0, len(receiptIDs))
+	for _, id := range receiptIDs {
+		rid, err := optUUID(id)
+		if err != nil {
+			return 0, err
+		}
+		rids = append(rids, rid)
+	}
+	var n int64
+	err = r.read(ctx, tenantID, func(q *db.Queries) error {
+		var qerr error
+		n, qerr = q.CountReceiptsReleasedOfBill(ctx, db.CountReceiptsReleasedOfBillParams{TenantID: tid, ReceiptIds: rids, BillID: bid})
+		return qerr
+	})
+	if err != nil {
+		return 0, fmt.Errorf("purchase reader: released receipts: %w", err)
+	}
+	return int(n), nil
 }

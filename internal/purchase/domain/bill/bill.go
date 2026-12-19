@@ -21,7 +21,7 @@
 //     round-off line and the bill owes exactly the invoice total ([ErrTotalMismatch] otherwise).
 //   - The due date is the bill date plus the supplier's terms, capped at 45 days for a micro or small
 //     supplier (MSMED Act s.15; Income Tax s.43B(h)).
-//   - outstanding = total - paid - debited, never below zero; payments and debit notes lower it, and the
+//   - outstanding = total - paid - debited, never below zero (0 once cancelled, see [Bill.Cancel]); payments and debit notes lower it, and the
 //     reversal of one ([Bill.ReversePayment], [Bill.ReverseDebit]) raises it again.
 package bill
 
@@ -205,6 +205,8 @@ type Bill struct {
 	createdAt          time.Time
 	updatedAt          time.Time
 	createdBy          membership.ID
+	status             Status
+	cancellation       Cancellation
 	events             []Event
 }
 
@@ -364,7 +366,7 @@ func New(in NewInput) (*Bill, error) {
 		review: review, itcEligible: in.ITCEligible && in.Terms.SupplierRegistered,
 		supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
 		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff, outstanding: in.InvoiceTotalPaise,
-		createdAt: now, updatedAt: now, createdBy: in.Actor}
+		createdAt: now, updatedAt: now, createdBy: in.Actor, status: StatusLive}
 	b.recordEvent(Posted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: now})
 	return b, nil
 }
@@ -372,6 +374,9 @@ func New(in NewInput) (*Bill, error) {
 // AcceptVariance releases a bill held for a rate variance. Maker-checker: the member who entered the
 // bill cannot release it ([ErrOwnBill]).
 func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
+	if b.status == StatusCancelled {
+		return ErrCancelled
+	}
 	if b.review != ReviewNeedsReview {
 		return ErrNothingToAccept
 	}
@@ -391,6 +396,9 @@ func (b *Bill) AcceptVariance(by membership.ID, now time.Time) error {
 
 // ApplyPayment takes amount off what is owed. A held bill takes none.
 func (b *Bill) ApplyPayment(amount int64, now time.Time) error {
+	if b.status == StatusCancelled {
+		return ErrCancelled
+	}
 	if b.review == ReviewNeedsReview {
 		return ErrNeedsReview
 	}
@@ -405,6 +413,9 @@ func (b *Bill) ApplyPayment(amount int64, now time.Time) error {
 
 // ApplyDebit takes the amount of a debit note off what is owed.
 func (b *Bill) ApplyDebit(amount int64, now time.Time) error {
+	if b.status == StatusCancelled {
+		return ErrCancelled
+	}
 	if err := b.take(amount); err != nil {
 		return err
 	}
@@ -513,6 +524,8 @@ type Snapshot struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 	CreatedBy          membership.ID
+	Status             Status
+	Cancellation       Cancellation
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
@@ -522,7 +535,7 @@ func UnmarshalFromDB(s Snapshot) *Bill {
 		itcEligible: s.ITCEligible, supplierState: s.SupplierState, companyState: s.CompanyState, lines: s.Lines, tax: s.Tax,
 		taxable: s.Taxable, roundOff: s.RoundOff, paid: s.Paid, debited: s.Debited, outstanding: s.Outstanding,
 		varianceAcceptedBy: s.VarianceAcceptedBy, varianceAcceptedAt: s.VarianceAcceptedAt, version: s.Version,
-		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy}
+		createdAt: s.CreatedAt, updatedAt: s.UpdatedAt, createdBy: s.CreatedBy, status: s.Status, cancellation: s.Cancellation}
 }
 
 // ID returns the primary key.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
@@ -44,4 +45,32 @@ func TestBillRepository_TheSameSupplierInvoiceTwiceIsADuplicate(t *testing.T) {
 	require.NoError(t, enter(1, b.supplier))
 	require.ErrorIs(t, enter(2, b.supplier), bill.ErrDuplicate)
 	require.NoError(t, enter(3, b.newSupplier()), "another supplier's invoice of the same number is its own bill")
+}
+
+// The invoice number is taken by the supplier's live bills only: once a bill is cancelled it can be entered again.
+//
+// SQL-contract: the live-only partial unique index uq_purchase_bills_live_invoice.
+func TestBillRepository_SameInvoiceAfterCancelIsAccepted(t *testing.T) {
+	b := newOpeningBooks(t)
+	repo := adapters.NewBillRepository(purchasePool(t), b.tx)
+	first := b.billOwing(1, 8_000)
+	taken, err := repo.GetByID(t.Context(), b.tid, first)
+	require.NoError(t, err)
+	again := func(seq int64) error {
+		t.Helper()
+		line := taken.Lines()[0]
+		bl, err := bill.New(bill.NewInput{ID: bill.ID(ids.NewV7().String()), TenantID: b.tid, NumberSeq: seq, Actor: b.actor,
+			SupplierID: b.supplier.String(), InvoiceNo: taken.InvoiceNo(), BillDate: taken.BillDate(), InvoiceTotalPaise: 8_000,
+			Terms: bill.Terms{SupplierState: "29", CompanyState: "29", PaymentTermsDays: 30, InvoiceTotalTolerancePaise: 100},
+			Lines: []bill.LineInput{{GRNID: line.GRNID, GRNLineNo: line.GRNLineNo, Kind: line.Kind, ItemID: line.ItemID, Qty: line.Qty,
+				RatePaise: line.RatePaise, ReferenceRatePaise: line.RatePaise}},
+			Now: time.Now().UTC()})
+		require.NoError(t, err)
+		return repo.Add(t.Context(), bl)
+	}
+	require.ErrorIs(t, again(2), bill.ErrDuplicate)
+	_, err = command.NewCancelBillHandler(b.tx, adapters.NewSupplierMoneyLock(purchasePool(t)), repo, time.Now).
+		Handle(t.Context(), command.CancelBillCommand{TenantID: b.tid, Bill: first, Reason: "entered twice", Actor: b.actor})
+	require.NoError(t, err)
+	require.NoError(t, again(3))
 }

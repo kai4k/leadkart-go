@@ -13,7 +13,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  id = $1;
 
@@ -23,7 +23,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE;
@@ -36,7 +36,7 @@ UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4, statu
        failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11,
        cancel_reason = $12, cancel_requested_at = $13, cancel_requested_by_membership_id = $14, cancel_attempt_id = $15,
        cancel_step = $16, cancel_materials_out = $17, cancel_failure_code = $18, cancel_failure_batch_id = $19,
-       cancel_failure_batch_number = $20, cancel_failure_short_qty = $21, cancelled_at = $22
+       cancel_failure_batch_number = $20, cancel_failure_short_qty = $21, cancelled_at = $22, released_bill_ids = $23
 WHERE id = $1;
 
 -- name: ListGoodsReceiptsPage :many
@@ -200,7 +200,7 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
        failure_field_code, failed_at, requested_at,
        cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
        cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
-       cancel_failure_short_qty, cancelled_at
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
 FROM   purchase.goods_receipts
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    status = 'received'
@@ -216,3 +216,12 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    purchase_order_id = sqlc.arg('purchase_order_id')
 ORDER  BY created_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: CountReceiptsReleasedOfBill :one
+-- How many of a cancelled bill's receipts have taken their billed quantities back (each by primary key): the
+-- release happens by event, one receipt at a time.
+SELECT count(*)::bigint AS released
+FROM   purchase.goods_receipts
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    id = ANY (sqlc.arg('receipt_ids')::uuid[])
+AND    sqlc.arg('bill_id')::uuid = ANY (released_bill_ids);

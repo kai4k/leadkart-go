@@ -19,6 +19,7 @@ SELECT EXISTS (
     AND    supplier_id = $2
     AND    invoice_key = $3
     AND    fiscal_year = $4
+    AND    status = 'live'
 ) AS entered
 `
 
@@ -30,7 +31,7 @@ type BillInvoiceExistsParams struct {
 }
 
 // Is the supplier's invoice already entered in the fiscal year? Served by the unique key
-// (tenant_id, invoice_key, fiscal_year, supplier_id); the insert's own unique violation is the final guard.
+// (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills (a cancelled bill frees its invoice); the insert's own unique violation is the final guard.
 func (q *Queries) BillInvoiceExists(ctx context.Context, arg BillInvoiceExistsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, billInvoiceExists,
 		arg.TenantID,
@@ -49,6 +50,7 @@ FROM   purchase.bill_receipts br
 JOIN   purchase.bills b ON b.id = br.bill_id
 WHERE  br.tenant_id = $1
 AND    br.goods_receipt_id = $2::uuid
+AND    b.status = 'live' -- a cancelled bill covers nothing
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  $3
 `
@@ -100,7 +102,8 @@ const getBillByID = `-- name: GetBillByID :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
-       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 `
@@ -138,6 +141,10 @@ func (q *Queries) GetBillByID(ctx context.Context, id pgtype.UUID) (PurchaseBill
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.Status,
+		&i.CancelReason,
+		&i.CancelledAt,
+		&i.CancelledByMembershipID,
 	)
 	return i, err
 }
@@ -146,7 +153,8 @@ const getBillByIDForUpdate = `-- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
-       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id
 FROM   purchase.bills
 WHERE  id = $1
 FOR UPDATE
@@ -185,6 +193,10 @@ func (q *Queries) GetBillByIDForUpdate(ctx context.Context, id pgtype.UUID) (Pur
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CreatedByMembershipID,
+		&i.Status,
+		&i.CancelReason,
+		&i.CancelledAt,
+		&i.CancelledByMembershipID,
 	)
 	return i, err
 }
@@ -298,7 +310,7 @@ func (q *Queries) InsertBillReceipts(ctx context.Context, arg InsertBillReceipts
 
 const listBillsPage = `-- name: ListBillsPage :many
 SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
-       b.total_paise, b.outstanding_paise, b.created_at
+       b.total_paise, b.outstanding_paise, b.created_at, b.status
 FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = $1
@@ -328,6 +340,7 @@ type ListBillsPageRow struct {
 	TotalPaise       int64
 	OutstandingPaise int64
 	CreatedAt        pgtype.Timestamptz
+	Status           string
 }
 
 // The bill list of the company, newest first, keyset on (created_at, id) DESC: the page walks
@@ -360,6 +373,7 @@ func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([
 			&i.TotalPaise,
 			&i.OutstandingPaise,
 			&i.CreatedAt,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}
@@ -398,7 +412,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < $1::integer
 )
 SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.invoice_no, t.bill_date, t.due_on, t.review,
-       t.total_paise, t.outstanding_paise, t.created_at
+       t.total_paise, t.outstanding_paise, t.created_at, t.status
 FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT $1::integer) p
 JOIN   purchase.bills t ON t.id = p.id
 JOIN   purchase.suppliers s ON s.id = t.supplier_id
@@ -425,6 +439,7 @@ type ListBillsPageOfSuppliersRow struct {
 	TotalPaise       int64
 	OutstandingPaise int64
 	CreatedAt        pgtype.Timestamptz
+	Status           string
 }
 
 // ListBillsPage of one supplier (the supplier filter) or of the suppliers a search named (at most
@@ -466,6 +481,7 @@ func (q *Queries) ListBillsPageOfSuppliers(ctx context.Context, arg ListBillsPag
 			&i.TotalPaise,
 			&i.OutstandingPaise,
 			&i.CreatedAt,
+			&i.Status,
 		); err != nil {
 			return nil, err
 		}
@@ -862,6 +878,7 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = $5 AND y.supplier_id = c.supplier_id
+             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -873,6 +890,7 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = $5 AND y.supplier_id = w.supplier_id
+             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -1054,7 +1072,8 @@ func (q *Queries) SupplierStatement(ctx context.Context, arg SupplierStatementPa
 
 const updateBillState = `-- name: UpdateBillState :exec
 UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
-       variance_accepted_by_membership_id = $8, variance_accepted_at = $9
+       variance_accepted_by_membership_id = $8, variance_accepted_at = $9, status = $10, cancel_reason = $11,
+       cancelled_at = $12, cancelled_by_membership_id = $13
 WHERE id = $1
 `
 
@@ -1068,6 +1087,10 @@ type UpdateBillStateParams struct {
 	UpdatedAt                      pgtype.Timestamptz
 	VarianceAcceptedByMembershipID pgtype.UUID
 	VarianceAcceptedAt             pgtype.Timestamptz
+	Status                         string
+	CancelReason                   string
+	CancelledAt                    pgtype.Timestamptz
+	CancelledByMembershipID        pgtype.UUID
 }
 
 // What moves after a bill is entered: the review flag (and who released it) and the settlement columns.
@@ -1082,6 +1105,10 @@ func (q *Queries) UpdateBillState(ctx context.Context, arg UpdateBillStateParams
 		arg.UpdatedAt,
 		arg.VarianceAcceptedByMembershipID,
 		arg.VarianceAcceptedAt,
+		arg.Status,
+		arg.CancelReason,
+		arg.CancelledAt,
+		arg.CancelledByMembershipID,
 	)
 	return err
 }

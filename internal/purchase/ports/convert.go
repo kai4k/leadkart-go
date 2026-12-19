@@ -7,6 +7,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
@@ -175,13 +176,19 @@ func billDto(v query.BillView) BillDto {
 			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
 	t := b.Tax()
-	return BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
+	out := BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
 		InvoiceNo: b.InvoiceNo(), FiscalYear: b.FiscalYear(), BillDate: day(b.BillDate()), DueOn: day(b.DueOn()), Review: string(b.Review()),
 		ITCEligible: b.ITCEligible(), SupplierState: b.SupplierState(), CompanyState: b.CompanyState(), Lines: lines, TaxablePaise: b.Taxable(),
 		CGSTPaise: t.CGST, SGSTPaise: t.SGST, IGSTPaise: t.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(), PaidPaise: b.Paid(),
 		DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), CreatedBy: b.CreatedBy().String(),
 		VarianceAcceptedBy: b.VarianceAcceptedBy().String(), VarianceAcceptedAt: instantPtr(b.VarianceAcceptedAt()),
 		Version: b.Version(), CreatedAt: b.CreatedAt(), UpdatedAt: b.UpdatedAt()}
+	out.Status = string(b.Status())
+	if b.Status() == bill.StatusCancelled {
+		c := b.Cancellation()
+		out.Cancellation = &BillCancellationDto{Reason: c.Reason, CancelledAt: c.At, CancelledByName: v.CancelledByName, ReceiptsReleased: v.ReceiptsReleased}
+	}
+	return out
 }
 
 // instantPtr is nil for the zero time (a value that never happened), else the instant.

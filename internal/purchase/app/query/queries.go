@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
@@ -462,13 +463,15 @@ type GetBillQuery struct {
 
 // GetBillHandler reads one bill with its supplier.
 type GetBillHandler struct {
-	repo  BillGetter
-	names SupplierNamer
+	repo     BillGetter
+	names    SupplierNamer
+	members  MemberNamer
+	releases ReleaseCounter
 }
 
 // NewGetBillHandler wires the handler.
-func NewGetBillHandler(repo BillGetter, names SupplierNamer) GetBillHandler {
-	return GetBillHandler{repo: repo, names: names}
+func NewGetBillHandler(repo BillGetter, names SupplierNamer, members MemberNamer, releases ReleaseCounter) GetBillHandler {
+	return GetBillHandler{repo: repo, names: names, members: members, releases: releases}
 }
 
 // Handle returns the bill or bill.ErrNotFound.
@@ -481,7 +484,26 @@ func (h GetBillHandler) Handle(ctx context.Context, q GetBillQuery) (BillView, e
 	if err != nil {
 		return BillView{}, err
 	}
-	return BillView{Bill: b, SupplierName: name}, nil
+	v := BillView{Bill: b, SupplierName: name}
+	if b.Status() != bill.StatusCancelled {
+		return v, nil
+	}
+	by := b.Cancellation().By.String()
+	names, err := h.members.MemberNames(ctx, tenancy.ID(q.TenantID), []string{by})
+	if err != nil {
+		return BillView{}, err
+	}
+	releases := b.ReceiptReleases()
+	ids := make([]string, len(releases))
+	for i, r := range releases {
+		ids[i] = r.ReceiptID
+	}
+	released, err := h.releases.ReleasedReceiptCount(ctx, q.TenantID, b.ID(), ids)
+	if err != nil {
+		return BillView{}, err
+	}
+	v.CancelledByName, v.ReceiptsReleased = names[by], released == len(ids)
+	return v, nil
 }
 
 // Buckets are the days-past-due ageing buckets of the payables list.

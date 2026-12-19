@@ -12638,7 +12638,34 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { description: "`no_variance_to_accept`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`no_variance_to_accept`, `bill_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/bills/{billId}/cancellations:
+    post:
+      tags: [purchase]
+      summary: Cancel a purchase bill
+      description: |
+        Cancels a bill nothing has settled (no payment, credit application or debit note), gate
+        `purchase.bills.manage`. The bill is kept: `status` turns `cancelled`, `outstanding_paise` 0, and the
+        supplier's invoice number may be entered again. Its receipts take the billed quantities back by event;
+        `cancellation.receipts_released` turns true once all have.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - { name: billId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseReasonRequest' } } }
+      responses:
+        '200': { description: The bill as GET returns it, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBill' } } } }
+        '204': { description: Written; the caller may not read bills }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`bill_has_settlements`, `already_cancelled`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_bill`: the reason is missing or over 500 characters", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/payments:
@@ -20508,7 +20535,7 @@ components:
 
     PurchaseBill:
       type: object
-      required: [id, number, supplier_id, supplier_name, invoice_no, fiscal_year, bill_date, due_on, review, itc_eligible, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at]
+      required: [id, number, supplier_id, supplier_name, invoice_no, fiscal_year, bill_date, due_on, review, itc_eligible, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, paid_paise, debited_paise, outstanding_paise, status, version, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: PB-0003 }
@@ -20519,6 +20546,16 @@ components:
         bill_date: { type: string, format: date }
         due_on: { type: string, format: date }
         review: { type: string, enum: [ok, needs_review] }
+        status: { type: string, enum: [live, cancelled] }
+        cancellation:
+          type: object
+          description: Present on a cancelled bill only
+          required: [reason, cancelled_at, cancelled_by_name, receipts_released]
+          properties:
+            reason: { type: string }
+            cancelled_at: { type: string, format: date-time }
+            cancelled_by_name: { type: string }
+            receipts_released: { type: boolean, description: True once every receipt the bill billed has taken the quantities back }
         itc_eligible: { type: boolean }
         supplier_state: { type: string }
         company_state: { type: string }
@@ -20547,7 +20584,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, total_paise, outstanding_paise, created_at]
+            required: [id, number, supplier_id, supplier_name, invoice_no, bill_date, due_on, review, status, total_paise, outstanding_paise, created_at]
             properties:
               id: { type: string, format: uuid }
               number: { type: string }
@@ -20557,6 +20594,7 @@ components:
               bill_date: { type: string, format: date }
               due_on: { type: string, format: date }
               review: { type: string, enum: [ok, needs_review] }
+              status: { type: string, enum: [live, cancelled] }
               total_paise: { type: integer, format: int64 }
               outstanding_paise: { type: integer, format: int64 }
               created_at: { type: string, format: date-time }

@@ -1773,6 +1773,13 @@ OpenAPI is the contract; this is what the web must do:
 - **Notifications:** new category `marketplace_allowance`, target `{kind: "marketplace"}` (no id; the notice opens the marketplace). Told to the company's administrators and every holder of `marketplace.leads.purchase`, one notice each, by the purchase that crosses the line: the free allowance reaches a fifth of its total, rounded up ("N of M free leads are left"; 3 free leads warn at 1 left); the allowance is used up ("Your free lead allowance is used up"); the day's cap is reached ("You have reached today's lead limit"). An unlimited allowance warns of nothing. Label and icon the category in the inbox.
 
 
+## 5bl. Cancel a purchase bill (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 4)
+
+- **`POST /purchase/bills/{billId}/cancellations`** (`purchase.bills.manage`), body `{reason}` (1 to 500 characters): `200` the bill as `GET` returns it. `409 bill_has_settlements` when anything was paid, applied or debited against it (reverse those first), `409 already_cancelled`, `422 invalid_bill` on the reason, `404 bill_not_found`.
+- **`PurchaseBill`** gains `status` (`live`, `cancelled`) and, when cancelled, `cancellation {reason, cancelled_at, cancelled_by_name, receipts_released}`. The list rows gain `status`; a cancelled bill stays in the list with `outstanding_paise: 0` and leaves the payables, the ageing and the supplier ledger.
+- **`receipts_released`** is `false` right after the cancel: each receipt takes its quantities back by event (normally within seconds). Poll the bill until it is `true` before offering to bill those receipts again.
+- **`409 bill_cancelled`** answers a variance acceptance or a debit note against a cancelled bill. Its supplier invoice number is free to be entered again.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

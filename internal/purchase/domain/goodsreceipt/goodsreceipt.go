@@ -12,6 +12,7 @@ package goodsreceipt
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
@@ -247,14 +248,15 @@ type GoodsReceipt struct {
 	failedAt        time.Time
 	// requestedAt is when the request to Inventory was last sent: the posting, or a resend. A pending receipt
 	// older than the stall window reads stalled.
-	requestedAt time.Time
-	notes       string
-	lines       []Line
-	version     int64
-	createdAt   time.Time
-	createdBy   membership.ID
-	cancel      Cancellation
-	events      []Event
+	requestedAt   time.Time
+	notes         string
+	lines         []Line
+	version       int64
+	createdAt     time.Time
+	createdBy     membership.ID
+	cancel        Cancellation
+	releasedBills []string
+	events        []Event
 }
 
 func buildLines(in []LineInput) ([]Line, error) {
@@ -495,16 +497,59 @@ func (g *GoodsReceipt) ApplyBilling(qs []BillQty, now time.Time) error {
 		l.BilledQty += q.Qty
 	}
 	g.lines = next
-	g.billing = FullyBilled
-	for _, l := range g.lines {
-		if l.Unbilled() > 0 {
-			g.billing = PartBilled
-		}
-	}
+	g.rebill()
 	g.version++
 	g.recordEvent(Billed{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, At: now.UTC()})
 	return nil
 }
+
+// UnapplyBilling gives back the quantities a cancelled bill had taken. Each bill is released once: false,
+// nil when this receipt already released it (the event is delivered at least once).
+func (g *GoodsReceipt) UnapplyBilling(billID string, qs []BillQty, now time.Time) (bool, error) {
+	if g.HasReleased(billID) {
+		return false, nil
+	}
+	if err := fieldcheck.UUID(ErrInvalid, "bill_id", billID); err != nil {
+		return false, err
+	}
+	next := append([]Line(nil), g.lines...)
+	for _, q := range qs {
+		if q.LineNo < 1 || q.LineNo > len(next) || q.Qty <= 0 || q.Qty > next[q.LineNo-1].BilledQty {
+			return false, fmt.Errorf("%w: line %d was not billed %d", ErrInvalid, q.LineNo, q.Qty)
+		}
+		next[q.LineNo-1].BilledQty -= q.Qty
+	}
+	g.lines = next
+	g.releasedBills = append(slices.Clone(g.releasedBills), billID)
+	g.rebill()
+	g.version++
+	g.recordEvent(BillingReversed{ReceiptID: g.id, TenantID: g.tenantID, SupplierID: g.supplierID, BillID: billID, At: now.UTC()})
+	return true, nil
+}
+
+// rebill derives the billing state of a receipt that has something to bill from its lines.
+func (g *GoodsReceipt) rebill() {
+	var billed, unbilled int64
+	for _, l := range g.lines {
+		billed, unbilled = billed+l.BilledQty, unbilled+l.Unbilled()
+	}
+	switch {
+	case billed == 0:
+		g.billing = Unbilled
+	case unbilled > 0:
+		g.billing = PartBilled
+	default:
+		g.billing = FullyBilled
+	}
+}
+
+// HasReleased reports whether the receipt has taken back what the bill had billed of it.
+func (g *GoodsReceipt) HasReleased(billID string) bool {
+	return slices.Contains(g.releasedBills, billID)
+}
+
+// ReleasedBills returns the cancelled bills this receipt has taken its quantities back from.
+func (g *GoodsReceipt) ReleasedBills() []string { return slices.Clone(g.releasedBills) }
 
 // Snapshot is the persistence DTO consumed by [UnmarshalFromDB].
 type Snapshot struct {
@@ -526,13 +571,14 @@ type Snapshot struct {
 	CreatedAt       time.Time
 	CreatedBy       membership.ID
 	Cancel          Cancellation
+	ReleasedBills   []string
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *GoodsReceipt {
 	return &GoodsReceipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID,
 		purchaseOrderID: s.PurchaseOrderID, supplierRef: s.SupplierRef, receivedOn: s.ReceivedOn, billing: s.Billing,
-		status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, notes: s.Notes, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancel: s.Cancel}
+		status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, notes: s.Notes, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancel: s.Cancel, releasedBills: s.ReleasedBills}
 }
 
 // ID returns the primary key.

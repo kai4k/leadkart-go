@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 )
@@ -177,7 +178,8 @@ var (
 	_              = register(GoodsReceiptCancelFailedV1{})
 )
 
-// fromReceiptCancel maps the facts of a receipt's cancellation; ok is false for any other event.
+// fromReceiptCancel maps the facts of a cancellation (a receipt's, and a bill's release of its receipts); ok is
+// false for any other event.
 func fromReceiptCancel(d any) (ev Event, ok bool, err error) {
 	switch e := d.(type) {
 	case goodsreceipt.CancelStarted:
@@ -188,6 +190,10 @@ func fromReceiptCancel(d any) (ev Event, ok bool, err error) {
 		ev, err = receiptCancelled(e)
 	case goodsreceipt.CancelFailed:
 		ev, err = receiptCancelFailed(e)
+	case bill.Cancelled:
+		ev, err = billCancelled(e)
+	case goodsreceipt.BillingReversed:
+		ev, err = receiptBillingReversed(e)
 	default:
 		return nil, false, nil
 	}

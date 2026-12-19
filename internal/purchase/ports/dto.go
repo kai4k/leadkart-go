@@ -395,6 +395,15 @@ type BillLineDto struct {
 	IGSTPaise    int64  `json:"igst_paise"`
 }
 
+// BillCancellationDto says why and by whom a bill was cancelled. ReceiptsReleased turns true once every
+// receipt it billed has taken the quantities back (by event, shortly after the cancel).
+type BillCancellationDto struct {
+	Reason           string    `json:"reason"`
+	CancelledAt      time.Time `json:"cancelled_at"`
+	CancelledByName  string    `json:"cancelled_by_name"`
+	ReceiptsReleased bool      `json:"receipts_released"`
+}
+
 // BillDto is the wire shape of a purchase bill.
 type BillDto struct {
 	ID               string        `json:"id"`
@@ -423,9 +432,12 @@ type BillDto struct {
 	CreatedBy          string     `json:"created_by_membership_id"`
 	VarianceAcceptedBy string     `json:"variance_accepted_by_membership_id,omitzero"`
 	VarianceAcceptedAt *time.Time `json:"variance_accepted_at,omitzero"`
-	Version            int64      `json:"version"`
-	CreatedAt          time.Time  `json:"created_at"`
-	UpdatedAt          time.Time  `json:"updated_at"`
+	// Status is `live` or `cancelled`; a cancelled bill owes nothing and carries its cancellation.
+	Status       string               `json:"status"`
+	Cancellation *BillCancellationDto `json:"cancellation,omitzero"`
+	Version      int64                `json:"version"`
+	CreatedAt    time.Time            `json:"created_at"`
+	UpdatedAt    time.Time            `json:"updated_at"`
 }
 
 // BillRowDto is one line of the bill list.
@@ -438,6 +450,7 @@ type BillRowDto struct {
 	BillDate         string    `json:"bill_date"`
 	DueOn            string    `json:"due_on"`
 	Review           string    `json:"review"`
+	Status           string    `json:"status"`
 	TotalPaise       int64     `json:"total_paise"`
 	OutstandingPaise int64     `json:"outstanding_paise"`
 	CreatedAt        time.Time `json:"created_at"`

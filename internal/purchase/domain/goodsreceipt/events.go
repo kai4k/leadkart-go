@@ -132,3 +132,14 @@ type CancelFailed struct {
 }
 
 func (CancelFailed) isGoodsReceiptEvent() {}
+
+// BillingReversed — the receipt took back what a cancelled bill had billed of it.
+type BillingReversed struct {
+	ReceiptID  ID
+	TenantID   tenant.ID
+	SupplierID string
+	BillID     string
+	At         time.Time
+}
+
+func (BillingReversed) isGoodsReceiptEvent() {}
