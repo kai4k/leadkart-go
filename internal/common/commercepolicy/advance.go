@@ -1,7 +1,5 @@
 package commercepolicy
 
-import "math/bits"
-
 // bpsWhole is 100% in basis points.
 const bpsWhole = 10000
 
@@ -17,12 +15,9 @@ func AdvanceRequiredPaise(p Payment, grandTotalPaise int64) int64 {
 	case AdvanceAnyAmount:
 		return 1
 	case AdvancePercent:
-		// 128-bit, so a large total cannot overflow; the value is at most 100%.
+		// Whole and remainder apart, so a large total cannot overflow; the value is at most 100%.
 		share := min(max(p.AdvanceValue, 0), bpsWhole)
-		hi, lo := bits.Mul64(uint64(grandTotalPaise), uint64(share))
-		lo, carry := bits.Add64(lo, bpsWhole-1, 0)
-		q, _ := bits.Div64(hi+carry, lo, bpsWhole)
-		return int64(q)
+		return grandTotalPaise/bpsWhole*share + (grandTotalPaise%bpsWhole*share+bpsWhole-1)/bpsWhole
 	case AdvanceFixed:
 		return max(min(p.AdvanceValue, grandTotalPaise), 0)
 	default:

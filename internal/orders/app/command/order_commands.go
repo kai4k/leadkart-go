@@ -191,17 +191,8 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		return nil, err
 	}
 	d := customeraccount.Evaluate(gateInputFor(rules, acc, ex, unpaid))
-	overridden := cmd.OverrideReason != "" && cmd.CanOverride
-	switch {
-	case d.Blocked && !overridden && cmd.OverrideReason != "":
-		return nil, ErrCreditOverrideDenied
-	case d.Blocked && !overridden:
-		return nil, &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise, CreditToApplyPaise: ex.CreditToApplyPaise}
-	}
-	if overridden && (advanceShort || d.Blocked) {
-		if err := o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now); err != nil {
-			return nil, err
-		}
+	if err := recordOverride(cmd, o, d, ex.CreditToApplyPaise, advanceShort, now); err != nil {
+		return nil, err
 	}
 	if !d.Warned {
 		return nil, nil
@@ -211,6 +202,21 @@ func (h ConfirmOrderHandler) creditGate(ctx context.Context, cmd ConfirmOrderCom
 		warnings[i] = string(r)
 	}
 	return warnings, nil
+}
+
+// recordOverride refuses a blocked customer without a permitted override, and records the override the order needs.
+func recordOverride(cmd ConfirmOrderCommand, o *order.Order, d customeraccount.Decision, creditToApplyPaise int64, advanceShort bool, now time.Time) error {
+	overridden := cmd.OverrideReason != "" && cmd.CanOverride
+	switch {
+	case d.Blocked && !overridden && cmd.OverrideReason != "":
+		return ErrCreditOverrideDenied
+	case d.Blocked && !overridden:
+		return &CreditHoldError{Reasons: d.Reasons, ExposurePaise: d.ExposurePaise, LimitPaise: d.LimitPaise, CreditToApplyPaise: creditToApplyPaise}
+	}
+	if overridden && (advanceShort || d.Blocked) {
+		return o.RecordCreditOverride(cmd.ConfirmedByMembership, cmd.OverrideReason, now)
+	}
+	return nil
 }
 
 // requireLiveToken refuses, under the customer's money lock, a token_paid order whose token money is gone: its token

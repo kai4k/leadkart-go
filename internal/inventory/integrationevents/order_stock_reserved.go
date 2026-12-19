@@ -20,7 +20,7 @@ type ReservedAllocation struct {
 	Quantity       int64  `json:"quantity"`
 }
 
-// OrderStockReservedV1: Inventory holds the whole of a confirmed order's stock, in these batches.
+// OrderStockReservedV1 says Inventory holds the whole of a confirmed order's stock, in these batches.
 // It answers the confirm's reservation request (orders.order_confirmed.v1 reservation_request_id);
 // the shortfall answer is [StockReservationFailedV1]. TenantScoped.
 type OrderStockReservedV1 struct {
