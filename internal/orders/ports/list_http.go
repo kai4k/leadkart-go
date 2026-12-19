@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -20,17 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
 
-// listParams is the part of a list request both lists share.
-type listParams struct {
-	cursor         pagination.Cursor
-	pageSize       int
-	state          string
-	customerLeadID string
-	customer       string     // starts-with customer-name search (LB-10)
-	placedFrom     *time.Time // a business day, inclusive (RW2-3)
-	placedTo       *time.Time // a business day, inclusive
-}
-
 const dateLayout = "2006-01-02"
 
 // A customer-name search (starts with) needs three characters to narrow a list, and a name is never longer
@@ -39,58 +27,6 @@ const (
 	minCustomerQueryChars = 3
 	maxCustomerQueryChars = 100
 )
-
-// parseListParams reads cursor, page_size, status, customer_lead_id, placed_from
-// and placed_to. It answers 400 (ProblemDetails with a code naming the
-// parameter) and reports false on the first bad one. validState judges the
-// status value against the aggregate's own states. placed_from / placed_to are
-// calendar days (YYYY-MM-DD) of the company's business day, both inclusive; the
-// query handler turns them into instants with the company's UTC offset (RW2-3).
-func parseListParams(w http.ResponseWriter, r *http.Request, bind pagination.Binding, validState func(string) bool) (listParams, bool) {
-	q := r.URL.Query()
-	var p listParams
-	cursor, err := pagination.Decode(q.Get("cursor"), bind) // the UUID id rule lives in Decode (RG2-M6)
-	if err != nil {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-		return p, false
-	}
-	p.cursor = cursor
-	var ok bool
-	if p.pageSize, ok = httpanswer.PageSize(w, q.Get("page_size")); !ok {
-		return p, false
-	}
-	if s := strings.TrimSpace(q.Get("status")); s != "" {
-		if !validState(s) {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidStatusFilter, "status is not a known state")
-			return p, false
-		}
-		p.state = s
-	}
-	if p.customerLeadID, p.customer, ok = parseCustomerFilters(w, q); !ok {
-		return p, false
-	}
-	if raw := strings.TrimSpace(q.Get("placed_from")); raw != "" {
-		d, perr := time.Parse(dateLayout, raw)
-		if perr != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPlacedFrom, "placed_from must be a date, YYYY-MM-DD")
-			return p, false
-		}
-		p.placedFrom = &d
-	}
-	if raw := strings.TrimSpace(q.Get("placed_to")); raw != "" {
-		d, perr := time.Parse(dateLayout, raw)
-		if perr != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPlacedTo, "placed_to must be a date, YYYY-MM-DD")
-			return p, false
-		}
-		p.placedTo = &d
-	}
-	if p.placedFrom != nil && p.placedTo != nil && p.placedFrom.After(*p.placedTo) {
-		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidPlacedRange, "placed_from must not be after placed_to")
-		return p, false
-	}
-	return p, true
-}
 
 func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
