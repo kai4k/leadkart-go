@@ -858,6 +858,8 @@ func (p Profile) trimmed() Profile {
 	p.AddressLine2 = strings.TrimSpace(p.AddressLine2)
 	p.DrugLicenceNumbers = strings.TrimSpace(p.DrugLicenceNumbers)
 	p.ContactPerson = strings.TrimSpace(p.ContactPerson)
+	p.Extra.PanNumber = strings.ToUpper(strings.TrimSpace(p.Extra.PanNumber))
+	p.Extra.Email = strings.TrimSpace(p.Extra.Email)
 	return p
 }
 

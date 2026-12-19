@@ -400,7 +400,8 @@ func (q *Queries) GetCrmLeadByPurchaseID(ctx context.Context, sourcePurchaseID p
 }
 
 const getCrmLeadParty = `-- name: GetCrmLeadParty :one
-SELECT contact_name, state_code
+SELECT contact_name, contact_person, phone_e164, extra_profile, address_line1, address_line2, city, district,
+       state_code, pincode, gstin, drug_licence_numbers
 FROM   crm.crm_leads
 WHERE  tenant_id = $1
   AND  id = $2
@@ -412,15 +413,39 @@ type GetCrmLeadPartyParams struct {
 }
 
 type GetCrmLeadPartyRow struct {
-	ContactName string
-	StateCode   *string
+	ContactName        string
+	ContactPerson      *string
+	PhoneE164          *string
+	ExtraProfile       []byte
+	AddressLine1       *string
+	AddressLine2       *string
+	City               string
+	District           string
+	StateCode          *string
+	Pincode            string
+	Gstin              *string
+	DrugLicenceNumbers *string
 }
 
-// What a sale's GST needs of a customer lead: its name and its state code (NULL when none is recorded).
+// What a sale and its documents need of a customer lead: its billing block (state_code NULL when none
+// is recorded).
 func (q *Queries) GetCrmLeadParty(ctx context.Context, arg GetCrmLeadPartyParams) (GetCrmLeadPartyRow, error) {
 	row := q.db.QueryRow(ctx, getCrmLeadParty, arg.TenantID, arg.LeadID)
 	var i GetCrmLeadPartyRow
-	err := row.Scan(&i.ContactName, &i.StateCode)
+	err := row.Scan(
+		&i.ContactName,
+		&i.ContactPerson,
+		&i.PhoneE164,
+		&i.ExtraProfile,
+		&i.AddressLine1,
+		&i.AddressLine2,
+		&i.City,
+		&i.District,
+		&i.StateCode,
+		&i.Pincode,
+		&i.Gstin,
+		&i.DrugLicenceNumbers,
+	)
 	return i, err
 }
 

@@ -1808,6 +1808,15 @@ served yet**: do not build the public `/d/{token}` page against it.
 | `PUT …/drug-licences/{licenceId}`, `POST …/{licenceId}/deactivations`, `…/activations` | New. `PUT` is a full replace plus `expected_version`. No delete. | 200 the licence; 404 `drug_licence_not_found`; 409 `drug_licence_version_conflict`, `drug_licence_duplicate` | Active/inactive toggle; reload on a version conflict. |
 | `company.missing` / `TenantDto.missing_fields` | `drug_licence` (no licence in force) now blocks `invoicing`. | 200 | Show it as blocking. |
 
+## 5bn. Customer billing block: GSTIN fixes state and PAN (branch `feat/w1-documents`)
+
+| Endpoint | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `POST /crm/leads` | New optional fields `gstin`, `address_line1`, `address_line2`, `drug_licence_numbers`, `contact_person`, `email`, `pan_number`. | 201 | Offer them on the create form. |
+| `PATCH /crm/leads/{leadId}` | New fields `email`, `pan_number` (`""` clears). There is no editable note. | 200 / 204 | Add them to the edit form. |
+| both | A GSTIN fills an empty `state_code` and `pan_number`, and must agree with those the request sends. A patch that sends `state_code` `""` on a lead with a GSTIN gets the GSTIN's state back. An imported or manual customer's GSTIN therefore closes the `state_code` gap. | 422 `validation_failed`: `errors.state_code` `gstin_state_mismatch`; `errors.pan_number` `gstin_pan_mismatch`, `invalid`; `errors.email` `invalid` | Show the code on the field; send only the fields the person changed. |
+| `CrmLeadDto` | `email`, `pan_number` added (absent when empty; still also in `extra_profile`). | 200 | Regenerate types. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

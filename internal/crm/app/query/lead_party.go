@@ -9,11 +9,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
-// LeadParty is what a sale's tax needs of a customer lead: its name and the state it is in (a GST state
-// code, "" when none is recorded).
+// LeadParty is what a sale's tax and its documents need of a customer lead: the billing block. The state is
+// a GST state code; a field the lead does not record is "".
 type LeadParty struct {
-	Name      string
-	StateCode string
+	Name, ContactPerson, PhoneE164, Email      string
+	AddressLine1, AddressLine2, City, District string
+	StateCode, Pincode, GSTIN, PAN             string
+	DrugLicenceNumbers                         string
 }
 
 // LeadPartyReader reads the party facts of one lead, joining the transaction in ctx when there is one;
@@ -48,7 +50,7 @@ func NewLeadPartyHandler(reader LeadPartyReader) LeadPartyHandler {
 	return LeadPartyHandler{reader: reader}
 }
 
-// Handle answers the lead's name and state code (blank when no state is recorded); a lead the company does
+// Handle answers the lead's billing block (a field it does not record is blank); a lead the company does
 // not have is not Found.
 func (h LeadPartyHandler) Handle(ctx context.Context, q LeadPartyQuery) (LeadPartyView, error) {
 	if q.TenantID.IsZero() {

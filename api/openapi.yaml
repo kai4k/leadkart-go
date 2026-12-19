@@ -6077,7 +6077,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.state_code` `gstin_state_mismatch`, `errors.pan_number` `gstin_pan_mismatch` or `invalid`, `errors.email` `invalid`; else `phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `gstin_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       x-list-key: crm.leads
@@ -6270,7 +6270,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`, nor \"\"), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.state_code` `gstin_state_mismatch`, `errors.pan_number` `gstin_pan_mismatch` or `invalid`, `errors.email` `invalid`; else `gstin_invalid`, `phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`, nor \"\"), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: Get one CRM lead by ID
@@ -17036,6 +17036,8 @@ components:
         address_line2:               { type: string, maxLength: 200 }
         drug_licence_numbers:        { type: string, maxLength: 200, description: 'The drug licence numbers as one text (as the workbook had them).' }
         contact_person:              { type: string, maxLength: 200 }
+        email:                       { type: string, maxLength: 254, description: 'The customer billing email; absent when none.' }
+        pan_number:                  { type: string, description: 'The customer PAN; absent when none.' }
         extra_profile:
           type: object
           additionalProperties: true
@@ -17085,6 +17087,13 @@ components:
         business_type:          { type: string, enum: [PCD, ThirdParty] }
         medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
         assignee_membership_id: { type: string, format: uuid, description: 'defaults to the creator' }
+        gstin:                  { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`). Its first two digits fill `state_code` when that is empty (else 422 `errors.state_code` `gstin_state_mismatch`); its PAN fills `pan_number` when that is empty (else 422 `errors.pan_number` `gstin_pan_mismatch`).' }
+        address_line1:          { type: string, maxLength: 200 }
+        address_line2:          { type: string, maxLength: 200 }
+        drug_licence_numbers:   { type: string, maxLength: 200 }
+        contact_person:         { type: string, maxLength: 200 }
+        email:                  { type: string, maxLength: 254, description: 'One `@` with text on both sides (else 422 `errors.email` `invalid`).' }
+        pan_number:             { type: string, description: 'Stored upper case; 422 `errors.pan_number` `invalid` when not a PAN.' }
 
     CreateLeadResponse:
       type: object
@@ -17114,6 +17123,8 @@ components:
         address_line2:   { type: string, maxLength: 200 }
         drug_licence_numbers: { type: string, maxLength: 200 }
         contact_person:  { type: string, maxLength: 200 }
+        email:           { type: string, maxLength: 254, description: 'One `@` with text on both sides (else 422 `errors.email` `invalid`); "" clears it.' }
+        pan_number:      { type: string, description: 'Stored upper case (422 `errors.pan_number` `invalid` when not a PAN, `gstin_pan_mismatch` when not the PAN of the GSTIN); "" clears it, and a lead with a GSTIN takes the GSTIN PAN again.' }
 
     ListLeadsResponse:
       type: object
