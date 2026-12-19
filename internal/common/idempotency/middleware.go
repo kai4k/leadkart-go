@@ -92,7 +92,7 @@ func replayableMethod(m string) bool {
 //   - Cached match → replay stored response with X-Idempotent-Replay: true.
 //   - Cached mismatch (same key, different body hash) → 422
 //     idempotency.key_reuse.
-//   - First execution + 2xx response → cache verbatim.
+//   - First execution + 2xx response → cache verbatim (but see [WithReplayFields]).
 //   - First execution + non-2xx → DO NOT cache (failures are transient
 //     by default; client should be free to retry without seeing a
 //     cached failure response).
@@ -228,6 +228,7 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 			}
 			next.ServeHTTP(rec2, r)
 
+			rec2.body = bytes.NewBuffer(cfg.replay.storable(r, rec2.body.Bytes()))
 			storeAnswer(r.Context(), store, log, rec2, Record{
 				CallerID: callerID,
 				Key:      key,

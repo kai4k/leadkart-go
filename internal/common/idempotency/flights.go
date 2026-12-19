@@ -20,6 +20,7 @@ type Option func(*settings)
 type settings struct {
 	inFlightWait time.Duration
 	bodyLimits   map[string]int64
+	replay       replayFields
 }
 
 // WithRouteBodyLimits raises the body cap of the named "METHOD /path" routes above [MaxBodyBytes]

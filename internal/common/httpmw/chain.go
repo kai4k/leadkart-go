@@ -89,6 +89,10 @@ type PublicChainConfig struct {
 	// never runs.
 	IdempotencyOversize idempotency.OversizeAnswer
 
+	// ReplayFields names the routes whose 2xx body carries a secret: of their answer the
+	// idempotency store keeps only these fields ([idempotency.WithReplayFields]).
+	ReplayFields map[string][]string
+
 	// RouteBodyLimits raises the request-body cap of the named "METHOD /path" routes above
 	// [DefaultMaxBodyBytes] (an upload); it holds for the body limit and for idempotency, which
 	// hashes the body. Every other route keeps the default.
@@ -225,7 +229,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	// anything that reads the query.
 	mws = append(mws, RefuseUnreadableQuery())
 	mws = append(mws, idempotency.MiddlewareWithOversize(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger, cfg.IdempotencyOversize,
-		idempotency.WithRouteBodyLimits(cfg.RouteBodyLimits)))
+		idempotency.WithRouteBodyLimits(cfg.RouteBodyLimits), idempotency.WithReplayFields(cfg.ReplayFields)))
 	return Chain(mws...)
 }
 

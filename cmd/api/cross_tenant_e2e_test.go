@@ -1167,3 +1167,34 @@ func TestE2E_EmailLinkRoutesAreGone(t *testing.T) {
 		}
 	}
 }
+
+// The session's access token is a bearer secret: the stored answer of the command keeps the
+// session id alone (ADR 0068).
+func TestE2E_Impersonation_AccessTokenIsNeverStored(t *testing.T) {
+	f, _ := newE2EChainFixture(t, nil)
+	tenantA := f.registerAndLogin(t, "acme")
+	platformTok := f.mintPlatformToken(t, "")
+	commandID := ids.NewV7().String()
+	send := func() httpResp {
+		return f.doWithHeaders(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", platformTok,
+			ports.CreateImpersonationSessionRequest{TargetTenantID: tenantA.TenantID, Reason: "diagnostic: ticket TICKET-1234", DurationMinutes: 30},
+			map[string]string{"X-Command-Id": commandID})
+	}
+
+	first := send()
+	if first.status != http.StatusCreated {
+		t.Fatalf("create: %d body %s", first.status, first.body)
+	}
+	var created ports.CreateImpersonationSessionResponse
+	if err := json.Unmarshal(first.body, &created); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	replay := send()
+
+	if ids := f.storedAnswersHolding(t, created.AccessToken); len(ids) != 0 {
+		t.Errorf("the access token was stored under %v", ids)
+	}
+	if want := `{"session_id":"` + created.SessionID + `"}`; replay.status != http.StatusCreated || string(replay.body) != want {
+		t.Errorf("replay: %d %s, want 201 %s", replay.status, replay.body, want)
+	}
+}

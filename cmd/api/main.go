@@ -404,6 +404,7 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
 		IdempotencyOversize: answerOversized(documentsports.AnswerOversized, bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes()))),
 		RouteBodyLimits:     map[string]int64{documentsports.UploadRoute: documentsports.UploadBodyLimit},
+		ReplayFields:        replayFields(),
 		MemberKey:           authn.MemberKey(verifier),
 		RefusalAudit:        refusals,
 	})), nil

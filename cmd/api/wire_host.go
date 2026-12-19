@@ -113,6 +113,16 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	}
 }
 
+// replayFields are the routes whose answer carries a secret that is shown once: the idempotency
+// store keeps only the named fields, so a replay answers without it (route_ratelimit_test
+// resolves each key to a registered route).
+func replayFields() map[string][]string {
+	return map[string][]string{
+		"POST /api/v1/documents/{kindId}/{sourceId}/share-links": {"id"},
+		"POST /api/v1/platform/impersonation/sessions":           {"session_id"},
+	}
+}
+
 // tokenAttemptLimiters are the per-session (per-person key) refresh budget and the
 // per-acting-person admin password-reset, email-change, add-member (ADR 0078) and bulk-activation
 // (ADR 0079) budgets the handlers spend, and the per-person company-choice budget (ADR 0079) the

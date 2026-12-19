@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
@@ -93,5 +95,22 @@ func TestLoginLockoutDuration_IsTheLockoutsLength(t *testing.T) {
 	t.Parallel()
 	if config.LoginLockoutDuration != person.LockoutDuration {
 		t.Fatalf("config.LoginLockoutDuration = %v, want person.LockoutDuration = %v", config.LoginLockoutDuration, person.LockoutDuration)
+	}
+}
+
+// Every route that keeps a secret out of the idempotency store must be registered: a path rename
+// would otherwise store the secret again.
+func TestReplayFields_KeysAreRegisteredRoutes(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	ports.AddRoutes(mux, silentLogger(), app.Application{}, noVerifier{}, noStamp{})
+	documentsports.AddRoutes(mux, silentLogger(), documentsapp.Application{}, noVerifier{}, noStamp{})
+	for key := range replayFields() {
+		method, path, _ := strings.Cut(key, " ")
+		path = strings.NewReplacer("{", "", "}", "").Replace(path)
+		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		if _, pattern := mux.Handler(req); pattern != key {
+			t.Errorf("replay key %q resolves to registered pattern %q", key, pattern)
+		}
 	}
 }
