@@ -259,7 +259,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			ListDepositSlips:         ordersquery.NewListDepositSlipsPageHandler(depositSlips, policyReplica),
 			GetDepositSlip:           ordersquery.NewGetDepositSlipHandler(depositSlips, depositSlips),
 			GetCustomerAccount:       ordersquery.NewGetCustomerAccountHandler(customerAccounts, customerAccounts, leadAssignments, customers, businessDay),
-			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay),
+			ListCustomerAccounts:     ordersquery.NewListCustomerAccountsHandler(customerAccounts, leadAssignments, customers, businessDay, ordersquery.WithTeam(team)),
 		},
 	}
 	return withOrdersImports(ordersApp, deps)

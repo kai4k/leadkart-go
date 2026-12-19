@@ -67,6 +67,9 @@ ON CONFLICT (tenant_id, customer_lead_id) DO UPDATE SET
 -- `page`), and only then each page row reads its credit to apply (orders.customer_credit_to_apply_paise, two key
 -- probes, once per row: the OFFSET 0 keeps the call in its own subquery); outstanding_paise is the net balance,
 -- open less the credit to apply (negative: the customer is in credit).
+--
+-- The filters (hold, has_overdue, over_limit) judge the same aggregate before the page is cut; over_limit is the row's
+-- net outstanding above the customer's own limit, else the company's (default_limit_paise).
 WITH open AS (
     SELECT r.customer_lead_id,
            SUM(r.outstanding_paise)::bigint AS open_paise,
@@ -110,6 +113,15 @@ WITH open AS (
     LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
     LEFT   JOIN orders.customer_accounts a ON a.tenant_id = sqlc.arg('tenant_id') AND a.customer_lead_id = c.customer_lead_id
     WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > (sqlc.arg('cursor_due_on')::date, sqlc.arg('cursor_id')::uuid)
+    AND    (sqlc.narg('hold')::text IS NULL OR COALESCE(a.hold, 'auto') = sqlc.narg('hold')::text)
+    AND    (NOT COALESCE(sqlc.narg('has_overdue')::boolean, false) OR COALESCE(o.overdue_paise, 0) > 0)
+    AND    (NOT COALESCE(sqlc.narg('over_limit')::boolean, false)
+            -- the credit is read only for a customer whose open bills alone pass a limit (0 is no limit)
+            OR CASE WHEN COALESCE(a.limit_paise, sqlc.narg('default_limit_paise')::bigint) > 0
+                     AND o.open_paise > COALESCE(a.limit_paise, sqlc.narg('default_limit_paise')::bigint)
+                    THEN o.open_paise - orders.customer_credit_to_apply_paise(sqlc.arg('tenant_id'), c.customer_lead_id)
+                         > COALESCE(a.limit_paise, sqlc.narg('default_limit_paise')::bigint)
+                    ELSE false END)
     ORDER  BY sort_due_on, c.customer_lead_id
     LIMIT  sqlc.arg('row_limit')
 )

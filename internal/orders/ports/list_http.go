@@ -221,16 +221,21 @@ func parseCustomerFilters(w http.ResponseWriter, q url.Values) (leadID, customer
 			return "", "", false
 		}
 	}
-	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
-		switch n := utf8.RuneCountInString(raw); {
-		case n < minCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
-			return "", "", false
-		case n > maxCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
-			return "", "", false
-		}
-		customer = raw
+	customer, ok = parseCustomerName(w, q)
+	return leadID, customer, ok
+}
+
+// parseCustomerName reads the `customer` name search; "" when none is typed.
+func parseCustomerName(w http.ResponseWriter, q url.Values) (string, bool) {
+	raw := strings.TrimSpace(q.Get("customer"))
+	switch n := utf8.RuneCountInString(raw); {
+	case n == 0:
+	case n < minCustomerQueryChars:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
+		return "", false
+	case n > maxCustomerQueryChars:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
+		return "", false
 	}
-	return leadID, customer, true
+	return raw, true
 }

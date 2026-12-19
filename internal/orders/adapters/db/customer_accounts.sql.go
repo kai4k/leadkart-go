@@ -436,8 +436,17 @@ WITH open AS (
     LEFT   JOIN open o ON o.customer_lead_id = c.customer_lead_id
     LEFT   JOIN orders.customer_accounts a ON a.tenant_id = $1 AND a.customer_lead_id = c.customer_lead_id
     WHERE  (COALESCE(o.oldest_due_on, DATE '9999-12-31'), c.customer_lead_id) > ($5::date, $6::uuid)
+    AND    ($7::text IS NULL OR COALESCE(a.hold, 'auto') = $7::text)
+    AND    (NOT COALESCE($8::boolean, false) OR COALESCE(o.overdue_paise, 0) > 0)
+    AND    (NOT COALESCE($9::boolean, false)
+            -- the credit is read only for a customer whose open bills alone pass a limit (0 is no limit)
+            OR CASE WHEN COALESCE(a.limit_paise, $10::bigint) > 0
+                     AND o.open_paise > COALESCE(a.limit_paise, $10::bigint)
+                    THEN o.open_paise - orders.customer_credit_to_apply_paise($1, c.customer_lead_id)
+                         > COALESCE(a.limit_paise, $10::bigint)
+                    ELSE false END)
     ORDER  BY sort_due_on, c.customer_lead_id
-    LIMIT  $7
+    LIMIT  $11
 )
 SELECT p.customer_lead_id,
        (p.open_paise - k.credit_to_apply_paise)::bigint AS outstanding_paise,
@@ -454,13 +463,17 @@ ORDER  BY p.sort_due_on, p.customer_lead_id
 `
 
 type ListCustomerAccountsPageParams struct {
-	TenantID      pgtype.UUID
-	OverdueBefore pgtype.Date
-	RestrictLeads bool
-	LeadIds       []pgtype.UUID
-	CursorDueOn   pgtype.Date
-	CursorID      pgtype.UUID
-	RowLimit      int32
+	TenantID          pgtype.UUID
+	OverdueBefore     pgtype.Date
+	RestrictLeads     bool
+	LeadIds           []pgtype.UUID
+	CursorDueOn       pgtype.Date
+	CursorID          pgtype.UUID
+	Hold              *string
+	HasOverdue        *bool
+	OverLimit         *bool
+	DefaultLimitPaise *int64
+	RowLimit          int32
 }
 
 type ListCustomerAccountsPageRow struct {
@@ -498,6 +511,9 @@ type ListCustomerAccountsPageRow struct {
 // `page`), and only then each page row reads its credit to apply (orders.customer_credit_to_apply_paise, two key
 // probes, once per row: the OFFSET 0 keeps the call in its own subquery); outstanding_paise is the net balance,
 // open less the credit to apply (negative: the customer is in credit).
+//
+// The filters (hold, has_overdue, over_limit) judge the same aggregate before the page is cut; over_limit is the row's
+// net outstanding above the customer's own limit, else the company's (default_limit_paise).
 func (q *Queries) ListCustomerAccountsPage(ctx context.Context, arg ListCustomerAccountsPageParams) ([]ListCustomerAccountsPageRow, error) {
 	rows, err := q.db.Query(ctx, listCustomerAccountsPage,
 		arg.TenantID,
@@ -506,6 +522,10 @@ func (q *Queries) ListCustomerAccountsPage(ctx context.Context, arg ListCustomer
 		arg.LeadIds,
 		arg.CursorDueOn,
 		arg.CursorID,
+		arg.Hold,
+		arg.HasOverdue,
+		arg.OverLimit,
+		arg.DefaultLimitPaise,
 		arg.RowLimit,
 	)
 	if err != nil {

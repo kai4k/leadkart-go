@@ -14,7 +14,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec}
 }
 
 // receivableSorts are the Due list's sorts; the first is the default.
@@ -123,6 +123,16 @@ var depositSlipsSpec = &listquery.ListSpec{
 	Route:   "GET /api/v1/orders/deposit-slips",
 	Sorts:   []listquery.SortOption{{Sort: query.DepositSlipSort, Kind: pagination.ValueTime}},
 	Filters: []string{"bank_account", "state", "date_from", "date_to", "number"},
+}
+
+// customersSpec is GET /orders/customer-accounts (ADR 0089): one order (oldest open due date first), filtered by hold,
+// over limit and overdue, the owner or team of the customer, and the customer's name, phone or GSTIN.
+var customersSpec = &listquery.ListSpec{
+	Key:      pagination.ListOrdersCustomerAccounts,
+	Route:    "GET /api/v1/orders/customer-accounts",
+	Sorts:    []listquery.SortOption{{Sort: query.CustomerAccountSort, Kind: pagination.ValueTime}},
+	Filters:  []string{"hold", "over_limit", "has_overdue", "owner", "team", "customer", "phone", "gstin"},
+	PageKeys: []string{"owner", "team"},
 }
 
 // approvalsSpec is GET /orders/approvals (ADR 0089), both boxes: oldest first by default, filtered by who asked and the

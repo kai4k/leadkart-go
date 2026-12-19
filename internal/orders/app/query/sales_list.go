@@ -26,8 +26,13 @@ func WithTeam(team TeamReader) Option {
 // team it is [customerNames.leadFilter]. Otherwise the requested members (the owners and the team's subtree, leavers
 // included) are narrowed by the caller's scope: a member outside it reads nothing, never the whole scope.
 func (c customerNames) ownedLeads(ctx context.Context, tid tenant.ID, query string, owners listquery.OwnerQuery, scope leadscope.Scope, team TeamReader, leads LeadSource) (ids []string, restricted bool, err error) {
+	return c.ownedSearch(ctx, tid, CustomerSearch{Name: query}, MaxCustomerMatches, owners, scope, team, leads)
+}
+
+// ownedSearch is [customerNames.ownedLeads] for any [CustomerSearch] and its cap.
+func (c customerNames) ownedSearch(ctx context.Context, tid tenant.ID, s CustomerSearch, maxMatches int, owners listquery.OwnerQuery, scope leadscope.Scope, team TeamReader, leads LeadSource) (ids []string, restricted bool, err error) {
 	if len(owners.Owners) == 0 && owners.Team == "" {
-		return c.leadFilter(ctx, tid, query, scope, leads, MaxCustomerMatches)
+		return c.searchFilter(ctx, tid, s, scope, leads, maxMatches)
 	}
 	requested := append([]string(nil), owners.Owners...)
 	if owners.Team != "" {
@@ -49,22 +54,16 @@ func (c customerNames) ownedLeads(ctx context.Context, tid tenant.ID, query stri
 	if len(members) == 0 {
 		return nil, true, nil
 	}
-	if query == "" {
+	if !s.asked() {
 		ids, err = leads.LeadIDsAssignedTo(ctx, tenancy.ID(tid), members)
 		if err != nil {
 			return nil, true, fmt.Errorf("owned leads: %w", err)
 		}
 		return ids, true, nil
 	}
-	if c.dir == nil {
-		return nil, true, errors.New("customer search needs the lead directory wired")
-	}
-	ids, err = c.dir.SearchByNameAssignedTo(ctx, tenancy.ID(tid), query, members, MaxCustomerMatches+1)
+	ids, err = c.matches(ctx, tid, s, members, maxMatches)
 	if err != nil {
-		return nil, true, fmt.Errorf("customer search: %w", err)
-	}
-	if len(ids) > MaxCustomerMatches {
-		return nil, true, ErrCustomerSearchTooBroad
+		return nil, true, err
 	}
 	return ids, true, nil
 }

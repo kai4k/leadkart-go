@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
@@ -224,6 +225,47 @@ func TestCustomerAccountsList_NetBalanceAndCreditToApply(t *testing.T) {
 	require.Equal(t, int64(5_000), scoped[0].CreditToApplyPaise)
 }
 
+// The list's filters (ADR 0089): the stored hold, a bill past due, and a net balance over the limit that applies (the
+// customer's own, else the company default; 0 is none). An advance comes off the balance before the limit is judged.
+func TestCustomerAccounts_FiltersReturnExactlyTheirRows(t *testing.T) {
+	b := newMoneyBooks(t)
+	late, current, advanced, quiet := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	openings := adapters.NewOpeningReceivableRepository(b.pool, b.tx)
+	postOpenings(t, openings, b.tid, late, openingAt{"2026-05-10", 80_000})
+	postOpenings(t, openings, b.tid, current, openingAt{"2026-09-01", 80_000})
+	postOpenings(t, openings, b.tid, advanced, openingAt{"2026-05-11", 80_000})
+	b.addReceipt(b.newReceipt(advanced, func(in *receipt.NewInput) { in.AmountPaise = 70_000 }))
+	set := func(lead string, limit *int64, hold customeraccount.Hold) {
+		t.Helper()
+		require.NoError(t, b.accounts().UpdateByID(b.ctx, b.tid, lead, 0, func(a *customeraccount.Account) (bool, error) {
+			return true, a.Change(customeraccount.ChangeInput{LimitPaise: limit, Hold: hold, HoldReason: "audit", Reason: "agreed", By: b.actor, Now: nowUTC()})
+		}))
+	}
+	own := int64(50_000)
+	set(late, &own, customeraccount.HoldOn)
+	set(advanced, &own, customeraccount.HoldAuto)
+	set(quiet, nil, customeraccount.HoldOff)
+
+	found := func(f query.CustomerAccountFilter) []string {
+		t.Helper()
+		f.OverdueBefore = date(t, "2026-06-20")
+		rows, err := b.accounts().ListAccounts(b.ctx, b.tid, f, pagination.Cursor{}, 10)
+		require.NoError(t, err)
+		ids := []string{}
+		for _, r := range rows {
+			ids = append(ids, r.CustomerLeadID)
+		}
+		return ids
+	}
+	require.ElementsMatch(t, []string{late}, found(query.CustomerAccountFilter{Hold: "on"}))
+	require.ElementsMatch(t, []string{current, advanced}, found(query.CustomerAccountFilter{Hold: "auto"}), "no account reads auto")
+	require.ElementsMatch(t, []string{quiet}, found(query.CustomerAccountFilter{Hold: "off"}))
+	require.ElementsMatch(t, []string{late, advanced}, found(query.CustomerAccountFilter{HasOverdue: true}))
+	require.ElementsMatch(t, []string{late}, found(query.CustomerAccountFilter{OverLimit: true}), "no default limit: only an own limit can be passed")
+	require.ElementsMatch(t, []string{late, current}, found(query.CustomerAccountFilter{OverLimit: true, DefaultLimitPaise: 60_000}))
+	require.ElementsMatch(t, []string{late}, found(query.CustomerAccountFilter{OverLimit: true, DefaultLimitPaise: 60_000, HasOverdue: true}))
+}
+
 // The customers list aggregates the company's OPEN receivables only (the partial open-due index), never
 // its invoice history, and reads the accounts by key: no Seq Scan under a custom or a generic plan. The customers who
 // hold credit come from the two partial credit indexes (F20): receipts with money on account
@@ -333,6 +375,26 @@ func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testin
 			require.Equal(t, want[what], names, "%s reads another index set:\n%s", what, got)
 			require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s scans a table:\n%s", what, got)
 		}
+	}
+
+	// Each filter is judged on the same reads: it drops rows of the page's aggregate and adds no index and no scan.
+	for name, filter := range map[string]map[string]any{
+		"hold":        {"hold": "on"},
+		"has overdue": {"has_overdue": true},
+		"over limit":  {"over_limit": true, "default_limit_paise": int64(500)},
+	} {
+		named := map[string]any{"tenant_id": tid, "overdue_before": "2027-01-01", "restrict_leads": false, "lead_ids": []string{},
+			"cursor_due_on": "0001-01-01", "cursor_id": "00000000-0000-0000-0000-000000000000", "row_limit": 51}
+		maps.Copy(named, filter)
+		args := st.Args(t, nil, named)
+		dbtx, err := ordersPool(t).Begin(ctx)
+		require.NoError(t, err)
+		rlstest.SetSessionTenant(t, ctx, dbtx, tid)
+		got, err := st.Plan(ctx, dbtx, args...)
+		require.NoError(t, dbtx.Rollback(ctx))
+		require.NoError(t, err)
+		require.Equal(t, company, pgtest.IndexNames(got), "filtered by %s reads another index set:\n%s", name, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "filtered by %s scans a table:\n%s", name, got)
 	}
 }
 
