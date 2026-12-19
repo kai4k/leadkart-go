@@ -8638,7 +8638,7 @@ paths:
         `lead_not_found`, and a line's target that is not there or of a customer outside it 404
         `credit_target_not_found` on `errors["applications[i].target_id"]`. Refusals: 404 `order_not_found`,
         `credit_target_not_found`; 409 `order_not_awaiting_token` (the order is past its token),
-        `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open` (a bill that owes nothing), `order_settling` (an invoice of an order that is cancelled and not settled yet), `receivable_opening` (an invoice whose
+        `payment_duplicate_reference` (with `errors.reference = ["duplicate"]`), `exceeds_outstanding`, `target_not_open` (a bill that owes nothing), `order_settling` (an invoice of an order that is cancelled and not settled yet), `receivable_opening` (an invoice whose
         receivable opens a moment later: try again); 422 `not_same_party`, `applied_before_document`, `date_in_future`,
         `validation_failed` (`errors.applications = [not_allowed]` with an `order_id`, `errors.method`,
         `errors.amount_paise = [below_advance]` with `required_paise`: a token below the advance the order owes under
@@ -9791,7 +9791,9 @@ paths:
         Short and with no reason: 409 `advance_not_met` with `required_paise` and `paid_paise`; a
         `credit_override_reason` from a caller with `orders.credit.override` waives it (without the right
         403 `credit_override_denied`). One reason waives the advance and a credit hold together and is
-        recorded once; with nothing short it is ignored.
+        recorded once; with nothing short it is ignored. A token receipt still `pending` does not hold a confirm
+        back: the order then refuses that token and the money stays on the customer's account
+        (`earmark_reason: order_not_awaiting_token`).
 
         Then runs the credit gate (only when the company turned `credit.enabled` on), inside the
         confirm transaction with the customer's credit lock held: the customer's exposure (open
@@ -18975,7 +18977,7 @@ components:
         rule: { type: string, enum: [none, advance_met, full_payment] }
         met: { type: boolean }
         needed_paise: { type: integer, format: int64, minimum: 0, description: "`advance_met`: the advance due. `full_payment`: what the invoice still owes. `none`: 0." }
-        counted_paise: { type: integer, format: int64, minimum: 0, description: "What counts towards `needed_paise`: the advance paid and, when cheques in hand meet the gate, the order's share of them; `full_payment` counts only that share." }
+        counted_paise: { type: integer, format: int64, minimum: 0, description: "What counts towards `needed_paise`: under `advance_met` the larger of the advance paid and the money paid on the invoice by any route, plus, when cheques in hand meet the gate, the order's share of them; `full_payment` counts only that share." }
         cheques_in_hand_paise: { type: integer, format: int64, minimum: 0, description: "The order's share of cheques in hand or deposited, whether or not it counts." }
 
     OrderTokenDto:

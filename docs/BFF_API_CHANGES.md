@@ -188,11 +188,19 @@ A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 4
 `errors.amount_paise=["below_advance"]`, with `required_paise`; nothing is written. `payment.advance_mode` and
 `payment.advance_value` now answer `in_use: true`.
 
+**A confirm can overtake a token.** With no advance due, Confirm from `quotation_approved` is not held back by a token
+receipt still `pending`. The order then refuses that token and the money stays on the customer's account (the receipt
+reads `earmark_reason: order_not_awaiting_token`). Nothing is lost; show it as money on account, not as a failure.
+
+**Credit write refusals (receipts, credit applications, advance refunds).** `detail` is now one fixed sentence per
+code and no longer carries internal text; switch on `error`, never on it. A duplicate receipt reference stays 409
+`payment_duplicate_reference` and now carries `errors.reference = ["duplicate"]`: mark the reference field.
+
 - **Order read: the advance and the dispatch gate** (`GET /orders/orders/{id}` and the order write answers; not the list). `advance { mode, required_paise, paid_paise, met, waived }` once the order has left `quotation_draft` (absent on an order cancelled before confirm). `dispatch_gate { rule, met, needed_paise, counted_paise, cheques_in_hand_paise }` once the order is invoiced and not cancelled. The web shows `met` and computes neither. `payment.dispatch_gate` and `payment.cheque_in_hand_meets_gate` now report `in_use: true`.
 
 ### The dispatch gate (W1 sales rules)
 
-A company's `payment.dispatch_gate` is now enforced. When a consignment note is dispatched for an invoiced order and the rule is not met, the attempt fails like any other refusal: the note becomes `dispatch_failed` with `dispatch_failure.code = "payment_gate_not_met"` and the order stays `invoiced`. `advance_met` (default) asks the order's advance (a waived advance passes); `full_payment` asks that the invoice owes nothing; `none` asks nothing. With `payment.cheque_in_hand_meets_gate`, the order's share of uncleared cheques counts. Receive the money, then dispatch the note again. The order read's `dispatch_gate` says beforehand whether it is met and by how much it is short.
+A company's `payment.dispatch_gate` is now enforced. When a consignment note is dispatched for an invoiced order and the rule is not met, the attempt fails like any other refusal: the note becomes `dispatch_failed` with `dispatch_failure.code = "payment_gate_not_met"` and the order stays `invoiced`. `advance_met` (default) asks the order's advance (a waived advance passes); `full_payment` asks that the invoice owes nothing; `none` asks nothing. With `payment.cheque_in_hand_meets_gate`, the order's share of uncleared cheques counts. Receive the money, then dispatch the note again. The order read's `dispatch_gate` says beforehand whether it is met and by how much it is short. Under `advance_met` the advance counts money paid on the invoice by any route (receipts, credit applied), not only the order's token, so `counted_paise` can exceed `advance.paid_paise`.
 
 ### Credit sales and the advance (W1 sales rules)
 
