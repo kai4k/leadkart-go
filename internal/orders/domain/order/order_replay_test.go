@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 )
 
 // advanceTo drives a fresh order to the named state and drains its events.
@@ -27,7 +28,7 @@ func advanceTo(t *testing.T, target order.State) *order.Order {
 		{order.StateConfirmed, func() error {
 			return o.Confirm(order.ConfirmInput{Actor: actor, Now: now, ReservationRequestID: ids.NewV7().String()})
 		}},
-		{order.StatePacked, func() error { return o.MarkPacked(actor, now) }},
+		{order.StatePacked, func() error { return ordertest.Pack(o, actor, now) }},
 		{order.StateInvoiced, func() error { return o.AttachInvoice("inv-1", actor, now) }},
 		{order.StateDispatched, func() error {
 			if err := o.StartDispatch(actor, now); err != nil {

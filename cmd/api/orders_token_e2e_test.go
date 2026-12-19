@@ -113,6 +113,7 @@ func TestE2E_OrdersTokenAcceptedAfterTheInvoiceAppliesOnce(t *testing.T) {
 	deadLetters := func() int { return messagingtest.DeadLetterCount(t.Context(), t, f.Pool, hold) }
 	waitFor(t, "the hold is dead-lettered", func() bool { return deadLetters() == 1 })
 	o.post(t, "confirm", nil)
+	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	var dto ordersports.OrderDto
 	waitFor(t, "the auto-invoice's receivable opens owing the whole invoice", func() bool {
@@ -164,6 +165,7 @@ func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
 		t.Fatalf("the order's token: %+v", tk)
 	}
 	o.post(t, "confirm", nil)
+	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	// the order event stack runs no auto-invoice: the invoice is issued on its route, as the auto-invoice would
 	o.post(t, "invoice", nil)
@@ -213,6 +215,7 @@ func TestE2E_Receivables_AnInvoiceAnswersItsAppliedCreditAndTheCreditToApply(t *
 		return dto.State == "token_paid" && dto.Token != nil && dto.Token.Earmark == "held"
 	})
 	o.post(t, "confirm", nil)
+	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	o.post(t, "invoice", nil)
 	var order ordersports.OrderDto

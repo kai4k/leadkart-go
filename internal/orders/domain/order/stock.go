@@ -1,7 +1,10 @@
 package order
 
 import (
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -33,6 +36,13 @@ type StockGap struct {
 	BatchNumber string
 	Field       string
 }
+
+var (
+	// ErrStockNotHeld is returned when a confirmed order is packed or invoiced while Inventory does not hold its stock.
+	ErrStockNotHeld = errors.New("order: the stock is not held")
+	// ErrStockNotShort is returned by [Order.RetryReservation] for an order that is not confirmed and short.
+	ErrStockNotShort = errors.New("order: the order is not short of stock")
+)
 
 // orderStock is the order's side of its reservation: the state, when and by whom it was asked and why it is short.
 type orderStock struct {
@@ -80,6 +90,24 @@ func (o *Order) StockShort(requestID string, shortfalls []Shortfall, gap *StockG
 
 func (o *Order) awaitsStock(requestID string) bool {
 	return o.stock.state == StockAwaiting && requestID != "" && requestID == o.reservationRequestID
+}
+
+// RetryReservation asks Inventory again for the whole stock of a confirmed, short order under newRequestID, typically
+// after goods came in. Any other order is [ErrStockNotShort].
+func (o *Order) RetryReservation(newRequestID string, actor membership.ID, now time.Time) error {
+	if o.state != StateConfirmed || o.stock.state != StockShort {
+		return ErrStockNotShort
+	}
+	if strings.TrimSpace(newRequestID) == "" || actor == "" || now.IsZero() {
+		return fmt.Errorf("%w: a request, an actor and a time are required", ErrInvalid)
+	}
+	o.reservationRequestID = newRequestID
+	o.askStock(actor, now)
+	o.recordEvent(ReservationRetriedEvent{
+		OrderID: o.id, TenantID: o.tenantID, ReservationRequestID: newRequestID, Items: o.ConfirmedItems(),
+		RetriedBy: actor, RetriedAt: now,
+	})
+	return nil
 }
 
 // askStock starts the wait for Inventory's answer to the reservation request actor made at now.

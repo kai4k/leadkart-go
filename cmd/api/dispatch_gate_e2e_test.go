@@ -62,6 +62,7 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 			r, _ := b["quantity_reserved"].(float64)
 			return r == 10
 		})
+		ensureStockHeld(t, f, tok, orderPath)
 		if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 			t.Fatalf("pack: %d %s", r.status, r.body)
 		}

@@ -182,7 +182,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: uuid.NewString()}, f.actor, now()))
 	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: f.actor, Now: now(), ReservationRequestID: uuid.NewString()}))
-	require.NoError(t, o.MarkPacked(f.actor, now()))
+	require.NoError(t, ordertest.Pack(o, f.actor, now()))
 	o.PullEvents()
 	require.NoError(t, f.orders.Add(t.Context(), o))
 	f.orderID = o.ID()

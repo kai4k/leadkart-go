@@ -206,6 +206,7 @@ func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
 
 	// Every order command is replayed the same way.
 	retried("confirm", orderPath+"/confirm", nil)
+	ensureStockHeld(t, f, tok, orderPath)
 	retried("pack", orderPath+"/pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	retried("cancel", orderPath+"/cancel", ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"})
 }

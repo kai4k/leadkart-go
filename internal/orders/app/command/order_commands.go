@@ -288,19 +288,11 @@ func buildOrderConfirmed(o *order.Order, actor membership.ID, now time.Time) (in
 	if err != nil {
 		return integrationevents.OrderConfirmedV1{}, fmt.Errorf("confirm: tenant id: %w", err)
 	}
-	items := o.ConfirmedItems()
-	wire := make([]integrationevents.OrderLineItem, len(items))
-	for i, li := range items {
-		wire[i] = integrationevents.OrderLineItem{
-			ProductID: li.ProductID, SKU: li.SKU, Quantity: li.Quantity,
-			UnitSalePaise: li.UnitSalePaise, GstRateBps: li.GstRateBps,
-		}
-	}
 	return integrationevents.OrderConfirmedV1{
 		OrderID:                 o.ID().String(),
 		TenantIDClaim:           tid,
 		CustomerLeadID:          o.CustomerLeadID().String(),
-		Items:                   wire,
+		Items:                   integrationevents.LineItems(o.ConfirmedItems()),
 		GrandTotalPaise:         o.GrandTotalPaise(),
 		ConfirmedAtUTC:          now,
 		ConfirmedByMembershipID: actor.String(),

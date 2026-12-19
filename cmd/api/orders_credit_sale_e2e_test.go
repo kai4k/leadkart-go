@@ -69,6 +69,7 @@ func TestE2E_CreditSale_QuoteToInvoiceWithoutAToken(t *testing.T) {
 		r, _ := invObj(t, f.authedJSON(t, http.MethodGet, "/api/v1/inventory/batches/"+batchID, tok, nil).body)["quantity_reserved"].(float64)
 		return r == 10
 	})
+	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	o.post(t, "invoice", nil)
 	waitForReceivableOpen(t, f, tok, o.path)

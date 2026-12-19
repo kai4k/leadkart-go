@@ -41,7 +41,9 @@ type Commands struct {
 	// the order has not answered, of a receipt cancel the order has not answered, and the dismissal of a failed order step (ADR 0086 section 5).
 	ResendOrderCancellation command.ResendOrderCancellationHandler
 	// ResendStockRelease is "Try again" of a stock release Inventory has not answered (a return to quotation).
-	ResendStockRelease   command.ResendStockReleaseHandler
+	ResendStockRelease command.ResendStockReleaseHandler
+	// RetryReservation asks Inventory again for the stock of an order it answered short.
+	RetryReservation     command.RetryReservationHandler
 	ResendTokenReceipt   command.ResendTokenReceiptHandler
 	ResendReceiptCancel  command.ResendReceiptCancelHandler
 	DismissReceiptEffect command.DismissReceiptEffectHandler

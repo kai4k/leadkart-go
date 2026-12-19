@@ -19,6 +19,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/integrationevents"
 )
 
@@ -41,7 +42,7 @@ func invoicedOrderIn(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID
 			func() error {
 				return ord.Confirm(order.ConfirmInput{Actor: actor, Now: nowUTC(), ReservationRequestID: uuid.NewString()})
 			},
-			func() error { return ord.MarkPacked(actor, nowUTC()) },
+			func() error { return ordertest.Pack(ord, actor, nowUTC()) },
 			func() error { return ord.AttachInvoice(uuid.NewString(), actor, nowUTC()) },
 		} {
 			if err := step(); err != nil {

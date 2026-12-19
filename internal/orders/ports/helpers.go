@@ -489,6 +489,10 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderDispatchInProgress, "the order is being dispatched; it can be cancelled once the dispatch has settled")
 	case errors.Is(err, order.ErrStockReleasePending):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment")
+	case errors.Is(err, order.ErrStockNotHeld):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockNotHeld, "the order's stock is not held; wait for the reservation, or ask for the stock again once goods are in")
+	case errors.Is(err, order.ErrStockNotShort):
+		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockNotShort, "only a confirmed order that is short of stock can ask for it again")
 	case errors.Is(err, order.ErrTokenWithdrawn):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderTokenWithdrawn, "the money that paid the order's token was taken away; the order cannot be confirmed until a token is in place again or the order is changed")
 	case errors.Is(err, order.ErrInvalidTransition):

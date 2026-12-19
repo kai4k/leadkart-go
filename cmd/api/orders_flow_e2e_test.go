@@ -135,6 +135,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 		var body any
 		if step == "/pack" {
 			body = ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}
+			ensureStockHeld(t, f, tok, orderPath)
 		}
 		resp = f.authedJSON(t, http.MethodPost, orderPath+step, tok, body)
 		if resp.status != http.StatusOK {

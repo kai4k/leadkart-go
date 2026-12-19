@@ -186,7 +186,7 @@ func (r *tokenRig) issue(t *testing.T, issuer invoice.Issuer) invoice.ID {
 		if err := o.Confirm(order.ConfirmInput{Actor: r.by, Now: now(), ReservationRequestID: uuid.NewString()}); err != nil {
 			return false, err
 		}
-		return true, o.MarkPacked(r.by, now())
+		return true, ordertest.Pack(o, r.by, now())
 	}))
 	res, err := command.NewInvoiceOrderHandler(fakeUoW{}, r.orders, r.invoices, invoicenumbertest.NewFakeAllocator(), invoiceDeps(stockFresh()), now,
 		invID).Handle(t.Context(), command.InvoiceOrderCommand{TenantID: r.tid, OrderID: r.orderID, IssuedByMembership: r.by, Author: issuer})

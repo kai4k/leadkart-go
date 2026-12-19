@@ -81,6 +81,19 @@ type ReopenedEvent struct {
 
 func (ReopenedEvent) isOrderEvent() {}
 
+// ReservationRetriedEvent fires when a short order asks Inventory for its whole stock again
+// ([Order.RetryReservation]).
+type ReservationRetriedEvent struct {
+	OrderID              ID
+	TenantID             tenant.ID
+	ReservationRequestID string
+	Items                []quotation.LineItem
+	RetriedBy            membership.ID
+	RetriedAt            time.Time
+}
+
+func (ReservationRetriedEvent) isOrderEvent() {}
+
 // TokenMovedEvent fires when the money that paid the order's token was returned but other live money of the order pays
 // it: the order stays token_paid and its token ref moves from Prior to Token.
 type TokenMovedEvent struct {

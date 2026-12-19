@@ -152,6 +152,7 @@ func TestE2E_ReopenedOrderReservesAgainOnReconfirm(t *testing.T) {
 func TestE2E_ReopenedPackedOrderRepacksItsNote(t *testing.T) {
 	o := newReopenE2E(t, "reopen-repack", true)
 	token := o.payAndConfirm(t, 1)
+	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	note := func() (status, carrier string) {
 		return o.r.scalar(t, `SELECT COALESCE(max(status), '') FROM dispatch.consignment_notes WHERE order_id = $1`, o.orderID),
@@ -164,6 +165,7 @@ func TestE2E_ReopenedPackedOrderRepacksItsNote(t *testing.T) {
 	o.released(t)
 
 	o.payAndConfirm(t, 2)
+	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "Delhivery", BoxCount: 2, WeightGrams: 300})
 	waitFor(t, "the repack makes the note pending with its carrier", func() bool {
 		s, c := note()

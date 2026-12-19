@@ -234,6 +234,15 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 			t.Cleanup(func() { tokenSagaPools.Delete(pool) })
 		}
 	}
+	carried := map[string]bool{}
+	for _, h := range handlers {
+		carried[h.HandlerName()] = true
+	}
+	if carried[inventorysubscribers.HandlerReserveStock] && carried[orderssubscribers.HandlerStockReserved] {
+		// a stack that reserves and hears the answer: ensureStockHeld waits for it on the pool
+		stockAnswerPools.Store(pool, true)
+		t.Cleanup(func() { stockAnswerPools.Delete(pool) })
+	}
 	// The replayer is built from the handlers as registered, before a test wraps any.
 	replayer := messaging.NewDeadLetterReplayer(pool, log, messaging.ReplaySafeHandlerNames(handlers))
 	if opts.wrap != nil {
@@ -329,6 +338,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 		return err
 	})
 
+	ensureStockHeld(t, f, tok, orderPath)
 	pack := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500})
 	if pack.status != http.StatusConflict || errorCode(t, pack.body) != "order_stock_expired" {
 		t.Fatalf("pack: %d %s; want 409 order_stock_expired", pack.status, pack.body)
@@ -408,6 +418,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 	waitFor(t, "the confirmed order reserves 10 units", func() bool { _, r := stock(); return r == 10 })
 
 	// The pack is valid today, but its events are not delivered: the forwarder is stopped.
+	ensureStockHeld(t, f, tok, orderPath)
 	stack.pause()
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
@@ -484,6 +495,7 @@ func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testin
 		r, _ := b["quantity_reserved"].(float64)
 		return r == 10
 	})
+	ensureStockHeld(t, f, tok, orderPath)
 	stack.pause() // nothing invoices on its own: the manual route is the one under test
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)

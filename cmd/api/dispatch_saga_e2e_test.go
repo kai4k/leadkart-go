@@ -178,6 +178,7 @@ func (r txRig) orderWithNote(t *testing.T, items []ordersports.QuotationLineRequ
 		})
 		return n == len(batches)
 	})
+	ensureStockHeld(t, r.f, r.tok, o.orderPath)
 	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/pack", r.tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", x.status, x.body)
 	}
@@ -1192,6 +1193,7 @@ func TestE2E_DispatchSaga_ALateOrReplayedOrderPackedChangesNoStock(t *testing.T)
 
 	// The pack's events are delivered late.
 	stack.pause()
+	ensureStockHeld(t, f, tok, orderPath)
 	if x := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", x.status, x.body)
 	}

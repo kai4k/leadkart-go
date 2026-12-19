@@ -34,6 +34,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/advancerefund"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
 )
@@ -49,7 +50,7 @@ func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.
 		confirm := func(by membership.ID, at time.Time) error {
 			return loaded.Confirm(order.ConfirmInput{Actor: by, Now: at, ReservationRequestID: uuid.NewString()})
 		}
-		for _, step := range []func(membership.ID, time.Time) error{token, confirm, loaded.MarkPacked} {
+		for _, step := range []func(membership.ID, time.Time) error{token, confirm, func(by membership.ID, at time.Time) error { return ordertest.Pack(loaded, by, at) }} {
 			if err := step(actor, at); err != nil {
 				return false, err
 			}

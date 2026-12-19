@@ -121,6 +121,11 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Inventory answers "held": only then is the order packed.
+	confirmed, err := orders.GetByID(ctx, tid, orderID)
+	require.NoError(t, err)
+	ordertest.Held(confirmed, now())
+
 	// Pack → packed + OrderPackedV1.
 	pack := command.NewPackOrderHandler(uow, orders, enq, stockFresh(), now)
 	require.NoError(t, pack.Handle(ctx, command.PackOrderCommand{

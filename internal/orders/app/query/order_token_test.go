@@ -17,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication/creditapplicationtest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment/paymenttest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
@@ -102,7 +103,7 @@ func TestOrderToken_AReceiptFromPendingToApplied(t *testing.T) {
 	require.Equal(t, query.OrderTokenResult{Token: &want}, r.read(t), "held before the invoice: not applying")
 
 	require.NoError(t, r.order.Confirm(order.ConfirmInput{Actor: r.by, Now: r.at, ReservationRequestID: uuid.NewString()}))
-	require.NoError(t, r.order.MarkPacked(r.by, r.at))
+	require.NoError(t, ordertest.Pack(r.order, r.by, r.at))
 	invoiceID := uuid.NewString()
 	require.NoError(t, r.order.AttachInvoice(invoiceID, r.by, r.at))
 	want.Applying = true

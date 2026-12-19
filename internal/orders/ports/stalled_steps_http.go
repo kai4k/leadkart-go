@@ -112,6 +112,22 @@ func handleRetryReceiptCancel(log *slog.Logger, a app.Application) http.Handler 
 	})
 }
 
+// handleRetryReservation is POST /orders/orders/{orderId}/stock-reservations: a short order asks Inventory for its
+// stock again; 200 the order as its GET.
+func handleRetryReservation(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor, tid, id, ok := actorTenantOrder(w, r)
+		if !ok {
+			return
+		}
+		if !requireOrderInScope(w, log, r, a, tid, id, "retry reservation") {
+			return
+		}
+		err := a.Commands.RetryReservation.Handle(r.Context(), command.RetryReservationCommand{TenantID: tid, OrderID: id, By: actor})
+		writeOrderResult(w, log, r, a, tid, id, "retry reservation", err)
+	})
+}
+
 // handleRetryStockRelease is POST /orders/orders/{orderId}/stock-releases/retry: 200 the order as its GET.
 func handleRetryStockRelease(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

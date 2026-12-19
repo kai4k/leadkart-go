@@ -83,3 +83,27 @@ func requireNoStock(t *testing.T, o *order.Order) {
 	require.Empty(t, o.StockShortfalls())
 	require.Nil(t, o.StockGap())
 }
+
+func TestOrder_RetryReservation(t *testing.T) {
+	t.Parallel()
+	request, next, actor := ids.NewV7().String(), ids.NewV7().String(), membership.ID(ids.NewV7().String())
+	later := fixedNow().Add(time.Hour)
+	o := confirmedUnder(t, request)
+	require.ErrorIs(t, o.RetryReservation(next, actor, later), order.ErrStockNotShort, "awaiting")
+	require.True(t, o.StockShort(request, shortLine(), nil, fixedNow()))
+	require.ErrorIs(t, o.RetryReservation("", actor, later), order.ErrInvalid)
+	require.Empty(t, o.PullEvents())
+
+	require.NoError(t, o.RetryReservation(next, actor, later))
+
+	require.Equal(t, order.StockAwaiting, o.StockState())
+	require.Equal(t, next, o.ReservationRequestID())
+	require.Equal(t, later, *o.StockRequestedAt())
+	require.Equal(t, actor, o.StockRequestedBy())
+	require.Empty(t, o.StockShortfalls())
+	require.Equal(t, []order.Event{order.ReservationRetriedEvent{
+		OrderID: o.ID(), TenantID: o.TenantID(), ReservationRequestID: next, Items: o.ConfirmedItems(),
+		RetriedBy: actor, RetriedAt: later,
+	}}, o.PullEvents())
+	require.False(t, o.StockReserved(request, later), "the first request's late answer")
+}

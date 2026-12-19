@@ -551,15 +551,23 @@ func (o *Order) StockReleased(requestID string) bool {
 	return true
 }
 
-// MarkPacked transitions confirmed → packed.
+// MarkPacked transitions confirmed → packed, only while Inventory holds the order's stock ([ErrStockNotHeld]).
 func (o *Order) MarkPacked(actor membership.ID, now time.Time) error {
-	if err := o.advance(StatePacked, actor, now); err != nil {
+	if err := o.advanceWithStock(StatePacked, actor, now); err != nil {
 		return err
 	}
 	if o.packedAt == nil {
 		o.packedAt = &now
 	}
 	return nil
+}
+
+// advanceWithStock is [Order.advance] for a step that needs the confirmed order's goods on hold.
+func (o *Order) advanceWithStock(to State, actor membership.ID, now time.Time) error {
+	if o.state == StateConfirmed && o.stock.state != StockHeld {
+		return ErrStockNotHeld
+	}
+	return o.advance(to, actor, now)
 }
 
 // AttachInvoice transitions packed → invoiced and links invoiceID — the FK to

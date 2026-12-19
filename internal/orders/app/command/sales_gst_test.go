@@ -90,7 +90,7 @@ func TestSalesGST_PlaceOfSupplyIsReadAtQuotationAndFrozenOnOrderAndInvoice(t *te
 			func() error {
 				return ord.Confirm(order.ConfirmInput{Actor: actor, Now: now(), ReservationRequestID: uuid.NewString()})
 			},
-			func() error { return ord.MarkPacked(actor, now()) },
+			func() error { return ordertest.Pack(ord, actor, now()) },
 		} {
 			if err := step(); err != nil {
 				return false, err

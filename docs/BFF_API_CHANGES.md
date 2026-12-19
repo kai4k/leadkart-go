@@ -204,6 +204,15 @@ The flows a company can now run, all by the routes above:
 
 Confirm and receipt are safe to retry with the same `X-Command-Id`: the first answer comes back with `X-Idempotent-Replay: true`.
 
+### Stock held before pack (W1 sales rules)
+
+A confirmed order is now packed and invoiced only once Inventory holds its stock. Inventory answers a moment after confirm, so a pack sent straight after confirm can be refused.
+
+| Change | Detail | Web must do |
+|---|---|---|
+| `POST .../orders/{orderId}/pack`, `POST .../orders/{orderId}/invoice` | 409 `order_stock_not_held` while the stock is awaited or short. No invoice number is taken. | Offer Pack only when the order's stock state is `held`; on the 409 refetch the order. |
+| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, after goods are received, then poll the order. |
+
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
 Owner decision 2026-11-23: nothing is deleted. People are active or inactive; companies are pending, active or suspended. Privacy erasure is deferred (decide before about May 2027 or the first customer outside India). The routes below no longer exist: a call answers 404. Deactivate, reactivate, global suspension, suspend and activate are unchanged.

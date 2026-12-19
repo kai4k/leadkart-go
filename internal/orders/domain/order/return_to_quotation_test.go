@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 )
 
 func receiptRef() order.TokenRef {
@@ -32,7 +33,7 @@ func tokenOrderAt(t *testing.T, state order.State, ref order.TokenRef, reserve s
 	}
 	past := map[order.State]int{order.StateInvoiced: 1, order.StateDispatching: 2, order.StateDispatched: 3, order.StateDelivered: 4, order.StateComplete: 5}
 	if state == order.StatePacked || past[state] > 0 {
-		require.NoError(t, o.MarkPacked(actor, at))
+		require.NoError(t, ordertest.Pack(o, actor, at))
 	}
 	if past[state] >= 1 {
 		require.NoError(t, o.AttachInvoice(ids.NewV7().String(), actor, at))

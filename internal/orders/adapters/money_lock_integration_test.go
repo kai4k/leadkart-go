@@ -44,6 +44,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation/quotationtest"
@@ -143,7 +144,7 @@ func (b moneyBooks) tokenPaid(o *order.Order) error {
 func (b moneyBooks) confirmed(o *order.Order) error {
 	return o.Confirm(order.ConfirmInput{Actor: b.actor, Now: nowUTC(), ReservationRequestID: uuid.NewString()})
 }
-func (b moneyBooks) packed(o *order.Order) error { return o.MarkPacked(b.actor, nowUTC()) }
+func (b moneyBooks) packed(o *order.Order) error { return ordertest.Pack(o, b.actor, nowUTC()) }
 
 // invoiced stores a packed order of the customer and its invoice, the order moved to invoiced, as the issue does
 // (no receivable yet), and returns the order and the invoice.
