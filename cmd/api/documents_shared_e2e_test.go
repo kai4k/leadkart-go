@@ -81,6 +81,8 @@ func TestSharedDocument_RateLimitedPerClient(t *testing.T) {
 	limited := f.opened(t, "B", "198.51.100.7")
 	f.wantStatus(t, "over the burst", limited, http.StatusTooManyRequests)
 	assert.NotEmpty(t, limited.header.Get("Retry-After"))
+	// the answer is about a URL that holds a secret: no cache keeps it
+	assert.Equal(t, "no-store", limited.header.Get("Cache-Control"))
 	f.wantStatus(t, "another client", f.opened(t, "B", "198.51.100.8"), http.StatusNotFound)
 }
 

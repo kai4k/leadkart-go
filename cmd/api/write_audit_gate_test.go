@@ -111,16 +111,12 @@ func unauditedWrites(t *testing.T, h http.Handler, rows func() []audit.Entry, ro
 	return bad
 }
 
-// ADR 0087 fitness function: every write route the API serves passes through the write audit. The
-// whole tree main serves (every module, Home, Purchase, the import log and the bulk routes) is built
-// as main builds it, and each write operation of the spec, sent with no session, leaves exactly one
-// api.write row naming its route pattern: a write route registered outside the audited mux would leave
-// none.
-func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
-	t.Parallel()
+// fullAuditedServer is the whole tree main serves, built as main builds it (every module, Home,
+// Purchase, the import log and the bulk routes), with its route index; its audit rows go to rows.
+func fullAuditedServer(t *testing.T, rows *syncWriterFake) (http.Handler, *routeIndex) {
+	t.Helper()
 	deps := lazyHostDeps(t)
 	importing := wireImporting(deps)
-	rows := &syncWriterFake{}
 	routes := &routeIndex{}
 	documents, err := wireDocuments(config.DocumentsConfig{}, deps, documentsadapters.UnconfiguredObjectStore{})
 	if err != nil {
@@ -130,6 +126,18 @@ func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 		wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), noVerifier{}, noStamp{},
 		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now), withRouteIndex(routes),
 		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}), withDocuments(documents))
+	return srv, routes
+}
+
+// ADR 0087 fitness function: every write route the API serves passes through the write audit. The
+// whole tree main serves (every module, Home, Purchase, the import log and the bulk routes) is built
+// as main builds it, and each write operation of the spec, sent with no session, leaves exactly one
+// api.write row naming its route pattern: a write route registered outside the audited mux would leave
+// none.
+func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
+	t.Parallel()
+	rows := &syncWriterFake{}
+	srv, routes := fullAuditedServer(t, rows)
 	// the public routes run their handlers, over an identity module with nothing wired: a panic is
 	// still a write the audit records (500), and the recover layer of the public chain answers it
 	h := httpmw.Recover(silentLogger())(srv)

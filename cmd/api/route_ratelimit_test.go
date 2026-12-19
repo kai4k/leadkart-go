@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
@@ -101,18 +106,74 @@ func TestLoginLockoutDuration_IsTheLockoutsLength(t *testing.T) {
 }
 
 // Every route that keeps a secret out of the idempotency store must be registered: a path rename
-// would otherwise store the secret again.
+// would otherwise store the secret again. Asked of the whole tree main serves, so a secret route of
+// any module is covered.
 func TestReplayFields_KeysAreRegisteredRoutes(t *testing.T) {
 	t.Parallel()
-	mux := http.NewServeMux()
-	ports.AddRoutes(mux, silentLogger(), app.Application{}, noVerifier{}, noStamp{})
-	documentsports.AddRoutes(mux, silentLogger(), documentsapp.Application{}, noVerifier{}, noStamp{})
+	_, routes := fullAuditedServer(t, &syncWriterFake{})
 	for key := range replayFields() {
 		method, path, _ := strings.Cut(key, " ")
 		path = strings.NewReplacer("{", "", "}", "").Replace(path)
 		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
-		if _, pattern := mux.Handler(req); pattern != key {
+		if pattern := routes.route(req); pattern != key {
 			t.Errorf("replay key %q resolves to registered pattern %q", key, pattern)
+		}
+	}
+}
+
+// The spec says what a replay of those routes answers: the 201 is anyOf the full body and one of
+// exactly the stored fields, and names the header that tells them apart.
+func TestReplayFields_SpecDeclaresTheReplayBody(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "api", "openapi.yaml"))
+	if err != nil {
+		t.Fatalf("read openapi.yaml: %v", err)
+	}
+	type schema struct {
+		Ref        string               `yaml:"$ref"`
+		Required   []string             `yaml:"required"`
+		Properties map[string]yaml.Node `yaml:"properties"`
+		AnyOf      []struct {
+			Ref string `yaml:"$ref"`
+		} `yaml:"anyOf"` //nolint:tagliatelle // the OpenAPI keyword
+	}
+	var doc struct {
+		Paths map[string]struct {
+			Post struct {
+				Responses map[string]struct {
+					Headers map[string]yaml.Node `yaml:"headers"`
+					Content map[string]struct {
+						Schema schema `yaml:"schema"`
+					} `yaml:"content"`
+				} `yaml:"responses"`
+			} `yaml:"post"`
+		} `yaml:"paths"`
+		Components struct {
+			Schemas map[string]yaml.Node `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse openapi.yaml: %v", err)
+	}
+	for key, kept := range replayFields() {
+		_, path, _ := strings.Cut(key, " ")
+		created := doc.Paths[path].Post.Responses["201"]
+		if _, ok := created.Headers["X-Idempotent-Replay"]; !ok {
+			t.Errorf("%s: the 201 names no X-Idempotent-Replay header", key)
+		}
+		declared := false
+		for _, branch := range created.Content["application/json"].Schema.AnyOf {
+			var s schema
+			node := doc.Components.Schemas[strings.TrimPrefix(branch.Ref, "#/components/schemas/")]
+			if err := node.Decode(&s); err != nil {
+				t.Fatalf("%s: %s: %v", key, branch.Ref, err)
+			}
+			want := slices.Sorted(slices.Values(kept))
+			declared = declared || (slices.Equal(slices.Sorted(slices.Values(s.Required)), want) &&
+				slices.Equal(slices.Sorted(maps.Keys(s.Properties)), want))
+		}
+		if !declared {
+			t.Errorf("%s: the 201 has no anyOf branch of exactly %v, what a replay answers", key, kept)
 		}
 	}
 }

@@ -118,6 +118,12 @@ func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 // replayFields are the routes whose answer carries a secret that is shown once: the idempotency
 // store keeps only the named fields, so a replay answers without it (route_ratelimit_test
 // resolves each key to a registered route).
+//
+// Two mechanisms keep a secret out of the store, pick by what a retry needs. A route whose replay
+// is still useful without the secret (it names what was created, so a retry creates nothing twice)
+// goes here and is declared anyOf in the spec. A credential exchange or a command whose whole
+// answer is the secret (auth, temporary passwords) is not replayed at all: the caller keyer
+// answers idempotency.Ineligible (authn.IdempotencyCallerKeyer).
 func replayFields() map[string][]string {
 	return map[string][]string{
 		"POST /api/v1/documents/{kindId}/{sourceId}/share-links": {"id"},

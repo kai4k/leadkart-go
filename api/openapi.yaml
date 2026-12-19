@@ -3635,10 +3635,17 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Session opened
+          description: Session opened. A replayed open (same `X-Command-Id`) answers the `session_id` alone, the access token is never stored; open another session (new `X-Command-Id`) if the token was lost.
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of the first open: it then holds the session_id alone."
+              schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CreateImpersonationSessionResponse' }
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CreateImpersonationSessionResponse'
+                  - $ref: '#/components/schemas/ReplayedImpersonationSessionResponse'
         '403':
           description: '`forbidden`, or `step_up_required`: the operator holds a second factor (or the staff mode is required) and their last step-up is over 5 minutes old; step up (`POST /auth/step-up`) and retry. Asked last, after the target and reason checks.'
           content:
@@ -13971,7 +13978,18 @@ paths:
                 from: { type: string, format: date }
                 to: { type: string, format: date }
       responses:
-        '201': { description: The link and its token, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedShareLinkDto' } } } }
+        '201':
+          description: The link and its token. A replayed create (same `X-Command-Id`) answers the id alone, the token is never stored; create another link (new `X-Command-Id`) if the token was lost.
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of the first create: it then holds the id alone."
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CreatedShareLinkDto'
+                  - $ref: '#/components/schemas/ReplayedShareLinkDto'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
@@ -14541,13 +14559,19 @@ components:
 
     CreatedShareLinkDto:
       type: object
-      description: A replayed create (same X-Command-Id) answers the id alone; the token is never stored.
       required: [id, token, path, expires_at]
       properties:
         id: { type: string, format: uuid }
         token: { type: string, description: Answered once; a secret }
         path: { type: string, description: "The web app's path for the token" }
         expires_at: { type: string, format: date-time }
+
+    ReplayedShareLinkDto:
+      type: object
+      description: A replayed share-link create. The token is shown once and never stored.
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
 
     ShareLinkDto:
       type: object
@@ -16786,6 +16810,13 @@ components:
         access_token:                { type: string, description: 'Scoped JWT (aud=leadkart-impersonation; is_platform=false). Bound to session lifetime.' }
         access_token_expires_at_utc: { type: string, format: date-time }
         token_type:                  { type: string, enum: [Bearer] }
+
+    ReplayedImpersonationSessionResponse:
+      type: object
+      description: A replayed impersonation session open. The access token is answered once and never stored.
+      required: [session_id]
+      properties:
+        session_id: { type: string, format: uuid }
 
     ImpersonationSessionDto:
       type: object

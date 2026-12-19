@@ -5,16 +5,40 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	identityports "github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
+
+// storedAnswer is what the idempotency table holds for one command: read through the production
+// store, scoped by the production caller keyer, for the body tryDo sends.
+func (f e2eFixture) storedAnswer(t *testing.T, path, token, commandID string, body any) idempotency.Record {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	sent := &bytes.Buffer{}
+	require.NoError(t, json.NewEncoder(sent).Encode(body))
+	stored, err := idempotency.NewPostgresStore(f.Pool).Get(t.Context(), authn.IdempotencyCallerKeyer(f.Issuer)(req),
+		uuid.MustParse(commandID), sha256.Sum256(sent.Bytes()))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, stored.ResponseStatus, "no stored answer for the command")
+	return stored
+}
 
 func TestE2E_ShareLinks_CreateListRevoke(t *testing.T) {
 	f := newPrintFixture(t)
@@ -33,6 +57,10 @@ func TestE2E_ShareLinks_CreateListRevoke(t *testing.T) {
 	f.wantStatus(t, "replay", replayed, http.StatusCreated)
 	// the link's token is a secret: a replay is the stored answer verbatim, which holds the id alone
 	assert.JSONEq(t, `{"id":"`+created.ID+`"}`, string(replayed.body))
+	// and what is stored, not only what is replayed, holds no token
+	stored := f.storedAnswer(t, path, f.owner.AccessToken, commandID, map[string]any{})
+	assert.JSONEq(t, `{"id":"`+created.ID+`"}`, string(stored.ResponseBody))
+	assert.NotContains(t, string(stored.ResponseBody), created.Token)
 
 	revocations := path + "/" + created.ID + "/revocations"
 	commandID = uuid.NewString()
@@ -63,6 +91,35 @@ func TestE2E_ShareLinks_OutOfScopeIs404(t *testing.T) {
 		f.wantStatus(t, name, resp, http.StatusNotFound)
 		assert.Contains(t, string(resp.body), "document_not_found", name)
 	}
+}
+
+// An operator acting inside the company through a session can make a link: the audit row names the
+// operator and the session (ADR 0087).
+func TestE2E_ShareLinks_ImpersonatedCreateIsAuditedToTheSession(t *testing.T) {
+	f := newPrintFixture(t)
+	const operatorID = "0190a000-0000-7000-8000-0000000000e7"
+	p := permission.IdentityPermissions
+	operator := mintOperatorJWTExact(t, f.e2eFixture, operatorID, []string{p.Platform.ImpersonationManage, p.Platform.TenantsView}, false)
+	opened := f.authedJSON(t, http.MethodPost, "/api/v1/platform/impersonation/sessions", operator,
+		identityports.CreateImpersonationSessionRequest{TargetTenantID: f.owner.TenantID, Reason: "diagnostic: ticket TICKET-1234", DurationMinutes: 30})
+	f.wantStatus(t, "open the session", opened, http.StatusCreated)
+	session := decodeInto[identityports.CreateImpersonationSessionResponse](t, opened.body)
+	source := uuid.NewString()
+
+	created := f.doWithHeaders(t, http.MethodPost, "/api/v1/documents/"+string(sampleSlug)+"/"+source+"/share-links",
+		session.AccessToken, map[string]any{}, map[string]string{"X-Command-Id": uuid.NewString()})
+	f.wantStatus(t, "create under the session", created, http.StatusCreated)
+
+	// the audit is written after the answer
+	var rows []writeAuditRow
+	require.Eventually(t, func() bool {
+		rows = writeAuditRows(t, f.pool, "POST /api/v1/documents/{kindId}/{sourceId}/share-links", "sourceId", source)
+		return len(rows) > 0
+	}, 5*time.Second, 50*time.Millisecond, "no audit row")
+	require.Len(t, rows, 1)
+	assert.Equal(t, audit.ActionAPIWrite, rows[0].Action)
+	assert.Equal(t, operatorID, rows[0].ActOperatorID)
+	assert.Equal(t, session.SessionID, rows[0].ActSessionID)
 }
 
 // A link is as much as a read, so creating one asks for the read permission alone. An operator who is

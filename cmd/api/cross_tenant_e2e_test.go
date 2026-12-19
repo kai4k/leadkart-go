@@ -1194,4 +1194,10 @@ func TestE2E_Impersonation_AccessTokenIsNeverStored(t *testing.T) {
 	if want := `{"session_id":"` + created.SessionID + `"}`; replay.status != http.StatusCreated || string(replay.body) != want {
 		t.Errorf("replay: %d %s, want 201 %s", replay.status, replay.body, want)
 	}
+	// and what is stored, not only what is replayed, holds no token
+	stored := f.storedAnswer(t, "/api/v1/platform/impersonation/sessions", platformTok, commandID,
+		ports.CreateImpersonationSessionRequest{TargetTenantID: tenantA.TenantID, Reason: "diagnostic: ticket TICKET-1234", DurationMinutes: 30})
+	if strings.Contains(string(stored.ResponseBody), created.AccessToken) || string(stored.ResponseBody) != `{"session_id":"`+created.SessionID+`"}` {
+		t.Errorf("stored answer = %s, want the session id alone", stored.ResponseBody)
+	}
 }

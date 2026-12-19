@@ -70,6 +70,7 @@ import (
 // routes a must_change_password token is not judged on, because they do not look
 // at a token at all.
 var anonymousAPIRoutes = []string{
+	"GET /api/v1/shared-documents/{shareTokenId}", // public share link: the token in the path is the credential
 	"POST /api/v1/auth/login",
 	"POST /api/v1/auth/login/companies",
 	"POST /api/v1/auth/login/company",
