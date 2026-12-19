@@ -188,7 +188,7 @@ func handleGetByOrder(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		// order_id answers ONE note; a list parameter beside it is a client mistake, shown, never dropped
-		for _, p := range []string{"status", "cursor", "page_size"} {
+		for _, p := range notesListKeys {
 			if r.URL.Query().Has(p) {
 				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "order_id cannot be combined with "+p+": it answers one note, not a list")
 				return

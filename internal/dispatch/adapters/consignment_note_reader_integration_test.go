@@ -10,6 +10,7 @@ package adapters_test
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
@@ -64,6 +66,15 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 		return c.CompleteDispatch(attempt, at), nil
 	}))
 
+	list := func(f query.NoteListFilter, cursor pagination.Cursor, limit int) []query.ConsignmentNoteView {
+		t.Helper()
+		scan, err := reader.ListNotes(t.Context(), tid, f, listquery.Sort{}, cursor, limit)
+		require.NoError(t, err)
+		if len(scan.Rows) < limit {
+			require.Nil(t, scan.Resume, "a company of three notes is read within the scan budget")
+		}
+		return scan.Rows
+	}
 	idsOf := func(rows []query.ConsignmentNoteView) []string {
 		out := make([]string, 0, len(rows))
 		for _, r := range rows {
@@ -71,33 +82,46 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 		}
 		return out
 	}
-	all, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{}, pagination.Cursor{}, 10)
-	require.NoError(t, err)
+	after := func(v query.ConsignmentNoteView) pagination.Cursor {
+		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+	}
+	all := list(query.NoteListFilter{}, pagination.Cursor{}, 10)
 	require.Equal(t, []string{n3.ID().String(), n2.ID().String(), n1.ID().String()}, idsOf(all), "newest first, this company only")
 
-	first, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{}, pagination.Cursor{}, 2)
-	require.NoError(t, err)
-	cur := pagination.Cursor{SortValue: first[1].CreatedAt, ID: first[1].ID}
-	next, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{}, cur, 2)
-	require.NoError(t, err)
-	require.Equal(t, []string{n1.ID().String()}, idsOf(next), "the page after the cursor, no repeat, no skip")
+	first := list(query.NoteListFilter{}, pagination.Cursor{}, 2)
+	require.Equal(t, []string{n1.ID().String()}, idsOf(list(query.NoteListFilter{}, after(first[1]), 2)), "the page after the cursor, no repeat, no skip")
 
-	dispatched, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{Status: "dispatched"}, pagination.Cursor{}, 10)
-	require.NoError(t, err)
-	require.Equal(t, []string{n2.ID().String()}, idsOf(dispatched))
+	require.Equal(t, []string{n2.ID().String()}, idsOf(list(query.NoteListFilter{Statuses: []string{"dispatched"}}, pagination.Cursor{}, 10)))
 
 	ofA := query.NoteListFilter{Leads: query.LeadFilter{Restricted: true, IDs: []string{leadA}}}
-	scoped, err := reader.ListNotes(t.Context(), tid, ofA, pagination.Cursor{}, 10)
-	require.NoError(t, err)
-	require.Equal(t, []string{n3.ID().String(), n1.ID().String()}, idsOf(scoped), "only the notes of the scope's leads, this company only")
-	scopedFirst, err := reader.ListNotes(t.Context(), tid, ofA, pagination.Cursor{}, 1)
-	require.NoError(t, err)
-	scopedNext, err := reader.ListNotes(t.Context(), tid, ofA, pagination.Cursor{SortValue: scopedFirst[0].CreatedAt, ID: scopedFirst[0].ID}, 1)
-	require.NoError(t, err)
-	require.Equal(t, []string{n1.ID().String()}, idsOf(scopedNext), "the scoped list pages on the same keyset")
-	none, err := reader.ListNotes(t.Context(), tid, query.NoteListFilter{Leads: query.LeadFilter{Restricted: true, IDs: []string{}}}, pagination.Cursor{}, 10)
-	require.NoError(t, err)
-	require.Empty(t, none, "a restricted filter with no lead matches nothing")
+	require.Equal(t, []string{n3.ID().String(), n1.ID().String()}, idsOf(list(ofA, pagination.Cursor{}, 10)), "only the notes of the scope's leads, this company only")
+	scopedFirst := list(ofA, pagination.Cursor{}, 1)
+	require.Equal(t, []string{n1.ID().String()}, idsOf(list(ofA, after(scopedFirst[0]), 1)), "the scoped list pages on the same keyset")
+	require.Empty(t, list(query.NoteListFilter{Leads: query.LeadFilter{Restricted: true, IDs: []string{}}}, pagination.Cursor{}, 10), "a restricted filter with no lead matches nothing")
+
+	// W3: every filter answers the same notes to a whole-company read and to a lead-bound one.
+	number := all[1].DocketNumber
+	require.Equal(t, "DOCKET-1", number)
+	from, before := base.Add(time.Minute), base.Add(2*time.Minute)
+	sent, notYet := base.Add(3*time.Minute), base.Add(4*time.Minute)
+	for name, tc := range map[string]struct {
+		filter query.NoteListFilter
+		want   []string
+	}{
+		"two statuses":                {query.NoteListFilter{Statuses: []string{"pending", "dispatched"}}, []string{n3.ID().String(), n2.ID().String(), n1.ID().String()}},
+		"a carrier":                   {query.NoteListFilter{Carriers: []string{"DTDC", "BlueDart"}}, []string{n3.ID().String(), n2.ID().String(), n1.ID().String()}},
+		"a carrier nobody used":       {query.NoteListFilter{Carriers: []string{"DTDC"}}, []string{}},
+		"a reason nothing failed for": {query.NoteListFilter{FailureReasons: []string{"damaged"}}, []string{}},
+		"a range of creation":         {query.NoteListFilter{CreatedFrom: &from, CreatedBefore: &before}, []string{n2.ID().String()}},
+		"a range of dispatch":         {query.NoteListFilter{DispatchedFrom: &sent, DispatchedBefore: &notYet}, []string{n2.ID().String()}},
+		"the start of a docket":       {query.NoteListFilter{Docket: "dock"}, []string{n2.ID().String()}},
+		"a docket nobody has":         {query.NoteListFilter{Docket: "zzz"}, []string{}},
+	} {
+		require.Equal(t, tc.want, idsOf(list(tc.filter, pagination.Cursor{}, 10)), name)
+		bound := tc.filter
+		bound.Leads = query.LeadFilter{Restricted: true, IDs: []string{leadA, leadB}}
+		require.Equal(t, tc.want, idsOf(list(bound, pagination.Cursor{}, 10)), name+", bound to leads")
+	}
 }
 
 // Both list statements are served by their own index under a custom AND a generic plan, for every scope
@@ -119,16 +143,16 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	tail := pgtest.Tail{Seed: "nt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("nt", 0)}
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`},
 		tail.Rows("dispatch.consignment_notes"))
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number)
 		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval
+		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval, 'D' || g
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number)
 		SELECT gen_random_uuid(), md5('nt' || (1 + g % 5))::uuid, gen_random_uuid(), md5('no' || (g % 2500))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval
+		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval, 'D' || g
 		FROM generate_series(1, 20000) g`)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, tail, "dispatch.consignment_notes") // and analysed
@@ -145,10 +169,57 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	}
 	own, team := leads(40), leads(3000)
 
-	company := pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPage")
+	// The company-wide list: each walk reads its own index under the scan budget, and a docket its own.
+	walkNamed := func(set map[string]any) map[string]any {
+		out := map[string]any{"walk_tenant": tenantID.String(), "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{},
+			"created_from": nil, "dispatched_from": nil, "dispatched_before": nil,
+			"scan_budget": pagination.ScanBudget, "page_size": 51, "has_residual": false,
+			"cursor_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String()}
+		maps.Copy(out, set)
+		return out
+	}
+	walk := func(name, statement, index string, set map[string]any) pgtest.SortGateRow {
+		return pgtest.SortGateRow{Name: name, Statement: pgtest.ShippedStatement(t, "sql/consignment_note_walks.sql", statement),
+			Named: walkNamed(set), Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
+			WantIndexes: []string{index}, ScanBudget: pagination.ScanBudget, StepsColumn: "scanned", PageReads: 51, MinMatched: 1,
+			WantIndexCond: map[string]string{index: "ROW(created_at, id) <"}}
+	}
+	nothing := walk("a carrier nobody used", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", map[string]any{"carriers": []string{"DTDC"}, "has_residual": true})
+	nothing.MinMatched, nothing.PageReads, nothing.ScanAtLeast = 0, 0, pagination.ScanBudget
+	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		walk("company", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", nil),
+		walk("a later page", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", map[string]any{"cursor_at": time.Now().UTC().AddDate(0, 0, -5), "cursor_id": uuid.NewString()}),
+		walk("a range of days", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", map[string]any{"created_from": time.Now().UTC().AddDate(0, 0, -9), "cursor_at": time.Now().UTC().AddDate(0, 0, -2), "cursor_id": uuid.Nil.String()}),
+		walk("one status", "WalkNotesOfStatusCreatedDesc", "idx_cn_tenant_status_created", map[string]any{"statuses": []string{"in_transit"}}),
+		nothing,
+	})
+	ids51 := make([]string, 51)
+	for i := range ids51 {
+		ids51[i] = uuid.NewString()
+	}
+	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		{Name: "the page's rows by id", Statement: pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesByIDs"),
+			Named: map[string]any{"tenant_id": tenantID.String(), "ids": ids51}, Tenant: tenantID.String(),
+			Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"consignment_notes_pkey"}},
+		{Name: "a docket", Statement: pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPageOfDocket"),
+			Named: map[string]any{"tenant_id": tenantID.String(), "docket": "d1234", "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{},
+				"created_from": nil, "created_before": nil, "dispatched_from": nil, "dispatched_before": nil,
+				"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max.String(), "row_limit": 51, "match_cap": 2000},
+			Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
+			WantIndexes: []string{"idx_dispatch_consignment_notes_tenant_docket"}, WantSorts: 1, SortBound: "the docket's matches", SortRows: 11, MinRows: 11},
+		{Name: "a docket's matches counted", Statement: pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "CountConsignmentNotesOfDocket"),
+			Named: map[string]any{"tenant_id": tenantID.String(), "docket": "d1234", "cap": 2001}, Tenant: tenantID.String(),
+			Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_dispatch_consignment_notes_tenant_docket"}},
+	})
+
 	ofLeads := pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPageOfLeads")
 	page := func(status string, lead []string) map[string]any {
-		named := map[string]any{"tenant_id": tenantID, "status": status,
+		statuses := []string{}
+		if status != "" {
+			statuses = append(statuses, status)
+		}
+		named := map[string]any{"tenant_id": tenantID, "statuses": statuses, "carriers": []string{}, "failure_reasons": []string{},
+			"created_from": nil, "created_before": nil, "dispatched_from": nil, "dispatched_before": nil, "docket": nil,
 			"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "row_limit": 51}
 		if lead != nil {
 			named["lead_ids"] = lead
@@ -161,8 +232,6 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 		named          map[string]any
 		custom, generc string // the only index each plan may read
 	}{
-		{"all scope", company, page("", nil), "idx_cn_tenant_created_keyset", "idx_cn_tenant_created_keyset"},
-		{"all scope, by status", company, page("in_transit", nil), "idx_cn_tenant_status_created", "idx_cn_tenant_created_keyset"},
 		// A restricted scope reads each of its leads' newest notes through the lead index, at most a page of
 		// them, under a custom and a generic plan alike: bounded by the scope, never a walk of the company's
 		// keyset filtered by lead (lane ST: a generic plan priced that walk as a few rows beside the tail).

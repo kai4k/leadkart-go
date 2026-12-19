@@ -55,7 +55,8 @@ func wireDispatch(deps hostDeps) dispatchapp.Application {
 			GetConsignmentNote:        dispatchquery.NewGetConsignmentNoteHandler(repo, noteReads...),
 			GetConsignmentNoteByOrder: dispatchquery.NewGetConsignmentNoteByOrderHandler(repo, noteReads...),
 			ListConsignmentNotes: dispatchquery.NewListConsignmentNotesPageHandler(
-				dispatchadapters.NewConsignmentNoteReader(pool, tx), bridges.NewLeadAssignments(tx), noteReads...),
+				dispatchadapters.NewConsignmentNoteReader(pool, tx), bridges.NewLeadAssignments(tx), newProductionHierarchyReader(tx),
+				crmadapters.NewLeadDirectory(pool, tx), bridges.CrmBusinessDay{Policy: ordersadapters.NewPolicyReplicaRepository(pool, tx)}, noteReads...),
 		},
 	}
 }

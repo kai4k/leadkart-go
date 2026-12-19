@@ -67,6 +67,7 @@ type ListConsignmentNotesResponse struct {
 	Items      []ConsignmentNoteDto `json:"items"`
 	HasMore    bool                 `json:"has_more"`
 	NextCursor string               `json:"next_cursor,omitempty"`
+	Sort       string               `json:"sort"`
 }
 
 // ----- Mutation requests + responses ---------------------------------------

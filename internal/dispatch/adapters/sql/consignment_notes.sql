@@ -23,7 +23,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
 FROM   dispatch.consignment_notes
 WHERE  id = $1;
 
@@ -35,36 +35,16 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1;
-
--- name: ListConsignmentNotesPage :many
--- The note list (C-3) of the whole company (dispatch, accounts: the all scope), newest first, keyset on
--- (created_at, id) DESC per ADR 0038. status '' = every status. The status filter stays a catch-all
--- term, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs the
--- shipped text under both plan modes and pins the index that serves each shape.
-SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
-       box_count, weight_grams, expected_delivery_at,
-       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
-       created_at, created_by_membership_id, customer_lead_id,
-       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
-       packed_at, withdrawn_at,
-       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    (sqlc.arg('status')::text = '' OR status = sqlc.arg('status'))
-AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  sqlc.arg('row_limit');
 
 -- name: ListConsignmentNotesPageOfLeads :many
 -- The note list (C-3) of a restricted caller (own or team orders scope, ADR 0076 N-9): only the notes
 -- whose order's customer lead is one of the scope's leads (RG2-I2). The lead ids are the ones the
 -- orders lists bind (bounded by the scope, never by the company's order history), and the note keeps
--- its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and status filter
--- as ListConsignmentNotesPage. Each lead's newest notes are read through idx_cn_tenant_lead_created,
+-- its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and filters
+-- as the company walks (consignment_note_walks.sql). Each lead's newest notes are read through idx_cn_tenant_lead_created,
 -- at most a page of them (a LATERAL with LIMIT), and the page is the newest of those: the read is bounded
 -- by the scope under a custom and a generic plan alike, never a walk of the company's keyset filtered by
 -- lead, which a generic plan priced as a few rows beside a tail of small companies and which reads the
@@ -81,7 +61,7 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
        n.packed_at, n.withdrawn_at,
        n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
-       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key
 FROM   (SELECT DISTINCT unnest(sqlc.arg('lead_ids')::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
@@ -91,16 +71,76 @@ CROSS  JOIN LATERAL (
                 c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
                 c.packed_at, c.withdrawn_at,
                 c.pending_repack_packed_at, c.pending_repack_carrier_name, c.pending_repack_box_count, c.pending_repack_weight_grams,
-                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id
+                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id, c.docket_number_key
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = sqlc.arg('tenant_id')
          AND    c.customer_lead_id = l.lead_id
-         AND    (sqlc.arg('status')::text = '' OR c.status = sqlc.arg('status'))
+         AND    (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
+         AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
+         AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+         AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
+         AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
+         AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
+         AND    (sqlc.narg('dispatched_before')::timestamptz IS NULL OR c.dispatched_at < sqlc.narg('dispatched_before')::timestamptz)
+         AND    (sqlc.narg('docket')::text IS NULL
+                 OR (c.docket_number_key >= lower(sqlc.narg('docket')::text) AND c.docket_number_key < lower(sqlc.narg('docket')::text) || chr(1114111)))
          AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
          ORDER  BY c.created_at DESC, c.id DESC
          LIMIT  sqlc.arg('row_limit')) n
 ORDER  BY n.created_at DESC, n.id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ListConsignmentNotesPageOfDocket :many
+-- The note list searched by docket across the whole company: the prefix range of idx_dispatch_consignment_notes_tenant_docket
+-- first (its LIMIT also keeps the planner from walking the company's keyset instead), then the other filters and the newest page.
+-- The read is the docket's matches: CountConsignmentNotesOfDocket refuses a search over more of them than match_cap.
+SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       FROM   dispatch.consignment_notes
+       WHERE  tenant_id = sqlc.arg('tenant_id')
+       AND    docket_number_key >= lower(sqlc.arg('docket')::text)
+       AND    docket_number_key < lower(sqlc.arg('docket')::text) || chr(1114111)
+       LIMIT  sqlc.arg('match_cap')) c
+WHERE  (cardinality(sqlc.arg('statuses')::text[]) = 0 OR c.status = ANY(sqlc.arg('statuses')::text[]))
+AND    (cardinality(sqlc.arg('carriers')::text[]) = 0 OR c.carrier_name = ANY(sqlc.arg('carriers')::text[]))
+AND    (cardinality(sqlc.arg('failure_reasons')::text[]) = 0 OR c.failure_reason = ANY(sqlc.arg('failure_reasons')::text[]) OR c.dispatch_failure_code = ANY(sqlc.arg('failure_reasons')::text[]))
+AND    (sqlc.narg('created_from')::timestamptz IS NULL OR c.created_at >= sqlc.narg('created_from')::timestamptz)
+AND    (sqlc.narg('created_before')::timestamptz IS NULL OR c.created_at < sqlc.narg('created_before')::timestamptz)
+AND    (sqlc.narg('dispatched_from')::timestamptz IS NULL OR c.dispatched_at >= sqlc.narg('dispatched_from')::timestamptz)
+AND    (sqlc.narg('dispatched_before')::timestamptz IS NULL OR c.dispatched_at < sqlc.narg('dispatched_before')::timestamptz)
+AND    (c.created_at, c.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY c.created_at DESC, c.id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListConsignmentNotesByIDs :many
+-- The rows of the keys a walk answered, one probe of the primary key per id: written as id = ANY, the generic plan
+-- walked the company's lead index instead.
+SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
+       n.box_count, n.weight_grams, n.expected_delivery_at,
+       n.dispatched_at, n.in_transit_at, n.delivered_at, n.failed_at, n.failure_reason,
+       n.created_at, n.created_by_membership_id, n.customer_lead_id,
+       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
+       n.packed_at, n.withdrawn_at,
+       n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key
+FROM   unnest(sqlc.arg('ids')::uuid[]) AS wanted(note_id)
+CROSS  JOIN LATERAL (SELECT * FROM dispatch.consignment_notes c
+                     WHERE  c.id = wanted.note_id AND c.tenant_id = sqlc.arg('tenant_id')
+                     LIMIT  1) n;
 
 -- name: GetConsignmentNoteByIDForUpdate :one
 -- Row-locks the note for the UpdateFn transaction so concurrent status
@@ -112,7 +152,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE;
@@ -148,3 +188,13 @@ UPDATE dispatch.consignment_notes SET
     pending_repack_expected_delivery_at = $24,
     pending_repack_by_membership_id     = $25
 WHERE id = $1;
+
+-- name: CountConsignmentNotesOfDocket :one
+-- How many notes of the company a docket search matches, counted no further than cap: the search is refused over it.
+SELECT count(*)::bigint
+FROM  (SELECT 1
+       FROM   dispatch.consignment_notes
+       WHERE  tenant_id = sqlc.arg('tenant_id')
+       AND    docket_number_key >= lower(sqlc.arg('docket')::text)
+       AND    docket_number_key < lower(sqlc.arg('docket')::text) || chr(1114111)
+       LIMIT  sqlc.arg('cap')) m;

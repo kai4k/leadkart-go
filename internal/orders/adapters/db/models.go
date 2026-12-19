@@ -329,6 +329,7 @@ type DispatchConsignmentNote struct {
 	PendingRepackWeightGrams        *int64
 	PendingRepackExpectedDeliveryAt pgtype.Timestamptz
 	PendingRepackByMembershipID     pgtype.UUID
+	DocketNumberKey                 *string
 }
 
 // An order cancelled before its consignment note existed (apply credit plan 2 T8): a late create of that order's note lands failed. Recorded once under the order's note lock; never changed or deleted. Tenant-scoped, FORCE RLS.

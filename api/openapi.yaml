@@ -6900,13 +6900,31 @@ paths:
         none, or when the order is outside the caller's orders scope). `order_id` with any list
         parameter (`status`, `cursor`, `page_size`, even empty) is 400 `invalid_filter`.
 
-        Without `order_id`: the list of notes, newest first (keyset on `(created_at, id)` DESC,
-        ADR 0038), optionally of one `status`. A note follows its order's lead scope (ADR 0076 N-9):
+        Without `order_id`: the list of notes on the shared list grammar (ADR 0089): `sort` (`created:desc`, newest
+        first, then id; the answer's `sort` is the one applied). Filters, all combining: `status`, `carrier`,
+        `failure_reason` (each repeatable; `failure_reason` matches the reason as recorded, a courier's words or a
+        refusal code); `created_from` / `created_to`, `dispatched_from` / `dispatched_to` (the company's business days,
+        both inclusive); `owner` (repeatable) / `team`, the order's lead owner (inside the caller's scope; `owner=none`
+        is refused); `docket` (starts-with, any case, at least 3 characters); `customer` (starts-with over the
+        customer's name, at least 3 characters; `400 customer_query_too_broad` over too many). A `docket` start that matches more than
+        2000 notes is `400 search_too_broad`. The company-wide list is a
+        walk under the list scan budget (1,000 index rows a request): under a sparse filter a page may be short, even
+        empty, with `has_more: true`; keep asking while `has_more` is true. A note follows its order's lead scope
+        (ADR 0076 N-9):
         `orders.orders.read_all` (dispatch, accounts, owners) lists every note of the company,
         `read_team` the notes of the orders of the caller's team's leads, otherwise those of the
         caller's own leads; a note outside the scope is not listed. A read, never `204`. Gate
         `dispatch.consignment_notes.read`.
+      x-list-key: dispatch.consignment_notes
       parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc']
+            default: 'created:desc'
         - name: order_id
           in: query
           required: false
@@ -6914,8 +6932,20 @@ paths:
         - name: status
           in: query
           required: false
-          schema: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] }
+          style: form
+          explode: true
+          schema: { type: array, items: { type: string, enum: [pending, dispatching, dispatch_failed, dispatched, in_transit, delivered, failed, withdrawn] } }
           description: "List only (with `order_id`: 400 `invalid_filter`). Any other value is 400 `invalid_status_filter`."
+        - { name: carrier, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string } } }
+        - { name: failure_reason, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string } } }
+        - { name: owner, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string } } }
+        - { name: created_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: created_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: dispatched_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: dispatched_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: team, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: docket, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - $ref: '#/components/parameters/XTenantId'
@@ -6929,7 +6959,7 @@ paths:
                 oneOf:
                   - { $ref: '#/components/schemas/ConsignmentNoteDto' }
                   - { $ref: '#/components/schemas/ListConsignmentNotesResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -17468,6 +17498,7 @@ components:
         items:       { type: array, items: { $ref: '#/components/schemas/ConsignmentNoteDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, enum: ['created:desc'], description: 'The sort applied.' }
 
     ConsignmentNoteDto:
       type: object

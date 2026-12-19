@@ -11,6 +11,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countConsignmentNotesOfDocket = `-- name: CountConsignmentNotesOfDocket :one
+SELECT count(*)::bigint
+FROM  (SELECT 1
+       FROM   dispatch.consignment_notes
+       WHERE  tenant_id = $1
+       AND    docket_number_key >= lower($2::text)
+       AND    docket_number_key < lower($2::text) || chr(1114111)
+       LIMIT  $3) m
+`
+
+type CountConsignmentNotesOfDocketParams struct {
+	TenantID pgtype.UUID
+	Docket   string
+	Cap      int32
+}
+
+// How many notes of the company a docket search matches, counted no further than cap: the search is refused over it.
+func (q *Queries) CountConsignmentNotesOfDocket(ctx context.Context, arg CountConsignmentNotesOfDocketParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countConsignmentNotesOfDocket, arg.TenantID, arg.Docket, arg.Cap)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getConsignmentNoteByID = `-- name: GetConsignmentNoteByID :one
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
@@ -19,7 +43,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 `
@@ -58,6 +82,7 @@ func (q *Queries) GetConsignmentNoteByID(ctx context.Context, id pgtype.UUID) (D
 		&i.PendingRepackWeightGrams,
 		&i.PendingRepackExpectedDeliveryAt,
 		&i.PendingRepackByMembershipID,
+		&i.DocketNumberKey,
 	)
 	return i, err
 }
@@ -70,7 +95,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
 FROM   dispatch.consignment_notes
 WHERE  id = $1
 FOR UPDATE
@@ -112,6 +137,7 @@ func (q *Queries) GetConsignmentNoteByIDForUpdate(ctx context.Context, id pgtype
 		&i.PendingRepackWeightGrams,
 		&i.PendingRepackExpectedDeliveryAt,
 		&i.PendingRepackByMembershipID,
+		&i.DocketNumberKey,
 	)
 	return i, err
 }
@@ -124,7 +150,7 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
 FROM   dispatch.consignment_notes
 WHERE  order_id = $1
 `
@@ -163,6 +189,7 @@ func (q *Queries) GetConsignmentNoteByOrderID(ctx context.Context, orderID pgtyp
 		&i.PendingRepackWeightGrams,
 		&i.PendingRepackExpectedDeliveryAt,
 		&i.PendingRepackByMembershipID,
+		&i.DocketNumberKey,
 	)
 	return i, err
 }
@@ -232,7 +259,81 @@ func (q *Queries) InsertConsignmentNote(ctx context.Context, arg InsertConsignme
 	return err
 }
 
-const listConsignmentNotesPage = `-- name: ListConsignmentNotesPage :many
+const listConsignmentNotesByIDs = `-- name: ListConsignmentNotesByIDs :many
+SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
+       n.box_count, n.weight_grams, n.expected_delivery_at,
+       n.dispatched_at, n.in_transit_at, n.delivered_at, n.failed_at, n.failure_reason,
+       n.created_at, n.created_by_membership_id, n.customer_lead_id,
+       n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
+       n.packed_at, n.withdrawn_at,
+       n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key
+FROM   unnest($1::uuid[]) AS wanted(note_id)
+CROSS  JOIN LATERAL (SELECT id, tenant_id, order_id, status, carrier_name, docket_number, box_count, weight_grams, expected_delivery_at, dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason, created_at, created_by_membership_id, customer_lead_id, dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at, packed_at, withdrawn_at, pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams, pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key FROM dispatch.consignment_notes c
+                     WHERE  c.id = wanted.note_id AND c.tenant_id = $2
+                     LIMIT  1) n
+`
+
+type ListConsignmentNotesByIDsParams struct {
+	Ids      []pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+// The rows of the keys a walk answered, one probe of the primary key per id: written as id = ANY, the generic plan
+// walked the company's lead index instead.
+func (q *Queries) ListConsignmentNotesByIDs(ctx context.Context, arg ListConsignmentNotesByIDsParams) ([]DispatchConsignmentNote, error) {
+	rows, err := q.db.Query(ctx, listConsignmentNotesByIDs, arg.Ids, arg.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DispatchConsignmentNote
+	for rows.Next() {
+		var i DispatchConsignmentNote
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.OrderID,
+			&i.Status,
+			&i.CarrierName,
+			&i.DocketNumber,
+			&i.BoxCount,
+			&i.WeightGrams,
+			&i.ExpectedDeliveryAt,
+			&i.DispatchedAt,
+			&i.InTransitAt,
+			&i.DeliveredAt,
+			&i.FailedAt,
+			&i.FailureReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.CustomerLeadID,
+			&i.DispatchAttemptID,
+			&i.DispatchRequestedAt,
+			&i.DispatchRequestedBy,
+			&i.DispatchFailureCode,
+			&i.DispatchFailedAt,
+			&i.PackedAt,
+			&i.WithdrawnAt,
+			&i.PendingRepackPackedAt,
+			&i.PendingRepackCarrierName,
+			&i.PendingRepackBoxCount,
+			&i.PendingRepackWeightGrams,
+			&i.PendingRepackExpectedDeliveryAt,
+			&i.PendingRepackByMembershipID,
+			&i.DocketNumberKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConsignmentNotesPageOfDocket = `-- name: ListConsignmentNotesPageOfDocket :many
 SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        box_count, weight_grams, expected_delivery_at,
        dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
@@ -240,31 +341,63 @@ SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
        dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
        packed_at, withdrawn_at,
        pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
-       pending_repack_expected_delivery_at, pending_repack_by_membership_id
-FROM   dispatch.consignment_notes
-WHERE  tenant_id = $1
-AND    ($2::text = '' OR status = $2)
-AND    (created_at, id) < ($3::timestamptz, $4::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  $5
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+FROM  (SELECT id, tenant_id, order_id, status, carrier_name, docket_number,
+       box_count, weight_grams, expected_delivery_at,
+       dispatched_at, in_transit_at, delivered_at, failed_at, failure_reason,
+       created_at, created_by_membership_id, customer_lead_id,
+       dispatch_attempt_id, dispatch_requested_at, dispatch_requested_by, dispatch_failure_code, dispatch_failed_at,
+       packed_at, withdrawn_at,
+       pending_repack_packed_at, pending_repack_carrier_name, pending_repack_box_count, pending_repack_weight_grams,
+       pending_repack_expected_delivery_at, pending_repack_by_membership_id, docket_number_key
+       FROM   dispatch.consignment_notes
+       WHERE  tenant_id = $1
+       AND    docket_number_key >= lower($2::text)
+       AND    docket_number_key < lower($2::text) || chr(1114111)
+       LIMIT  $3) c
+WHERE  (cardinality($4::text[]) = 0 OR c.status = ANY($4::text[]))
+AND    (cardinality($5::text[]) = 0 OR c.carrier_name = ANY($5::text[]))
+AND    (cardinality($6::text[]) = 0 OR c.failure_reason = ANY($6::text[]) OR c.dispatch_failure_code = ANY($6::text[]))
+AND    ($7::timestamptz IS NULL OR c.created_at >= $7::timestamptz)
+AND    ($8::timestamptz IS NULL OR c.created_at < $8::timestamptz)
+AND    ($9::timestamptz IS NULL OR c.dispatched_at >= $9::timestamptz)
+AND    ($10::timestamptz IS NULL OR c.dispatched_at < $10::timestamptz)
+AND    (c.created_at, c.id) < ($11::timestamptz, $12::uuid)
+ORDER  BY c.created_at DESC, c.id DESC
+LIMIT  $13
 `
 
-type ListConsignmentNotesPageParams struct {
-	TenantID        pgtype.UUID
-	Status          string
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+type ListConsignmentNotesPageOfDocketParams struct {
+	TenantID         pgtype.UUID
+	Docket           string
+	MatchCap         int32
+	Statuses         []string
+	Carriers         []string
+	FailureReasons   []string
+	CreatedFrom      pgtype.Timestamptz
+	CreatedBefore    pgtype.Timestamptz
+	DispatchedFrom   pgtype.Timestamptz
+	DispatchedBefore pgtype.Timestamptz
+	CursorCreatedAt  pgtype.Timestamptz
+	CursorID         pgtype.UUID
+	RowLimit         int32
 }
 
-// The note list (C-3) of the whole company (dispatch, accounts: the all scope), newest first, keyset on
-// (created_at, id) DESC per ADR 0038. status ” = every status. The status filter stays a catch-all
-// term, so a filtered page is not guaranteed its own index under a generic plan: the plan test runs the
-// shipped text under both plan modes and pins the index that serves each shape.
-func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignmentNotesPageParams) ([]DispatchConsignmentNote, error) {
-	rows, err := q.db.Query(ctx, listConsignmentNotesPage,
+// The note list searched by docket across the whole company: the prefix range of idx_dispatch_consignment_notes_tenant_docket
+// first (its LIMIT also keeps the planner from walking the company's keyset instead), then the other filters and the newest page.
+// The read is the docket's matches: CountConsignmentNotesOfDocket refuses a search over more of them than match_cap.
+func (q *Queries) ListConsignmentNotesPageOfDocket(ctx context.Context, arg ListConsignmentNotesPageOfDocketParams) ([]DispatchConsignmentNote, error) {
+	rows, err := q.db.Query(ctx, listConsignmentNotesPageOfDocket,
 		arg.TenantID,
-		arg.Status,
+		arg.Docket,
+		arg.MatchCap,
+		arg.Statuses,
+		arg.Carriers,
+		arg.FailureReasons,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.DispatchedFrom,
+		arg.DispatchedBefore,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -307,6 +440,7 @@ func (q *Queries) ListConsignmentNotesPage(ctx context.Context, arg ListConsignm
 			&i.PendingRepackWeightGrams,
 			&i.PendingRepackExpectedDeliveryAt,
 			&i.PendingRepackByMembershipID,
+			&i.DocketNumberKey,
 		); err != nil {
 			return nil, err
 		}
@@ -326,7 +460,7 @@ SELECT n.id, n.tenant_id, n.order_id, n.status, n.carrier_name, n.docket_number,
        n.dispatch_attempt_id, n.dispatch_requested_at, n.dispatch_requested_by, n.dispatch_failure_code, n.dispatch_failed_at,
        n.packed_at, n.withdrawn_at,
        n.pending_repack_packed_at, n.pending_repack_carrier_name, n.pending_repack_box_count, n.pending_repack_weight_grams,
-       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id
+       n.pending_repack_expected_delivery_at, n.pending_repack_by_membership_id, n.docket_number_key
 FROM   (SELECT DISTINCT unnest($1::uuid[]) AS lead_id) l
 CROSS  JOIN LATERAL (
          SELECT c.id, c.tenant_id, c.order_id, c.status, c.carrier_name, c.docket_number,
@@ -336,32 +470,47 @@ CROSS  JOIN LATERAL (
                 c.dispatch_attempt_id, c.dispatch_requested_at, c.dispatch_requested_by, c.dispatch_failure_code, c.dispatch_failed_at,
                 c.packed_at, c.withdrawn_at,
                 c.pending_repack_packed_at, c.pending_repack_carrier_name, c.pending_repack_box_count, c.pending_repack_weight_grams,
-                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id
+                c.pending_repack_expected_delivery_at, c.pending_repack_by_membership_id, c.docket_number_key
          FROM   dispatch.consignment_notes c
          WHERE  c.tenant_id = $2
          AND    c.customer_lead_id = l.lead_id
-         AND    ($3::text = '' OR c.status = $3)
-         AND    (c.created_at, c.id) < ($4::timestamptz, $5::uuid)
+         AND    (cardinality($3::text[]) = 0 OR c.status = ANY($3::text[]))
+         AND    (cardinality($4::text[]) = 0 OR c.carrier_name = ANY($4::text[]))
+         AND    (cardinality($5::text[]) = 0 OR c.failure_reason = ANY($5::text[]) OR c.dispatch_failure_code = ANY($5::text[]))
+         AND    ($6::timestamptz IS NULL OR c.created_at >= $6::timestamptz)
+         AND    ($7::timestamptz IS NULL OR c.created_at < $7::timestamptz)
+         AND    ($8::timestamptz IS NULL OR c.dispatched_at >= $8::timestamptz)
+         AND    ($9::timestamptz IS NULL OR c.dispatched_at < $9::timestamptz)
+         AND    ($10::text IS NULL
+                 OR (c.docket_number_key >= lower($10::text) AND c.docket_number_key < lower($10::text) || chr(1114111)))
+         AND    (c.created_at, c.id) < ($11::timestamptz, $12::uuid)
          ORDER  BY c.created_at DESC, c.id DESC
-         LIMIT  $6) n
+         LIMIT  $13) n
 ORDER  BY n.created_at DESC, n.id DESC
-LIMIT  $6
+LIMIT  $13
 `
 
 type ListConsignmentNotesPageOfLeadsParams struct {
-	LeadIds         []pgtype.UUID
-	TenantID        pgtype.UUID
-	Status          string
-	CursorCreatedAt pgtype.Timestamptz
-	CursorID        pgtype.UUID
-	RowLimit        int32
+	LeadIds          []pgtype.UUID
+	TenantID         pgtype.UUID
+	Statuses         []string
+	Carriers         []string
+	FailureReasons   []string
+	CreatedFrom      pgtype.Timestamptz
+	CreatedBefore    pgtype.Timestamptz
+	DispatchedFrom   pgtype.Timestamptz
+	DispatchedBefore pgtype.Timestamptz
+	Docket           *string
+	CursorCreatedAt  pgtype.Timestamptz
+	CursorID         pgtype.UUID
+	RowLimit         int32
 }
 
 // The note list (C-3) of a restricted caller (own or team orders scope, ADR 0076 N-9): only the notes
 // whose order's customer lead is one of the scope's leads (RG2-I2). The lead ids are the ones the
 // orders lists bind (bounded by the scope, never by the company's order history), and the note keeps
-// its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and status filter
-// as ListConsignmentNotesPage. Each lead's newest notes are read through idx_cn_tenant_lead_created,
+// its order's lead in customer_lead_id, so no order id is read or bound. Same keyset and filters
+// as the company walks (consignment_note_walks.sql). Each lead's newest notes are read through idx_cn_tenant_lead_created,
 // at most a page of them (a LATERAL with LIMIT), and the page is the newest of those: the read is bounded
 // by the scope under a custom and a generic plan alike, never a walk of the company's keyset filtered by
 // lead, which a generic plan priced as a few rows beside a tail of small companies and which reads the
@@ -375,7 +524,14 @@ func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListC
 	rows, err := q.db.Query(ctx, listConsignmentNotesPageOfLeads,
 		arg.LeadIds,
 		arg.TenantID,
-		arg.Status,
+		arg.Statuses,
+		arg.Carriers,
+		arg.FailureReasons,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.DispatchedFrom,
+		arg.DispatchedBefore,
+		arg.Docket,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -418,6 +574,7 @@ func (q *Queries) ListConsignmentNotesPageOfLeads(ctx context.Context, arg ListC
 			&i.PendingRepackWeightGrams,
 			&i.PendingRepackExpectedDeliveryAt,
 			&i.PendingRepackByMembershipID,
+			&i.DocketNumberKey,
 		); err != nil {
 			return nil, err
 		}

@@ -66,7 +66,7 @@ func TestNotes_NameTheirOrderAndCustomerInOneReadPerPage(t *testing.T) {
 	rows[0].CustomerLeadID, rows[1].CustomerLeadID, rows[2].CustomerLeadID = "lead-a", "lead-b", "lead-a"
 	orders := &orderNumbers{byOrder: map[string]string{"o-0": "SO-0412", "o-1": "SO-0413"}}
 	leads := &leadNames{byLead: map[string]string{"lead-a": "Gupta Pharma"}}
-	page, err := query.NewListConsignmentNotesPageHandler(&fakeNotes{rows: rows}, leadsOf{}, query.WithNames(orders, leads)).
+	page, err := query.NewListConsignmentNotesPageHandler(&fakeNotes{rows: rows}, leadsOf{}, teamOf{}, &customersNamed{}, istDay{}, query.WithNames(orders, leads)).
 		Handle(t.Context(), query.ListConsignmentNotesPageQuery{TenantID: tidT, PageSize: 10, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, 1, orders.calls)

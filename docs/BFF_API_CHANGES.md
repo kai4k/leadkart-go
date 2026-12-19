@@ -1699,6 +1699,13 @@ Every cursor the API issues now carries the list it came from and the company it
 
 `POST /api/v1/inventory/products/deactivations` and `/reactivations`, body `{ "product_ids": [] }` (1 to 200), gate `inventory.catalog.manage`, answer `{ "changed": 2, "skipped": [{ "product_id": "…", "code": "unchanged" | "product_not_found" }] }`. 400 `invalid_selection`, `invalid_id`, `too_many_products`. Send `X-Command-Id`: a retry replays the answer. A 500 may have changed some of them; sending the call again is safe.
 
+### 5bf. Dispatch list filters (W3 lists 5)
+
+- **`GET /dispatch/consignment-notes` is on the list grammar** (key `dispatch.consignment_notes`): `sort` (`created:desc`; the answer carries `sort`). New filters: `status` is now repeatable and takes `withdrawn`; `carrier`, `failure_reason` (repeatable; matches the reason as recorded, a courier's words or a refusal code); `created_from` / `created_to`, `dispatched_from` / `dispatched_to` (business days, inclusive); `owner` (repeatable) / `team` (`owner=none` is refused); `docket` and `customer` (starts-with, at least 3 characters).
+- **Keep asking while `has_more` is true**: under a sparse filter a page may be short or empty.
+- A bad query now answers the shared codes (`invalid_sort`, `invalid_filter`, `too_many_values`, `invalid_created_from`, …). A customer text that matches too many leads answers `customer_query_too_broad`; a docket start that matches more than 2,000 notes answers `search_too_broad` (type more of it).
+- `?order_id=` still refuses every list parameter.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
