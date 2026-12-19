@@ -184,7 +184,7 @@ func MiddlewareWithOversize(store Store, now func() time.Time, ttl time.Duration
 			// Request Entity Too Large via its sentinel error so
 			// the response shape stays correct). We always rebuild
 			// r.Body afterwards so downstream handlers can decode it.
-			r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+			r.Body = http.MaxBytesReader(w, r.Body, cfg.limitOf(r))
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
 				// MaxBytesReader's sentinel produces a 413 on the

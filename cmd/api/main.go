@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -55,6 +56,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
@@ -194,7 +196,8 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	}
 	logger.InfoContext(ctx, "postgres connected")
 	// ADR 0091: production does not start on a bucket that would not keep the documents.
-	if _, err := wireObjectStore(ctx, cfg); err != nil {
+	objectStore, err := wireObjectStore(ctx, cfg)
+	if err != nil {
 		return err
 	}
 
@@ -296,6 +299,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
 			withImports(importing.Imports),
+			withDocuments(wireDocuments(deps, objectStore)),
 			withBulkImports(wiring.BulkImport))),
 		"leadkart-api",
 	)
@@ -399,8 +403,16 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		AccountKeyer:        httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
 		PersonLimitedRoutes: tokenLimitedRoutes,
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
-		IdempotencyOversize: bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes())),
+		IdempotencyOversize: answerOversized(documentsports.AnswerOversized, bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes()))),
+		RouteBodyLimits:     map[string]int64{documentsports.UploadRoute: documentsports.UploadBodyLimit},
 		MemberKey:           authn.MemberKey(verifier),
 		RefusalAudit:        refusals,
 	})), nil
+}
+
+// answerOversized is the first of the routes' own answers to an oversized body.
+func answerOversized(answers ...idempotency.OversizeAnswer) idempotency.OversizeAnswer {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		return slices.ContainsFunc(answers, func(answer idempotency.OversizeAnswer) bool { return answer(w, r) })
+	}
 }

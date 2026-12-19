@@ -36,6 +36,8 @@ import (
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	homequery "github.com/leadkart/leadkart-go/internal/home/app/query"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	identityapp "github.com/leadkart/leadkart-go/internal/identity/app"
@@ -133,6 +135,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	purchase := purchaseapp.Application{Now: time.Now, Commands: purchaseapp.Commands{ImportSuppliers: &purchasecommand.ImportSuppliersHandler{}, ImportOpeningPayables: &purchasecommand.ImportOpeningPayablesHandler{}}}
 	purchaseports.AddRoutes(mux, log, purchase, verifier, validator)
 	importsports.AddRoutes(mux, log, importsapp.Application{}, verifier, validator)
+	documentsports.AddRoutes(mux, log, documentsapp.Application{}, verifier, validator)
 	homeports.AddRoutes(mux, log, homequery.SummaryHandler{}, nil, homequery.ApprovalQueueHandler{}, nil, verifier, validator)
 	// The Home serves GET /data-completeness only when wired (cmd/api buildHomeApp): mounted wired, as in production
 	dataCompleteness := homequery.NewCompletenessHandler(homequery.CompletenessDeps{Counters: []homequery.CompletenessCounter{noGaps{}}, ToFix: noGaps{}, Company: noGaps{}})

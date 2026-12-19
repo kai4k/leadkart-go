@@ -232,6 +232,8 @@ tags:
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
   - name: home
     description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
+  - name: documents
+    description: Documents - the printed letterhead images and, later, the documents rendered and shared from them (ADR 0091)
   - name: imports
     description: The import log - one line per bulk import of a company (who, which file, how many created and failed, running, done or stopped), fed by each kind's chunk events (ADR 0080)
 
@@ -13609,6 +13611,90 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/files:
+    post:
+      tags: [documents]
+      summary: Upload a letterhead image
+      description: |
+        Keeps one picture for the printed letterhead: `purpose` `letterhead_logo` or `signature`. `file` is a
+        PNG or JPEG of at most 1 MB and 4096 px a side. It is re-encoded as PNG (its metadata is dropped) and
+        archived; it is never changed or deleted. Requires `company_settings.manage`. The body may be 1 MB
+        plus 64 KB of multipart envelope; every other route keeps the 1 MiB cap. An `X-Command-Id` replay is
+        matched on the raw body, so a retry must send the same bytes, multipart boundary included.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [purpose, file]
+              properties:
+                purpose: { type: string, enum: [letterhead_logo, signature] }
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: The new file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '413': { description: "`file_too_large`: the picture, or its PNG copy, is over 1 MB", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.purpose` is `invalid`; `errors.file` is `required`, `unsupported_type`, `too_many_pixels` or `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/files/{fileId}:
+    get:
+      tags: [documents]
+      summary: One uploaded image's metadata
+      description: Requires `company_settings.read` or `company_settings.manage`.
+      x-required-permissions: [company_settings.read, company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/FileId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`file_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/files/{fileId}/contents:
+    get:
+      tags: [documents]
+      summary: One uploaded image's bytes
+      description: |
+        The PNG itself (`Cache-Control: private, max-age=0`). Requires `company_settings.read` or
+        `company_settings.manage`.
+      x-required-permissions: [company_settings.read, company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/FileId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The picture
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`file_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -13637,6 +13723,12 @@ components:
         ends it). On a login it is trusted on, the browser counts its wrong passwords and codes on its own
         row, so a stranger's wrong guesses never lock it; on every other login it counts on the login.
       schema: { type: string }
+
+    FileId:
+      name: fileId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
 
     XCommandId:
       name: X-Command-Id
@@ -14107,6 +14199,25 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    FileCreated:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    FileDto:
+      type: object
+      required: [id, purpose, content_type, size_bytes, width, height, sha256, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        purpose: { type: string, enum: [letterhead_logo, signature] }
+        content_type: { type: string, enum: [image/png] }
+        size_bytes: { type: integer, format: int64 }
+        width: { type: integer }
+        height: { type: integer }
+        sha256: { type: string, description: hex }
+        created_at: { type: string, format: date-time }
+
     # ===== Errors ======================================================
     StatusCounts:
       type: object

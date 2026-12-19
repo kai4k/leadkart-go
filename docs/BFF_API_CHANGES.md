@@ -1773,6 +1773,13 @@ OpenAPI is the contract; this is what the web must do:
 - **Notifications:** new category `marketplace_allowance`, target `{kind: "marketplace"}` (no id; the notice opens the marketplace). Told to the company's administrators and every holder of `marketplace.leads.purchase`, one notice each, by the purchase that crosses the line: the free allowance reaches a fifth of its total, rounded up ("N of M free leads are left"; 3 free leads warn at 1 left); the allowance is used up ("Your free lead allowance is used up"); the day's cap is reached ("You have reached today's lead limit"). An unlimited allowance warns of nothing. Label and icon the category in the inbox.
 
 
+## 5bl. Letterhead image uploads (branch `feat/w1-documents`; documents module, ADR 0091)
+
+| Endpoint | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `POST /api/v1/files` | New. `multipart/form-data` with `purpose` (`letterhead_logo`, `signature`) and `file` (PNG or JPEG, at most 1 MB, 4096 px a side). Stored as a PNG copy. Needs `company_settings.manage`. | 201 `{id}`; 413 `file_too_large`; 422 `validation_failed` (`errors.file`: `required`, `unsupported_type`, `too_many_pixels`, `invalid`; `errors.purpose`: `invalid`) | Upload through the proxy as `FormData` (`api.postForm`). Allow 1 MB plus 64 KB of envelope on this one route. Retry with the same bytes (the same multipart boundary) when reusing an `X-Command-Id`. |
+| `GET /api/v1/files/{fileId}` and `/contents` (the plan wrote `/content`; the URL gate asks for a plural segment) | New. Metadata, and the PNG itself. Needs `company_settings.read` or `.manage`. | 200; 404 `file_not_found` | Show the PNG through the BFF route `/open/files/{id}/content`: an `<img>` cannot send the proxy's context header. |
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

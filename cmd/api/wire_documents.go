@@ -29,3 +29,8 @@ func wireObjectStore(ctx context.Context, cfg config.AppConfig) (documentsapp.Ob
 	}
 	return store, nil
 }
+
+// wireDocuments composes the documents module over store.
+func wireDocuments(deps hostDeps, store documentsapp.ObjectStore) documentsapp.Application {
+	return documentsapp.New(documentsadapters.NewFileRepository(deps.Tx), store, deps.Now)
+}

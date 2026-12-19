@@ -34,6 +34,8 @@ import (
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	homeports "github.com/leadkart/leadkart-go/internal/home/ports"
 	importsapp "github.com/leadkart/leadkart-go/internal/imports/app"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
@@ -97,6 +99,9 @@ func newServer(
 	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
+	if cfg.documents != nil {
+		documentsports.AddRoutes(mux, log, *cfg.documents, verifier, validator)
+	}
 	if cfg.purchase != nil {
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator)
 	}
@@ -156,6 +161,7 @@ type serverConfig struct {
 	home        *homeWiring
 	purchase    *purchaseapp.Application
 	imports     *importsapp.Application
+	documents   *documentsapp.Application
 	bulkBudget  bulkimporthttp.Limiter
 	routes      *routeIndex
 	// stepUp is the scope gate of the staff two-step sign-in (nil: off, the test trees).
@@ -177,6 +183,12 @@ func withHome(h homeWiring) serverOption {
 // it stay as they are.
 func withPurchase(a purchaseapp.Application) serverOption {
 	return func(c *serverConfig) { c.purchase = &a }
+}
+
+// withDocuments serves the documents module (uploaded letterhead images, ADR 0091). An option, like
+// Purchase, so the test servers that build the tree without it stay as they are.
+func withDocuments(a documentsapp.Application) serverOption {
+	return func(c *serverConfig) { c.documents = &a }
 }
 
 // withImports serves the import log (GET /api/v1/imports, ADR 0080). An option, like Purchase, so the
