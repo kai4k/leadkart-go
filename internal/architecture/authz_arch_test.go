@@ -61,6 +61,12 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/email-change-requests/{requestId}/approve": "ADR 0078: decided by authority.MayManageCredentials inside the command, under the tenant lock",
 	"POST /api/v1/email-change-requests/{requestId}/deny":    "ADR 0078: decided by authority.MayManageCredentials inside the command, under the tenant lock",
 	"POST /api/v1/email-change-requests/{requestId}/cancel":  "ADR 0078: handler-inline requester-only",
+	// Saved list views (W3 lists plan 5, E3): a member's own views; no permission applies.
+	"GET /api/v1/saved-views":                     "self: the caller's own views of a list, plus their managers' team views",
+	"POST /api/v1/saved-views":                    "self: saves a view owned by the caller",
+	"PATCH /api/v1/saved-views/{viewId}":          "self: the creator only, any other caller is 404",
+	"POST /api/v1/saved-views/{viewId}/archivals": "handler-inline: the creator or a company admin",
+	"PUT /api/v1/saved-view-defaults":             "self: the caller's own default for a list",
 	// The Home (REJECT scope): every member's landing page (web review RW1-I1, controller ruling).
 	"GET /api/v1/home/summary": "handler-inline authority: each widget is gated by its own app's permission (authn.Satisfies) and absent otherwise; a member who may see none gets 200 with no widget",
 	// Infrastructure served by cmd/api: no tenant data.
