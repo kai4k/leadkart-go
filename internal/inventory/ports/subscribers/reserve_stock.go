@@ -38,9 +38,9 @@ const HandlerReserveStock = "inventory.subscribers.ReserveStock"
 // reserves nothing (router IdempotencyMiddleware is primary).
 
 // ReserveStockSubscriber reserves FEFO stock for a confirmed order
-// (orders.order_confirmed.v1). On shortfall the reserve handler emits
-// StockReservationFailedV1 (ops alert) and reserves nothing — the order is
-// accepted but flagged, never silently oversold.
+// (orders.order_confirmed.v1). The reserve handler answers by event:
+// OrderStockReservedV1 with the held batches, or StockReservationFailedV1
+// (nothing reserved) — the order is accepted but flagged, never silently oversold.
 type ReserveStockSubscriber struct {
 	reserve command.ReserveOrderStockHandler
 	log     *slog.Logger
