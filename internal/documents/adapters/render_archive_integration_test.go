@@ -36,7 +36,9 @@ import (
 // orderPaper is one purchase order on its way to the archive.
 type orderPaper struct{ data *sources.PurchaseOrderData }
 
-func (o orderPaper) Load(context.Context, printdoc.LoadQuery) (printdoc.Document, error) { return o, nil }
+func (o orderPaper) Load(context.Context, printdoc.LoadQuery) (printdoc.Document, error) {
+	return o, nil
+}
 
 func (o orderPaper) Meta() printdoc.Meta {
 	return printdoc.Meta{Kind: kind.PurchaseOrder, Number: "PO/1", SourceVersion: 1}
@@ -46,7 +48,9 @@ func (o orderPaper) Data() printdoc.Picturer { return o.data }
 
 type noCopyLabels struct{}
 
-func (noCopyLabels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) { return nil, nil }
+func (noCopyLabels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) {
+	return nil, nil
+}
 
 // The shipped template is printed by the real renderer and kept by the real store under Object Lock.
 func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
