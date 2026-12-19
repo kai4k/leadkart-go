@@ -127,6 +127,19 @@ type ListFilter struct {
 	// AlsoAssignedBy keeps work items that member ASSIGNED visible even when they sit
 	// outside SelfFilter ("assigned by me"); only meaningful with a SelfFilter.
 	AlsoAssignedBy string
+
+	// The fields below drive the sorted list. Order is "due:asc", "created:desc" or "priority:desc" and picks the
+	// read; empty keeps the fixed due-date order the hand-over and bulk reads page by, which ignores the rest.
+	Order string
+	// States, Types and Priorities keep tasks holding any of the values (empty: all), beside the single ones above.
+	States     []State
+	Types      []Type
+	Priorities []Priority
+	// Assignees keeps tasks assigned to any of these members: nil disables it, an empty set keeps nothing.
+	Assignees []string
+	// DueFrom (inclusive) and DueTo (exclusive) bound the due instant.
+	DueFrom time.Time
+	DueTo   time.Time
 }
 
 // DashboardCounts is the BRD §6.8 dashboard tally bundle.

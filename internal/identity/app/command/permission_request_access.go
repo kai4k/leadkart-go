@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/expiry"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
@@ -107,11 +110,31 @@ func (h AuthorizePermissionRequestViewHandler) Handle(ctx context.Context, cmd A
 	})
 }
 
+// queueFilter is the store filter of q: the civil dates become instants of the business day.
+func queueFilter(q ListDecidablePermissionRequestsQuery, reportsTo membership.ID) permissionrequest.QueueFilter {
+	offset := commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes
+	f := permissionrequest.QueueFilter{ReportsTo: reportsTo, Requesters: q.Requesters, NewestFirst: q.NewestFirst}
+	if from := q.Created.From; from != nil {
+		v := expiry.DayStart(*from, offset)
+		f.CreatedFrom = &v
+	}
+	if to := q.Created.To; to != nil {
+		v := expiry.DayStart(to.AddDate(0, 0, 1), offset)
+		f.CreatedBefore = &v
+	}
+	return f
+}
+
 // ListDecidablePermissionRequestsQuery asks for one window of the approver queue.
 type ListDecidablePermissionRequestsQuery struct {
 	TenantID tenant.ID
 	Cursor   pagination.Cursor
 	PageSize int
+	// Requesters and Created narrow the queue (none and the zero range: everything); Created is civil business
+	// dates, both inclusive. NewestFirst reverses the default oldest-first order.
+	Requesters  []membership.ID
+	Created     listquery.DateRange
+	NewestFirst bool
 	// Actor is built once by the port via authn.AuthorityFrom; the zero value is refused.
 	Actor authority.Actor
 }
@@ -186,8 +209,7 @@ func (h ListDecidablePermissionRequestsHandler) Handle(ctx context.Context, q Li
 		if !actor.MayDecideAny(q.TenantID) {
 			return nil
 		}
-		reportsTo := queueScope(actor, q.TenantID)
-		page, err := h.requests.ListPendingInTenant(ctx, q.TenantID, reportsTo, window, q.Cursor)
+		page, err := h.requests.ListPendingInTenant(ctx, q.TenantID, queueFilter(q, queueScope(actor, q.TenantID)), window, q.Cursor)
 		if err != nil {
 			return fmt.Errorf("list pending: %w", err)
 		}

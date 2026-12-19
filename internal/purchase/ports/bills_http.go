@@ -22,6 +22,7 @@ import (
 //	GET  /api/v1/purchase/bills                              list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/bills/{billId}                     read
 //	POST /api/v1/purchase/bills/{billId}/variance-acceptances  release a bill held for a rate variance
+//	POST /api/v1/purchase/bills/{billId}/cancellations          cancel a bill nothing has settled; its receipts are released by event
 //
 // Releasing a held bill is the checker's step: it needs purchase.bills.accept_variance (seeded to
 // managers only), and the person who entered the bill can never release it (403 own_bill).
@@ -34,6 +35,7 @@ func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validato
 	mux.Handle("GET /api/v1/purchase/bills", read(http.HandlerFunc(s.listBills)))
 	mux.Handle("GET /api/v1/purchase/bills/{billId}", read(http.HandlerFunc(s.getBill)))
 	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", release(http.HandlerFunc(s.acceptVariance)))
+	mux.Handle("POST /api/v1/purchase/bills/{billId}/cancellations", manage(http.HandlerFunc(s.cancelBill)))
 }
 
 func (s server) readBill(ctx context.Context, tid tenant.ID, id string) (BillDto, error) {
@@ -75,10 +77,16 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise})
+		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise,
+			TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps})
+	}
+	charges := make([]bill.ChargeInput, 0, len(req.Charges))
+	for _, c := range req.Charges {
+		charges = append(charges, bill.ChargeInput{Kind: bill.ChargeKind(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps})
 	}
 	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
-		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines})
+		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines,
+		Charges: charges, TCSPaise: req.TCSPaise})
 	if err != nil {
 		s.fail(w, r, err, "post bill")
 		return
@@ -118,12 +126,27 @@ func (s server) acceptVariance(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s server) listBills(w http.ResponseWriter, r *http.Request) {
-	_, tid, ok := actorTenant(w, r)
+func (s server) cancelBill(w http.ResponseWriter, r *http.Request) {
+	actor, tid, ok := actorTenant(w, r)
 	if !ok {
 		return
 	}
-	p, ok := searchPageQuery(w, r, pagination.ListPurchaseBills, tid)
+	id, ok := pathID(w, r, "billId")
+	if !ok {
+		return
+	}
+	var req ReasonRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	_, err := s.a.Commands.CancelBill.Handle(r.Context(), command.CancelBillCommand{TenantID: tid, Actor: actor, Bill: bill.ID(id), Reason: req.Reason})
+	answerWrite(w, r, s, permission.IdentityPermissions.Purchase.Bills.Read, "cancel bill", err, func(ctx context.Context) (BillDto, error) {
+		return s.readBill(ctx, tid, id)
+	})
+}
+
+func (s server) listBills(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
 	if !ok {
 		return
 	}
@@ -131,7 +154,14 @@ func (s server) listBills(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: supplierID, Page: p})
+	filter := query.BillFilter{Supplier: supplierID, Status: r.URL.Query().Get("status")}
+	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding {
+		return filter.Filtered(pagination.BindTenant(pagination.ListPurchaseBills, tid), q)
+	})
+	if !ok {
+		return
+	}
+	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: filter.Supplier, Status: filter.Status, Page: p})
 	if err != nil {
 		s.fail(w, r, err, "list bills")
 		return

@@ -1,0 +1,127 @@
+//go:build integration
+
+// arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
+// context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
+
+// The Orders lists' views and sorts over HTTP (ADR 0089), and the cheque register's filters.
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
+)
+
+// ordersViews are every `view=` value of each Orders list that has views; "" is the list without one.
+var ordersViews = map[string][]string{
+	"GET /api/v1/orders/cheques": {"", "to_deposit", "post_dated", "stale", "in_clearing", "bounced", "cleared", "returned", "settled"},
+}
+
+func TestE2E_Orders_ViewSorts(t *testing.T) {
+	w := newApprovalsWorld(t)
+	seen := 0
+	for _, spec := range ordersports.ListSpecs() {
+		views, ok := ordersViews[spec.Route]
+		if !ok {
+			if len(spec.ViewSorts) > 0 {
+				t.Errorf("%s declares view sorts and is not exercised here", spec.Route)
+			}
+			continue
+		}
+		seen++
+		for view := range spec.ViewSorts {
+			if !slices.Contains(views, view) {
+				t.Errorf("%s: view %q is not exercised here", spec.Route, view)
+			}
+		}
+		path := strings.TrimPrefix(spec.Route, "GET ")
+		for _, view := range views {
+			offered, narrowed := spec.ViewSorts[view]
+			for _, opt := range spec.Sorts {
+				sort := opt.Sort.String()
+				r := w.f.authedJSON(t, http.MethodGet, path+"?view="+view+"&sort="+sort, w.owner.AccessToken, nil)
+				if narrowed && !slices.Contains(offered, sort) {
+					if r.status != http.StatusBadRequest || errorCode(t, r.body) != listquery.CodeSortNotOffered {
+						t.Errorf("%s view=%q sort=%s: %d %s, want sort_not_offered", path, view, sort, r.status, r.body)
+					}
+					continue
+				}
+				var page struct {
+					Sort string `json:"sort"`
+				}
+				if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil || page.Sort != sort {
+					t.Errorf("%s view=%q sort=%s: %d %s", path, view, sort, r.status, r.body)
+				}
+			}
+			r := w.f.authedJSON(t, http.MethodGet, path+"?view="+view+"&sort=nope:asc", w.owner.AccessToken, nil)
+			if r.status != http.StatusBadRequest || errorCode(t, r.body) != listquery.CodeInvalidSort {
+				t.Errorf("%s view=%q: an unknown sort answered %d %s", path, view, r.status, r.body)
+			}
+		}
+	}
+	if seen != len(ordersViews) {
+		t.Errorf("%d of %d lists with views are registered", seen, len(ordersViews))
+	}
+}
+
+func TestE2E_Cheques_FiltersAndSorts(t *testing.T) {
+	w := newApprovalsWorld(t)
+	day := func(ago int) string { return time.Now().UTC().AddDate(0, 0, -ago).Format(time.DateOnly) }
+	record := func(number, bank string, amount int64, ago int) string {
+		t.Helper()
+		r := w.f.authedJSON(t, http.MethodPost, "/api/v1/orders/cheques", w.owner.AccessToken, ordersports.RecordChequeRequest{
+			CustomerLeadID: w.customer, Number: number, DraweeBank: bank, DrawerName: "Sharma Medicos",
+			AmountPaise: amount, ChequeDate: day(ago), ReceivedOn: day(ago),
+		})
+		var c ordersports.ChequeDto
+		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
+			t.Fatalf("log cheque %s: %d %s", number, r.status, r.body)
+		}
+		return c.ID
+	}
+	old := record("000321", "HDFC Bank", 300000, 20)
+	mid := record("000399", "State Bank of India", 100000, 10)
+	young := record("004521", "HDFC Bank", 200000, 1)
+
+	read := func(qs string) ([]string, string) {
+		t.Helper()
+		r := w.f.authedJSON(t, http.MethodGet, "/api/v1/orders/cheques"+qs, w.owner.AccessToken, nil)
+		var page ordersports.ListChequesResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+			t.Fatalf("%s: %d %s", qs, r.status, r.body)
+		}
+		got := []string{}
+		for _, c := range page.Items {
+			got = append(got, c.ID)
+		}
+		return got, page.Sort
+	}
+	want := func(qs string, ids ...string) {
+		t.Helper()
+		if got, _ := read(qs); !slices.Equal(got, ids) {
+			t.Errorf("%s: %v, want %v", qs, got, ids)
+		}
+	}
+
+	if _, sort := read(""); sort != "cheque_date:asc" {
+		t.Errorf("default sort %q", sort)
+	}
+	if _, sort := read("?view=cleared"); sort != "cheque_date:desc" {
+		t.Errorf("default sort of a history view %q", sort)
+	}
+	want("?sort=cheque_date:asc", old, mid, young)
+	want("?sort=cheque_date:desc", young, mid, old)
+	want("?sort=amount:desc", old, young, mid)
+	want("?bank=hdfc", old, young)
+	want("?number=0003", old, mid)
+	want("?amount_min=200000", old, young)
+	want("?amount_max=199999", mid)
+	want("?cheque_from="+day(12)+"&cheque_to="+day(5), mid)
+}

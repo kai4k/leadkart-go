@@ -62,6 +62,22 @@ func (d *directoryFake) SearchByNameAssignedTo(_ context.Context, _ tenancy.ID, 
 	return out, d.err
 }
 
+func (d *directoryFake) SearchByPhone(ctx context.Context, t tenancy.ID, q string, limit int) ([]string, error) {
+	return d.SearchByName(ctx, t, q, limit)
+}
+
+func (d *directoryFake) SearchByPhoneAssignedTo(ctx context.Context, t tenancy.ID, q string, assignees []string, limit int) ([]string, error) {
+	return d.SearchByNameAssignedTo(ctx, t, q, assignees, limit)
+}
+
+func (d *directoryFake) SearchByGSTIN(ctx context.Context, t tenancy.ID, q string, limit int) ([]string, error) {
+	return d.SearchByName(ctx, t, q, limit)
+}
+
+func (d *directoryFake) SearchByGSTINAssignedTo(ctx context.Context, t tenancy.ID, q string, assignees []string, limit int) ([]string, error) {
+	return d.SearchByNameAssignedTo(ctx, t, q, assignees, limit)
+}
+
 // LB-7: a page names its customers with ONE directory read, whatever the number of rows and however many
 // of them share a customer.
 func TestListOrders_NamesCustomersInOneRead(t *testing.T) {

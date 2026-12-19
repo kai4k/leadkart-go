@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -32,6 +34,7 @@ func TestReturnStockToMaker_TakesQuarantinedUnitsOnly(t *testing.T) {
 		t.Fatalf("return of quarantined units: %v", err)
 	}
 	got := batches.Batches[b.ID()]
+	require.Equal(t, fixedNow.UTC(), got.CommittedAt(), "a return to the maker commits the batch")
 	if got.QuantityOnHand() != 70 || got.QuantityQuarantined() != 10 {
 		t.Fatalf("on hand %d quarantined %d, want 70 and 10", got.QuantityOnHand(), got.QuantityQuarantined())
 	}

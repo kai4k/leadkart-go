@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -16,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // Refusals of a debit note's lines.
@@ -130,12 +128,22 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 			if b.SupplierID() != cmd.SupplierID {
 				return ErrBillNotOfSupplier
 			}
+			if b.Status() == bill.StatusCancelled {
+				return bill.ErrCancelled
+			}
 		}
 		lines, err := h.stampLines(ctx, cmd, b)
 		if err != nil {
 			return err
 		}
-		if err := taxLines(lines, sup.Details(), companyState); err != nil {
+		var prior []*debitnote.DebitNote
+		if b != nil {
+			if prior, err = h.notes.ListLiveOfBill(ctx, cmd.TenantID, cmd.SupplierID, cmd.BillID); err != nil {
+				return fmt.Errorf("issue debit note: %w", err)
+			}
+		}
+		roundOff, err := valueLines(lines, cmd.Reason, b, prior, sup.Details(), companyState)
+		if err != nil {
 			return err
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindDebitNote)
@@ -144,7 +152,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		}
 		number := docnumber.Format(docnumber.KindDebitNote, seq)
 		d, err := debitnote.New(debitnote.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
-			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, Now: h.now()})
+			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, Now: h.now()})
 		if err != nil {
 			return err
 		}
@@ -207,14 +215,14 @@ func (h IssueDebitNoteHandler) goodsLine(ctx context.Context, cmd IssueDebitNote
 	rate := gl.RatePaise
 	if b != nil {
 		if bl := slices.IndexFunc(b.Lines(), func(x bill.Line) bool { return x.GRNID == g.ID().String() && x.GRNLineNo == gl.LineNo }); bl >= 0 {
-			rate = b.Lines()[bl].RatePaise
+			rate = b.Lines()[bl].NetRatePaise()
 		}
 	}
 	return debitnote.LineInput{ProductID: gl.ItemID, BatchID: l.BatchID, GRNID: g.ID().String(), GRNLineNo: gl.LineNo,
 		Description: gl.Description, HSN: gl.HSN, GSTRateBps: gl.GSTRateBps, Qty: l.Qty, RatePaise: rate}, nil
 }
 
-// billLine stamps a short or rate-difference line from the bill line it names.
+// billLine stamps a short or rate-difference line from the bill line it names, at its rate after discounts.
 func billLine(reason debitnote.Reason, l DebitNoteLine, b *bill.Bill) (debitnote.LineInput, error) {
 	if l.BatchID != "" {
 		return debitnote.LineInput{}, fmt.Errorf("%w: a %s note has no stock lines", debitnote.ErrInvalid, reason)
@@ -226,10 +234,11 @@ func billLine(reason debitnote.Reason, l DebitNoteLine, b *bill.Bill) (debitnote
 	if l.Qty > bl.Qty {
 		return debitnote.LineInput{}, fmt.Errorf("%w: %d debited of %d billed", debitnote.ErrInvalid, l.Qty, bl.Qty)
 	}
-	rate := bl.RatePaise
+	net := bl.NetRatePaise()
+	rate := net
 	if reason == debitnote.ReasonRateDifference {
-		if l.RatePaise <= 0 || l.RatePaise > bl.RatePaise {
-			return debitnote.LineInput{}, fmt.Errorf("%w: the rate difference must be above 0 and at most the billed rate %d", debitnote.ErrInvalid, bl.RatePaise)
+		if l.RatePaise <= 0 || l.RatePaise > net {
+			return debitnote.LineInput{}, fmt.Errorf("%w: the rate difference must be above 0 and at most the billed rate after discount %d", debitnote.ErrInvalid, net)
 		}
 		rate = l.RatePaise
 	}
@@ -239,26 +248,6 @@ func billLine(reason debitnote.Reason, l DebitNoteLine, b *bill.Bill) (debitnote
 	}
 	return debitnote.LineInput{ProductID: bl.ItemID, GRNID: bl.GRNID, GRNLineNo: bl.GRNLineNo, BillLineNo: l.BillLineNo,
 		Description: desc, HSN: bl.HSN, GSTRateBps: bl.GSTRateBps, Qty: l.Qty, RatePaise: rate}, nil
-}
-
-// taxLines works out each line's tax by head with common/gsttax between the supplier's and the company's
-// state; a supplier without a GSTIN charged none, so none is reversed.
-func taxLines(lines []debitnote.LineInput, d supplier.Details, companyState string) error {
-	if d.GSTIN == "" {
-		return nil
-	}
-	for i := range lines {
-		l := &lines[i]
-		if l.Qty < 0 || l.Qty > validate.MaxQty || l.RatePaise < 0 || l.RatePaise > validate.MaxRatePaise {
-			continue // the note refuses the line's bounds itself
-		}
-		s, err := gsttax.Compute(d.StateCode, companyState, l.Qty*l.RatePaise, l.GSTRateBps)
-		if err != nil {
-			return fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, i+1, err)
-		}
-		l.CGSTPaise, l.SGSTPaise, l.IGSTPaise = s.CGST, s.SGST, s.IGST
-	}
-	return nil
 }
 
 func (h IssueDebitNoteHandler) lowerBill(ctx context.Context, cmd IssueDebitNoteCommand, amount int64) error {

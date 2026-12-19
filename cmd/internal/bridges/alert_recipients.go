@@ -76,6 +76,12 @@ func (r PurchaseAlertRecipients) PaymentAlertRecipients(ctx context.Context, ten
 	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Purchase.Payments.Read)
 }
 
+// JobWorkAlertRecipients are the administrators and the readers of job work.
+func (r PurchaseAlertRecipients) JobWorkAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	p := permission.IdentityPermissions
+	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Purchase.JobWork.Read)
+}
+
 // ActiveMembers binds Notifications' "can this person be told" to Identity's IsActiveMemberHandler: only an Active
 // member is, never one who left or was switched off.
 type ActiveMembers struct {

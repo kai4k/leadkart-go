@@ -109,9 +109,9 @@ their inbox, and the deciders of a request in theirs.
   or role through the API; no API reactivates an inactive person, so for that case set
   `LEADKART_SUPERADMIN__EMAIL` to a new address), and the address is compared
   as the API stores it, trimmed and in lower case (re-review 3 N2).
-- [ ] **Two super users.** Staff two-step is required in production, and a super user's lost factor is
-  reset by another super user only. Before launch give a second person the SuperAdmin role, each
-  with their own phone and their recovery codes stored away from it (ADR 0088).
+- [ ] **Two super users.** Staff sign in with email and password (`STAFF_MFA=optional`, ADR 0088). A person who holds an
+  authenticator, or everyone under `required`, can lose it and is reset by another super user only. Before launch give a
+  second person the SuperAdmin role (ADR 0088).
 - [ ] **The way back for a sole super user is known and tried.** `cmd/mfa-reset --email … --reason …`,
   run on the server, resets one person's second factor and nothing else (never a password; audit row
   `mfa_reset.factor_reset`, no actor): `docs/runbooks/locked-out-super-user.md`. Run it once

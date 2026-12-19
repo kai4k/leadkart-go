@@ -72,6 +72,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		catalogRead(handleGetProduct(log, a)))
 	mux.Handle("PATCH /api/v1/inventory/products/{productId}",
 		catalogManage(handleUpdateProduct(log, a)))
+	mux.Handle("POST /api/v1/inventory/products/{productId}/corrections",
+		catalogManage(handleCorrectProduct(log, a)))
 	mux.Handle("POST /api/v1/inventory/products/{productId}/deactivate",
 		catalogManage(handleChangeProductStatus(log, a, false)))
 	mux.Handle("POST /api/v1/inventory/products/{productId}/reactivate",
@@ -98,6 +100,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockManage(handleFillBatch(log, a)))
 
 	// ----- Stock movements ---------------------------------------------------
+	mux.Handle("POST /api/v1/inventory/batches/{batchId}/corrections",
+		stockManage(handleCorrectBatch(log, a)))
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/movements",
 		stockManage(handleLogStockMovement(log, a)))
 	mux.Handle("GET /api/v1/inventory/movements",
@@ -199,6 +203,7 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 			ProductCategory:          derefOr(req.ProductCategory, ""),
 			ReorderLevel:             derefOr(req.ReorderLevel, 0),
 			ExpiryAlertThresholdDays: req.ExpiryAlertThresholdDays,
+			OwnBrand:                 req.OwnBrand,
 		})
 		var refusal *product.FieldRefusal
 		switch {
@@ -295,6 +300,7 @@ func handleUpdateProduct(log *slog.Logger, a app.Application) http.Handler {
 			DosageForm:               req.DosageForm,
 			PackSize:                 req.PackSize,
 			HSNCode:                  req.HSNCode,
+			OwnBrand:                 req.OwnBrand,
 		})
 		writeProductResult(w, log, r, a, tenant.ID(effTenant), product.ID(id.String()), "update product", err)
 	})
@@ -321,7 +327,9 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 			switch {
 			case errors.As(err, &refusal):
 				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
-			case completenesshttp.WriteAlreadySet(w, err, nil):
+			case completenesshttp.WriteAlreadySet(w, err, nil), completenesshttp.WriteNotSet(w, err, nil):
+			case errors.Is(err, product.ErrNothingToCorrect):
+				httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeNothingToCorrect, "")
 			case errors.Is(err, product.ErrNotFound):
 				httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 			case errors.Is(err, product.ErrInvalid):
@@ -969,6 +977,7 @@ func batchViewToDto(v query.BatchView) BatchDto {
 		Version:                    v.Version,
 		CreatedAt:                  v.CreatedAt,
 		UpdatedAt:                  v.UpdatedAt,
+		Committed:                  v.Committed,
 	}
 }
 

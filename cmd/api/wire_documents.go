@@ -112,7 +112,7 @@ func documentLoaders(deps hostDeps, letterheads sources.Letterheads) printdoc.Lo
 			purchaseadapters.NewSupplierRepository(pool, tx), purchaseadapters.SupplierReader{Reader: base}),
 		Orders: purchasequery.NewGetOrderHandler(
 			purchaseadapters.NewPurchaseOrderRepository(pool, tx), purchaseadapters.OrderReader{Reader: base}, base),
-		Bills:      purchasequery.NewGetBillHandler(purchaseadapters.NewBillRepository(pool, tx), base),
+		Bills:      purchasequery.NewGetBillHandler(purchaseadapters.NewBillRepository(pool, tx), base, bridges.NewMemberNames(tx), base),
 		DebitNotes: purchasequery.NewGetDebitNoteHandler(purchaseadapters.NewDebitNoteRepository(pool, tx), base),
 		Challans:   purchasequery.NewGetChallanHandler(purchaseadapters.NewJobWorkRepository(pool, tx), base),
 		Batches: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx),

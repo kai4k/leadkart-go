@@ -28,6 +28,7 @@ type settings struct {
 	policy    PolicyReader
 	members   MemberNameReader
 	gate      GateFactsReader
+	team      TeamReader
 }
 
 // WithMemberNames wires the member directory an order's credit override names its overrider from
@@ -141,26 +142,66 @@ func (c customerNames) nameQuotations(ctx context.Context, tid tenant.ID, rows [
 // ran (an empty list then means "nothing matches"). maxMatches is the most matches the list takes: [MaxCustomerMatches] for a list that
 // binds them, [MaxReceiptSearchCustomers] for the receipts list, which walks them.
 func (c customerNames) leadFilter(ctx context.Context, tid tenant.ID, query string, scope leadscope.Scope, leads LeadSource, maxMatches int) (ids []string, restricted bool, err error) {
-	if query == "" {
+	return c.searchFilter(ctx, tid, CustomerSearch{Name: query}, scope, leads, maxMatches)
+}
+
+// MaxContactMatches caps the leads a phone or GSTIN search of the customers list may bind.
+const MaxContactMatches = 500
+
+// CustomerSearch finds customers through their leads by one of a name prefix, a phone prefix or a GSTIN (the port
+// lets only one through). The zero value searches nothing.
+type CustomerSearch struct{ Name, Phone, GSTIN string }
+
+func (s CustomerSearch) asked() bool { return s != CustomerSearch{} }
+
+// find runs the search, company-wide (members nil) or inside the members' leads.
+func (s CustomerSearch) find(ctx context.Context, dir LeadDirectory, tid tenancy.ID, members []string, limit int) ([]string, error) {
+	scoped := members != nil
+	switch {
+	case s.Phone != "" && scoped:
+		return dir.SearchByPhoneAssignedTo(ctx, tid, s.Phone, members, limit)
+	case s.Phone != "":
+		return dir.SearchByPhone(ctx, tid, s.Phone, limit)
+	case s.GSTIN != "" && scoped:
+		return dir.SearchByGSTINAssignedTo(ctx, tid, s.GSTIN, members, limit)
+	case s.GSTIN != "":
+		return dir.SearchByGSTIN(ctx, tid, s.GSTIN, limit)
+	case scoped:
+		return dir.SearchByNameAssignedTo(ctx, tid, s.Name, members, limit)
+	}
+	return dir.SearchByName(ctx, tid, s.Name, limit)
+}
+
+// matches is find with the cap: more than maxMatches leads is [ErrCustomerSearchTooBroad], never a cut list.
+func (c customerNames) matches(ctx context.Context, tid tenant.ID, s CustomerSearch, members []string, maxMatches int) ([]string, error) {
+	if c.dir == nil {
+		return nil, errors.New("customer search needs the lead directory wired")
+	}
+	ids, err := s.find(ctx, c.dir, tenancy.ID(tid), members, maxMatches+1)
+	if err != nil {
+		return nil, fmt.Errorf("customer search: %w", err)
+	}
+	if len(ids) > maxMatches {
+		return nil, ErrCustomerSearchTooBroad
+	}
+	return ids, nil
+}
+
+// searchFilter is [customerNames.leadFilter] for any [CustomerSearch].
+func (c customerNames) searchFilter(ctx context.Context, tid tenant.ID, s CustomerSearch, scope leadscope.Scope, leads LeadSource, maxMatches int) (ids []string, restricted bool, err error) {
+	if !s.asked() {
 		return leadIDsInScope(ctx, scope, leads, tenancy.ID(tid))
 	}
-	if c.dir == nil {
-		return nil, true, errors.New("customer search needs the lead directory wired")
+	var members []string
+	if !scope.Unrestricted() {
+		if scope.MemberCount() == 0 {
+			return nil, true, nil // the scope sees no lead: nothing to search
+		}
+		members = scope.Members()
 	}
-	var matches []string
-	switch {
-	case scope.Unrestricted():
-		matches, err = c.dir.SearchByName(ctx, tenancy.ID(tid), query, maxMatches+1)
-	case scope.MemberCount() == 0:
-		return nil, true, nil // the scope sees no lead: nothing to search
-	default:
-		matches, err = c.dir.SearchByNameAssignedTo(ctx, tenancy.ID(tid), query, scope.Members(), maxMatches+1)
-	}
+	ids, err = c.matches(ctx, tid, s, members, maxMatches)
 	if err != nil {
-		return nil, true, fmt.Errorf("customer search: %w", err)
+		return nil, true, err
 	}
-	if len(matches) > maxMatches {
-		return nil, true, ErrCustomerSearchTooBroad
-	}
-	return matches, true, nil
+	return ids, true, nil
 }

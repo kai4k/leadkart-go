@@ -294,7 +294,20 @@ func matchesFilter(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if f.AssignedToMembershipID != "" && w.AssignedToMembershipID() != f.AssignedToMembershipID {
 		return false
 	}
-	return matchesLinks(w, f) && matchesDue(w, f)
+	return matchesSets(w, f) && matchesLinks(w, f) && matchesDue(w, f)
+}
+
+func matchesSets(w *workitem.WorkItem, f workitem.ListFilter) bool {
+	if len(f.States) > 0 && !slices.Contains(f.States, w.State()) {
+		return false
+	}
+	if len(f.Types) > 0 && !slices.Contains(f.Types, w.Type()) {
+		return false
+	}
+	if len(f.Priorities) > 0 && !slices.Contains(f.Priorities, w.Priority()) {
+		return false
+	}
+	return f.Assignees == nil || slices.Contains(f.Assignees, w.AssignedToMembershipID())
 }
 
 // matchesLinks is the part of the filter that selects by what the task belongs to: its bulk batch,
@@ -314,6 +327,12 @@ func matchesLinks(w *workitem.WorkItem, f workitem.ListFilter) bool {
 
 func matchesDue(w *workitem.WorkItem, f workitem.ListFilter) bool {
 	if !f.DueBefore.IsZero() && !w.DueAt().Before(f.DueBefore) {
+		return false
+	}
+	if !f.DueFrom.IsZero() && w.DueAt().Before(f.DueFrom) {
+		return false
+	}
+	if !f.DueTo.IsZero() && !w.DueAt().Before(f.DueTo) {
 		return false
 	}
 	return f.DueAfter.IsZero() || w.DueAt().After(f.DueAfter)

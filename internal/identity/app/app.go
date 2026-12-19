@@ -121,6 +121,9 @@ type Commands struct {
 	DecideEmailChangeRequest        command.DecideEmailChangeRequestHandler
 	StaffDecideEmailChangeRequest   command.StaffDecideEmailChangeRequestHandler
 	AuthorizeEmailChangeRequestView command.AuthorizeEmailChangeRequestViewHandler
+
+	// Saved list views: a member's own and their team's.
+	SavedViews command.SavedViewCommands
 }
 
 // Queries aggregates all Identity query handlers. Read-side only — no
@@ -191,4 +194,7 @@ type Queries struct {
 	TargetPeople                query.TargetPeopleHandler
 	EmailChangeApprovers        query.EmailChangeApproversHandler
 	SignedInElsewhereRecipients query.SignedInElsewhereRecipientsHandler
+
+	// SavedViews is the views a member opens a list with.
+	SavedViews query.SavedViewsHandler
 }

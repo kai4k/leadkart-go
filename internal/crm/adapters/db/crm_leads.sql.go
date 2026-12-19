@@ -1457,6 +1457,87 @@ func (q *Queries) RecomputeLeadNextFollowUp(ctx context.Context, arg RecomputeLe
 	return err
 }
 
+const searchLeadIDsByGSTIN = `-- name: SearchLeadIDsByGSTIN :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  gstin_key = $2::text
+ORDER  BY id
+LIMIT  $3::int
+`
+
+type SearchLeadIDsByGSTINParams struct {
+	TenantID pgtype.UUID
+	Gstin    string
+	RowLimit int32
+}
+
+// Leads whose GSTIN is exactly the one typed (the stored key is upper(btrim(gstin)), so the caller sends it upper
+// case), returning ids only. Served by idx_crm_leads_tenant_gstin_key.
+func (q *Queries) SearchLeadIDsByGSTIN(ctx context.Context, arg SearchLeadIDsByGSTINParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByGSTIN, arg.TenantID, arg.Gstin, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchLeadIDsByGSTINAssignedTo = `-- name: SearchLeadIDsByGSTINAssignedTo :many
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = $1::uuid
+  AND  gstin_key = $2::text
+  AND  assignee_membership_id = ANY($3::uuid[])
+ORDER  BY id
+LIMIT  $4::int
+`
+
+type SearchLeadIDsByGSTINAssignedToParams struct {
+	TenantID  pgtype.UUID
+	Gstin     string
+	Assignees []pgtype.UUID
+	RowLimit  int32
+}
+
+// SearchLeadIDsByGSTIN inside a restricted lead scope. A GSTIN names a handful of leads at most, so the members are a
+// filter on those rows.
+func (q *Queries) SearchLeadIDsByGSTINAssignedTo(ctx context.Context, arg SearchLeadIDsByGSTINAssignedToParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, searchLeadIDsByGSTINAssignedTo,
+		arg.TenantID,
+		arg.Gstin,
+		arg.Assignees,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchLeadIDsByName = `-- name: SearchLeadIDsByName :many
 SELECT id
 FROM   crm.crm_leads

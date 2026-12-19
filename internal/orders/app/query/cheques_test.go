@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
@@ -59,7 +60,11 @@ func TestListCheques_ViewsAreStatesAndDateRanges(t *testing.T) {
 			require.Equal(t, want.datedAfter, dateOf(rows.got.DatedAfter))
 			// the history lists show the latest first (RCV-M7); the work lists the oldest first
 			history := view == query.ChequeViewCleared || view == query.ChequeViewBounced || view == query.ChequeViewReturned || view == query.ChequeViewSettled
-			require.Equal(t, history, rows.got.Newest)
+			want := listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Asc}
+			if history {
+				want.Dir = listquery.Desc
+			}
+			require.Equal(t, want, rows.got.Sort)
 		})
 	}
 	require.True(t, query.IsValidChequeView(query.ChequeViewStale))

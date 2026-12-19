@@ -3,7 +3,7 @@
 // for Go, the web's ListConfig.key, saved views and exports. A report registers here the same way, as
 // "reports.<kebab-key>" in the ListSpecs of the module that serves it.
 //
-// The composition root hands [PageKeys] to Identity's saved views, so Identity imports no module.
+// The composition root hands [SavedViewKeys] to Identity's saved views, so Identity imports no module.
 // TestListSpecs_KeysAreUnique holds the keys to their form and namespace, and
 // TestListSpecs_MatchOpenAPISortEnums each routed spec to its OpenAPI operation;
 // TestArch_EveryListSpecsIsRegistered holds every module's ListSpecs to this file. cmd/api, the
@@ -60,6 +60,20 @@ var webOnly = []*listquery.ListSpec{
 	{Key: "notifications.inbox"},
 }
 
+// textFilters are the query keys that take typed text or personal data, whichever list reads
+// them: no spec may declare a url value kind for one.
+var textFilters = []string{"q", "search", "phone", "name", "gstin", "email", "docket", "customer", "maker"}
+
+// ViewKeys is what a saved view may store for one list.
+type ViewKeys struct {
+	// URL are the spec's url values: the filters stored as URL parameters, each with its kind.
+	URL map[string]listquery.Param
+	// Page are the spec's page keys.
+	Page []string
+	// Sorts are the offered sorts ("key:dir").
+	Sorts []string
+}
+
 // pageKeyRE is the form of a page-state key: snake_case, as the filter it names.
 var pageKeyRE = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
 
@@ -69,21 +83,21 @@ func All() []*listquery.ListSpec { return all(modules, webOnly) }
 // WebOnly is the lists registered by key alone.
 func WebOnly() []*listquery.ListSpec { return slices.Clone(webOnly) }
 
-// PageKeys maps every registered list key to the page keys a saved view may store for it (none is
-// an empty list): the closed set of keys Identity's saved views accept. It reads only live specs, as
-// every parser does: called before [Seal], or with a spec changed since, it answers nothing and
-// listquery.ErrSpecNotRegistered naming each such list and the reason.
-func PageKeys() (map[string][]string, error) { return sealedPageKeys(modules, webOnly) }
+// SavedViewKeys maps every registered list key to what a saved view may store for it: the closed set
+// Identity's saved views accept. It reads only live specs, as every parser does: called before
+// [Seal], or with a spec changed since, it answers nothing and listquery.ErrSpecNotRegistered naming
+// each such list and the reason.
+func SavedViewKeys() (map[string]ViewKeys, error) { return sealedViewKeys(modules, webOnly) }
 
-func sealedPageKeys(mods []module, web []*listquery.ListSpec) (map[string][]string, error) {
+func sealedViewKeys(mods []module, web []*listquery.ListSpec) (map[string]ViewKeys, error) {
 	var errs []error
 	for _, s := range all(mods, web) {
 		errs = append(errs, listquery.Sealed(s))
 	}
 	if err := errors.Join(errs...); err != nil {
-		return nil, fmt.Errorf("listregistry: page keys: %w", err)
+		return nil, fmt.Errorf("listregistry: saved view keys: %w", err)
 	}
-	return pageKeys(mods, web), nil
+	return viewKeys(mods, web), nil
 }
 
 // Seal seals every registered list (listquery.Seal): each module's ListSpecs and the web-only lists. A
@@ -146,10 +160,14 @@ func all(mods []module, web []*listquery.ListSpec) []*listquery.ListSpec {
 	return append(out, web...)
 }
 
-func pageKeys(mods []module, web []*listquery.ListSpec) map[string][]string {
-	out := map[string][]string{}
+func viewKeys(mods []module, web []*listquery.ListSpec) map[string]ViewKeys {
+	out := map[string]ViewKeys{}
 	for _, s := range all(mods, web) {
-		out[s.Key] = append([]string{}, s.PageKeys...)
+		k := ViewKeys{URL: maps.Clone(s.URLValues), Page: slices.Clone(s.PageKeys)}
+		for _, o := range s.Sorts {
+			k.Sorts = append(k.Sorts, o.Sort.String())
+		}
+		out[s.Key] = k
 	}
 	return out
 }
@@ -186,7 +204,8 @@ func problems(mods []module, web []*listquery.ListSpec) []string {
 }
 
 // specProblems is one well-formed spec's problems: a module's key outside its namespace (its own or
-// reports), a page key not snake_case, listed twice or not one of the spec's own filters, a sort offered twice, a routed module list with no
+// reports), a page key not snake_case, listed twice or not one of the spec's own filters, a url key that is not a
+// filter, is page state or typed text, or has no kind, a sort offered twice, a routed module list with no
 // sort, and a view that offers no sort or a sort the list does not offer. owner is "" for a web-only list.
 func specProblems(owner string, s *listquery.ListSpec) []string {
 	var out []string
@@ -203,6 +222,7 @@ func specProblems(owner string, s *listquery.ListSpec) []string {
 			out = append(out, fmt.Sprintf("%s: page key %q is not one of the list's filters %v", s.Key, k, s.Filters))
 		}
 	}
+	out = append(out, urlKeyProblems(s)...)
 	values := sortValues(s)
 	for i, v := range values {
 		if slices.Contains(values[:i], v) {
@@ -220,6 +240,22 @@ func specProblems(owner string, s *listquery.ListSpec) []string {
 			if !slices.Contains(values, v) {
 				out = append(out, fmt.Sprintf("%s: view %q offers %s, which the list does not", s.Key, view, v))
 			}
+		}
+	}
+	return out
+}
+
+// urlKeyProblems is s's url keys that are not filters, are page state or typed text, or have no kind.
+func urlKeyProblems(s *listquery.ListSpec) []string {
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(s.URLValues)) {
+		switch {
+		case !slices.Contains(s.Filters, k):
+			out = append(out, fmt.Sprintf("%s: url key %q is not one of the list's filters %v", s.Key, k, s.Filters))
+		case slices.Contains(s.PageKeys, k), slices.Contains(textFilters, k):
+			out = append(out, fmt.Sprintf("%s: url key %q is page state or typed text", s.Key, k))
+		case !s.URLValues[k].IsDeclared():
+			out = append(out, fmt.Sprintf("%s: url key %q has no value kind", s.Key, k))
 		}
 	}
 	return out

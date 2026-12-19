@@ -52,6 +52,8 @@ type CreateProductCommand struct {
 	DrugSchedule             string
 	// DrugScheduleGiven says whether the request named drug_schedule at all.
 	DrugScheduleGiven bool
+	// OwnBrand is nil when the request did not say.
+	OwnBrand *bool
 }
 
 // CreateProductResult carries the new ProductID.
@@ -128,6 +130,7 @@ func (h CreateProductHandler) Handle(ctx context.Context, cmd CreateProductComma
 			Composition:              cmd.Composition,
 			StorageCondition:         cmd.StorageCondition,
 			DrugScheduleClassID:      cmd.DrugSchedule,
+			OwnBrand:                 cmd.OwnBrand,
 		},
 		h.now(),
 	)

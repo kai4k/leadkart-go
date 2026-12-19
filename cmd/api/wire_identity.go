@@ -9,15 +9,15 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 
-	"github.com/google/uuid"
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-
+	"github.com/leadkart/leadkart-go/cmd/internal/listregistry"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
@@ -35,6 +35,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -103,6 +104,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
 	authorityReads := command.NewAuthorityReads(memberships, roles, persons)
 	reportingTree := adapters.NewReportingTreePG(tx, slog.Default(), otel.Meter(adapters.ReportingTreeMeterName))
+	savedViews := adapters.NewSavedViewRepository(tx)
 	permissionHolders := adapters.NewPermissionHolderReader(pool, tx)
 	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, logins, families, emailChangeRequests, now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
@@ -361,6 +363,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				DecideEmailChangeRequest:        emailChanges.Decide,
 				StaffDecideEmailChangeRequest:   emailChanges.DecideAsStaff,
 				AuthorizeEmailChangeRequestView: emailChanges.Authorize,
+				SavedViews: command.NewSavedViewCommands(tx, savedViews, savedViews, savedViews.Defaults(), reportingTree, savedViewLists,
+					func() savedview.ID { return savedview.ID(ids.NewV7().String()) }, now),
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
@@ -433,6 +437,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				TargetPeople:                query.NewTargetPeopleHandler(adapters.NewMemberRolesPG(pool, tx)),
 				EmailChangeApprovers:        query.NewEmailChangeApproversHandler(adapters.NewEmailChangeApproverFacts(permissionHolders, tenants)),
 				SignedInElsewhereRecipients: query.NewSignedInElsewhereRecipientsHandler(adapters.NewSignedInElsewhereFacts(permissionHolders, memberships, persons)),
+				SavedViews:                  query.NewSavedViewsHandler(savedViews, savedViews.Defaults(), reportingTree, savedViewLists),
 			},
 		},
 	}, nil
@@ -488,3 +493,21 @@ func mfaAttemptLimit(rl config.RateLimitConfig) adapters.MfaAttemptLimit {
 
 // newDrugLicenceID mints a time-ordered licence id.
 func newDrugLicenceID() companylicence.ID { return companylicence.ID(uuid.Must(uuid.NewV7()).String()) }
+
+// savedViewLists is the closed set of lists a saved view may name, each with what its views may hold.
+// It is read per call: the lists are sealed after the modules are wired.
+func savedViewLists() (savedview.Lists, error) {
+	keys, err := listregistry.SavedViewKeys()
+	if err != nil {
+		return nil, fmt.Errorf("saved view lists: %w", err)
+	}
+	lists := make(savedview.Lists, len(keys))
+	for key, k := range keys {
+		url := make(map[string]savedview.ValueAccepter, len(k.URL))
+		for name, kind := range k.URL {
+			url[name] = kind
+		}
+		lists[key] = savedview.List{URL: url, PageKeys: k.Page, Sorts: k.Sorts}
+	}
+	return lists, nil
+}

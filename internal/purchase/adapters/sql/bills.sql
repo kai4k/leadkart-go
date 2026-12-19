@@ -6,24 +6,28 @@
 INSERT INTO purchase.bills (
     id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
     itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
-    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id
+    round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise, version, created_at, updated_at, created_by_membership_id,
+    charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22, $23, $24, $25, $26, $27
+    $19, $20, $21, $22, $23, $24, $25, $26, $27,
+    $28, $29, $30, $31, $32
 );
 
 -- name: GetBillByID :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
-       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id,
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
-WHERE  id = $1;
+WHERE  id = $1 AND tenant_id = $2;
 
 -- name: BillInvoiceExists :one
 -- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
--- (tenant_id, invoice_key, fiscal_year, supplier_id); the insert's own unique violation is the final guard.
+-- (tenant_id, invoice_key, fiscal_year, supplier_id) over live bills (a cancelled bill frees its invoice); the insert's own unique violation is the final guard.
 SELECT EXISTS (
     SELECT 1
     FROM   purchase.bills
@@ -31,32 +35,37 @@ SELECT EXISTS (
     AND    supplier_id = sqlc.arg('supplier_id')
     AND    invoice_key = sqlc.arg('invoice_key')
     AND    fiscal_year = sqlc.arg('fiscal_year')
+    AND    status = 'live'
 ) AS entered;
 
 -- name: GetBillByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_year, bill_date, due_on, review,
        itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise,
        round_off_paise, total_paise, paid_paise, debited_paise, outstanding_paise,
-       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id
+       variance_accepted_by_membership_id, variance_accepted_at, version, created_at, updated_at, created_by_membership_id,
+       status, cancel_reason, cancelled_at, cancelled_by_membership_id,
+       charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
-WHERE  id = $1
+WHERE  id = $1 AND tenant_id = $2
 FOR UPDATE;
 
 -- name: UpdateBillState :exec
 -- What moves after a bill is entered: the review flag (and who released it) and the settlement columns.
 UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
-       variance_accepted_by_membership_id = $8, variance_accepted_at = $9
-WHERE id = $1;
+       variance_accepted_by_membership_id = $8, variance_accepted_at = $9, status = $10, cancel_reason = $11,
+       cancelled_at = $12, cancelled_by_membership_id = $13
+WHERE id = $1 AND tenant_id = $14;
 
 -- name: ListBillsPage :many
 -- The bill list of the company, newest first, keyset on (created_at, id) DESC: the page walks
 -- idx_purchase_bills_tenant_created (lane PL). number_seq is the search by number (a key probe). One
 -- supplier, or the suppliers a search named, read ListBillsPageOfSuppliers.
 SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no, b.bill_date, b.due_on, b.review,
-       b.total_paise, b.outstanding_paise, b.created_at
+       b.total_paise, b.outstanding_paise, b.created_at, b.status
 FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('status')::text IS NULL OR b.status = sqlc.narg('status')::text)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR b.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (b.created_at, b.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
@@ -84,6 +93,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.bills y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
+             AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -95,13 +105,14 @@ WITH RECURSIVE walk AS (
              FROM   purchase.bills y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
+             AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
     WHERE  w.n < sqlc.arg('row_limit')::integer
 )
 SELECT t.id, t.number_seq, t.supplier_id, s.name AS supplier_name, t.invoice_no, t.bill_date, t.due_on, t.review,
-       t.total_paise, t.outstanding_paise, t.created_at
+       t.total_paise, t.outstanding_paise, t.created_at, t.status
 FROM   (SELECT w.id, w.created_at FROM walk w ORDER BY w.created_at DESC, w.id DESC LIMIT sqlc.arg('row_limit')::integer) p
 JOIN   purchase.bills t ON t.id = p.id
 JOIN   purchase.suppliers s ON s.id = t.supplier_id
@@ -287,6 +298,7 @@ FROM   purchase.bill_receipts br
 JOIN   purchase.bills b ON b.id = br.bill_id
 WHERE  br.tenant_id = sqlc.arg('tenant_id')
 AND    br.goods_receipt_id = sqlc.arg('grn_id')::uuid
+AND    b.status = 'live' -- a cancelled bill covers nothing
 ORDER  BY b.created_at DESC, b.id DESC
 LIMIT  sqlc.arg('row_limit');
 
@@ -315,6 +327,7 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = c.supplier_id
+             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -326,6 +339,7 @@ bill_walk AS (
                     0::bigint AS debit_paise, y.total_paise AS credit_paise, y.created_at
              FROM   purchase.bills y
              WHERE  y.tenant_id = sqlc.arg('tenant_id') AND y.supplier_id = w.supplier_id
+             AND    y.status = 'live' -- a cancelled bill leaves the ledger (status is the index's last key: skipped unread)
              AND    (y.created_at, y.id) < (w.created_at, w.doc_id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x

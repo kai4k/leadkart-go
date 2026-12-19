@@ -75,6 +75,9 @@ var refusals = []refusal{
 	{bill.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
 	{bill.ErrNothingToAccept, http.StatusConflict, "no_variance_to_accept"},
 	{bill.ErrOwnBill, http.StatusForbidden, "own_bill"},
+	{bill.ErrHasSettlements, http.StatusConflict, "bill_has_settlements"},
+	{bill.ErrAlreadyCancelled, http.StatusConflict, "already_cancelled"},
+	{bill.ErrCancelled, http.StatusConflict, "bill_cancelled"},
 	{openingpayable.ErrNotFound, http.StatusNotFound, "opening_payable_not_found"},
 	{openingpayable.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
 	{payment.ErrNotFound, http.StatusNotFound, "payment_not_found"},
@@ -153,6 +156,19 @@ func refusalFor(err error) (refusal, bool) {
 	return refusal{}, false
 }
 
+// ComputedPartsDto is the computed total of a bill, part by part: lines + taxable charges + exempt charges + tax +
+// TCS + round-off = total (discount_paise is already off the lines).
+type ComputedPartsDto struct {
+	LinesTaxablePaise   int64 `json:"lines_taxable_paise"`
+	DiscountPaise       int64 `json:"discount_paise"`
+	ChargesTaxablePaise int64 `json:"charges_taxable_paise"`
+	ChargesExemptPaise  int64 `json:"charges_exempt_paise"`
+	TaxPaise            int64 `json:"tax_paise"`
+	TCSPaise            int64 `json:"tcs_paise"`
+	RoundOffPaise       int64 `json:"round_off_paise"`
+	TotalPaise          int64 `json:"total_paise"`
+}
+
 // TotalMismatchProblem is the 422 invoice_total_mismatch answer: the RFC 9457 body with both totals, so
 // the form can say which figure to check.
 type TotalMismatchProblem struct {
@@ -161,6 +177,8 @@ type TotalMismatchProblem struct {
 	ComputedTotalPaise int64 `json:"computed_total_paise"`
 	// TolerancePaise is the company's purchase.invoice_total_tolerance_paise the two were judged by.
 	TolerancePaise int64 `json:"tolerance_paise"`
+	// Computed is how the computed total is made up.
+	Computed ComputedPartsDto `json:"computed"`
 }
 
 // writeExtendedRefusal answers the refusals whose body carries members of its own (RFC 9457
@@ -183,7 +201,12 @@ func writeExtendedRefusal(w http.ResponseWriter, err error) bool {
 		httpanswer.WriteJSON(w, status, TotalMismatchProblem{
 			Problem: httpanswer.Problem{Type: httpanswer.ProblemType(code), Title: http.StatusText(status), Status: status,
 				Detail: mm.Error(), Error: code, Message: mm.Error()},
-			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise})
+			InvoiceTotalPaise: mm.InvoiceTotalPaise, ComputedTotalPaise: mm.ComputedTotalPaise, TolerancePaise: mm.TolerancePaise,
+			Computed: ComputedPartsDto(mm.Parts)})
+		return true
+	}
+	if errors.Is(err, bill.ErrTCSTooHigh) {
+		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, errCodeValidationFailed, map[string][]string{"tcs_paise": {"tcs_too_high"}})
 		return true
 	}
 	if le, ok := errors.AsType[*command.LineError](err); ok {

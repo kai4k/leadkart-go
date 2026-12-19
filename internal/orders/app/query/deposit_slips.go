@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
@@ -38,10 +39,28 @@ type DepositSlipChequeView struct {
 	AmountPaise int64
 }
 
+// DepositSlipSort is the one order of the slip list: the instant the slip was made, newest first.
+var DepositSlipSort = listquery.Sort{Key: "date", Dir: listquery.Desc}
+
+// DepositSlipFilter narrows the slip list; a zero field is off.
+type DepositSlipFilter struct {
+	BankAccountIDs []string // any of these company accounts
+	States         []string // any of these states
+	NumberSeq      *int64
+	// CreatedFrom / CreatedTo bound the instant the slip was made: created_at >= CreatedFrom and < CreatedTo.
+	CreatedFrom *time.Time
+	CreatedTo   *time.Time
+}
+
+// Empty reports whether no filter is set.
+func (f DepositSlipFilter) Empty() bool {
+	return len(f.BankAccountIDs) == 0 && len(f.States) == 0 && f.NumberSeq == nil && f.CreatedFrom == nil && f.CreatedTo == nil
+}
+
 // DepositSlipReader is the read side of the slips, declared with its consumer.
 type DepositSlipReader interface {
-	// ListPage returns slips newest first after cursor, at most limit, each with its cheque count and total.
-	ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]DepositSlipView, error)
+	// ListPage returns the filtered slips newest first after cursor, at most limit, each with its cheque count and total.
+	ListPage(ctx context.Context, tenantID tenant.ID, filter DepositSlipFilter, cursor pagination.Cursor, limit int) ([]DepositSlipView, error)
 	// Cheques returns the cheques of one slip, oldest cheque date first.
 	Cheques(ctx context.Context, tenantID tenant.ID, slipID depositslip.ID) ([]DepositSlipChequeView, error)
 }
@@ -51,19 +70,23 @@ type ListDepositSlipsPageQuery struct {
 	TenantID tenant.ID
 	Cursor   pagination.Cursor
 	PageSize int
+	Filter   DepositSlipFilter
+	// Made is the date filter in business days; it sets Filter.CreatedFrom / CreatedTo.
+	Made PlacedDays
 }
 
 // ListDepositSlipsPageHandler returns a keyset page of slips, newest first.
 type ListDepositSlipsPageHandler struct {
-	rows DepositSlipReader
+	rows   DepositSlipReader
+	policy PolicyReader
 }
 
 // NewListDepositSlipsPageHandler wires the handler.
-func NewListDepositSlipsPageHandler(rows DepositSlipReader) ListDepositSlipsPageHandler {
-	if rows == nil {
-		panic("query: NewListDepositSlipsPageHandler reader required")
+func NewListDepositSlipsPageHandler(rows DepositSlipReader, policy PolicyReader) ListDepositSlipsPageHandler {
+	if rows == nil || policy == nil {
+		panic("query: NewListDepositSlipsPageHandler reader and policy required")
 	}
-	return ListDepositSlipsPageHandler{rows: rows}
+	return ListDepositSlipsPageHandler{rows: rows, policy: policy}
 }
 
 // Handle reads one page (one row more than the page holds, for HasMore).
@@ -72,12 +95,16 @@ func (h ListDepositSlipsPageHandler) Handle(ctx context.Context, q ListDepositSl
 		return pagination.Page[DepositSlipView]{}, errors.New("orders list_deposit_slips: tenant id required")
 	}
 	size := pagination.ClampPageSize(q.PageSize)
-	rows, err := h.rows.ListPage(ctx, q.TenantID, q.Cursor, size+1)
+	var err error
+	if q.Filter.CreatedFrom, q.Filter.CreatedTo, err = placedRange(ctx, h.policy, q.TenantID, q.Made); err != nil {
+		return pagination.Page[DepositSlipView]{}, fmt.Errorf("orders list_deposit_slips: %w", err)
+	}
+	rows, err := h.rows.ListPage(ctx, q.TenantID, q.Filter, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[DepositSlipView]{}, fmt.Errorf("orders list_deposit_slips: %w", err)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersDepositSlips, q.TenantID), func(v DepositSlipView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+		return pagination.Cursor{Key: DepositSlipSort.String(), SortValue: v.CreatedAt, ID: v.ID}
 	})
 	if err != nil {
 		return pagination.Page[DepositSlipView]{}, err

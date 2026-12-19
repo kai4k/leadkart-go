@@ -40,7 +40,7 @@ func (q *Queries) CashPaidToSupplierOn(ctx context.Context, arg CashPaidToSuppli
 const getDebitNoteByID = `-- name: GetDebitNoteByID :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise
 FROM   purchase.debit_notes
 WHERE  id = $1
 `
@@ -71,6 +71,7 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 		&i.FailedAt,
 		&i.RequestedAt,
 		&i.UnappliedPaise,
+		&i.RoundOffPaise,
 	)
 	return i, err
 }
@@ -78,7 +79,7 @@ func (q *Queries) GetDebitNoteByID(ctx context.Context, id pgtype.UUID) (Purchas
 const getDebitNoteByIDForUpdate = `-- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise
 FROM   purchase.debit_notes
 WHERE  id = $1
 FOR UPDATE
@@ -110,6 +111,7 @@ func (q *Queries) GetDebitNoteByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.FailedAt,
 		&i.RequestedAt,
 		&i.UnappliedPaise,
+		&i.RoundOffPaise,
 	)
 	return i, err
 }
@@ -225,8 +227,8 @@ const insertDebitNote = `-- name: InsertDebitNote :exec
 INSERT INTO purchase.debit_notes (
     id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
     taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
-    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+    status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 `
 
 type InsertDebitNoteParams struct {
@@ -252,6 +254,7 @@ type InsertDebitNoteParams struct {
 	FailedAt              pgtype.Timestamptz
 	RequestedAt           pgtype.Timestamptz
 	UnappliedPaise        int64
+	RoundOffPaise         int64
 }
 
 func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams) error {
@@ -278,6 +281,7 @@ func (q *Queries) InsertDebitNote(ctx context.Context, arg InsertDebitNoteParams
 		arg.FailedAt,
 		arg.RequestedAt,
 		arg.UnappliedPaise,
+		arg.RoundOffPaise,
 	)
 	return err
 }
@@ -506,6 +510,67 @@ func (q *Queries) ListDebitNotesPageOfSuppliers(ctx context.Context, arg ListDeb
 			&i.FailureBatchID,
 			&i.FailedAt,
 			&i.RequestedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveDebitNotesOfBill = `-- name: ListLiveDebitNotesOfBill :many
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise, round_off_paise
+FROM   purchase.debit_notes
+WHERE  tenant_id = $1 AND supplier_id = $2 AND bill_id = $3 AND status <> 'failed'
+ORDER  BY created_at, id
+`
+
+type ListLiveDebitNotesOfBillParams struct {
+	TenantID   pgtype.UUID
+	SupplierID pgtype.UUID
+	BillID     pgtype.UUID
+}
+
+// The notes of a bill that have not failed (what already stands against its lines), read under the supplier's
+// money lock; walks idx_purchase_dn_tenant_supplier_created, so it reads one supplier's notes.
+func (q *Queries) ListLiveDebitNotesOfBill(ctx context.Context, arg ListLiveDebitNotesOfBillParams) ([]PurchaseDebitNote, error) {
+	rows, err := q.db.Query(ctx, listLiveDebitNotesOfBill, arg.TenantID, arg.SupplierID, arg.BillID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PurchaseDebitNote
+	for rows.Next() {
+		var i PurchaseDebitNote
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.BillID,
+			&i.Reason,
+			&i.SupplierCreditRef,
+			&i.Lines,
+			&i.TaxablePaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.AmountPaise,
+			&i.Version,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureBatchID,
+			&i.FailedAt,
+			&i.RequestedAt,
+			&i.UnappliedPaise,
+			&i.RoundOffPaise,
 		); err != nil {
 			return nil, err
 		}

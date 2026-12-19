@@ -193,6 +193,416 @@ func (q *Queries) ListPaymentReminders(ctx context.Context, arg ListPaymentRemin
 	return items, nil
 }
 
+const listReceivablesByIssuedDesc = `-- name: ListReceivablesByIssuedDesc :many
+SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
+       p.issued_at, p.due_on, p.billed_paise, p.received_paise, p.credited_paise, p.written_off_paise, p.charges_paise,
+       p.outstanding_paise, p.applied_in_paise, p.applied_out_paise, p.in_cheques_paise, p.last_reminded_at,
+       orders.customer_credit_to_apply_paise(p.tenant_id, p.customer_lead_id)::bigint AS customer_credit_to_apply_paise,
+       COALESCE(orders.order_settling(p.tenant_id, p.order_id), false)::boolean AS settling
+FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id,
+               r.invoice_number, r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise,
+               r.charges_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise, r.in_cheques_paise, r.last_reminded_at
+        FROM   orders.receivables r
+        WHERE  r.tenant_id         = $1
+        AND    r.outstanding_paise >= 1
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
+        AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+        AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
+        AND    ($5::date IS NULL OR r.due_on >= $5::date)
+        AND    ($6::date   IS NULL OR r.due_on <= $6::date)
+        AND    (NOT $7::boolean
+                OR (r.document_kind = 'opening' AND r.invoice_number = ''
+                    AND (SELECT o.kind FROM orders.opening_receivables o
+                         WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
+        AND    ($8::timestamptz IS NULL OR r.issued_at >= $8::timestamptz)
+        AND    ($9::timestamptz   IS NULL OR r.issued_at < $9::timestamptz)
+        AND    ($10::bigint IS NULL OR r.outstanding_paise >= $10::bigint)
+        AND    ($11::bigint IS NULL OR r.outstanding_paise <= $11::bigint)
+        AND    (NOT $12::boolean OR r.in_cheques_paise > 0)
+        AND    ($13::text = '' OR starts_with(upper(r.invoice_number), upper($13::text)))
+        AND    (r.issued_at, r.document_id) < ($14::timestamptz, $15::uuid)
+        ORDER  BY r.issued_at DESC, r.document_id DESC
+        LIMIT  $16) p
+ORDER  BY p.issued_at DESC, p.document_id DESC
+`
+
+type ListReceivablesByIssuedDescParams struct {
+	TenantID          pgtype.UUID
+	RestrictLeads     bool
+	LeadIds           []pgtype.UUID
+	CustomerLeadID    pgtype.UUID
+	DueFrom           pgtype.Date
+	DueTo             pgtype.Date
+	MissingBillNumber bool
+	IssuedFrom        pgtype.Timestamptz
+	IssuedTo          pgtype.Timestamptz
+	OutstandingMin    *int64
+	OutstandingMax    *int64
+	ChequeInHand      bool
+	NumberPrefix      string
+	CursorIssuedAt    pgtype.Timestamptz
+	CursorID          pgtype.UUID
+	RowLimit          int32
+}
+
+type ListReceivablesByIssuedDescRow struct {
+	DocumentKind               string
+	DocumentID                 pgtype.UUID
+	InvoiceID                  pgtype.UUID
+	OrderID                    pgtype.UUID
+	OpeningReceivableID        pgtype.UUID
+	CustomerLeadID             pgtype.UUID
+	InvoiceNumber              string
+	IssuedAt                   pgtype.Timestamptz
+	DueOn                      pgtype.Date
+	BilledPaise                int64
+	ReceivedPaise              int64
+	CreditedPaise              int64
+	WrittenOffPaise            int64
+	ChargesPaise               int64
+	OutstandingPaise           int64
+	AppliedInPaise             int64
+	AppliedOutPaise            int64
+	InChequesPaise             int64
+	LastRemindedAt             pgtype.Timestamptz
+	CustomerCreditToApplyPaise int64
+	Settling                   bool
+}
+
+// ListReceivablesPage sorted by the issue instant, newest first, through idx_orders_receivables_tenant_issued.
+func (q *Queries) ListReceivablesByIssuedDesc(ctx context.Context, arg ListReceivablesByIssuedDescParams) ([]ListReceivablesByIssuedDescRow, error) {
+	rows, err := q.db.Query(ctx, listReceivablesByIssuedDesc,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.MissingBillNumber,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.OutstandingMin,
+		arg.OutstandingMax,
+		arg.ChequeInHand,
+		arg.NumberPrefix,
+		arg.CursorIssuedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceivablesByIssuedDescRow
+	for rows.Next() {
+		var i ListReceivablesByIssuedDescRow
+		if err := rows.Scan(
+			&i.DocumentKind,
+			&i.DocumentID,
+			&i.InvoiceID,
+			&i.OrderID,
+			&i.OpeningReceivableID,
+			&i.CustomerLeadID,
+			&i.InvoiceNumber,
+			&i.IssuedAt,
+			&i.DueOn,
+			&i.BilledPaise,
+			&i.ReceivedPaise,
+			&i.CreditedPaise,
+			&i.WrittenOffPaise,
+			&i.ChargesPaise,
+			&i.OutstandingPaise,
+			&i.AppliedInPaise,
+			&i.AppliedOutPaise,
+			&i.InChequesPaise,
+			&i.LastRemindedAt,
+			&i.CustomerCreditToApplyPaise,
+			&i.Settling,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceivablesByOutstandingAsc = `-- name: ListReceivablesByOutstandingAsc :many
+SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
+       p.issued_at, p.due_on, p.billed_paise, p.received_paise, p.credited_paise, p.written_off_paise, p.charges_paise,
+       p.outstanding_paise, p.applied_in_paise, p.applied_out_paise, p.in_cheques_paise, p.last_reminded_at,
+       orders.customer_credit_to_apply_paise(p.tenant_id, p.customer_lead_id)::bigint AS customer_credit_to_apply_paise,
+       COALESCE(orders.order_settling(p.tenant_id, p.order_id), false)::boolean AS settling
+FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id,
+               r.invoice_number, r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise,
+               r.charges_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise, r.in_cheques_paise, r.last_reminded_at
+        FROM   orders.receivables r
+        WHERE  r.tenant_id         = $1
+        AND    r.outstanding_paise >= 1
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
+        AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+        AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
+        AND    ($5::date IS NULL OR r.due_on >= $5::date)
+        AND    ($6::date   IS NULL OR r.due_on <= $6::date)
+        AND    (NOT $7::boolean
+                OR (r.document_kind = 'opening' AND r.invoice_number = ''
+                    AND (SELECT o.kind FROM orders.opening_receivables o
+                         WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
+        AND    ($8::timestamptz IS NULL OR r.issued_at >= $8::timestamptz)
+        AND    ($9::timestamptz   IS NULL OR r.issued_at < $9::timestamptz)
+        AND    ($10::bigint IS NULL OR r.outstanding_paise >= $10::bigint)
+        AND    ($11::bigint IS NULL OR r.outstanding_paise <= $11::bigint)
+        AND    (NOT $12::boolean OR r.in_cheques_paise > 0)
+        AND    ($13::text = '' OR starts_with(upper(r.invoice_number), upper($13::text)))
+        AND    (r.outstanding_paise, r.document_id) > ($14::bigint, $15::uuid)
+        ORDER  BY r.outstanding_paise, r.document_id
+        LIMIT  $16) p
+ORDER  BY p.outstanding_paise, p.document_id
+`
+
+type ListReceivablesByOutstandingAscParams struct {
+	TenantID          pgtype.UUID
+	RestrictLeads     bool
+	LeadIds           []pgtype.UUID
+	CustomerLeadID    pgtype.UUID
+	DueFrom           pgtype.Date
+	DueTo             pgtype.Date
+	MissingBillNumber bool
+	IssuedFrom        pgtype.Timestamptz
+	IssuedTo          pgtype.Timestamptz
+	OutstandingMin    *int64
+	OutstandingMax    *int64
+	ChequeInHand      bool
+	NumberPrefix      string
+	CursorOutstanding int64
+	CursorID          pgtype.UUID
+	RowLimit          int32
+}
+
+type ListReceivablesByOutstandingAscRow struct {
+	DocumentKind               string
+	DocumentID                 pgtype.UUID
+	InvoiceID                  pgtype.UUID
+	OrderID                    pgtype.UUID
+	OpeningReceivableID        pgtype.UUID
+	CustomerLeadID             pgtype.UUID
+	InvoiceNumber              string
+	IssuedAt                   pgtype.Timestamptz
+	DueOn                      pgtype.Date
+	BilledPaise                int64
+	ReceivedPaise              int64
+	CreditedPaise              int64
+	WrittenOffPaise            int64
+	ChargesPaise               int64
+	OutstandingPaise           int64
+	AppliedInPaise             int64
+	AppliedOutPaise            int64
+	InChequesPaise             int64
+	LastRemindedAt             pgtype.Timestamptz
+	CustomerCreditToApplyPaise int64
+	Settling                   bool
+}
+
+// The same walk smallest first; the first page binds the low sentinel (0, the nil uuid).
+func (q *Queries) ListReceivablesByOutstandingAsc(ctx context.Context, arg ListReceivablesByOutstandingAscParams) ([]ListReceivablesByOutstandingAscRow, error) {
+	rows, err := q.db.Query(ctx, listReceivablesByOutstandingAsc,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.MissingBillNumber,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.OutstandingMin,
+		arg.OutstandingMax,
+		arg.ChequeInHand,
+		arg.NumberPrefix,
+		arg.CursorOutstanding,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceivablesByOutstandingAscRow
+	for rows.Next() {
+		var i ListReceivablesByOutstandingAscRow
+		if err := rows.Scan(
+			&i.DocumentKind,
+			&i.DocumentID,
+			&i.InvoiceID,
+			&i.OrderID,
+			&i.OpeningReceivableID,
+			&i.CustomerLeadID,
+			&i.InvoiceNumber,
+			&i.IssuedAt,
+			&i.DueOn,
+			&i.BilledPaise,
+			&i.ReceivedPaise,
+			&i.CreditedPaise,
+			&i.WrittenOffPaise,
+			&i.ChargesPaise,
+			&i.OutstandingPaise,
+			&i.AppliedInPaise,
+			&i.AppliedOutPaise,
+			&i.InChequesPaise,
+			&i.LastRemindedAt,
+			&i.CustomerCreditToApplyPaise,
+			&i.Settling,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReceivablesByOutstandingDesc = `-- name: ListReceivablesByOutstandingDesc :many
+SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
+       p.issued_at, p.due_on, p.billed_paise, p.received_paise, p.credited_paise, p.written_off_paise, p.charges_paise,
+       p.outstanding_paise, p.applied_in_paise, p.applied_out_paise, p.in_cheques_paise, p.last_reminded_at,
+       orders.customer_credit_to_apply_paise(p.tenant_id, p.customer_lead_id)::bigint AS customer_credit_to_apply_paise,
+       COALESCE(orders.order_settling(p.tenant_id, p.order_id), false)::boolean AS settling
+FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.order_id, r.opening_receivable_id, r.customer_lead_id,
+               r.invoice_number, r.issued_at, r.due_on, r.billed_paise, r.received_paise, r.credited_paise, r.written_off_paise,
+               r.charges_paise, r.outstanding_paise, r.applied_in_paise, r.applied_out_paise, r.in_cheques_paise, r.last_reminded_at
+        FROM   orders.receivables r
+        WHERE  r.tenant_id         = $1
+        AND    r.outstanding_paise >= 1
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
+        AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
+        AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
+        AND    ($5::date IS NULL OR r.due_on >= $5::date)
+        AND    ($6::date   IS NULL OR r.due_on <= $6::date)
+        AND    (NOT $7::boolean
+                OR (r.document_kind = 'opening' AND r.invoice_number = ''
+                    AND (SELECT o.kind FROM orders.opening_receivables o
+                         WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
+        AND    ($8::timestamptz IS NULL OR r.issued_at >= $8::timestamptz)
+        AND    ($9::timestamptz   IS NULL OR r.issued_at < $9::timestamptz)
+        AND    ($10::bigint IS NULL OR r.outstanding_paise >= $10::bigint)
+        AND    ($11::bigint IS NULL OR r.outstanding_paise <= $11::bigint)
+        AND    (NOT $12::boolean OR r.in_cheques_paise > 0)
+        AND    ($13::text = '' OR starts_with(upper(r.invoice_number), upper($13::text)))
+        AND    (r.outstanding_paise, r.document_id) < ($14::bigint, $15::uuid)
+        ORDER  BY r.outstanding_paise DESC, r.document_id DESC
+        LIMIT  $16) p
+ORDER  BY p.outstanding_paise DESC, p.document_id DESC
+`
+
+type ListReceivablesByOutstandingDescParams struct {
+	TenantID          pgtype.UUID
+	RestrictLeads     bool
+	LeadIds           []pgtype.UUID
+	CustomerLeadID    pgtype.UUID
+	DueFrom           pgtype.Date
+	DueTo             pgtype.Date
+	MissingBillNumber bool
+	IssuedFrom        pgtype.Timestamptz
+	IssuedTo          pgtype.Timestamptz
+	OutstandingMin    *int64
+	OutstandingMax    *int64
+	ChequeInHand      bool
+	NumberPrefix      string
+	CursorOutstanding int64
+	CursorID          pgtype.UUID
+	RowLimit          int32
+}
+
+type ListReceivablesByOutstandingDescRow struct {
+	DocumentKind               string
+	DocumentID                 pgtype.UUID
+	InvoiceID                  pgtype.UUID
+	OrderID                    pgtype.UUID
+	OpeningReceivableID        pgtype.UUID
+	CustomerLeadID             pgtype.UUID
+	InvoiceNumber              string
+	IssuedAt                   pgtype.Timestamptz
+	DueOn                      pgtype.Date
+	BilledPaise                int64
+	ReceivedPaise              int64
+	CreditedPaise              int64
+	WrittenOffPaise            int64
+	ChargesPaise               int64
+	OutstandingPaise           int64
+	AppliedInPaise             int64
+	AppliedOutPaise            int64
+	InChequesPaise             int64
+	LastRemindedAt             pgtype.Timestamptz
+	CustomerCreditToApplyPaise int64
+	Settling                   bool
+}
+
+// ListReceivablesPage sorted by the stored outstanding, largest first, through
+// idx_orders_receivables_tenant_outstanding; the first page binds the high sentinel.
+// This and the other sort statements: readers must use the custom-plan tx (gated under Custom plans only).
+func (q *Queries) ListReceivablesByOutstandingDesc(ctx context.Context, arg ListReceivablesByOutstandingDescParams) ([]ListReceivablesByOutstandingDescRow, error) {
+	rows, err := q.db.Query(ctx, listReceivablesByOutstandingDesc,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.DueFrom,
+		arg.DueTo,
+		arg.MissingBillNumber,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.OutstandingMin,
+		arg.OutstandingMax,
+		arg.ChequeInHand,
+		arg.NumberPrefix,
+		arg.CursorOutstanding,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReceivablesByOutstandingDescRow
+	for rows.Next() {
+		var i ListReceivablesByOutstandingDescRow
+		if err := rows.Scan(
+			&i.DocumentKind,
+			&i.DocumentID,
+			&i.InvoiceID,
+			&i.OrderID,
+			&i.OpeningReceivableID,
+			&i.CustomerLeadID,
+			&i.InvoiceNumber,
+			&i.IssuedAt,
+			&i.DueOn,
+			&i.BilledPaise,
+			&i.ReceivedPaise,
+			&i.CreditedPaise,
+			&i.WrittenOffPaise,
+			&i.ChargesPaise,
+			&i.OutstandingPaise,
+			&i.AppliedInPaise,
+			&i.AppliedOutPaise,
+			&i.InChequesPaise,
+			&i.LastRemindedAt,
+			&i.CustomerCreditToApplyPaise,
+			&i.Settling,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReceivablesPage = `-- name: ListReceivablesPage :many
 
 SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
@@ -214,9 +624,15 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
                 OR (r.document_kind = 'opening' AND r.invoice_number = ''
                     AND (SELECT o.kind FROM orders.opening_receivables o
                          WHERE o.id = r.opening_receivable_id AND o.tenant_id = r.tenant_id) <> 'difference'))
-        AND    (r.due_on, r.document_id) > ($8::date, $9::uuid)
+        AND    ($8::timestamptz IS NULL OR r.issued_at >= $8::timestamptz)
+        AND    ($9::timestamptz   IS NULL OR r.issued_at < $9::timestamptz)
+        AND    ($10::bigint IS NULL OR r.outstanding_paise >= $10::bigint)
+        AND    ($11::bigint IS NULL OR r.outstanding_paise <= $11::bigint)
+        AND    (NOT $12::boolean OR r.in_cheques_paise > 0)
+        AND    ($13::text = '' OR starts_with(upper(r.invoice_number), upper($13::text)))
+        AND    (r.due_on, r.document_id) > ($14::date, $15::uuid)
         ORDER  BY r.due_on, r.document_id
-        LIMIT  $10) p
+        LIMIT  $16) p
 ORDER  BY p.due_on, p.document_id
 `
 
@@ -228,6 +644,12 @@ type ListReceivablesPageParams struct {
 	DueFrom           pgtype.Date
 	DueTo             pgtype.Date
 	MissingBillNumber bool
+	IssuedFrom        pgtype.Timestamptz
+	IssuedTo          pgtype.Timestamptz
+	OutstandingMin    *int64
+	OutstandingMax    *int64
+	ChequeInHand      bool
+	NumberPrefix      string
 	CursorDueOn       pgtype.Date
 	CursorID          pgtype.UUID
 	RowLimit          int32
@@ -288,6 +710,12 @@ func (q *Queries) ListReceivablesPage(ctx context.Context, arg ListReceivablesPa
 		arg.DueFrom,
 		arg.DueTo,
 		arg.MissingBillNumber,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.OutstandingMin,
+		arg.OutstandingMax,
+		arg.ChequeInHand,
+		arg.NumberPrefix,
 		arg.CursorDueOn,
 		arg.CursorID,
 		arg.RowLimit,

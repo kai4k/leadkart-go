@@ -89,8 +89,8 @@ func TestListSpecs_AReportKeyRegisters(t *testing.T) {
 	if got := problems(mods, nil); len(got) != 0 {
 		t.Fatalf("a well-formed report: %q", got)
 	}
-	if got := pageKeys(mods, nil)["reports.sales-by-rep"]; !slices.Equal(got, []string{"owner", "team"}) {
-		t.Fatalf("pageKeys[reports.sales-by-rep] = %v", got)
+	if got := viewKeys(mods, nil)["reports.sales-by-rep"].Page; !slices.Equal(got, []string{"owner", "team"}) {
+		t.Fatalf("page keys[reports.sales-by-rep] = %v", got)
 	}
 	if got := all(mods, nil); len(got) != 1 || got[0].Key != report.Key {
 		t.Fatalf("all = %v", got)
@@ -118,8 +118,8 @@ func TestListSpecs_PageKeysAreTheListsOwnFilters(t *testing.T) {
 		if got := problems([]module{mod("identity", s)}, nil); len(got) != 0 {
 			t.Errorf("%s: problems %q", s.Key, got)
 		}
-		if got := pageKeys([]module{mod("identity", s)}, nil)[s.Key]; !slices.Equal(got, s.PageKeys) {
-			t.Errorf("%s: pageKeys = %v, want %v", s.Key, got, s.PageKeys)
+		if got := viewKeys([]module{mod("identity", s)}, nil)[s.Key].Page; !slices.Equal(got, s.PageKeys) {
+			t.Errorf("%s: page keys = %v, want %v", s.Key, got, s.PageKeys)
 		}
 	}
 	people := &listquery.ListSpec{Key: "identity.people", Sorts: offered("name:asc"), Filters: []string{"member"}, PageKeys: []string{"member", "manager"}}
@@ -147,12 +147,12 @@ func TestSeal_EveryRegisteredSpecIsSealed(t *testing.T) {
 			t.Errorf("after Seal: %v", err)
 		}
 	}
-	pages, err := PageKeys()
+	pages, err := SavedViewKeys()
 	if err != nil {
-		t.Fatalf("PageKeys after Seal: %v", err)
+		t.Fatalf("SavedViewKeys after Seal: %v", err)
 	}
-	if got := pages["targets.targets"]; !slices.Equal(got, []string{"team"}) {
-		t.Errorf("PageKeys()[targets.targets] = %v, want [team]", got)
+	if got := pages["targets.targets"].Page; !slices.Equal(got, []string{"team"}) {
+		t.Errorf("SavedViewKeys()[targets.targets].Page = %v, want [team]", got)
 	}
 }
 
@@ -162,7 +162,7 @@ func TestSeal_EveryRegisteredSpecIsSealed(t *testing.T) {
 func TestPageKeys_RefusesASpecNotLive(t *testing.T) {
 	t.Parallel()
 	unsealed := &listquery.ListSpec{Key: "regtest.unsealed", Filters: []string{"owner"}, PageKeys: []string{"owner"}}
-	got, err := sealedPageKeys([]module{mod("regtest", unsealed)}, nil)
+	got, err := sealedViewKeys([]module{mod("regtest", unsealed)}, nil)
 	if !errors.Is(err, listquery.ErrSpecNotRegistered) || !strings.Contains(err.Error(), `"regtest.unsealed" unsealed`) || got != nil {
 		t.Fatalf("page keys of an unsealed spec: %v, %v; want ErrSpecNotRegistered naming it, and nothing", got, err)
 	}
@@ -235,5 +235,116 @@ func TestSeal_RefusesASpecSealedOutsideTheRegistry(t *testing.T) {
 	err = seal([]module{mod("regtest", stable)}, nil, func(*listquery.ListSpec) error { return nil }, skipped.keys)
 	if err == nil || !strings.Contains(err.Error(), `"regtest.stable"`) || !strings.Contains(err.Error(), "not sealed") {
 		t.Fatalf("a registered spec left unsealed: %v, want it refused naming regtest.stable", err)
+	}
+}
+
+// A saved view stores a list's own filters only: never a typed text or personal datum, never a
+// member id outside "page", and only an offered sort.
+func TestSavedViewKeys_NeverStoreTextOrMemberIDsInTheURL(t *testing.T) {
+	t.Parallel()
+	if err := Seal(); err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	keys, err := SavedViewKeys()
+	if err != nil {
+		t.Fatalf("SavedViewKeys: %v", err)
+	}
+	for list, k := range keys {
+		for _, name := range []string{"q", "search", "phone", "name", "gstin", "email", "docket", "customer", "maker"} {
+			if _, ok := k.URL[name]; ok {
+				t.Errorf("%s: a view may store %q", list, name)
+			}
+		}
+		for _, name := range k.Page {
+			if _, ok := k.URL[name]; ok {
+				t.Errorf("%s: page key %q is also a URL key", list, name)
+			}
+		}
+	}
+	leads := keys["crm.leads"]
+	if _, ok := leads.URL["stage"]; !ok || !slices.Contains(leads.Sorts, "name:asc") {
+		t.Errorf("crm.leads = %+v, want stage in the URL keys and name:asc offered", leads)
+	}
+}
+
+// Every storable url value has a declared kind: typed text, phone numbers and person ids have no
+// key to sit under, and a closed-set or formatted key refuses anything else.
+func TestSavedViewKeys_URLValuesByKind(t *testing.T) {
+	t.Parallel()
+	if err := Seal(); err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	keys, err := SavedViewKeys()
+	if err != nil {
+		t.Fatalf("SavedViewKeys: %v", err)
+	}
+	const id = "0190a000-0000-7000-8000-0000000000a1"
+	const typed = "Ravi 9876543210"
+	// free facets and record ids are no url key at all
+	for list, names := range map[string][]string{
+		"crm.leads":                    {"city", "district", "product_range", "dosage_form", "phone", "owner"},
+		"identity.activity":            {"record_id", "actor"},
+		"inventory.products":           {"category", "manufacturer", "dosage_form", "search"},
+		"dispatch.consignment_notes":   {"carrier", "failure_reason", "docket"},
+		"platform.marketplace_leads":   {"state", "district", "city", "product_ranges", "dosage_forms", "q"},
+		"platform.unverified_contacts": {"state_geo", "city", "q"},
+	} {
+		if len(keys[list].URL) == 0 {
+			t.Errorf("%s: no url key", list)
+		}
+		for _, name := range names {
+			if _, ok := keys[list].URL[name]; ok {
+				t.Errorf("%s: a view may store %q", list, name)
+			}
+		}
+	}
+	for _, c := range []struct {
+		list, key      string
+		accept, refuse []string
+	}{
+		{"crm.leads", "stage", []string{"new", "lost"}, []string{"bogus", "", typed, id}},
+		{"crm.leads", "state", []string{"07", "27"}, []string{"Delhi", "00", typed}},
+		{"crm.leads", "pincode", []string{"110001"}, []string{"9876543210", "011001", typed}},
+		{"crm.leads", "created_from", []string{"2026-12-19"}, []string{"19-12-2026", "9876543210"}},
+		{"crm.leads", "has_phone", []string{"true", "false"}, []string{"yes", "9876543210"}},
+		{"orders.receipts", "customer_lead_id", []string{id}, []string{"Ravi", "0190A000-0000-7000-8000-0000000000A1"}},
+		{"inventory.products", "hsn", []string{"3004", "01"}, []string{"9876543210", "30a4"}},
+		{"inventory.products", "expiring_within_days", []string{"0", "90"}, []string{"-1", "030", "9876543210"}},
+		{"platform.marketplace_leads", "price_max", []string{"500000"}, []string{"9876543210", "1.5"}},
+		{"tasks.work_items", "due_before", []string{"2026-12-19T10:00:00Z", "2026-12-19T10:00:00+05:30"}, []string{"2026-12-19", typed}},
+	} {
+		kind, ok := keys[c.list].URL[c.key]
+		if !ok {
+			t.Errorf("%s: %q is not storable", c.list, c.key)
+			continue
+		}
+		for _, v := range c.accept {
+			if !kind.Accepts(v) {
+				t.Errorf("%s %s: refused %q", c.list, c.key, v)
+			}
+		}
+		for _, v := range c.refuse {
+			if kind.Accepts(v) {
+				t.Errorf("%s %s: accepted %q", c.list, c.key, v)
+			}
+		}
+	}
+}
+
+// A declaration that would let typed text or page state into the URL, or names no kind, is refused.
+func TestSpecProblems_URLValues(t *testing.T) {
+	t.Parallel()
+	for key, spec := range map[string]*listquery.ListSpec{
+		"city":  {URLValues: map[string]listquery.Param{"city": listquery.Date()}},
+		"q":     {Filters: []string{"q"}, URLValues: map[string]listquery.Param{"q": listquery.ID()}},
+		"owner": {Filters: []string{"owner"}, PageKeys: []string{"owner"}, URLValues: map[string]listquery.Param{"owner": listquery.ID()}},
+		"stage": {Filters: []string{"stage"}, URLValues: map[string]listquery.Param{"stage": {}}},
+		"type":  {Filters: []string{"type"}, URLValues: map[string]listquery.Param{"type": listquery.Enum()}},
+	} {
+		spec.Key = "regtest.values"
+		got := specProblems("", spec)
+		if len(got) != 1 || !strings.Contains(got[0], `url key "`+key+`"`) {
+			t.Errorf("%s: %v, want one problem naming the url key", key, got)
+		}
 	}
 }

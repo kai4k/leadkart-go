@@ -46,6 +46,7 @@ type SendJobWorkResult struct {
 // locked in id order; the stock cannot go below zero), then the challan row.
 type SendJobWorkHandler struct {
 	uow       pg.TenantUnitOfWork
+	lock      MaterialLocker
 	challans  jobwork.Repository
 	materials material.Repository
 	suppliers supplier.Repository
@@ -56,14 +57,14 @@ type SendJobWorkHandler struct {
 }
 
 // NewSendJobWorkHandler wires the handler; both ID factories are required, now is required.
-func NewSendJobWorkHandler(uow pg.TenantUnitOfWork, challans jobwork.Repository, materials material.Repository, suppliers supplier.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() jobwork.ID, newMoveID func() string) SendJobWorkHandler {
+func NewSendJobWorkHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, challans jobwork.Repository, materials material.Repository, suppliers supplier.Repository, numbers docnumber.Allocator, now func() time.Time, newID func() jobwork.ID, newMoveID func() string) SendJobWorkHandler {
 	if newID == nil || newMoveID == nil {
 		panic("command: NewSendJobWorkHandler ID factories required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return SendJobWorkHandler{uow: uow, challans: challans, materials: materials, suppliers: suppliers, numbers: numbers, now: now, newID: newID, newMoveID: newMoveID}
+	return SendJobWorkHandler{uow: uow, lock: lock, challans: challans, materials: materials, suppliers: suppliers, numbers: numbers, now: now, newID: newID, newMoveID: newMoveID}
 }
 
 // Handle issues the challan. Refusals: supplier.ErrNotFound / ErrSupplierInactive, material.ErrNotFound /
@@ -74,6 +75,10 @@ func (h SendJobWorkHandler) Handle(ctx context.Context, cmd SendJobWorkCommand) 
 	}
 	var out SendJobWorkResult
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		// the company's packing-material lock first ([MaterialLocker])
+		if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
+			return err
+		}
 		worker, err := requireActiveSupplier(ctx, h.suppliers, cmd.TenantID, cmd.JobWorkerID)
 		if err != nil {
 			return err
@@ -163,6 +168,7 @@ type ReceiveJobWorkResult struct{}
 // balance moves under its row lock; returned material goes back into stock (materials in id order).
 type ReceiveJobWorkHandler struct {
 	uow       pg.TenantUnitOfWork
+	lock      MaterialLocker
 	challans  jobwork.Repository
 	materials material.Repository
 	receipts  goodsreceipt.Repository
@@ -171,14 +177,14 @@ type ReceiveJobWorkHandler struct {
 }
 
 // NewReceiveJobWorkHandler wires the handler; newMoveID is required, now is required.
-func NewReceiveJobWorkHandler(uow pg.TenantUnitOfWork, challans jobwork.Repository, materials material.Repository, receipts goodsreceipt.Repository, now func() time.Time, newMoveID func() string) ReceiveJobWorkHandler {
+func NewReceiveJobWorkHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, challans jobwork.Repository, materials material.Repository, receipts goodsreceipt.Repository, now func() time.Time, newMoveID func() string) ReceiveJobWorkHandler {
 	if newMoveID == nil {
 		panic("command: NewReceiveJobWorkHandler newMoveID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return ReceiveJobWorkHandler{uow: uow, challans: challans, materials: materials, receipts: receipts, now: now, newMoveID: newMoveID}
+	return ReceiveJobWorkHandler{uow: uow, lock: lock, challans: challans, materials: materials, receipts: receipts, now: now, newMoveID: newMoveID}
 }
 
 // checkReceipt refuses a goods receipt link that does not exist or is not the job worker's (PUR-M10).
@@ -207,6 +213,12 @@ func (h ReceiveJobWorkHandler) Handle(ctx context.Context, cmd ReceiveJobWorkCom
 	}
 	now := h.now()
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		// returned material goes back into stock: the company's packing-material lock first ([MaterialLocker])
+		if slices.ContainsFunc(cmd.Lines, func(l jobwork.ReceiptLine) bool { return l.QtyReturned > 0 }) {
+			if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
+				return err
+			}
+		}
 		back := map[string]int64{} // material id → returned quantity
 		var number int64
 		err := h.challans.UpdateByID(ctx, cmd.TenantID, cmd.ChallanID, func(c *jobwork.Challan) (bool, error) {

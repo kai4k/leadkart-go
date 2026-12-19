@@ -39,6 +39,17 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id debit
 	return d, nil
 }
 
+// ListLiveOfBill returns the bill's notes that have not failed.
+func (r *FakeRepository) ListLiveOfBill(_ context.Context, tenantID tenant.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
+	var out []*debitnote.DebitNote
+	for _, d := range r.Notes {
+		if d.TenantID() == tenantID && d.SupplierID() == supplierID && d.BillID() == billID && d.Status() != debitnote.StatusFailed {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
 // UpdateByID runs the mutator on the stored note and drains its events.
 func (r *FakeRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id debitnote.ID, mutator func(*debitnote.DebitNote) (bool, error)) error {
 	d, err := r.GetByID(ctx, tenantID, id)

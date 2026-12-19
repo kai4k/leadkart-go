@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -479,8 +480,36 @@ func (r *ChequeRepository) OrderRefs(ctx context.Context, tenantID tenant.ID, or
 	return out, err
 }
 
-// ListCheques satisfies [query.ChequeReader]: keyset on (cheque_date, id), oldest date first.
+// ListCheques satisfies [query.ChequeReader]: keyset in filter.Sort order, the cheque id breaking ties.
 func (r *ChequeRepository) ListCheques(ctx context.Context, tenantID tenant.ID, f query.ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error) {
+	tid, err := parseTenantUUID(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	params, err := chequePageParams(tenantID, f, cursor, limit)
+	if err != nil {
+		return nil, err
+	}
+	var out []*cheque.Cheque
+	// custom plans: every filter is optional, and a generic plan prices them all at one row and sorts the register
+	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		typed, qerr := listChequeRows(ctx, q, params)
+		if qerr != nil {
+			return fmt.Errorf("orders repo: list cheques: %w", qerr)
+		}
+		if len(typed) == 0 {
+			return nil
+		}
+		out, qerr = r.hydrate(ctx, q, tid, typed)
+		return qerr
+	})
+	return out, err
+}
+
+// chequePageParams binds one page of the register for filter.Sort's statement. It returns the params struct of that
+// statement. The first page binds the order's own end.
+func chequePageParams(tenantID tenant.ID, f query.ChequeFilter, cursor pagination.Cursor, limit int) (any, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
 		return nil, err
@@ -495,60 +524,67 @@ func (r *ChequeRepository) ListCheques(ctx context.Context, tenantID tenant.ID, 
 	if err != nil {
 		return nil, err
 	}
-	params := db.ListChequesPageParams{
-		TenantID: tid, State: f.State, CustomerLeadID: lead, DueBy: datePtr(f.DueBy), DatedAfter: datePtr(f.DatedAfter), RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs,
+	desc := f.Sort.Dir == listquery.Desc
+	id := pgconv.PgUUID(uuid.Nil)
+	if desc {
+		id = pgconv.PgUUID(uuid.Max)
+	}
+	if cursor.ID != "" {
+		if id, err = parseUUID("cursor id", cursor.ID); err != nil {
+			return nil, err
+		}
+	}
+	p := db.ListChequesPageParams{
+		TenantID: tid, State: f.State, CustomerLeadID: lead, DueBy: datePtr(f.DueBy), DatedAfter: datePtr(f.DatedAfter),
+		AmountMin: f.AmountMin, AmountMax: f.AmountMax, BankPrefix: f.BankPrefix, NumberPrefix: f.NumberPrefix,
+		RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs, CursorID: id,
 		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
 		RowLimit: int32(limit),
 	}
-	if cursor.ID != "" {
-		params.HasCursor = true
-		params.CursorDate = pgconv.PgDate(cursor.SortValue)
-		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {
-			return nil, err
+	if f.Sort.Key == query.ChequeSortAmount {
+		amount := pagination.FirstPageNum(desc)
+		if cursor.ID != "" && cursor.Num != nil {
+			amount = *cursor.Num
 		}
-	} else {
-		params.CursorDate = pgconv.PgDate(time.Unix(0, 0))
-		params.CursorID = pgconv.PgUUID(uuid.Nil)
+		return db.ListChequesByAmountDescParams{
+			TenantID: p.TenantID, State: p.State, CustomerLeadID: p.CustomerLeadID, DueBy: p.DueBy, DatedAfter: p.DatedAfter,
+			AmountMin: p.AmountMin, AmountMax: p.AmountMax, BankPrefix: p.BankPrefix, NumberPrefix: p.NumberPrefix,
+			RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CursorAmount: amount, CursorID: p.CursorID, RowLimit: p.RowLimit,
+		}, nil
 	}
-	var out []*cheque.Cheque
-	err = r.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		q := r.q.WithTx(tx)
-		typed, qerr := listChequeRows(ctx, q, f, params)
-		if qerr != nil {
-			return fmt.Errorf("orders repo: list cheques: %w", qerr)
-		}
-		if len(typed) == 0 {
-			return nil
-		}
-		out, qerr = r.hydrate(ctx, q, tid, typed)
-		return qerr
-	})
-	return out, err
+	switch {
+	case cursor.ID != "":
+		p.CursorDate = pgconv.PgDate(cursor.SortValue)
+	case desc:
+		p.CursorDate = pgconv.PgDateAfterAll()
+	default:
+		p.CursorDate = pgconv.PgDateBeforeAll()
+	}
+	switch {
+	case !desc:
+		return p, nil
+	case len(p.State) > 0: // one state walks the state index backwards
+		return db.ListChequesPageNewestParams(p), nil
+	}
+	// ListChequesByDateDesc has no state arm: reached only with no state asked (the case above takes the rest)
+	return db.ListChequesByDateDescParams{
+		TenantID: p.TenantID, CustomerLeadID: p.CustomerLeadID, DueBy: p.DueBy, DatedAfter: p.DatedAfter,
+		AmountMin: p.AmountMin, AmountMax: p.AmountMax, BankPrefix: p.BankPrefix, NumberPrefix: p.NumberPrefix,
+		RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CursorDate: p.CursorDate, CursorID: p.CursorID, RowLimit: p.RowLimit,
+	}, nil
 }
 
-// listChequeRows reads one page: oldest date first, or newest first for a history list (one state).
-func listChequeRows(ctx context.Context, q *db.Queries, f query.ChequeFilter, p db.ListChequesPageParams) ([]db.OrdersCheque, error) {
-	if f.Newest { // a history list always names its state
-		rows, err := q.ListChequesPageNewest(ctx, db.ListChequesPageNewestParams{
-			TenantID: p.TenantID, State: p.State, CustomerLeadID: p.CustomerLeadID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds,
-			HasCursor: p.HasCursor, CursorDate: p.CursorDate, CursorID: p.CursorID, RowLimit: p.RowLimit,
-		})
-		if err != nil {
-			return nil, err
-		}
-		typed := make([]db.OrdersCheque, len(rows))
-		for i, row := range rows {
-			typed[i] = db.OrdersCheque(row)
-		}
-		return typed, nil
+// listChequeRows runs the statement whose params chequePageParams bound.
+func listChequeRows(ctx context.Context, q *db.Queries, params any) ([]db.OrdersCheque, error) {
+	switch p := params.(type) {
+	case db.ListChequesPageNewestParams:
+		return q.ListChequesPageNewest(ctx, p)
+	case db.ListChequesByDateDescParams:
+		return q.ListChequesByDateDesc(ctx, p)
+	case db.ListChequesByAmountDescParams:
+		return q.ListChequesByAmountDesc(ctx, p)
+	case db.ListChequesPageParams:
+		return q.ListChequesPage(ctx, p)
 	}
-	rows, err := q.ListChequesPage(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	typed := make([]db.OrdersCheque, len(rows))
-	for i, row := range rows {
-		typed[i] = db.OrdersCheque(row)
-	}
-	return typed, nil
+	return nil, fmt.Errorf("no cheque list statement for %T", params)
 }

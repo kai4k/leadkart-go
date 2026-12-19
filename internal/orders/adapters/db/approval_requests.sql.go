@@ -338,6 +338,92 @@ func (q *Queries) ListDecidableApprovalRequests(ctx context.Context, arg ListDec
 	return items, nil
 }
 
+const listDecidableApprovalRequestsAsc = `-- name: ListDecidableApprovalRequestsAsc :many
+SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
+       state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
+       subject_ref, customer_lead_id
+FROM   orders.approval_requests
+WHERE  tenant_id = $1
+AND    kind      = $2
+AND    state     = 'pending'
+AND    created_by_membership_id <> $3
+AND    requester_rank > $4
+AND    (NOT $5::boolean OR created_by_membership_id = ANY($6::uuid[]))
+AND    (NOT $7::boolean OR requested_value <= $8::bigint)
+AND    (created_at, id) > ($9::timestamptz, $10::uuid)
+ORDER  BY created_at, id
+LIMIT  $11
+`
+
+type ListDecidableApprovalRequestsAscParams struct {
+	TenantID        pgtype.UUID
+	Kind            string
+	Caller          pgtype.UUID
+	CallerRank      int32
+	Bounded         bool
+	Requesters      []pgtype.UUID
+	HasMax          bool
+	MaxValue        int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	Limit           int32
+}
+
+// ListDecidableApprovalRequests oldest first: the same index walked backwards.
+func (q *Queries) ListDecidableApprovalRequestsAsc(ctx context.Context, arg ListDecidableApprovalRequestsAscParams) ([]OrdersApprovalRequest, error) {
+	rows, err := q.db.Query(ctx, listDecidableApprovalRequestsAsc,
+		arg.TenantID,
+		arg.Kind,
+		arg.Caller,
+		arg.CallerRank,
+		arg.Bounded,
+		arg.Requesters,
+		arg.HasMax,
+		arg.MaxValue,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersApprovalRequest
+	for rows.Next() {
+		var i OrdersApprovalRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Kind,
+			&i.QuotationID,
+			&i.RevisionNumber,
+			&i.OrderID,
+			&i.InvoiceID,
+			&i.RequestedValue,
+			&i.LimitAtRequest,
+			&i.CreatedByMembershipID,
+			&i.RequesterRank,
+			&i.Reason,
+			&i.State,
+			&i.DecidedByMembershipID,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.WriteOffID,
+			&i.CreatedAt,
+			&i.SubjectRef,
+			&i.CustomerLeadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMyApprovalRequests = `-- name: ListMyApprovalRequests :many
 SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
        requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
@@ -364,6 +450,78 @@ type ListMyApprovalRequestsParams struct {
 // The requester's own requests, any state, newest first. kind ” = every kind.
 func (q *Queries) ListMyApprovalRequests(ctx context.Context, arg ListMyApprovalRequestsParams) ([]OrdersApprovalRequest, error) {
 	rows, err := q.db.Query(ctx, listMyApprovalRequests,
+		arg.TenantID,
+		arg.Requester,
+		arg.Kind,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersApprovalRequest
+	for rows.Next() {
+		var i OrdersApprovalRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Kind,
+			&i.QuotationID,
+			&i.RevisionNumber,
+			&i.OrderID,
+			&i.InvoiceID,
+			&i.RequestedValue,
+			&i.LimitAtRequest,
+			&i.CreatedByMembershipID,
+			&i.RequesterRank,
+			&i.Reason,
+			&i.State,
+			&i.DecidedByMembershipID,
+			&i.DecidedAt,
+			&i.DecisionReason,
+			&i.WriteOffID,
+			&i.CreatedAt,
+			&i.SubjectRef,
+			&i.CustomerLeadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMyApprovalRequestsAsc = `-- name: ListMyApprovalRequestsAsc :many
+SELECT id, tenant_id, kind, quotation_id, revision_number, order_id, invoice_id,
+       requested_value, limit_at_request, created_by_membership_id, requester_rank, reason,
+       state, decided_by_membership_id, decided_at, decision_reason, write_off_id, created_at,
+       subject_ref, customer_lead_id
+FROM   orders.approval_requests
+WHERE  tenant_id                = $1
+AND    created_by_membership_id = $2
+AND    ($3::text = '' OR kind = $3::text)
+AND    (created_at, id) > ($4::timestamptz, $5::uuid)
+ORDER  BY created_at, id
+LIMIT  $6
+`
+
+type ListMyApprovalRequestsAscParams struct {
+	TenantID        pgtype.UUID
+	Requester       pgtype.UUID
+	Kind            string
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	Limit           int32
+}
+
+// ListMyApprovalRequests oldest first: the same index walked backwards.
+func (q *Queries) ListMyApprovalRequestsAsc(ctx context.Context, arg ListMyApprovalRequestsAscParams) ([]OrdersApprovalRequest, error) {
+	rows, err := q.db.Query(ctx, listMyApprovalRequestsAsc,
 		arg.TenantID,
 		arg.Requester,
 		arg.Kind,

@@ -24,7 +24,7 @@ var (
 )
 
 func (w *world) grnHandler() command.PostGoodsReceiptHandler {
-	return command.NewPostGoodsReceiptHandler(w.uow, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.judge, w.nums, w.limits, clock,
+	return command.NewPostGoodsReceiptHandler(w.uow, fakeMaterialLock{}, w.receipts, w.orders, w.suppliers, w.materials, w.products, w.judge, w.nums, w.limits, clock,
 		func() goodsreceipt.ID { return goodsreceipt.ID(newID()) }, newID)
 }
 
@@ -256,7 +256,7 @@ func (w *world) confirm(id goodsreceipt.ID) {
 			batches = append(batches, goodsreceipt.BatchOfLine{LineNo: l.LineNo, BatchID: newID()})
 		}
 	}
-	require.NoError(w.t, command.NewConfirmReceiptHandler(w.uow, w.receipts, w.materials, clock, newID).Handle(w.t.Context(),
+	require.NoError(w.t, command.NewConfirmReceiptHandler(w.uow, fakeMaterialLock{}, w.receipts, w.materials, clock, newID).Handle(w.t.Context(),
 		command.ConfirmReceiptCommand{TenantID: w.tenantID, ReceiptID: id, Batches: batches}))
 }
 

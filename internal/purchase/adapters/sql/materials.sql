@@ -58,3 +58,23 @@ AND    material_id = sqlc.arg('material_id')
 AND    (occurred_at, id) < (sqlc.arg('cursor_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY occurred_at DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
+
+-- name: LockMaterials :exec
+-- A transaction-scoped advisory lock on the company's packing-material stock, held to the end of the transaction, in
+-- its own key namespace ('purchase.materials:').
+SELECT pg_advisory_xact_lock(hashtextextended('purchase.materials:' || sqlc.arg('tenant_id')::uuid::text, 0));
+
+-- name: MaterialLockHeld :one
+-- Whether THIS transaction holds the company's packing-material lock (LockMaterials' key): a granted advisory lock of
+-- this backend whose 64-bit key (classid high, objid low, objsubid 1) is the same hash.
+SELECT EXISTS (
+    SELECT 1
+    FROM   pg_catalog.pg_locks l
+    WHERE  l.locktype = 'advisory'
+    AND    l.pid      = pg_backend_pid()
+    AND    l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())
+    AND    l.granted
+    AND    l.objsubid = 1
+    AND    ((l.classid::bigint << 32) | l.objid::bigint)
+           = hashtextextended('purchase.materials:' || sqlc.arg('tenant_id')::uuid::text, 0)
+)::boolean AS held;

@@ -63,7 +63,7 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 		notification.CategoryMemberHandover, notification.CategoryTargetSet,
 		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
 		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
-		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue,
+		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue, notification.CategoryPurchaseJobWorkReturnDue,
 		notification.CategoryEmailChange, notification.CategoryMembersAdded, notification.CategoryMemberSignedInElsewhere,
 	} {
 		require.True(t, c.IsValid(), "%s is in the domain's catalogue", c)
@@ -326,7 +326,7 @@ func TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow
 		notification.CategoryMemberHandover, notification.CategoryTargetSet,
 		notification.CategoryApprovalRequested, notification.CategoryApprovalDecided,
 		notification.CategoryInvoiceDueSoon, notification.CategoryInvoiceOverdue, notification.CategoryChequeBounced,
-		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue,
+		notification.CategoryPurchaseOrderOverdue, notification.CategoryPurchaseBillDue, notification.CategoryPurchaseJobWorkReturnDue,
 		notification.CategoryEmailChange, notification.CategoryMembersAdded, notification.CategoryMemberSignedInElsewhere,
 	}
 	recipient := membership.ID(uuid.NewString())

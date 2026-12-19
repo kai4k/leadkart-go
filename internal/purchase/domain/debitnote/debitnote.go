@@ -78,13 +78,16 @@ type Line struct {
 	GSTRateBps  int    `json:"gst_rate_bps"`
 	Qty         int64  `json:"qty"`
 	RatePaise   int64  `json:"rate_paise"`
-	CGSTPaise   int64  `json:"cgst_paise"`
-	SGSTPaise   int64  `json:"sgst_paise"`
-	IGSTPaise   int64  `json:"igst_paise"`
+	// TaxablePaise is the line's value before GST: its share of the billed line's exact value, which the
+	// unit rate times the quantity only approximates.
+	TaxablePaise int64 `json:"taxable_paise"`
+	CGSTPaise    int64 `json:"cgst_paise"`
+	SGSTPaise    int64 `json:"sgst_paise"`
+	IGSTPaise    int64 `json:"igst_paise"`
 }
 
 // Taxable is the amount before GST.
-func (l Line) Taxable() int64 { return l.Qty * l.RatePaise }
+func (l Line) Taxable() int64 { return l.TaxablePaise }
 
 // Tax is the GST of the line, all heads.
 func (l Line) Tax() int64 { return l.CGSTPaise + l.SGSTPaise + l.IGSTPaise }
@@ -109,7 +112,9 @@ type NewInput struct {
 	BillID string
 	Reason Reason
 	Lines  []LineInput
-	Now    time.Time
+	// RoundOffPaise is the bill's invoice round-off the note carries, when it debits the bill's last units.
+	RoundOffPaise int64
+	Now           time.Time
 }
 
 // DebitNote is the aggregate root.
@@ -129,6 +134,7 @@ type DebitNote struct {
 	lines       []Line
 	// unapplied is the credit of an issued note that names no bill, not yet applied to the supplier's bills.
 	unapplied int64
+	roundOff  int64 // the bill's invoice round-off, on the note that debits its last units
 	version   int64
 	createdAt time.Time
 	createdBy membership.ID
@@ -174,6 +180,20 @@ type Failure struct {
 	BatchID string
 }
 
+// checkAmounts bounds a line's value and tax: a stated value is within a unit's rounding of quantity times rate at most.
+func checkAmounts(pre string, l LineInput) error {
+	if l.TaxablePaise < 0 || l.TaxablePaise > l.Qty*(l.RatePaise+1) {
+		return fmt.Errorf("%w: %s: taxable value out of range", ErrInvalid, pre)
+	}
+	if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
+		return fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
+	}
+	if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || (l.CGSTPaise+l.SGSTPaise+l.IGSTPaise)*10000 > l.TaxablePaise*commercepolicy.MaxGSTRateBps+10000 {
+		return fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
+	}
+	return nil
+}
+
 func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 	if len(in) == 0 || len(in) > MaxLines {
 		return nil, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
@@ -190,11 +210,11 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if l.RatePaise == 0 {
 			return nil, fmt.Errorf("%w: %s: a line debits a positive rate", ErrInvalid, pre)
 		}
-		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
-			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
+		if l.TaxablePaise == 0 { // an unstated value is quantity times rate
+			l.TaxablePaise = l.Qty * l.RatePaise
 		}
-		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*commercepolicy.MaxGSTRateBps+10000 {
-			return nil, fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
+		if err := checkAmounts(pre, l); err != nil {
+			return nil, err
 		}
 		desc, err := fieldcheck.Text(ErrInvalid, pre+".description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
 		if err != nil {
@@ -211,10 +231,22 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 			return nil, fmt.Errorf("%w: %s: a %s note has no stock lines", ErrInvalid, pre, reason)
 		}
 		out = append(out, Line{LineNo: i + 1, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
-			BillLineNo: l.BillLineNo, Description: desc, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise,
+			BillLineNo: l.BillLineNo, Description: desc, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise,
 			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
 	return out, nil
+}
+
+// checkRoundOff bounds the carried round-off: only units of a named bill carry one, and the note still
+// takes something off it.
+func (d *DebitNote) checkRoundOff() error {
+	if d.roundOff == 0 {
+		return nil
+	}
+	if d.billID == "" || d.reason == ReasonRateDifference || d.roundOff < -validate.MaxRoundOffPaise || d.roundOff > validate.MaxRoundOffPaise || d.Amount() <= 0 {
+		return fmt.Errorf("%w: round_off_paise %d", ErrInvalid, d.roundOff)
+	}
+	return nil
 }
 
 // New constructs a debit note.
@@ -245,7 +277,10 @@ func New(in NewInput) (*DebitNote, error) {
 	}
 	now := in.Now.UTC()
 	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
-		reason: in.Reason, status: StatusIssued, lines: lines, createdAt: now, createdBy: in.Actor, requestedAt: now}
+		reason: in.Reason, status: StatusIssued, lines: lines, roundOff: in.RoundOffPaise, createdAt: now, createdBy: in.Actor, requestedAt: now}
+	if err := d.checkRoundOff(); err != nil {
+		return nil, err
+	}
 	if in.Reason.ReturnsGoods() {
 		d.status = StatusPending
 		d.recordEvent(d.recorded(now))
@@ -398,6 +433,7 @@ type Snapshot struct {
 	RequestedAt       time.Time
 	Lines             []Line
 	UnappliedPaise    int64
+	RoundOffPaise     int64
 	Version           int64
 	CreatedAt         time.Time
 	CreatedBy         membership.ID
@@ -406,7 +442,7 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, unapplied: s.UnappliedPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
 
 // Version is the optimistic-concurrency token.
@@ -469,9 +505,13 @@ func (d *DebitNote) Lines() []Line { return append([]Line(nil), d.lines...) }
 // for any other note.
 func (d *DebitNote) UnappliedPaise() int64 { return d.unapplied }
 
-// Amount is the value of the note with GST.
+// RoundOff is the share of the bill's invoice round-off the note carries (signed; 0 for all but the note that
+// debits the last units of its bill).
+func (d *DebitNote) RoundOff() int64 { return d.roundOff }
+
+// Amount is what comes off the bill: the value of the note with GST, and its round-off.
 func (d *DebitNote) Amount() int64 {
-	var t int64
+	t := d.roundOff
 	for _, l := range d.lines {
 		t += l.Total()
 	}

@@ -525,6 +525,27 @@ WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
 ORDER  BY contact_name_key, id
 LIMIT  sqlc.arg('row_limit')::int;
 
+-- name: SearchLeadIDsByGSTIN :many
+-- Leads whose GSTIN is exactly the one typed (the stored key is upper(btrim(gstin)), so the caller sends it upper
+-- case), returning ids only. Served by idx_crm_leads_tenant_gstin_key.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  gstin_key = sqlc.arg('gstin')::text
+ORDER  BY id
+LIMIT  sqlc.arg('row_limit')::int;
+
+-- name: SearchLeadIDsByGSTINAssignedTo :many
+-- SearchLeadIDsByGSTIN inside a restricted lead scope. A GSTIN names a handful of leads at most, so the members are a
+-- filter on those rows.
+SELECT id
+FROM   crm.crm_leads
+WHERE  tenant_id = sqlc.arg('tenant_id')::uuid
+  AND  gstin_key = sqlc.arg('gstin')::text
+  AND  assignee_membership_id = ANY(sqlc.arg('assignees')::uuid[])
+ORDER  BY id
+LIMIT  sqlc.arg('row_limit')::int;
+
 -- name: SearchLeadIDsByPhoneUnassigned :many
 -- SearchLeadIDsByPhone over the unassigned pool (see SearchLeadIDsByNameUnassigned).
 SELECT id

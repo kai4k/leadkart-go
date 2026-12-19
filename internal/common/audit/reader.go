@@ -29,8 +29,10 @@ import (
 type Reader interface {
 	// ListByTenant returns up to limit entries scoped to tenantID that match f,
 	// strictly older than (before, beforeID) in keyset tuple order. The platform-
-	// access rows are never part of the company's feed (ADR 0076 P5).
-	ListByTenant(ctx context.Context, tenantID uuid.UUID, f TenantFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, error)
+	// access rows are never part of the company's feed (ADR 0076 P5). The read walks
+	// under the list scan budget: a non-nil Position says it stopped before the feed's
+	// end, and the next read resumes after it.
+	ListByTenant(ctx context.Context, tenantID uuid.UUID, f TenantFilter, before time.Time, beforeID uuid.UUID, limit int32) ([]Entry, *Position, error)
 
 	// ListByUser returns up to limit entries scoped to userID,
 	// strictly older than (before, beforeID) in keyset tuple order.
@@ -79,7 +81,23 @@ type TenantFilter struct {
 	ActorMembershipID uuid.UUID
 	From              time.Time // inclusive
 	To                time.Time // exclusive
+	// Modules keeps the rows of these modules ([Modules]).
+	Modules []string
+	// RecordIDs keeps the rows whose request named one of these records, at most [MaxRecordIDs].
+	RecordIDs []uuid.UUID
 }
+
+// Position is a place in the feed's keyset order.
+type Position struct {
+	At time.Time
+	ID uuid.UUID
+}
+
+// MaxRecordIDs is the most records one read of the feed filters by.
+const MaxRecordIDs = 20
+
+// Modules is the closed set a row's module belongs to (the generated column common.audit_log_entry.module).
+var Modules = []string{"companysettings", "crm", "dispatch", "documents", "identity", "imports", "inventory", "notifications", "orders", "platform", "purchase", "tasks"}
 
 // AccessFilter narrows the platform-access trail. A zero field does not filter.
 type AccessFilter struct {

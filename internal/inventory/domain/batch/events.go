@@ -51,3 +51,17 @@ type FilledEvent struct {
 }
 
 func (FilledEvent) isBatchEvent() {}
+
+// CorrectedEvent fires on [Batch.Correct]. The wire counterpart is BatchCorrectedV1. ChangedFields
+// lists the changed field codes (FieldExpiryDate, ...), sorted.
+type CorrectedEvent struct {
+	BatchID       ID
+	ProductID     product.ID
+	TenantID      tenant.ID
+	ActorID       membership.ID
+	ChangedFields []string
+	Reason        string
+	At            time.Time
+}
+
+func (CorrectedEvent) isBatchEvent() {}

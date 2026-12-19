@@ -23,8 +23,9 @@ import (
 
 // Handler names for the purchase alerts — CI-stable. DO NOT rename.
 const (
-	HandlerPurchaseOrderOverdue = "notifications.subscribers.PurchaseOrderOverdue"
-	HandlerPurchaseBillDue      = "notifications.subscribers.PurchaseBillDue"
+	HandlerPurchaseOrderOverdue     = "notifications.subscribers.PurchaseOrderOverdue"
+	HandlerPurchaseBillDue          = "notifications.subscribers.PurchaseBillDue"
+	HandlerPurchaseJobWorkReturnDue = "notifications.subscribers.PurchaseJobWorkReturnDue"
 )
 
 // PurchaseAlertSubscriber turns the daily purchase alerts into inbox notifications, one per recipient.
@@ -113,11 +114,32 @@ func (h *PurchaseAlertSubscriber) HandleBillDue(ctx context.Context, evt *purcha
 	})
 }
 
-// PurchaseAlertHandlers registers the two purchase alerts. Not replay-safe: "late" and "due" are claims
-// about the day; the daily scan raises them again.
+// HandleJobWorkReturnDue is the typed cqrs handler for purchase.job_work_return_due.v1.
+func (h *PurchaseAlertSubscriber) HandleJobWorkReturnDue(ctx context.Context, evt *purchaseevents.JobWorkReturnDueV1) error {
+	tid := tenant.ID(evt.TenantIDClaim.String())
+	people, err := h.recipients.JobWorkAlertRecipients(ctx, tid)
+	if err != nil {
+		return fmt.Errorf("notifications purchase alert: recipients: %w", err)
+	}
+	on := evt.ReturnDueOn.UTC().Format(alertDateLayout)
+	title, body := "Job work due back: "+evt.Number, fmt.Sprintf("The material sent to %s is due back on %s.", evt.JobWorkerName, on)
+	if evt.Overdue {
+		title, body = "Job work overdue: "+evt.Number, fmt.Sprintf("The material sent to %s was due back on %s.", evt.JobWorkerName, on)
+	}
+	return h.notify(ctx, tid, people, command.CreateNotificationCommand{
+		Category: notification.CategoryPurchaseJobWorkReturnDue, Title: title, Body: body,
+		SourceModule: "purchase", SourceEntityType: SourcePurchaseJobWorkReturnDue,
+		SourceEntityID: fmt.Sprintf("%s:%s", evt.ChallanID, evt.OccurredAtUTC.UTC().Format(time.DateOnly)),
+		DeepLink:       "/purchase/job-work/" + evt.ChallanID.String(),
+	})
+}
+
+// PurchaseAlertHandlers registers the three purchase alerts. Not replay-safe: "late" and "due" are claims
+// about the day. The daily scan raises late orders and due bills again, job-work returns once per stage.
 func PurchaseAlertHandlers(s *PurchaseAlertSubscriber) []cqrs.EventHandler {
 	return []cqrs.EventHandler{
 		cqrs.NewEventHandler(HandlerPurchaseOrderOverdue, s.HandleOrderOverdue),
 		cqrs.NewEventHandler(HandlerPurchaseBillDue, s.HandleBillDue),
+		cqrs.NewEventHandler(HandlerPurchaseJobWorkReturnDue, s.HandleJobWorkReturnDue),
 	}
 }

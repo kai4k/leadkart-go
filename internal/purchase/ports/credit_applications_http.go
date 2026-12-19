@@ -3,12 +3,12 @@ package ports
 import (
 	"context"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
 	"github.com/google/uuid"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -104,10 +104,6 @@ func (s server) listCreditApplications(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, pagination.ListPurchaseCreditApps, tid)
-	if !ok {
-		return
-	}
 	var f query.CreditApplicationFilter
 	for _, q := range []struct {
 		name string
@@ -116,6 +112,10 @@ func (s server) listCreditApplications(w http.ResponseWriter, r *http.Request) {
 		if *q.dst, ok = optionalID(w, r, q.name); !ok {
 			return
 		}
+	}
+	p, ok := pageQuery(w, r, f.Filtered(pagination.BindTenant(pagination.ListPurchaseCreditApps, tid)))
+	if !ok {
+		return
 	}
 	page, err := s.a.Queries.ListCreditApplications.Handle(r.Context(), query.ListCreditApplicationsQuery{TenantID: tid, Filter: f, Page: p})
 	if err != nil {

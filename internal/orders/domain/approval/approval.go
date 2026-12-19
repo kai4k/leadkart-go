@@ -219,6 +219,9 @@ func checkReason(raw string, minChars int) (string, error) {
 	return reason, nil
 }
 
+// CheckNote trims an approver's optional note and checks it may be stored.
+func CheckNote(raw string) (string, error) { return checkReason(raw, 0) }
+
 // Decider is who is deciding, with the facts the rule needs. The app works out Above (the requester
 // is in the decider's reporting subtree, or the decider is of the Administrator tier) and
 // LimitCovers (the decider's own limit for this kind covers the value) from the hierarchy and the
@@ -283,10 +286,19 @@ func (r *Request) decide(d Decider, to State, reason, writeOffID string, now tim
 // Approve grants the request. For a write-off, writeOffID names the write-off the approver's
 // transaction posts; it is empty for a discount.
 func (r *Request) Approve(d Decider, writeOffID string, now time.Time) error {
+	return r.ApproveNoted(d, writeOffID, "", now)
+}
+
+// ApproveNoted is [Request.Approve] keeping the approver's note ([CheckNote]) on the request.
+func (r *Request) ApproveNoted(d Decider, writeOffID, note string, now time.Time) error {
 	if (r.kind == KindWriteOff) != (writeOffID != "") {
 		return fmt.Errorf("%w: a write-off approval posts exactly one write-off", ErrInvalid)
 	}
-	return r.decide(d, StateApproved, "", writeOffID, now)
+	clean, err := CheckNote(note)
+	if err != nil {
+		return err
+	}
+	return r.decide(d, StateApproved, clean, writeOffID, now)
 }
 
 // Reject refuses the request; a reason is required (as for permission requests).

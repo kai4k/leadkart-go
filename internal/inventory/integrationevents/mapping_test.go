@@ -127,3 +127,30 @@ func TestCoalesceRegistered_KeepsTheMemberOfTheChunk(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, by, got[0].(ProductsRegisteredV1).CreatedByMembershipID)
 }
+
+// The corrected events are the audit record of a correction: who, what and why.
+func TestFromDomainEvent_Corrected(t *testing.T) {
+	t.Parallel()
+	bid, pid, tid, actor := ids.NewV7(), ids.NewV7(), ids.NewV7(), ids.NewV7()
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.FixedZone("IST", 19800))
+
+	gotB, err := FromDomainEvent(batch.CorrectedEvent{
+		BatchID: batch.ID(bid.String()), ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		ActorID: membership.ID(actor.String()), ChangedFields: []string{"mrp"}, Reason: "typed wrong", At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, BatchCorrectedV1{
+		BatchID: bid, ProductID: pid, TenantIDClaim: tid, ChangedFields: []string{"mrp"},
+		Reason: "typed wrong", CorrectedByMembership: actor, OccurredAtUTC: at.UTC(),
+	}, gotB)
+
+	gotP, err := FromDomainEvent(product.CorrectedEvent{
+		ProductID: product.ID(pid.String()), TenantID: tenant.ID(tid.String()),
+		ActorID: membership.ID(actor.String()), ChangedFields: []string{"hsn_code"}, Reason: "typed wrong", At: at,
+	})
+	require.NoError(t, err)
+	require.Equal(t, ProductCorrectedV1{
+		ProductID: pid, TenantIDClaim: tid, ChangedFields: []string{"hsn_code"},
+		Reason: "typed wrong", CorrectedByMembership: actor, OccurredAtUTC: at.UTC(),
+	}, gotP)
+}

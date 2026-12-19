@@ -13,6 +13,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,64 @@ func TestE2E_Receivables_DueDateStatusExtendRemind(t *testing.T) {
 		unknown := "/api/v1/orders/invoices/" + uuid.NewString() + p[len(path):]
 		if r := f.authedJSON(t, http.MethodPost, unknown, owner.AccessToken, ordersports.ChangeDueDateRequest{DueOn: newDue, Reason: "x"}); r.status != http.StatusNotFound || errorCode(t, r.body) != "receivable_not_found" {
 			t.Errorf("unknown invoice %s: %d %s", unknown, r.status, r.body)
+		}
+	}
+}
+
+// The Due list's sorts and filters over HTTP: the applied sort is named, each filter narrows, a bad value is 400 and a
+// cursor belongs to its sort.
+func TestE2E_Due_FiltersAndSorts(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "duelist")
+	ordersInvoicedOrder(t, f, owner.AccessToken)
+
+	read := func(qs string) ordersports.ListReceivablesResponse {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables"+qs, owner.AccessToken, nil)
+		var l ordersports.ListReceivablesResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &l) != nil {
+			t.Fatalf("list receivables %q: %d %s", qs, r.status, r.body)
+		}
+		return l
+	}
+	l := read("")
+	if l.Sort != "due:asc" || len(l.Items) != 1 {
+		t.Fatalf("default list = %+v", l)
+	}
+	for _, sort := range []string{"due:asc", "outstanding:desc", "outstanding:asc", "issued:desc"} {
+		if got := read("?sort=" + sort); got.Sort != sort || len(got.Items) != 1 {
+			t.Errorf("sort %s = %+v", sort, got)
+		}
+	}
+	day := func(add int) string { return time.Now().UTC().AddDate(0, 0, add).Format(time.DateOnly) }
+	number := l.Items[0].InvoiceNumber
+	for qs, want := range map[string]int{
+		"?outstanding_min=81200&outstanding_max=81200":  1,
+		"?outstanding_min=81201":                        0,
+		"?outstanding_max=81199&sort=outstanding:desc":  0,
+		"?issued_from=" + day(-2) + "&sort=issued:desc": 1,
+		"?issued_to=" + day(-3):                         0,
+		"?number=" + strings.ToLower(number[:3]):        1,
+		"?number=nothing":                               0,
+		"?cheque_in_hand=true":                          0,
+		"?cheque_in_hand=false":                         1,
+		"?owner=" + uuid.NewString():                    0,
+		"?bucket=not_due&sort=outstanding:asc":          1,
+	} {
+		if got := len(read(qs).Items); got != want {
+			t.Errorf("%s: %d rows, want %d", qs, got, want)
+		}
+	}
+	for qs, code := range map[string]string{
+		"?sort=billed:desc":                     "invalid_sort",
+		"?outstanding_min=2&outstanding_max=1":  "invalid_outstanding_range",
+		"?issued_from=yesterday":                "invalid_issued_from",
+		"?sort=issued:desc&cursor=not-a-cursor": "invalid_cursor",
+		"?cheque_in_hand=perhaps":               "invalid_filter",
+	} {
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/receivables"+qs, owner.AccessToken, nil)
+		if r.status != http.StatusBadRequest || errorCode(t, r.body) != code {
+			t.Errorf("%s: %d %s, want 400 %s", qs, r.status, r.body, code)
 		}
 	}
 }

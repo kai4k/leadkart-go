@@ -25,4 +25,11 @@ var consignmentNotesSpec = &listquery.ListSpec{
 	},
 	Filters:  []string{"status", "carrier", "failure_reason", "created_from", "created_to", "dispatched_from", "dispatched_to", "owner", "team", "docket", "customer"},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"status":          listquery.Enum("pending", "dispatching", "dispatch_failed", "dispatched", "in_transit", "delivered", "failed", "withdrawn"),
+		"created_from":    listquery.Date(),
+		"created_to":      listquery.Date(),
+		"dispatched_from": listquery.Date(),
+		"dispatched_to":   listquery.Date(),
+	},
 }

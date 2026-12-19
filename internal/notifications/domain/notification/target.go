@@ -20,21 +20,23 @@ type Target struct {
 
 // The target kinds. Wire-stable: the web switches on them.
 const (
-	TargetLead               = "lead"
-	TargetLeads              = "leads"
-	TargetLeadBatch          = "lead_batch"
-	TargetLeadHandover       = "lead_handover"
-	TargetWorkItem           = "work_item"
-	TargetTasks              = "tasks"
-	TargetOrder              = "order"
-	TargetInvoice            = "invoice"
-	TargetCheque             = "cheque"
-	TargetApprovalRequest    = "approval_request"
-	TargetTargets            = "targets"
-	TargetBatch              = "batch"
-	TargetProduct            = "product"
-	TargetPurchaseOrder      = "purchase_order"
-	TargetPurchaseBill       = "purchase_bill"
+	TargetLead            = "lead"
+	TargetLeads           = "leads"
+	TargetLeadBatch       = "lead_batch"
+	TargetLeadHandover    = "lead_handover"
+	TargetWorkItem        = "work_item"
+	TargetTasks           = "tasks"
+	TargetOrder           = "order"
+	TargetInvoice         = "invoice"
+	TargetCheque          = "cheque"
+	TargetApprovalRequest = "approval_request"
+	TargetTargets         = "targets"
+	TargetBatch           = "batch"
+	TargetProduct         = "product"
+	TargetPurchaseOrder   = "purchase_order"
+	TargetPurchaseBill    = "purchase_bill"
+	// TargetJobWorkChallan is a job-work challan; ID is its id (GET /purchase/job-work-challans/{id}).
+	TargetJobWorkChallan     = "job_work_challan"
 	TargetTeam               = "team"
 	TargetPermissionRequests = "permission_requests"
 	// TargetAccount is the member's own account page: their sign-in email and their
@@ -63,7 +65,7 @@ func TargetKinds() []string {
 		TargetLead, TargetLeads, TargetLeadBatch, TargetLeadHandover, TargetWorkItem, TargetTasks, TargetOrder, TargetInvoice,
 		TargetCheque, TargetApprovalRequest, TargetTargets, TargetBatch, TargetProduct, TargetPurchaseOrder,
 		TargetPurchaseBill, TargetTeam, TargetPermissionRequests, TargetAccount, TargetEmailChangeRequest,
-		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace,
+		TargetStaffEmailChangeRequest, TargetTeamMember, TargetOpeningReceivable, TargetOpeningPayable, TargetMarketplace, TargetJobWorkChallan,
 	}
 }
 
@@ -86,6 +88,7 @@ var recordKinds = map[string]string{
 	"product_reorder":                TargetProduct,
 	"purchase_order_overdue":         TargetPurchaseOrder,
 	"purchase_bill_due":              TargetPurchaseBill,
+	"purchase_job_work_return_due":   TargetJobWorkChallan,
 	"member_handover_receiver_leads": TargetLeadHandover,
 	"email_change_request":           TargetEmailChangeRequest,
 	"staff_email_change_request":     TargetStaffEmailChangeRequest,

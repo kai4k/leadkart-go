@@ -82,6 +82,9 @@ const (
 	errCodeAlreadyApproved    = "already_approved" // 409: the revision's discount is already approved
 	errCodeApprovalNotFound   = "approval_not_found"
 	errCodeInvalidApprovalID  = "invalid_approval_id"
+	errCodeInvalidSelection   = "invalid_selection"  // 400
+	errCodeTooManyApprovals   = "too_many_approvals" // 400: more than a bulk approve takes
+	errCodeNotDecider         = "not_decider"        // a bulk approve's skipped request
 	errCodeInvalidBox         = "invalid_box"
 	errCodeInvalidKind        = "invalid_kind"
 	errCodeSelfDecision       = "self_decision"       // 403

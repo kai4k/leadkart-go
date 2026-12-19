@@ -31,8 +31,8 @@ func NewBillRepository(pool *pgxpool.Pool, tx *pg.Transactor) *BillRepository {
 
 var _ bill.Repository = (*BillRepository)(nil)
 
-// uqBillInvoice is the unique (tenant, invoice_key, fiscal_year, supplier) constraint (migration 20261214400002).
-const uqBillInvoice = "uq_purchase_bills_tenant_invoice_supplier"
+// uqBillInvoice is the unique (tenant, invoice_key, fiscal_year, supplier) index over live bills (migration 20261230110000).
+const uqBillInvoice = "uq_purchase_bills_live_invoice"
 
 // Add persists a new bill and drains its events; joins the surrounding transaction. The same supplier
 // invoice entered twice in a fiscal year is [bill.ErrDuplicate].
@@ -58,6 +58,10 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 		if err != nil {
 			return err
 		}
+		charges, err := marshalJSON(append([]bill.Charge{}, b.Charges()...)) // [] and never null when there are none
+		if err != nil {
+			return err
+		}
 		tax := b.Tax()
 		if err := r.q.WithTx(tx).InsertBill(ctx, db.InsertBillParams{
 			ID: pgconv.PgUUID(id), TenantID: pgconv.PgUUID(tid), NumberSeq: b.NumberSeq(), SupplierID: pgconv.PgUUID(sup),
@@ -67,6 +71,7 @@ func (r *BillRepository) Add(ctx context.Context, b *bill.Bill) error {
 			CgstPaise: tax.CGST, SgstPaise: tax.SGST, IgstPaise: tax.IGST, RoundOffPaise: b.RoundOff(), TotalPaise: b.Total(), PaidPaise: b.Paid(),
 			DebitedPaise: b.Debited(), OutstandingPaise: b.Outstanding(), Version: b.Version(),
 			CreatedAt: pgconv.PgRequiredTimestamp(b.CreatedAt()), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
+			Charges: charges, DiscountPaise: b.Discount(), ChargesTaxablePaise: b.ChargesTaxable(), ChargesExemptPaise: b.ChargesExempt(), TcsPaise: b.TCS(),
 		}); err != nil {
 			if isUnique(err, uqBillInvoice) {
 				return bill.ErrDuplicate
@@ -106,7 +111,11 @@ func (r *BillRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bil
 		if err != nil {
 			return err
 		}
-		row, err := r.q.WithTx(tx).GetBillByID(ctx, pgconv.PgUUID(uid))
+		tid, err := parseID("tenant id", tenantID.String())
+		if err != nil {
+			return err
+		}
+		row, err := r.q.WithTx(tx).GetBillByID(ctx, db.GetBillByIDParams{ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid)})
 		if err != nil {
 			return billLookupErr(err)
 		}
@@ -143,10 +152,14 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 	if err != nil {
 		return err
 	}
+	tid, err := parseID("tenant id", tenantID.String())
+	if err != nil {
+		return err
+	}
 	var before billMoney
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*bill.Bill, error) {
-			row, lerr := r.q.WithTx(tx).GetBillByIDForUpdate(ctx, pgconv.PgUUID(uid))
+			row, lerr := r.q.WithTx(tx).GetBillByIDForUpdate(ctx, db.GetBillByIDForUpdateParams{ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid)})
 			if lerr != nil {
 				return nil, billLookupErr(lerr)
 			}
@@ -172,10 +185,20 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 				}
 				acceptedBy = pgconv.PgUUID(parsed)
 			}
+			var cancelledBy pgtype.UUID
+			if by := b.Cancellation().By; by != "" {
+				parsed, perr := parseID("cancelled_by", by.String())
+				if perr != nil {
+					return perr
+				}
+				cancelledBy = pgconv.PgUUID(parsed)
+			}
 			if perr := r.q.WithTx(tx).UpdateBillState(ctx, db.UpdateBillStateParams{
-				ID: pgconv.PgUUID(uid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
+				ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
 				OutstandingPaise: b.Outstanding(), Version: b.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()),
 				VarianceAcceptedByMembershipID: acceptedBy, VarianceAcceptedAt: pgconv.PgTimestamp(b.VarianceAcceptedAt()),
+				Status: string(b.Status()), CancelReason: b.Cancellation().Reason,
+				CancelledAt: pgconv.PgTimestamp(b.Cancellation().At), CancelledByMembershipID: cancelledBy,
 			}); perr != nil {
 				return fmt.Errorf("bill repo: update: %w", perr)
 			}
@@ -207,6 +230,10 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 	if err := json.Unmarshal(row.Lines, &lines); err != nil {
 		return nil, fmt.Errorf("bill repo: lines: %w", err)
 	}
+	var charges []bill.Charge
+	if err := json.Unmarshal(row.Charges, &charges); err != nil {
+		return nil, fmt.Errorf("bill repo: charges: %w", err)
+	}
 	return bill.UnmarshalFromDB(bill.Snapshot{
 		ID: bill.ID(pgconv.UUIDFromPg(row.ID).String()), TenantID: tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), InvoiceNo: row.InvoiceNo,
@@ -214,9 +241,12 @@ func rowToBill(row db.PurchaseBill) (*bill.Bill, error) {
 		DueOn: pgconv.TimeFromPgDate(row.DueOn), Review: bill.Review(row.Review), ITCEligible: row.ItcEligible,
 		SupplierState: row.SupplierState, CompanyState: row.CompanyState, Lines: lines,
 		Tax:     bill.Tax{CGST: row.CgstPaise, SGST: row.SgstPaise, IGST: row.IgstPaise},
-		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
+		Taxable: row.TaxablePaise, RoundOff: row.RoundOffPaise, Charges: charges, Discount: row.DiscountPaise,
+		ChargesTaxable: row.ChargesTaxablePaise, ChargesExempt: row.ChargesExemptPaise, TCS: row.TcsPaise, Paid: row.PaidPaise, Debited: row.DebitedPaise, Outstanding: row.OutstandingPaise,
 		VarianceAcceptedBy: optionalMembership(row.VarianceAcceptedByMembershipID), VarianceAcceptedAt: pgconv.TimeFromPg(row.VarianceAcceptedAt),
 		Version: row.Version, CreatedAt: pgconv.TimeFromPg(row.CreatedAt), UpdatedAt: pgconv.TimeFromPg(row.UpdatedAt),
 		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		Status:    bill.Status(row.Status), Cancellation: bill.Cancellation{Reason: row.CancelReason,
+			By: optionalMembership(row.CancelledByMembershipID), At: pgconv.TimeFromPg(row.CancelledAt)},
 	}), nil
 }

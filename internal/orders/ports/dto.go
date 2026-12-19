@@ -418,6 +418,8 @@ type ListOrdersResponse struct {
 	Items      []OrderDto `json:"items"`
 	HasMore    bool       `json:"has_more"`
 	NextCursor string     `json:"next_cursor,omitempty"`
+	// Sort is the sort the list applied (ADR 0089).
+	Sort string `json:"sort"`
 }
 
 // ListQuotationsResponse is the wire shape returned by GET /orders/quotations.
@@ -425,6 +427,8 @@ type ListQuotationsResponse struct {
 	Items      []QuotationDto `json:"items"`
 	HasMore    bool           `json:"has_more"`
 	NextCursor string         `json:"next_cursor,omitempty"`
+	// Sort is the order the items are in, "key:dir".
+	Sort string `json:"sort"`
 }
 
 // PackOrderRequest is the body for POST /orders/{id}/pack.
@@ -633,11 +637,13 @@ type ReceivableDetailDto struct {
 	Reminders []PaymentReminderDto `json:"reminders"`
 }
 
-// ListReceivablesResponse is a keyset page of open receivables, oldest due date first.
+// ListReceivablesResponse is a keyset page of open receivables, oldest due date first by default.
 type ListReceivablesResponse struct {
 	Items      []ReceivableDto `json:"items"`
 	HasMore    bool            `json:"has_more"`
 	NextCursor string          `json:"next_cursor"`
+	// Sort is the applied sort, `key:dir`.
+	Sort string `json:"sort"`
 }
 
 // ChangeDueDateRequest is the body of POST /orders/invoices/{invoiceId}/due-date.
@@ -724,6 +730,8 @@ type ListChequesResponse struct {
 	Items      []ChequeDto `json:"items"`
 	HasMore    bool        `json:"has_more"`
 	NextCursor string      `json:"next_cursor"`
+	// Sort is the sort the list applied (ADR 0089).
+	Sort string `json:"sort"`
 }
 
 // RecordChequeRequest is the body of POST /orders/cheques. Dates are YYYY-MM-DD.
@@ -929,6 +937,7 @@ type ListApprovalsResponse struct {
 	Items      []ApprovalDto `json:"items"`
 	HasMore    bool          `json:"has_more"`
 	NextCursor string        `json:"next_cursor,omitempty"`
+	Sort       string        `json:"sort"`
 }
 
 // RejectApprovalRequest is the body for POST /orders/approvals/{id}/reject.

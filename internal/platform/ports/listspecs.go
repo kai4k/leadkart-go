@@ -16,6 +16,9 @@ func ListSpecs() []*listquery.ListSpec {
 	return []*listquery.ListSpec{cataloguesSpec, contactCallsSpec, contactUploadsSpec, contactsSpec, entitlementsSpec, marketplaceLeadsSpec, purchasesSpec, walletEntriesSpec}
 }
 
+// maxViewPaise bounds a stored price filter below ten digits, so no mobile number fits.
+const maxViewPaise = 999_999_999
+
 // contactUploadsSpec is the staff's list of bulk contact uploads (platform.contact_uploads): the newest upload first is the default, or the
 // oldest first. It has no filter.
 var contactUploadsSpec = &listquery.ListSpec{
@@ -39,6 +42,15 @@ var cataloguesSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "slots", Dir: listquery.Asc}, Kind: pagination.ValueNum},
 	},
 	Filters: []string{"listing_state", "availability", "tier", "verified_via", "gst_verified", "verified_from", "verified_to", "q"},
+	URLValues: map[string]listquery.Param{
+		"listing_state": listquery.Enum("listed", "unlisted"),
+		"availability":  listquery.Enum("open", "sold_out"),
+		"tier":          listquery.Enum("standard", "priority", "premium"),
+		"verified_via":  listquery.Enum("call", "batch"),
+		"gst_verified":  listquery.Bool(),
+		"verified_from": listquery.Date(),
+		"verified_to":   listquery.Date(),
+	},
 }
 
 // entitlementsSpec is the staff's list of company entitlements (platform.lead_entitlements): the allowance
@@ -52,6 +64,10 @@ var entitlementsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "company_name", Dir: listquery.Asc}, Kind: pagination.ValueText},
 	},
 	Filters: []string{"mode", "ended", "q"},
+	URLValues: map[string]listquery.Param{
+		"mode":  listquery.Enum("paid", "complimentary"),
+		"ended": listquery.Bool(),
+	},
 }
 
 // marketplaceLeadsSpec is a company's browse of the leads it may still buy (platform.marketplace_leads): newest verified
@@ -72,6 +88,22 @@ var marketplaceLeadsSpec = &listquery.ListSpec{
 		"product_ranges", "dosage_forms", "has_drug_licence", "has_gst", "gst_verified", "exclusive", "price_min", "price_max",
 		"verified_within_days", "slots_min", "q",
 	},
+	URLValues: map[string]listquery.Param{
+		"pincode_prefix":       listquery.Number(100, 999),
+		"business_type":        listquery.Enum("PCD", "ThirdParty"),
+		"medicine_system":      listquery.Enum("Allopathic", "Ayurvedic"),
+		"order_value":          listquery.Enum("Below5000", "Upto25000", "Upto50000", "Above50000"),
+		"buy_timeline":         listquery.Enum("WithinWeek", "Within15Days", "WithinMonth"),
+		"tier":                 listquery.Enum("standard", "priority", "premium"),
+		"has_drug_licence":     listquery.Bool(),
+		"has_gst":              listquery.Bool(),
+		"gst_verified":         listquery.Bool(),
+		"exclusive":            listquery.Bool(),
+		"price_min":            listquery.Number(0, maxViewPaise),
+		"price_max":            listquery.Number(0, maxViewPaise),
+		"verified_within_days": listquery.Enum("7", "30", "90"),
+		"slots_min":            listquery.Number(1, 1000),
+	},
 }
 
 // purchasesSpec is a company's My purchases (platform.marketplace_purchases): the newest first is the default, or the oldest
@@ -84,6 +116,13 @@ var purchasesSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "purchased_at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 	},
 	Filters: []string{"state", "pricing_mode", "tier", "purchased_from", "purchased_to", "q"},
+	URLValues: map[string]listquery.Param{
+		"state":          listquery.Enum("pending", "confirmed", "failed"),
+		"pricing_mode":   listquery.Enum("complimentary", "paid"),
+		"tier":           listquery.Enum("standard", "priority", "premium"),
+		"purchased_from": listquery.Date(),
+		"purchased_to":   listquery.Date(),
+	},
 }
 
 // walletEntriesSpec is a company's allowance statement (platform.lead_wallet_entries): the newest first is the default, or the
@@ -96,6 +135,11 @@ var walletEntriesSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "at", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 	},
 	Filters: []string{"kind", "at_from", "at_to"},
+	URLValues: map[string]listquery.Param{
+		"kind":    listquery.Enum("complimentary_use", "charge"),
+		"at_from": listquery.Date(),
+		"at_to":   listquery.Date(),
+	},
 }
 
 // The views of the supply console's list of contacts, by what `q` is: no search (the queue, oldest first by default), a name (the
@@ -125,6 +169,12 @@ var contactsSpec = &listquery.ListSpec{
 		contactsNumberView: {"created_at:asc", "created_at:desc"},
 	},
 	Filters: []string{"state", "callback_due", "state_geo", "city", "created_from", "created_to", "q"},
+	URLValues: map[string]listquery.Param{
+		"state":        listquery.Enum("new", "in_call", "verified", "rejected", "busy"),
+		"callback_due": listquery.Bool(),
+		"created_from": listquery.Date(),
+		"created_to":   listquery.Date(),
+	},
 }
 
 // contactCallsSpec is the calls logged on one contact (platform.contact_calls): the newest first is the default.

@@ -5,6 +5,7 @@
 package ports
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -98,6 +99,8 @@ type CreateProductRequest struct {
 	// /company/drug-schedule-classes). Nullable unless the company chose mode
 	// `required`; refused under mode `off`.
 	DrugSchedule *string `json:"drug_schedule,omitzero"`
+	// OwnBrand says whether the company sells the product under its own brand; null or omitted leaves it.
+	OwnBrand *bool `json:"own_brand"`
 	// ProductCategory is optional: absent or blank is stored as "General".
 	ProductCategory *string `json:"product_category,omitzero"`
 	// ReorderLevel is optional: absent is 0 (no low-stock alert).
@@ -135,6 +138,8 @@ type UpdateProductRequest struct {
 	StorageCondition     *string `json:"storage_condition,omitzero"`
 	// DrugSchedule sets the class id; "" clears it.
 	DrugSchedule *string `json:"drug_schedule,omitzero"`
+	// OwnBrand says whether the company sells the product under its own brand; null or omitted leaves it.
+	OwnBrand *bool `json:"own_brand"`
 	// ProductCategory: a blank value stores the default category "General".
 	ProductCategory          *string `json:"product_category,omitzero"`
 	ReorderLevel             *int    `json:"reorder_level,omitzero"`
@@ -222,6 +227,12 @@ type BatchDto struct {
 	Version           int64     `json:"version"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+	// Committed is true once the batch has been reserved, sold or returned to its maker: its printed
+	// details are then not corrected.
+	Committed bool `json:"committed"`
+	// ReplacedByBatchID and RebatchInTransit are for the re-batch of a committed batch; both are null.
+	ReplacedByBatchID *string         `json:"replaced_by_batch_id"`
+	RebatchInTransit  json.RawMessage `json:"rebatch_in_transit"`
 }
 
 // FillBatchRequest — PATCH /api/v1/inventory/batches/{batchId}: fills the printed fields an
@@ -404,6 +415,11 @@ const (
 	ErrCodeInvalidMissingFilter = "invalid_missing_filter"
 	ErrCodeInvalidSelection     = "invalid_selection"
 	ErrCodeTooManyProducts      = "too_many_products"
+	// ErrCodeBatchCommitted: the batch has been reserved, sold or returned to its maker.
+	ErrCodeBatchCommitted   = "batch_committed"
+	ErrCodeBatchNumberTaken = "batch_number_taken"
+	// ErrCodeNothingToCorrect: a correction that names no change.
+	ErrCodeNothingToCorrect = "nothing_to_correct"
 )
 
 // BatchRegisterRowDto is one batch in the company's register: the batch and the medicine it is of.
@@ -435,4 +451,27 @@ type BulkProductSkippedDto struct {
 type BulkProductsResponse struct {
 	Changed int                     `json:"changed"`
 	Skipped []BulkProductSkippedDto `json:"skipped"`
+}
+
+// CorrectBatchRequest — POST /api/v1/inventory/batches/{batchId}/corrections: changes printed details
+// typed wrong on a batch that is not committed. Omitted members are left alone; none can be cleared.
+type CorrectBatchRequest struct {
+	// Reason says why, up to 500 characters; required.
+	Reason      string  `json:"reason"`
+	BatchNumber *string `json:"batch_number,omitzero"`
+	// Expiry is the month printed on the label ("2027-03").
+	Expiry                     *string    `json:"expiry,omitzero"`
+	ManufactureDate            *time.Time `json:"manufacture_date,omitzero"`
+	MRPPaise                   *int64     `json:"mrp_paise,omitzero"`
+	ManufacturerName           *string    `json:"manufacturer_name,omitzero"`
+	ManufacturingLicenceNumber *string    `json:"manufacturing_licence_number,omitzero"`
+}
+
+// CorrectProductRequest — POST /api/v1/inventory/products/{productId}/corrections: changes the
+// identity fields typed wrong. Omitted or null members stay.
+type CorrectProductRequest struct {
+	Reason     string  `json:"reason"`
+	HSNCode    *string `json:"hsn_code,omitzero"`
+	PackSize   *string `json:"pack_size,omitzero"`
+	DosageForm *string `json:"dosage_form,omitzero"`
 }

@@ -199,6 +199,8 @@ type ListAuditEventsResponse struct {
 	Events     []AuditEventDto `json:"events"`
 	HasMore    bool            `json:"has_more"`
 	NextCursor string          `json:"next_cursor,omitzero"`
+	// Sort is the applied order, always `created:desc`.
+	Sort string `json:"sort"`
 }
 
 // PlatformAccessDto is one row of the platform-access trail (ADR 0076 P4): a request a LeadKart
@@ -1080,6 +1082,8 @@ type ListPermissionRequestsResponse struct {
 	Requests   []PermissionRequestDto `json:"requests"`
 	HasMore    bool                   `json:"has_more"`
 	NextCursor string                 `json:"next_cursor,omitzero"`
+	// Sort is the applied order: the approver queue's `created:asc` (default) or `created:desc`; the requester's history is `created:desc`.
+	Sort string `json:"sort"`
 }
 
 // ----- Errors ----------------------------------------------------------------
@@ -1334,4 +1338,48 @@ type EditDrugLicenceRequest struct {
 	ValidFrom        string   `json:"valid_from"`
 	ValidTo          string   `json:"valid_to" optional:"true"`
 	ExpectedVersion  int64    `json:"expected_version"`
+}
+
+// SavedViewDto is one saved list view.
+type SavedViewDto struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Visibility string `json:"visibility"`
+	Mine       bool   `json:"mine"`
+	IsDefault  bool   `json:"is_default"`
+	// Payload is the view document as stored.
+	Payload               json.RawMessage `json:"payload"`
+	CreatedByMembershipID string          `json:"created_by_membership_id"`
+	UpdatedAt             string          `json:"updated_at"`
+}
+
+// SavedViewListDto is the views a member may open one list with.
+type SavedViewListDto struct {
+	Items []SavedViewDto `json:"items"`
+}
+
+// CreateSavedViewRequest saves a new view.
+type CreateSavedViewRequest struct {
+	ListKey    string          `json:"list_key"`
+	Name       string          `json:"name"`
+	Visibility string          `json:"visibility"`
+	Payload    json.RawMessage `json:"payload"`
+}
+
+// SavedViewCreatedDto names the view a create saved.
+type SavedViewCreatedDto struct {
+	ID string `json:"id"`
+}
+
+// UpdateSavedViewRequest changes what it names; a key left out is left as it is.
+type UpdateSavedViewRequest struct {
+	Name       *string         `json:"name,omitzero"`
+	Visibility *string         `json:"visibility,omitzero"`
+	Payload    json.RawMessage `json:"payload,omitzero"`
+}
+
+// SetDefaultSavedViewRequest chooses the view a list opens with; null clears the choice.
+type SetDefaultSavedViewRequest struct {
+	ListKey string  `json:"list_key"`
+	ViewID  *string `json:"view_id" nullable:"true"`
 }

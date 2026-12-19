@@ -16,6 +16,10 @@ import (
 // mapping of it holds. Each aggregate passes its own ErrInvalid, so a refusal matches the aggregate's.
 var ErrInvalid = fieldcheck.ErrInvalid
 
+// MaxRoundOffPaise bounds how far a supplier's invoice total may be from the computed total, and so the
+// round-off a bill holds and a debit note carries back: ₹100 each way (the columns' CHECK).
+const MaxRoundOffPaise = 10000
+
 // NonNegative refuses a negative amount or quantity.
 func NonNegative(base error, name string, v int64) error {
 	if v < 0 {

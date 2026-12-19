@@ -381,6 +381,8 @@ func TestReturnDebitNoteGoods_SendsTheBatchesBack(t *testing.T) {
 	require.Equal(t, cmd.RequestID, got.NoteID)
 	require.EqualValues(t, 70, a.QuantityOnHand())
 	require.EqualValues(t, 80, b.QuantityOnHand())
+	require.Equal(t, fixedNow.UTC(), a.CommittedAt(), "a return to the maker commits the batch")
+	require.Equal(t, fixedNow.UTC(), b.CommittedAt())
 	require.Equal(t, 2, countMovements(r.movements, batch.MovementReturnToMaker))
 	row := r.decided(t, cmd.RequestID)
 	require.Equal(t, stockrequest.OutcomeDone, row.Outcome())

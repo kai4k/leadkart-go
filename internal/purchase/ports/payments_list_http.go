@@ -39,10 +39,6 @@ func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid t
 	if err != nil {
 		return fail(err)
 	}
-	cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListPurchasePayments, tid), opt.Sort.String(), opt.Kind)
-	if err != nil {
-		return fail(err)
-	}
 	size, ok := httpanswer.PageSize(w, q.Get("page_size"))
 	if !ok {
 		return query.ListPaymentsQuery{}, false
@@ -67,8 +63,12 @@ func (s server) parsePaymentsQuery(w http.ResponseWriter, r *http.Request, tid t
 	if err != nil {
 		return fail(err)
 	}
-	return query.ListPaymentsQuery{Sort: opt.Sort, Cursor: cursor, PageSize: size, Q: text,
-		Filter: query.PaymentFilter{SupplierID: supplierID, Statuses: statuses, Methods: methods, PaidFrom: paid.From, PaidTo: paid.To}}, true
+	filter := query.PaymentFilter{SupplierID: supplierID, Statuses: statuses, Methods: methods, PaidFrom: paid.From, PaidTo: paid.To}
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), filter.Filtered(pagination.BindTenant(pagination.ListPurchasePayments, tid), text), opt.Sort.String(), opt.Kind)
+	if err != nil {
+		return fail(err)
+	}
+	return query.ListPaymentsQuery{Sort: opt.Sort, Cursor: cursor, PageSize: size, Q: text, Filter: filter}, true
 }
 
 // listPayments is GET /purchase/payments?sort=&status=&method=&paid_from=&paid_to=&q=&supplier_id=&cursor=&page_size=

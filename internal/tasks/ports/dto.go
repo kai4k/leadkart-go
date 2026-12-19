@@ -40,6 +40,8 @@ type ListWorkItemsResponse struct {
 	Items      []WorkItemDto `json:"items"`
 	HasMore    bool          `json:"has_more"`
 	NextCursor string        `json:"next_cursor,omitzero"`
+	// Sort is the sort the page is in, "key:dir".
+	Sort string `json:"sort"`
 }
 
 // ----- Mutation requests + responses ---------------------------------------

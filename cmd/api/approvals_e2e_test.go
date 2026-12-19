@@ -41,7 +41,12 @@ type approvalsWorld struct {
 
 func newApprovalsWorld(t *testing.T) approvalsWorld {
 	t.Helper()
-	f := newE2EFixtureAt(t, time.Now)
+	return newApprovalsWorldOn(t, newE2EFixtureAt(t, time.Now))
+}
+
+// newApprovalsWorldOn builds the same company and people on a fixture the test chose.
+func newApprovalsWorldOn(t *testing.T, f e2eFixture) approvalsWorld {
+	t.Helper()
 	owner := f.registerAndLogin(t, "approvals")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
 	rep := f.createMember(t, owner, "rep")

@@ -39,7 +39,10 @@ type CommonAuditLogEntry struct {
 	// Impersonation session ID — joins to the impersonation store (Redis). NULL for non-impersonation rows.
 	ActSessionID pgtype.UUID
 	// Denormalised reason from the impersonation session — captured at-rest for forensic queryability without needing to re-resolve the session record. NULL for non-impersonation rows.
-	ActReason *string
+	ActReason   *string
+	Module      *string
+	RecordID    pgtype.UUID
+	SubRecordID pgtype.UUID
 }
 
 // X-Command-Id replay store per Stripe Idempotency-Key canon. 24h default TTL; background purge.
@@ -801,6 +804,29 @@ type IdentityRoleHierarchyEdge struct {
 	RemovalReason             *string
 }
 
+// SavedView aggregate (W3 lists 5). Archived, never deleted. Tenant-scoped FORCE RLS.
+type IdentitySavedView struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ListKey               string
+	Name                  string
+	Visibility            string
+	Payload               []byte
+	ArchivedAt            pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+// Which saved view a member opens a list with. view_id NULL: cleared. Tenant-scoped FORCE RLS.
+type IdentitySavedViewDefault struct {
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ListKey               string
+	ViewID                pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
 // Tenant aggregate root. Each row IS a tenant; not tenant-scoped (no RLS).
 type IdentityTenant struct {
 	ID                        pgtype.UUID
@@ -962,6 +988,12 @@ type InventoryBatch struct {
 	// The opening stock an import could not take in (a fraction, never rounded), as the file had it: the batch gap opening_stock. Cleared by the next stock movement on the batch. NULL otherwise.
 	OpeningStockPending *string
 	BatchNumberKey      *string
+	// When the batch was first reserved, sold or returned to its maker; its printed details are corrected only while NULL. Set once.
+	CommittedAt pgtype.Timestamptz
+	// The batch a re-batch replaced this one with. NULL otherwise.
+	ReplacedByBatchID pgtype.UUID
+	// A re-batch of this batch that has not finished. NULL otherwise.
+	RebatchInTransit []byte
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
@@ -1517,6 +1549,7 @@ type OrdersQuotation struct {
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
 	CreditTermsDays        *int32
+	GrandTotalPaise        int64
 }
 
 // Customer money received (RCT-0001), with or without bills. on_account_paise is what is not yet set against a bill, refunded_paise what was paid back; an earmark keeps it for an order (its token: pending, held, applied or released with a reason). order_transfer: money moved from another order. Cancelled whole, never edited or deleted.
@@ -1917,6 +1950,15 @@ type PurchaseBill struct {
 	CreatedAt                      pgtype.Timestamptz
 	UpdatedAt                      pgtype.Timestamptz
 	CreatedByMembershipID          pgtype.UUID
+	Status                         string
+	CancelReason                   string
+	CancelledAt                    pgtype.Timestamptz
+	CancelledByMembershipID        pgtype.UUID
+	Charges                        []byte
+	DiscountPaise                  int64
+	ChargesTaxablePaise            int64
+	ChargesExemptPaise             int64
+	TcsPaise                       int64
 }
 
 // The receipts each bill covers, written with the bill (never changed). Serves a receipt's bills by primary key. Tenant-scoped, FORCE RLS.
@@ -1970,6 +2012,7 @@ type PurchaseDebitNote struct {
 	FailedAt       pgtype.Timestamptz
 	RequestedAt    pgtype.Timestamptz
 	UnappliedPaise int64
+	RoundOffPaise  int64
 }
 
 type PurchaseDocumentCounter struct {
@@ -1993,14 +2036,26 @@ type PurchaseGoodsReceipt struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
-	// pending (Inventory has not answered) | received | failed; saga of design X4E §3.
-	Status           string
-	FailureCode      string
-	FailureLineNo    int32
-	FailureField     string
-	FailureFieldCode string
-	FailedAt         pgtype.Timestamptz
-	RequestedAt      pgtype.Timestamptz
+	// pending (Inventory has not answered) | received | failed | cancelling (a step has not answered) | cancelled.
+	Status                        string
+	FailureCode                   string
+	FailureLineNo                 int32
+	FailureField                  string
+	FailureFieldCode              string
+	FailedAt                      pgtype.Timestamptz
+	RequestedAt                   pgtype.Timestamptz
+	CancelReason                  string
+	CancelRequestedAt             pgtype.Timestamptz
+	CancelRequestedByMembershipID pgtype.UUID
+	CancelAttemptID               pgtype.UUID
+	CancelStep                    *string
+	CancelMaterialsOut            bool
+	CancelFailureCode             string
+	CancelFailureBatchID          pgtype.UUID
+	CancelFailureBatchNumber      string
+	CancelFailureShortQty         int64
+	CancelledAt                   pgtype.Timestamptz
+	ReleasedBillIds               []pgtype.UUID
 }
 
 type PurchaseGoodsReceiptKey struct {
@@ -2224,7 +2279,8 @@ type TasksWorkItem struct {
 	IsDeleted              bool
 	DeletedAt              pgtype.Timestamptz
 	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
-	LeadID pgtype.UUID
+	LeadID       pgtype.UUID
+	PriorityRank int64
 }
 
 // ADR 0076 A1. Append-only: one row per reassignment of a task (previous, new, by, reason, batch, when). Never updated, never deleted.

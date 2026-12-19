@@ -11,6 +11,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const challanReturnAlertRows = `-- name: ChallanReturnAlertRows :many
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date
+FROM   purchase.jobwork_challans c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+WHERE  c.tenant_id = $1 AND c.state = 'open' AND c.challan_date <= $2::date
+ORDER  BY c.challan_date, c.id
+`
+
+type ChallanReturnAlertRowsParams struct {
+	TenantID pgtype.UUID
+	SentBy   pgtype.Date
+}
+
+type ChallanReturnAlertRowsRow struct {
+	ID            pgtype.UUID
+	NumberSeq     int64
+	JobWorkerID   pgtype.UUID
+	JobWorkerName string
+	ChallanDate   pgtype.Date
+}
+
+// The daily scan: open challans sent on or before sent_by, so due back within the alert window
+// (idx_purchase_jw_tenant_open_date).
+func (q *Queries) ChallanReturnAlertRows(ctx context.Context, arg ChallanReturnAlertRowsParams) ([]ChallanReturnAlertRowsRow, error) {
+	rows, err := q.db.Query(ctx, challanReturnAlertRows, arg.TenantID, arg.SentBy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChallanReturnAlertRowsRow
+	for rows.Next() {
+		var i ChallanReturnAlertRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.JobWorkerID,
+			&i.JobWorkerName,
+			&i.ChallanDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getJobworkChallanByID = `-- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
        version, created_at, updated_at, created_by_membership_id
@@ -392,15 +441,19 @@ FROM   purchase.jobwork_challans c
 JOIN   purchase.suppliers s ON s.id = c.job_worker_id
 WHERE  c.tenant_id = $1
 AND    (NOT $2::boolean OR c.state = 'open')
-AND    ($3::bigint IS NULL OR c.number_seq = $3::bigint)
-AND    (c.created_at, c.id) < ($4::timestamptz, $5::uuid)
+AND    ($3::date IS NULL OR c.challan_date > $3::date)
+AND    ($4::date IS NULL OR c.challan_date <= $4::date)
+AND    ($5::bigint IS NULL OR c.number_seq = $5::bigint)
+AND    (c.created_at, c.id) < ($6::timestamptz, $7::uuid)
 ORDER  BY c.created_at DESC, c.id DESC
-LIMIT  $6
+LIMIT  $8
 `
 
 type ListJobworkChallansPageParams struct {
 	TenantID        pgtype.UUID
 	OpenOnly        bool
+	SentAfter       pgtype.Date
+	SentBy          pgtype.Date
 	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -423,11 +476,16 @@ type ListJobworkChallansPageRow struct {
 // the optional filter folds away and each walks its own index to the page (lane PL): the company
 // idx_purchase_jw_tenant_created, the open challans idx_purchase_jw_open_created. number_seq is the search by
 // number (a key probe). One job worker, or the job workers a search named, read
-// ListJobworkChallansPageOfSuppliers.
+// ListJobworkChallansPageOfSuppliers. sent_after and sent_by bound the challan date for the return-due filter
+// (open challans only): the company reads just the due challans from idx_purchase_jw_tenant_open_date and
+// sorts them (or walks the open index when most are due); a job worker's walk filters them on its own open
+// index, the bounds written as date differences so no index range competes with the walk.
 func (q *Queries) ListJobworkChallansPage(ctx context.Context, arg ListJobworkChallansPageParams) ([]ListJobworkChallansPageRow, error) {
 	rows, err := q.db.Query(ctx, listJobworkChallansPage,
 		arg.TenantID,
 		arg.OpenOnly,
+		arg.SentAfter,
+		arg.SentBy,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -471,6 +529,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.job_worker_id = f.supplier_id
              AND    (NOT $6::boolean OR y.state = 'open')
+             AND    ($7::date IS NULL OR y.challan_date - $7::date > 0)
+             AND    ($8::date IS NULL OR y.challan_date - $8::date <= 0)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -483,6 +543,8 @@ WITH RECURSIVE walk AS (
              WHERE  y.tenant_id = $5
              AND    y.job_worker_id = w.supplier_id
              AND    (NOT $6::boolean OR y.state = 'open')
+             AND    ($7::date IS NULL OR y.challan_date - $7::date > 0)
+             AND    ($8::date IS NULL OR y.challan_date - $8::date <= 0)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -502,6 +564,8 @@ type ListJobworkChallansPageOfSuppliersParams struct {
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
 	OpenOnly        bool
+	SentAfter       pgtype.Date
+	SentBy          pgtype.Date
 }
 
 type ListJobworkChallansPageOfSuppliersRow struct {
@@ -536,6 +600,8 @@ func (q *Queries) ListJobworkChallansPageOfSuppliers(ctx context.Context, arg Li
 		arg.CursorID,
 		arg.TenantID,
 		arg.OpenOnly,
+		arg.SentAfter,
+		arg.SentBy,
 	)
 	if err != nil {
 		return nil, err

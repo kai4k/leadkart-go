@@ -335,3 +335,52 @@ func TestListSpecs_ListOperationsUseTheSharedComponents(t *testing.T) {
 		})
 	}
 }
+
+// Where OpenAPI closes a filter to an enum, a saved view's kind for it is exactly that set (or a
+// flag for "true"/"false").
+func TestListSpecs_URLValuesMatchOpenAPIEnums(t *testing.T) {
+	t.Parallel()
+	var root map[string]any
+	if err := yaml.Unmarshal(api.OpenAPIYAML, &root); err != nil {
+		t.Fatalf("openapi: %v", err)
+	}
+	checked := 0
+	for _, s := range All() {
+		method, path, _ := strings.Cut(s.Route, " ")
+		op := mapAt(root, "paths", path, strings.ToLower(method))
+		params, _ := op["parameters"].([]any)
+		for _, p := range params {
+			param, _ := p.(map[string]any)
+			name, _ := param["name"].(string)
+			kind, stored := s.URLValues[name]
+			if param["in"] != "query" || !stored {
+				continue
+			}
+			schema := mapAt(param, "schema")
+			if items := mapAt(schema, "items"); items != nil {
+				schema = items
+			}
+			raw, _ := schema["enum"].([]any)
+			enum := make([]string, len(raw))
+			for i, v := range raw {
+				enum[i] = fmt.Sprint(v) // a numeric enum compares by its wire form
+			}
+			if len(enum) == 0 {
+				continue
+			}
+			checked++
+			want := kind.Values()
+			if want == nil && kind.Accepts("true") {
+				want = []string{"true", "false"}
+			}
+			slices.Sort(enum)
+			slices.Sort(want)
+			if !slices.Equal(enum, want) {
+				t.Errorf("%s %s: kind holds %v, OpenAPI %v", s.Key, name, want, enum)
+			}
+		}
+	}
+	if checked < 20 {
+		t.Errorf("only %d enum filters compared", checked)
+	}
+}

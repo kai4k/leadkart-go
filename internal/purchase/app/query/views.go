@@ -150,6 +150,7 @@ type BillRow struct {
 	BillDate         time.Time
 	DueOn            time.Time
 	Review           string
+	Status           string
 	TotalPaise       int64
 	OutstandingPaise int64
 	CreatedAt        time.Time
@@ -159,6 +160,10 @@ type BillRow struct {
 type BillView struct {
 	Bill         *bill.Bill
 	SupplierName string
+	// CancelledByName and ReceiptsReleased are filled for a cancelled bill only: who cancelled it, and whether
+	// every receipt it billed has taken its quantities back.
+	CancelledByName  string
+	ReceiptsReleased bool
 }
 
 // The kinds of payable: a purchase bill, or an opening payable (what was owed at the cut-over to LeadKart).

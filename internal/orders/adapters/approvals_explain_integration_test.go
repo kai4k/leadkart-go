@@ -122,6 +122,12 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 			"bounded": bounded, "requesters": requesters, "has_max": true, "max_value": int64(1500), "limit": 3,
 		}
 	}
+	// oldest first, the default (ADR 0089): the keyset starts before every row
+	boxAsc := func(bounded bool, requesters []string) map[string]any {
+		m := box(bounded, requesters)
+		m["cursor_created_at"], m["cursor_id"] = time.Time{}, uuid.Nil.String()
+		return m
+	}
 	revision := map[string]any{"tenant_id": tid.String(), "quotation_id": quotation.String(), "revision_number": int64(1)}
 
 	// A team lead's box is bounded to their subtree: the planner reads the company's pending requests
@@ -143,6 +149,12 @@ func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 		{"the requester's own box", "ListMyApprovalRequests", own, map[string]any{
 			"tenant_id": tid.String(), "requester": requester.String(), "kind": "",
 			"cursor_created_at": first, "cursor_id": uuid.Max.String(), "limit": 26,
+		}, true},
+		{"the administrator's decide box, oldest first", "ListDecidableApprovalRequestsAsc", pending, boxAsc(false, []string{}), false},
+		{"a team lead's decide box, oldest first", "ListDecidableApprovalRequestsAsc", pending, boxAsc(true, subtree), true},
+		{"the requester's own box, oldest first", "ListMyApprovalRequestsAsc", own, map[string]any{
+			"tenant_id": tid.String(), "requester": requester.String(), "kind": "",
+			"cursor_created_at": time.Time{}, "cursor_id": uuid.Nil.String(), "limit": 26,
 		}, true},
 		{"the revision's newest request", "LatestRequestForRevision", byQuotation, revision, false},
 		{"the revision's approval", "ApprovedRequestForRevision", byQuotation, revision, false},

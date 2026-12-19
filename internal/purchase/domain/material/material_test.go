@@ -104,3 +104,26 @@ func TestMaterial_ApplyPostedReceiptOnAnInactiveMaterial(t *testing.T) {
 	require.ErrorIs(t, m.ApplyPostedReceipt(0, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInvalid, "a receipt is positive")
 	require.ErrorIs(t, m.ApplyPostedReceipt(-5, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInvalid)
 }
+
+// A cancelled goods receipt takes its cartons back out, deactivated or not; short stock refuses, and the
+// undo (a cancellation Inventory refused) puts them back.
+func TestMaterial_ReverseReceipt_InactiveStillMovesAndShortIsRefused(t *testing.T) {
+	t.Parallel()
+	m := carton(t)
+	require.NoError(t, m.Apply(material.MovementReceipt, 100, "GRN-0001", actor, ids.NewV7().String(), now))
+	require.NoError(t, m.Deactivate(now))
+	m.PullMovements()
+	require.ErrorIs(t, m.ReverseReceipt(101, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInsufficientStock)
+	require.ErrorIs(t, m.ReverseReceipt(0, "GRN-0001", actor, ids.NewV7().String(), now), material.ErrInvalid)
+	require.Empty(t, m.PullMovements())
+	require.NoError(t, m.ReverseReceipt(100, "GRN-0001", actor, ids.NewV7().String(), now))
+	require.Zero(t, m.OnHand())
+	require.NoError(t, m.UndoReceiptReversal(100, "GRN-0001", actor, ids.NewV7().String(), now))
+	require.EqualValues(t, 100, m.OnHand())
+	moves := m.PullMovements()
+	require.Len(t, moves, 2)
+	require.Equal(t, material.MovementReceiptReversal, moves[0].Kind)
+	require.EqualValues(t, -100, moves[0].Quantity)
+	require.Equal(t, material.MovementReceiptReversalUndone, moves[1].Kind)
+	require.False(t, m.IsActive())
+}

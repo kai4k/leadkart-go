@@ -146,14 +146,15 @@ CROSS  JOIN LATERAL (SELECT oo.id, oo.number_seq
 
 
 -- name: ListOrdersPage :many
--- Read model for the order list. Keyset on (created_at, id) DESC per ADR 0038.
--- Filters are off at their neutral value: state '' = every state; a NULL
--- customer_lead_id / placed_from / placed_to = unbounded. created_at is the
--- order's placed instant: created_at >= placed_from AND created_at < placed_to.
--- The filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans):
--- a custom plan folds the neutral arms and reads the filter's own index (the whole company, a placed range:
--- idx_orders_orders_tenant_created; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
--- EXPLAIN-gated per filter shape.
+-- Read model for the order list, newest placed first (sort placed:desc); the other sorts are the twins below, one
+-- statement each (ADR 0089). Keyset on (sort column, id). A filter is off at its neutral value: state '' and states {}
+-- = every state (one asked status binds `state`, so the (tenant, state, created) walk stays ordered; two or more bind
+-- `states`); a NULL customer_lead_id / placed_* / amount_* / number_seq = unbounded; a false flag = off. created_at is
+-- the order's placed instant: created_at >= placed_from AND created_at < placed_to. The filters are catch-all arms, so
+-- the reader plans them custom (pg.Transactor.JoinTxPgxTenantCustomPlans): a custom plan folds the neutral arms and
+-- reads the filter's own index (the whole company, a placed range: idx_orders_orders_tenant_created, or
+-- _tenant_amount for the amount sorts; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
+-- EXPLAIN-gated per sort and filter shape, under Custom plans only: readers must use the custom-plan tx.
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
        invoice_id, consignment_note_id,
@@ -172,13 +173,121 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
+AND    (cardinality(sqlc.arg('states')::text[]) = 0 OR state = ANY(sqlc.arg('states')::text[]))
 AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
 AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
 AND    (sqlc.arg('stock_short')::boolean IS FALSE OR stock_state = 'short')
 AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
 AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR grand_total_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR grand_total_paise <= sqlc.narg('amount_max')::bigint)
+AND    (NOT sqlc.arg('invoiced')::boolean OR invoice_id IS NOT NULL)
+AND    (NOT sqlc.arg('dispatched')::boolean OR dispatched_at IS NOT NULL)
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR number_seq = sqlc.narg('number_seq')::bigint)
 AND    (created_at, id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY created_at DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListOrdersByPlacedAsc :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at,
+       stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
+AND    (cardinality(sqlc.arg('states')::text[]) = 0 OR state = ANY(sqlc.arg('states')::text[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.arg('stock_short')::boolean IS FALSE OR stock_state = 'short')
+AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
+AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR grand_total_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR grand_total_paise <= sqlc.narg('amount_max')::bigint)
+AND    (NOT sqlc.arg('invoiced')::boolean OR invoice_id IS NOT NULL)
+AND    (NOT sqlc.arg('dispatched')::boolean OR dispatched_at IS NOT NULL)
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR number_seq = sqlc.narg('number_seq')::bigint)
+AND    (created_at, id) > (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
+ORDER  BY created_at ASC, id ASC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListOrdersByAmountDesc :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at,
+       stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
+AND    (cardinality(sqlc.arg('states')::text[]) = 0 OR state = ANY(sqlc.arg('states')::text[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.arg('stock_short')::boolean IS FALSE OR stock_state = 'short')
+AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
+AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR grand_total_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR grand_total_paise <= sqlc.narg('amount_max')::bigint)
+AND    (NOT sqlc.arg('invoiced')::boolean OR invoice_id IS NOT NULL)
+AND    (NOT sqlc.arg('dispatched')::boolean OR dispatched_at IS NOT NULL)
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR number_seq = sqlc.narg('number_seq')::bigint)
+AND    (grand_total_paise, id) < (sqlc.arg('cursor_amount')::bigint, sqlc.arg('cursor_id')::uuid)
+ORDER  BY grand_total_paise DESC, id DESC
+LIMIT  sqlc.arg('row_limit');
+
+-- name: ListOrdersByAmountAsc :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at,
+       stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+FROM   orders.orders
+WHERE  tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
+AND    (cardinality(sqlc.arg('states')::text[]) = 0 OR state = ANY(sqlc.arg('states')::text[]))
+AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR customer_lead_id = sqlc.narg('customer_lead_id'))
+AND    (NOT sqlc.arg('restrict_leads')::boolean OR customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
+AND    (sqlc.arg('stock_short')::boolean IS FALSE OR stock_state = 'short')
+AND    (sqlc.narg('placed_from')::timestamptz IS NULL OR created_at >= sqlc.narg('placed_from'))
+AND    (sqlc.narg('placed_to')::timestamptz IS NULL OR created_at < sqlc.narg('placed_to'))
+AND    (sqlc.narg('amount_min')::bigint IS NULL OR grand_total_paise >= sqlc.narg('amount_min')::bigint)
+AND    (sqlc.narg('amount_max')::bigint IS NULL OR grand_total_paise <= sqlc.narg('amount_max')::bigint)
+AND    (NOT sqlc.arg('invoiced')::boolean OR invoice_id IS NOT NULL)
+AND    (NOT sqlc.arg('dispatched')::boolean OR dispatched_at IS NOT NULL)
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR number_seq = sqlc.narg('number_seq')::bigint)
+AND    (grand_total_paise, id) > (sqlc.arg('cursor_amount')::bigint, sqlc.arg('cursor_id')::uuid)
+ORDER  BY grand_total_paise ASC, id ASC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: OrderLeadByID :many

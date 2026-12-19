@@ -43,10 +43,12 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	money := purchaseadapters.NewSupplierMoneyLock(pool) // an answer that moves a supplier's money takes it first
 	newLedgerID := func() string { return ids.NewV7().String() }
 	stockOutcomesSub := purchasesubscribers.NewStockOutcomesSubscriber(
-		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, now, newLedgerID),
+		purchasecommand.NewConfirmReceiptHandler(tx, purchaseadapters.NewMaterialLock(pool), receipts, materials, now, newLedgerID),
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, now),
 		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, money, notes, now),
 		purchasecommand.NewFailDebitNoteHandler(tx, money, notes, bills, now))
+	// purchase.bill_cancelled.v1 -> the receipts it billed take the quantities back (plan W1 Task 4).
+	billCancelledSub := purchasesubscribers.NewBillCancelledSubscriber(purchasecommand.NewReleaseReceiptBillingHandler(receipts, now))
 	// Purchase daily scan: orders past their expected date, bills coming due (one alert a day each).
 	if err := river.AddWorkerSafely(workers, purchasejobs.NewDueScanWorker(purchaseadapters.NewDueScanRepository(pool, tx), logger, time.Now)); err != nil {
 		return moduleWiring{}, fmt.Errorf("register purchase due scan worker: %w", err)
@@ -54,7 +56,7 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	stall := purchaseadapters.NewSagaStallPG(pool, tx)
 	return moduleWiring{
 		handlers: slices.Concat(purchasesubscribers.Handlers(purchasePolicyChangedSub), purchasesubscribers.HeldRowsReleasedHandlers(heldRowsReleasedSub),
-			purchasesubscribers.StockOutcomeHandlers(stockOutcomesSub)),
+			purchasesubscribers.StockOutcomeHandlers(stockOutcomesSub), purchasesubscribers.BillCancelledHandlers(billCancelledSub)),
 		periodics: []*river.PeriodicJob{purchasejobs.DuePeriodicJob()},
 		// Purchase's two sagas (design X4E §3, §4): a receipt or a goods-return note pending past the stall bound.
 		stalls: map[string]messaging.StallCounter{

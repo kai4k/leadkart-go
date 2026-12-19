@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -150,6 +151,10 @@ func insertQuotationParams(q *quotation.Quotation) (db.InsertQuotationParams, er
 	if err != nil {
 		return db.InsertQuotationParams{}, fmt.Errorf("orders repo: parse created_by: %w", err)
 	}
+	total, err := quotationGrandTotal(q)
+	if err != nil {
+		return db.InsertQuotationParams{}, err
+	}
 	return db.InsertQuotationParams{
 		ID:                     pgconv.PgUUID(qid),
 		TenantID:               pgconv.PgUUID(tid),
@@ -165,6 +170,7 @@ func insertQuotationParams(q *quotation.Quotation) (db.InsertQuotationParams, er
 		CreatedByMembershipID:  pgconv.PgUUID(createdBy),
 		NumberSeq:              q.NumberSeq(),
 		CreditTermsDays:        termsToPg(q.CreditTermsDays()),
+		GrandTotalPaise:        total,
 	}, nil
 }
 
@@ -174,6 +180,10 @@ func updateQuotationParams(q *quotation.Quotation) (db.UpdateQuotationParams, er
 		return db.UpdateQuotationParams{}, fmt.Errorf("orders repo: parse quotation id: %w", err)
 	}
 	revisions, err := marshalRevisions(q.Revisions())
+	if err != nil {
+		return db.UpdateQuotationParams{}, err
+	}
+	total, err := quotationGrandTotal(q)
 	if err != nil {
 		return db.UpdateQuotationParams{}, err
 	}
@@ -187,7 +197,18 @@ func updateQuotationParams(q *quotation.Quotation) (db.UpdateQuotationParams, er
 		RejectedByMembershipID: pgUUIDFromMembershipPtr(q.RejectedByMembershipID()),
 		RejectionReason:        q.RejectionReason(),
 		CreditTermsDays:        termsToPg(q.CreditTermsDays()),
+		GrandTotalPaise:        total,
 	}, nil
+}
+
+// quotationGrandTotal is the current revision's total, the column the list sorts and filters by: the same figure the
+// view shows ([query.QuotationViewOf]).
+func quotationGrandTotal(q *quotation.Quotation) (int64, error) {
+	totals, err := q.CurrentRevision().Totals(gsttax.Sales{})
+	if err != nil {
+		return 0, fmt.Errorf("orders repo: quotation total: %w", err)
+	}
+	return totals.GrandTotalPaise, nil
 }
 
 func quotationRowToAggregate(row db.OrdersQuotation) (*quotation.Quotation, error) {

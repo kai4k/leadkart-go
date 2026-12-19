@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -70,37 +72,114 @@ func datePtr(t *time.Time) pgtype.Date {
 }
 
 // receivablesPageParams binds a receivables list read: every filter field, the keyset cursor and the
-// page size. An empty cursor binds the low sentinel (-infinity, the nil uuid), which every receivable
-// follows, so the keyset is a plain row comparison the walk of the open-due index starts from.
-func receivablesPageParams(tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) (db.ListReceivablesPageParams, error) {
+// page size, as the params of the statement of f.Sort. An empty cursor binds the sentinel every row follows in that
+// order (for the due date: -infinity, the nil uuid), so the keyset is a plain row comparison the walk starts from.
+func receivablesPageParams(tenantID tenant.ID, f query.ReceivableFilter, cursor pagination.Cursor, limit int) (any, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
-		return db.ListReceivablesPageParams{}, err
+		return nil, err
 	}
 	lead := pgtype.UUID{}
 	if f.CustomerLeadID != "" {
 		if lead, err = parseUUID("customer lead id", f.CustomerLeadID); err != nil {
-			return db.ListReceivablesPageParams{}, err
+			return nil, err
 		}
 	}
 	leadIDs, err := pgconv.ParseUUIDs("orders receivables: scoped lead id", f.LeadIDs)
 	if err != nil {
-		return db.ListReceivablesPageParams{}, err
+		return nil, err
 	}
 	params := db.ListReceivablesPageParams{
 		TenantID: tid, RestrictLeads: f.RestrictToLeads, LeadIds: leadIDs, CustomerLeadID: lead,
 		DueFrom: datePtr(f.DueFrom), DueTo: datePtr(f.DueTo), MissingBillNumber: f.MissingBillNumber,
+		IssuedFrom: pgconv.PgTimestampPtr(f.IssuedFrom), IssuedTo: pgconv.PgTimestampPtr(f.IssuedTo),
+		OutstandingMin: f.OutstandingMin, OutstandingMax: f.OutstandingMax,
+		ChequeInHand: f.ChequeInHand, NumberPrefix: f.NumberPrefix,
 		CursorDueOn: pgconv.PgDateBeforeAll(), CursorID: pgconv.PgUUID(uuid.Nil),
 		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
 		RowLimit: int32(limit),
 	}
 	if cursor.ID != "" {
-		params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
 		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {
-			return db.ListReceivablesPageParams{}, err
+			return nil, err
 		}
 	}
+	switch f.Sort.Key {
+	case query.ReceivableSortOutstanding:
+		if f.Sort.Dir == listquery.Asc {
+			return db.ListReceivablesByOutstandingAscParams(byOutstanding(params, cursor, 0)), nil
+		}
+		return byOutstanding(params, cursor, math.MaxInt64), nil
+	case query.ReceivableSortIssued:
+		return byIssued(params, cursor), nil
+	}
+	if cursor.ID != "" {
+		params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
+	}
 	return params, nil
+}
+
+// listReceivables runs the statement params were built for (one per sort).
+func listReceivables(ctx context.Context, q *db.Queries, params any) ([]db.ListReceivablesPageRow, error) {
+	switch p := params.(type) {
+	case db.ListReceivablesByOutstandingAscParams:
+		rows, err := q.ListReceivablesByOutstandingAsc(ctx, p)
+		return pageRows(rows, func(r db.ListReceivablesByOutstandingAscRow) db.ListReceivablesPageRow {
+			return db.ListReceivablesPageRow(r)
+		}), err
+	case db.ListReceivablesByOutstandingDescParams:
+		rows, err := q.ListReceivablesByOutstandingDesc(ctx, p)
+		return pageRows(rows, func(r db.ListReceivablesByOutstandingDescRow) db.ListReceivablesPageRow {
+			return db.ListReceivablesPageRow(r)
+		}), err
+	case db.ListReceivablesByIssuedDescParams:
+		rows, err := q.ListReceivablesByIssuedDesc(ctx, p)
+		return pageRows(rows, func(r db.ListReceivablesByIssuedDescRow) db.ListReceivablesPageRow {
+			return db.ListReceivablesPageRow(r)
+		}), err
+	case db.ListReceivablesPageParams:
+		return q.ListReceivablesPage(ctx, p)
+	}
+	return nil, fmt.Errorf("orders receivables: no list statement for %T", params)
+}
+
+// byIssued rebinds p for the issue-date sort, newest first.
+func byIssued(p db.ListReceivablesPageParams, cursor pagination.Cursor) db.ListReceivablesByIssuedDescParams {
+	at, id := pgconv.PgTimestampAfterAll(), pgconv.PgUUID(uuid.Max)
+	if cursor.ID != "" {
+		at, id = pgconv.PgRequiredTimestamp(cursor.SortValue), p.CursorID
+	}
+	return db.ListReceivablesByIssuedDescParams{
+		TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+		DueFrom: p.DueFrom, DueTo: p.DueTo, MissingBillNumber: p.MissingBillNumber, IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo,
+		OutstandingMin: p.OutstandingMin, OutstandingMax: p.OutstandingMax, ChequeInHand: p.ChequeInHand, NumberPrefix: p.NumberPrefix,
+		CursorIssuedAt: at, CursorID: id, RowLimit: p.RowLimit,
+	}
+}
+
+// byOutstanding rebinds p for an outstanding sort; first is the first page's sentinel amount.
+func byOutstanding(p db.ListReceivablesPageParams, cursor pagination.Cursor, first int64) db.ListReceivablesByOutstandingDescParams {
+	id := p.CursorID
+	switch {
+	case cursor.ID != "" && cursor.Num != nil:
+		first = *cursor.Num
+	case first > 0:
+		id = pgconv.PgUUID(uuid.Max)
+	}
+	return db.ListReceivablesByOutstandingDescParams{
+		TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+		DueFrom: p.DueFrom, DueTo: p.DueTo, MissingBillNumber: p.MissingBillNumber, IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo,
+		OutstandingMin: p.OutstandingMin, OutstandingMax: p.OutstandingMax, ChequeInHand: p.ChequeInHand, NumberPrefix: p.NumberPrefix,
+		CursorOutstanding: first, CursorID: id, RowLimit: p.RowLimit,
+	}
+}
+
+func pageRows[T any](rows []T, to func(T) db.ListReceivablesPageRow) []db.ListReceivablesPageRow {
+	out := make([]db.ListReceivablesPageRow, len(rows))
+	for i, r := range rows {
+		out[i] = to(r)
+	}
+	return out
 }
 
 // ListOpen satisfies [query.ReceivableReader]. The statement carries its filters as catch-all arms, so
@@ -112,7 +191,7 @@ func (s *ReceivableStore) ListOpen(ctx context.Context, tenantID tenant.ID, f qu
 	}
 	out := []query.ReceivableView{}
 	err = s.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := s.q.WithTx(tx).ListReceivablesPage(ctx, params)
+		rows, qerr := listReceivables(ctx, s.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders receivables: list: %w", qerr)
 		}

@@ -6,13 +6,11 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -154,9 +152,14 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 		}
 		tid := tenant.ID(effTenant)
 		params := r.URL.Query()
-		cursor, err := pagination.Decode(params.Get("cursor"), pagination.BindTenant(pagination.ListTasksWorkItems, tid))
+		opt, err := workItemsSpec.ParseSortQuery(params)
 		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, err.Error())
+			writeListProblem(w, log, r, err)
+			return
+		}
+		cursor, err := pagination.DecodeFor(params.Get("cursor"), pagination.BindTenant(pagination.ListTasksWorkItems, tid), opt.Sort.String(), opt.Kind)
+		if err != nil {
+			writeListProblem(w, log, r, err)
 			return
 		}
 		pageSize, ok := httpanswer.PageSize(w, params.Get("page_size"))
@@ -165,9 +168,10 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 		}
 		filter, err := parseListFilter(params)
 		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidState, err.Error())
+			writeListProblem(w, log, r, err)
 			return
 		}
+		filter.Order = opt.Sort.String()
 
 		// The caller's scope (ADR 0076 section 2.3): own, team or all.
 		scope, ok := scopeOr500(w, r, log, a)
@@ -175,10 +179,8 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		selfFilter := scopeMembers(scope)
-		// Privilege-probe rejection (mirrors CRM H8 pattern).
-		if selfFilter != nil && filter.AssignedToMembershipID != "" && !scope.Allows(filter.AssignedToMembershipID) {
-			httpanswer.WriteProblem(w, http.StatusForbidden, errCodeForbidden,
-				"?assignee must be the caller's own membership or, with tasks.work_items.read_team, one of their team")
+		if err := addTeam(r.Context(), a.Team, tenancy.ID(effTenant), params, &filter); err != nil {
+			writeListProblem(w, log, r, err)
 			return
 		}
 		alsoBy := ""
@@ -198,6 +200,7 @@ func handleListWorkItems(log *slog.Logger, a app.Application) http.Handler {
 			Items:      make([]WorkItemDto, 0, len(page.Items)),
 			HasMore:    page.HasMore,
 			NextCursor: page.NextCursor,
+			Sort:       opt.Sort.String(),
 		}
 		for _, w := range page.Items {
 			out.Items = append(out.Items, workItemToDto(w))
@@ -463,72 +466,17 @@ func parseWorkItemID(w http.ResponseWriter, r *http.Request) (workitem.ID, bool)
 	return workitem.ID(id), true
 }
 
-func parseListFilter(params url.Values) (workitem.ListFilter, error) {
-	f := workitem.ListFilter{}
-	if s := strings.TrimSpace(params.Get("state")); s != "" {
-		st, err := workitem.ParseState(s)
-		if err != nil {
-			return workitem.ListFilter{}, err
-		}
-		f.State = st
+// writeListProblem answers a list read the port refused.
+func writeListProblem(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error) {
+	var bad valueError
+	switch {
+	case httpanswer.ListQueryProblem(w, err):
+	case errors.As(err, &bad):
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidState, bad.Error())
+	default:
+		log.ErrorContext(r.Context(), "tasks: list work items", "err", err)
+		httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
 	}
-	if s := strings.TrimSpace(params.Get("type")); s != "" {
-		tp, err := workitem.ParseType(s)
-		if err != nil {
-			return workitem.ListFilter{}, err
-		}
-		f.Type = tp
-	}
-	if s := strings.TrimSpace(params.Get("priority")); s != "" {
-		p, err := workitem.ParsePriority(s)
-		if err != nil {
-			return workitem.ListFilter{}, err
-		}
-		f.Priority = p
-	}
-	if s := params.Get("assignee"); s != "" {
-		canon, ok := authn.CanonicalID(s)
-		if !ok {
-			return workitem.ListFilter{}, errors.New("assignee must be a UUID")
-		}
-		f.AssignedToMembershipID = canon
-	}
-	if s := params.Get("lead_id"); s != "" {
-		canon, ok := authn.CanonicalID(s)
-		if !ok {
-			return workitem.ListFilter{}, errors.New("lead_id must be a UUID")
-		}
-		f.LeadID = canon
-	}
-	if s := strings.TrimSpace(params.Get("open")); s != "" {
-		open, err := strconv.ParseBool(s)
-		if err != nil {
-			return workitem.ListFilter{}, errors.New("open must be true or false")
-		}
-		f.OpenOnly = open
-	}
-	if s := params.Get("batch_id"); s != "" {
-		canon, ok := authn.CanonicalID(s)
-		if !ok {
-			return workitem.ListFilter{}, errors.New("batch_id must be a UUID")
-		}
-		f.BatchID = canon
-	}
-	if s := strings.TrimSpace(params.Get("due_before")); s != "" {
-		t, err := time.Parse(time.RFC3339, s)
-		if err != nil {
-			return workitem.ListFilter{}, errors.New("due_before must be RFC3339")
-		}
-		f.DueBefore = t
-	}
-	if s := strings.TrimSpace(params.Get("due_after")); s != "" {
-		t, err := time.Parse(time.RFC3339, s)
-		if err != nil {
-			return workitem.ListFilter{}, errors.New("due_after must be RFC3339")
-		}
-		f.DueAfter = t
-	}
-	return f, nil
 }
 
 // writeWorkItemResult answers a work-item write (ADR 0074): the work item as GET

@@ -36,6 +36,7 @@ type Commands struct {
 	PostGoodsReceipt      command.PostGoodsReceiptHandler
 	PostBill              command.PostBillHandler
 	AcceptBillVariance    command.AcceptBillVarianceHandler
+	CancelBill            command.CancelBillHandler
 	RecordPayment         command.RecordPaymentHandler
 	// ApplyCredit sets a supplier's credit (money on account, an opening credit, a debit note with no bill) against
 	// its bills and opening bills.

@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 20,000 leads and their picks in two statements as the schema owner, copied from one real
+// arch-test:raw-sql-justified — seeds 20,000 leads, their picks and another company's waiting leads as the schema owner, copied from one real
 // row, and reads the plan of the SHIPPED statement text; the repositories write one aggregate at a time.
 
 package adapters_test
@@ -34,7 +34,10 @@ func TestCountOpenLeadsByMember_ReadsPicksOfTheWaitingLeadsOnly(t *testing.T) {
 	l := manualLeadFor(t, tenant.ID(tid.String()), crmlead.Profile{ContactName: "Plan", PhoneE164: "+919876509999"})
 	require.NoError(t, adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool)).Add(ctx, l))
 
-	seeded := "tenant_id = '" + tid.String() + "'"
+	// Another company's waiting leads: the planner takes company and "unassigned" as independent, so it then expects thousands
+	// of this company's leads to be waiting. The probe by primary key must not rest on that estimate.
+	other := uuid.NewString()
+	seeded := "tenant_id IN ('" + tid.String() + "', '" + other + "')"
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.distribution_picks", Where: seeded}, pgtest.Rows{Table: "crm.crm_leads", Where: seeded})
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
@@ -49,6 +52,11 @@ func TestCountOpenLeadsByMember_ReadsPicksOfTheWaitingLeadsOnly(t *testing.T) {
 		  'id', md5($1::text || g)::uuid, 'phone_e164', '+9170' || lpad(g::text, 8, '0'),
 		  'assignee_membership_id', CASE WHEN g > 100 THEN $2::uuid END)) n
 		WHERE t.tenant_id = $1::uuid`, tid, member)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (`+cols+`)
+		SELECT `+"n."+strings.ReplaceAll(cols, ", ", ", n.")+` FROM crm.crm_leads t, generate_series(1, 5000) g, LATERAL jsonb_populate_record(NULL::crm.crm_leads, to_jsonb(t) || jsonb_build_object(
+		  'id', md5($2::text || g)::uuid, 'tenant_id', $2::uuid, 'phone_e164', '+9171' || lpad(g::text, 8, '0'), 'assignee_membership_id', NULL)) n
+		WHERE t.id = $1::uuid`, l.ID().String(), other)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.distribution_picks (tenant_id, lead_id, member, rule_index, picked_at)
 		SELECT $1::uuid, md5($1::text || g)::uuid, $2::uuid, 0, now() FROM generate_series(1, 20000) g`, tid, member)

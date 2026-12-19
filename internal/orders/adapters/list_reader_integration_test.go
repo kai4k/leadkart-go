@@ -103,8 +103,8 @@ func TestOrderReader_ListOrders(t *testing.T) {
 		require.Equal(t, []string{o3.ID().String(), o1.ID().String()}, ids(got))
 	})
 	t.Run("state filter", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
-		require.Len(t, list(tidA, query.OrderListFilter{State: "quotation_approved"}, pagination.Cursor{}, 50), 3)
-		require.Empty(t, list(tidA, query.OrderListFilter{State: "cancelled"}, pagination.Cursor{}, 50))
+		require.Len(t, list(tidA, query.OrderListFilter{Statuses: []string{"quotation_approved"}}, pagination.Cursor{}, 50), 3)
+		require.Empty(t, list(tidA, query.OrderListFilter{Statuses: []string{"cancelled"}}, pagination.Cursor{}, 50))
 	})
 	t.Run("placed range is [from, to)", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
 		from, to := day(2), day(3)
@@ -158,8 +158,8 @@ func TestQuotationReader_ListQuotations(t *testing.T) {
 	require.Equal(t, []string{q2.ID().String(), q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{}, pagination.Cursor{}, 50)), "newest first")
 	require.Equal(t, []string{foreign.ID().String()}, ids(list(tidB, query.QuotationListFilter{}, pagination.Cursor{}, 50)), "tenant scoped")
 	require.Equal(t, []string{q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{CustomerLeadID: leadX}, pagination.Cursor{}, 50)))
-	require.Equal(t, []string{q2.ID().String(), q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{State: "draft"}, pagination.Cursor{}, 50)))
-	require.Empty(t, list(tidA, query.QuotationListFilter{State: "approved"}, pagination.Cursor{}, 50))
+	require.Equal(t, []string{q2.ID().String(), q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{Statuses: []string{"draft"}}, pagination.Cursor{}, 50)))
+	require.Empty(t, list(tidA, query.QuotationListFilter{Statuses: []string{"approved"}}, pagination.Cursor{}, 50))
 	from := day(2)
 	require.Equal(t, []string{q2.ID().String()}, ids(list(tidA, query.QuotationListFilter{PlacedFrom: &from}, pagination.Cursor{}, 50)))
 	require.Equal(t, []string{q1.ID().String()}, ids(list(tidA, query.QuotationListFilter{RestrictToLeads: true, LeadIDs: []string{leadX}}, pagination.Cursor{}, 50)), "lead scope")
