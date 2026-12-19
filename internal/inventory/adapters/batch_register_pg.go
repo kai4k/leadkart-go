@@ -1,6 +1,7 @@
 // batch_register_pg.go — the company batch register (GET /inventory/batches), one walk per sort (ADR 0089).
 
 //go:generate go run ./batchsqlgen/gen
+//go:generate go run ./productsqlgen/gen
 
 package adapters
 
@@ -138,59 +139,35 @@ func (a registerArgs) hasResidual(sort listquery.Sort) bool {
 type registerWalk func(ctx context.Context, q *db.Queries, a registerArgs, residual bool, budget, page int32) ([]db.WalkBatchesByExpiryAscRow, error)
 
 // walkRegister runs the sort's walk and answers the keys of the matching batches in order, at most limit, and
-// where to resume when the walk spent its budget first. The expiry order is two segments, dated then undated,
-// sharing one budget; a bound on the expiry leaves the undated ones out.
+// where to resume when the walk spent its budget first. The expiry order is two segments, dated then undated;
+// a bound on the expiry leaves the undated ones out.
 func walkRegister(ctx context.Context, q *db.Queries, sort listquery.Sort, c pagination.Cursor, a registerArgs, limit int) ([]query.RegisterKey, *pagination.Cursor, error) {
 	residual := a.hasResidual(sort)
-	var walk registerWalk
+	segment := func(walk registerWalk, a registerArgs) walkSegment[query.RegisterKey] {
+		return func(budget, page int32) ([]pagination.WalkRow[query.RegisterKey], error) {
+			rows, err := walk(ctx, q, a, residual, budget, page)
+			return walkRows(rows), err
+		}
+	}
 	switch sort.String() {
 	case "quantity:desc":
-		walk = walkByQuantity
+		return runWalk(sort, limit, segment(walkByQuantity, a), nil)
 	case "received:desc":
-		walk = walkByReceived
+		return runWalk(sort, limit, segment(walkByReceived, a), nil)
 	case "expiry:asc":
-		walk = walkByExpiry
+		var dated, undated walkSegment[query.RegisterKey]
+		rest := a
+		if !c.Null {
+			dated = segment(walkByExpiry, a)
+			rest.cursorID = pgconv.PgUUID(uuid.Nil) // the undated segment starts at its first batch
+		}
+		if !a.from.Valid && !a.to.Valid {
+			undated = segment(walkByExpiryNulls, rest)
+		}
+		return runWalk(sort, limit, dated, undated)
 	default:
 		return nil, nil, fmt.Errorf("batch register: no statement for the sort %q", sort)
 	}
-	budget := pagination.ScanBudget
-	keys := []query.RegisterKey{}
-	// run walks one segment into keys: done when the page filled or the walk stopped at its budget.
-	run := func(walk registerWalk) (resume *pagination.Cursor, done bool, err error) {
-		want := limit - len(keys)
-		rows, err := walk(ctx, q, a, residual, int32(budget), int32(want)) //nolint:gosec // G115: at most the budget and a clamped page size
-		if err != nil {
-			return nil, false, err
-		}
-		got, stop := pagination.ResolveWalk(walkRows(rows), want, budget)
-		keys = append(keys, got...)
-		if len(rows) > 0 {
-			budget -= int(rows[0].Scanned)
-		}
-		if len(keys) >= limit {
-			return nil, true, nil
-		}
-		if stop != nil {
-			next := stop.Cursor(sort)
-			return &next, true, nil
-		}
-		return nil, false, nil
-	}
-	if sort.Key != "expiry" || !c.Null {
-		resume, done, err := run(walk)
-		if err != nil || done || sort.Key != "expiry" {
-			return keys, resume, err
-		}
-		a.cursorID = pgconv.PgUUID(uuid.Nil) // the undated segment starts at its first batch
-	}
-	if a.from.Valid || a.to.Valid {
-		return keys, nil, nil
-	}
-	if budget <= 0 {
-		return keys, &pagination.Cursor{Key: sort.String(), Null: true, ID: uuid.Nil.String()}, nil
-	}
-	resume, _, err := run(walkByExpiryNulls)
-	return keys, resume, err
 }
 
 // walkRows are a walk's rows as [pagination.ResolveWalk] reads them.

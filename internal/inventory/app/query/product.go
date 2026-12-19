@@ -120,6 +120,7 @@ type ProductListFilter struct {
 // so the handler and the SQL share one moment. tenantID is explicit per
 // ADR 0062; RLS remains the backstop.
 type ProductReader interface {
+	ProductSortReader
 	// GetProduct returns the product (active or inactive) or [product.ErrNotFound].
 	GetProduct(ctx context.Context, tenantID tenant.ID, id product.ID, w batch.SaleWindow) (ProductView, error)
 	// ListProducts returns at most limit products after cursor, ordered
@@ -217,7 +218,7 @@ func NewListProductsPageHandler(products ProductReader, policy PolicyReader, now
 func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQuery) (pagination.Page[ProductView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
 	if q.Sort == (listquery.Sort{}) {
-		q.Sort = listquery.Sort{Key: "created", Dir: listquery.Desc}
+		q.Sort = defaultProductSort
 	}
 	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
@@ -226,6 +227,13 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 	if q.Filter.Missing == product.FieldDrugSchedule && !scheduleRequired(w) {
 		// No schedule required: no product misses one (the gap does not exist).
 		return pagination.Page[ProductView]{Items: []ProductView{}}, nil
+	}
+	if q.Sort != defaultProductSort {
+		page, err := h.sortedPage(ctx, q, w, size)
+		if err != nil {
+			return pagination.Page[ProductView]{}, fmt.Errorf("list products: %w", err)
+		}
+		return page, nil
 	}
 	rows, err := h.products.ListProducts(ctx, q.TenantID, q.Filter, w, q.Cursor, size+1)
 	if err != nil {

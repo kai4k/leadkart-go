@@ -4836,7 +4836,12 @@ paths:
         Returns the caller's company products: the ACTIVE ones by default, `?status=inactive` for the
         inactive ones and `?status=all` for both (products are never deleted, ADR 0073). The first page
         (no `cursor`) also carries `status_counts`.
-        On the shared list grammar (ADR 0089): `sort` (default `created:desc`, newest first), then id; the
+        On the shared list grammar (ADR 0089): `sort` (default `created:desc`, newest first), then id. The
+        other orders are `name:asc` (case and outer spaces ignored), `on_hand:desc`, `on_hand:asc`,
+        `nearest_expiry:asc` (medicines with nothing to expire last) and `stock_value:desc`. The stock orders
+        read a projection of the batches that follows a stock change by a moment; the figures on each row are
+        live. A read that spends the list scan budget before the page fills answers a short page with
+        `has_more` and a `next_cursor`. The
         answer's `sort` is the one applied and a `cursor` of one sort is refused for another. Keyset
         paginated with `cursor` and `page_size`.
         Every item carries its stock totals and earliest expiry
@@ -4858,7 +4863,7 @@ paths:
           schema:
             allOf:
               - $ref: '#/components/schemas/ListSort'
-              - enum: ['created:desc']
+              - enum: ['created:desc', 'name:asc', 'on_hand:desc', 'on_hand:asc', 'nearest_expiry:asc', 'stock_value:desc']
             default: 'created:desc'
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }

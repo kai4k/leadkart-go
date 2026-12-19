@@ -885,6 +885,7 @@ type InventoryProduct struct {
 	ImportID         pgtype.UUID
 	SourceKey        *string
 	PendingMakerKey  *string
+	NameKey          string
 }
 
 // Projection of inventory.batches per product, recomputed by Inventory subscribers. stock_value_paise is at purchase price. Tenant-scoped, FORCE RLS.

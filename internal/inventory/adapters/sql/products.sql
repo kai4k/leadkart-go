@@ -37,7 +37,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, name_key
 FROM   inventory.products
 WHERE  id = $1;
 
@@ -81,7 +81,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, name_key
 FROM   inventory.products
 WHERE  tenant_id = $1
 AND    (NOT sqlc.arg(active_only)::boolean OR is_active = true)
@@ -441,7 +441,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, name_key
 FROM   inventory.products
 WHERE  id = $1
 FOR UPDATE;
@@ -456,7 +456,7 @@ SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
        product_category,
        gst_rate_id, default_sale_rate_paise, generic_name, composition, storage_condition, drug_schedule_class_id,
        own_brand, operator_person_id,
-       import_id, source_key, pending_maker_key
+       import_id, source_key, pending_maker_key, name_key
 FROM   inventory.products
 WHERE  id = ANY(sqlc.arg(ids)::uuid[])
 ORDER  BY id
@@ -516,3 +516,39 @@ FROM   inventory.products
 WHERE  tenant_id = sqlc.arg(tenant_id)::uuid
 AND    id = ANY(sqlc.arg(ids)::uuid[])
 AND    pending_maker_key IS NOT NULL;
+
+-- name: ListProductStockByIDs :many
+-- The rows of a page a walk answered (product_walks.sql), with the same columns as GetProductStockByID.
+SELECT p.id, p.tenant_id, p.sku, p.name, p.dosage_form, p.pack_size, p.hsn_code,
+       p.gst_rate_bps, p.manufacturer, p.is_active, p.created_at, p.updated_at,
+       p.reorder_level, p.expiry_alert_threshold_days, p.product_category,
+       p.gst_rate_id, p.default_sale_rate_paise, p.generic_name, p.composition, p.storage_condition, p.drug_schedule_class_id,
+       p.own_brand,
+       COALESCE(s.stock_on_hand, 0)::bigint     AS stock_on_hand,
+       COALESCE(s.stock_reserved, 0)::bigint    AS stock_reserved,
+       COALESCE(s.stock_quarantined, 0)::bigint AS stock_quarantined,
+       COALESCE(s.stock_available, 0)::bigint   AS stock_available,
+       COALESCE(s.stock_unsellable, 0)::bigint  AS stock_unsellable,
+       s.earliest_expiry::date                  AS earliest_expiry
+FROM   inventory.products p
+LEFT   JOIN LATERAL (
+           SELECT SUM(b.quantity_on_hand)    AS stock_on_hand,
+                  SUM(b.quantity_reserved)   AS stock_reserved,
+                  SUM(b.quantity_quarantined) AS stock_quarantined,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                           THEN b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined ELSE 0 END) AS stock_available,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL THEN 0
+                           ELSE b.quantity_on_hand - b.quantity_reserved - b.quantity_quarantined END) AS stock_unsellable,
+                  SUM(CASE WHEN b.expiry_date >= sqlc.arg('min_sellable')::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL
+                           THEN b.quantity_on_hand - b.quantity_quarantined ELSE 0 END) AS stock_sellable,
+                  MIN(b.expiry_date) FILTER (WHERE b.expiry_date >= sqlc.arg('min_sellable')::date
+                                              AND  b.mrp_paise IS NOT NULL
+                                              AND  b.batch_number IS NOT NULL
+                                              AND  b.quantity_on_hand - b.quantity_quarantined > 0) AS earliest_expiry
+           FROM   inventory.batches b
+           WHERE  b.product_id = p.id
+           AND    b.tenant_id  = p.tenant_id
+       ) s ON true
+WHERE  p.tenant_id = sqlc.arg('tenant_id')
+AND    p.id = ANY(sqlc.arg('ids')::uuid[]);
+

@@ -13,6 +13,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/bulkimport"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/policytest"
@@ -599,4 +600,8 @@ func TestGetBatchHandler_AnImportedBatchCarriesItsSourceKeyAndUncountedStock(t *
 	if !slices.Contains(got.MissingFields, batch.FieldOpeningStock) {
 		t.Fatalf("missing %v; want opening_stock", got.MissingFields)
 	}
+}
+
+func (f *fakeProductReader) ListProductsSorted(context.Context, tenant.ID, query.ProductListFilter, batch.SaleWindow, listquery.Sort, pagination.Cursor, int) (query.ProductScan, error) {
+	return query.ProductScan{}, nil
 }
