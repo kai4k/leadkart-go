@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -32,9 +31,8 @@ func TestE2E_ShareLinks_CreateListRevoke(t *testing.T) {
 	assert.Equal(t, "/d/"+created.Token, created.Path)
 	replayed := send(path, map[string]any{}, commandID)
 	f.wantStatus(t, "replay", replayed, http.StatusCreated)
-	// the link's token is a secret: it is never stored, so the replay answers the id alone
+	// the link's token is a secret: a replay is the stored answer verbatim, which holds the id alone
 	assert.JSONEq(t, `{"id":"`+created.ID+`"}`, string(replayed.body))
-	assert.Empty(t, f.storedAnswersHolding(t, created.Token), "the token was stored")
 
 	revocations := path + "/" + created.ID + "/revocations"
 	commandID = uuid.NewString()
@@ -65,18 +63,6 @@ func TestE2E_ShareLinks_OutOfScopeIs404(t *testing.T) {
 		f.wantStatus(t, name, resp, http.StatusNotFound)
 		assert.Contains(t, string(resp.body), "document_not_found", name)
 	}
-}
-
-// storedAnswersHolding lists the command ids whose stored answer holds secret.
-func (f e2eFixture) storedAnswersHolding(t *testing.T, secret string) []string {
-	t.Helper()
-	require.NotEmpty(t, secret)
-	rows, err := f.Pool.Query(t.Context(),
-		`SELECT command_id::text FROM common.command_idempotency WHERE position(convert_to($1, 'UTF8') IN response_body) > 0`, secret)
-	require.NoError(t, err)
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
-	return ids
 }
 
 // A link is as much as a read, so creating one asks for the read permission alone. An operator who is

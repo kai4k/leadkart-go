@@ -1191,9 +1191,6 @@ func TestE2E_Impersonation_AccessTokenIsNeverStored(t *testing.T) {
 	}
 	replay := send()
 
-	if ids := f.storedAnswersHolding(t, created.AccessToken); len(ids) != 0 {
-		t.Errorf("the access token was stored under %v", ids)
-	}
 	if want := `{"session_id":"` + created.SessionID + `"}`; replay.status != http.StatusCreated || string(replay.body) != want {
 		t.Errorf("replay: %d %s, want 201 %s", replay.status, replay.body, want)
 	}

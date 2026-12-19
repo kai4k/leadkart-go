@@ -5,24 +5,22 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-
-	"github.com/leadkart/leadkart-go/internal/common/routematch"
 )
 
 // replayFields are the routes whose answer holds a secret: only the named fields of their body
 // are stored.
 type replayFields struct {
-	routes routematch.Matcher
+	routes RouteMatcher
 	keep   map[string][]string
 }
 
 // WithReplayFields is for a route whose 2xx body holds a secret (a link token, a bearer token):
 // of its JSON object only the named top-level fields are stored, so the secret is never written
-// and a replay answers the same status without it. Keys are ServeMux patterns ("POST /a/{id}/b").
+// and a replay answers the same status without it. Keys are route patterns ("POST /a/{id}/b").
 // An answer that is no JSON object is stored as {}.
 func WithReplayFields(routes map[string][]string) Option {
 	return func(s *settings) {
-		s.replay = replayFields{routes: routematch.New(slices.Collect(maps.Keys(routes))), keep: routes}
+		s.replay = replayFields{routes: NewRouteMatcher(slices.Collect(maps.Keys(routes))), keep: routes}
 	}
 }
 
