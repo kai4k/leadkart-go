@@ -18,13 +18,18 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
+// orderScope is the caller's ORDERS lead scope.
+func orderScope(ctx context.Context, a app.Application) (leadscope.Scope, error) {
+	p := permission.IdentityPermissions.Orders.Orders
+	return authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+}
+
 // orderInScope reports whether the order is visible to the caller under their ORDERS
 // lead scope (ADR 0076 N-9: a consignment note has no scope permissions of its own).
 // The dispatch and accounts roles hold orders.orders.read_all, so for them the whole
 // company is in scope. An unknown order is not in a restricted scope.
 func orderInScope(ctx context.Context, a app.Application, tid tenant.ID, orderID string) (bool, error) {
-	p := permission.IdentityPermissions.Orders.Orders
-	scope, err := authn.ResolveLeadScope(ctx, a.LeadTeam, leadscope.Perms{ReadAll: p.ReadAll, ReadTeam: p.ReadTeam})
+	scope, err := orderScope(ctx, a)
 	if err != nil {
 		return false, err
 	}

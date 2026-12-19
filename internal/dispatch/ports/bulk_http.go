@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -63,7 +64,8 @@ func parseBulkDispatch(w http.ResponseWriter, r *http.Request) ([]command.BulkDi
 	return notes, true
 }
 
-// bulkSkipCode is the code the single dispatch call answers for the same refusal.
+// bulkSkipCode is the code the single dispatch call answers for the same refusal; a validation the single call
+// answers as invalid_body names the note here, and anything else is a failure.
 func bulkSkipCode(err error) string {
 	var missing *completeness.MissingError
 	switch {
@@ -75,11 +77,37 @@ func bulkSkipCode(err error) string {
 		return errCodeInvalidStatusTransition
 	case errors.Is(err, consignmentnote.ErrDispatchInProgress):
 		return errCodeDispatchInProgress
+	case errors.Is(err, consignmentnote.ErrInvalid):
+		if te, ok := textlimit.Of(err); ok {
+			return te.Code()
+		}
+		return errCodeInvalidConsignmentNote
 	}
-	if te, ok := textlimit.Of(err); ok {
-		return te.Code()
+	return errCodeInternalError
+}
+
+// notesInScope splits the notes into those the caller may act on and those outside their lead scope. A caller who
+// sees the whole company needs no read: the request itself answers a note that is not there.
+func notesInScope(ctx context.Context, a app.Application, tid tenant.ID, notes []command.BulkDispatchNote) (visible []command.BulkDispatchNote, hidden []consignmentnote.ID, err error) {
+	scope, err := orderScope(ctx, a)
+	if err != nil {
+		return nil, nil, err
 	}
-	return errCodeInvalidBody
+	if scope.Unrestricted() {
+		return notes, nil, nil
+	}
+	for _, n := range notes {
+		_, err := readNoteDto(ctx, a, tid, n.ConsignmentNoteID)
+		switch {
+		case err == nil:
+			visible = append(visible, n)
+		case errors.Is(err, query.ErrConsignmentNoteNotFound):
+			hidden = append(hidden, n.ConsignmentNoteID)
+		default:
+			return nil, nil, err
+		}
+	}
+	return visible, hidden, nil
 }
 
 // handleBulkDispatch is POST /api/v1/dispatch/consignment-notes/dispatches. A note outside the caller's
@@ -105,19 +133,14 @@ func handleBulkDispatch(log *slog.Logger, a app.Application) http.Handler {
 		skip := func(id consignmentnote.ID, code string) {
 			resp.Skipped = append(resp.Skipped, BulkDispatchSkippedDto{ConsignmentNoteID: id.String(), Code: code})
 		}
-		visible := make([]command.BulkDispatchNote, 0, len(notes))
-		for _, n := range notes {
-			_, err := readNoteDto(r.Context(), a, tid, n.ConsignmentNoteID)
-			switch {
-			case err == nil:
-				visible = append(visible, n)
-			case errors.Is(err, query.ErrConsignmentNoteNotFound):
-				skip(n.ConsignmentNoteID, errCodeConsignmentNoteNotFound)
-			default:
-				log.ErrorContext(r.Context(), "dispatch: bulk dispatch: scope check", "err", err)
-				httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
-				return
-			}
+		visible, hidden, err := notesInScope(r.Context(), a, tid, notes)
+		if err != nil {
+			log.ErrorContext(r.Context(), "dispatch: bulk dispatch: scope check", "err", err)
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, errCodeInternalError, "")
+			return
+		}
+		for _, id := range hidden {
+			skip(id, errCodeConsignmentNoteNotFound)
 		}
 		out, err := a.Commands.BulkDispatch.Handle(r.Context(), command.BulkDispatchCommand{
 			TenantID: tid, Notes: visible, RequestedBy: membership.ID(c.MembershipID),
@@ -129,7 +152,11 @@ func handleBulkDispatch(log *slog.Logger, a app.Application) http.Handler {
 		}
 		resp.Dispatched = out.Dispatched
 		for _, s := range out.Skipped {
-			skip(s.ID, bulkSkipCode(s.Reason))
+			code := bulkSkipCode(s.Reason)
+			if code == errCodeInternalError {
+				log.ErrorContext(r.Context(), "dispatch: bulk dispatch: one note failed", "consignment_note_id", s.ID, "err", s.Reason)
+			}
+			skip(s.ID, code)
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, resp)
 	})

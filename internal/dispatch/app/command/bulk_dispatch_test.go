@@ -88,17 +88,25 @@ func TestBulkDispatch_SkipsACustomerWithoutAnAddress(t *testing.T) {
 	require.ErrorAs(t, got.Skipped[0].Reason, &missing)
 }
 
-func TestBulkDispatch_AnUnexpectedFailureStopsTheCall(t *testing.T) {
+// A failure of one note (here CRM answering an error for its customer) skips that note and the rest are still asked:
+// the notes already dispatched are never hidden behind a failed call.
+func TestBulkDispatch_AnUnexpectedFailureSkipsThatNoteAndGoesOn(t *testing.T) {
 	t.Parallel()
 	repo := consignmentnotetest.NewFakeRepository()
-	tID, cnID, actor := seedPending(t, repo)
+	tID, first, actor := seedPending(t, repo)
+	second := addPending(t, repo, tID, actor)
 	boom := errors.New("crm is down")
 
-	got, err := newBulkHandler(repo, &fakeAddress{err: boom}).Handle(t.Context(),
-		command.BulkDispatchCommand{TenantID: tID, RequestedBy: actor, Notes: []command.BulkDispatchNote{{ConsignmentNoteID: cnID, DocketNumber: "BDX-1"}}})
+	got, err := newBulkHandler(repo, &fakeAddress{err: boom}).Handle(t.Context(), command.BulkDispatchCommand{
+		TenantID: tID, RequestedBy: actor,
+		Notes: []command.BulkDispatchNote{{ConsignmentNoteID: first, DocketNumber: "BDX-1"}, {ConsignmentNoteID: second, DocketNumber: "BDX-2"}},
+	})
 
-	require.ErrorIs(t, err, boom)
+	require.NoError(t, err)
 	require.Zero(t, got.Dispatched)
+	require.Len(t, got.Skipped, 2)
+	require.ErrorIs(t, got.Skipped[0].Reason, boom)
+	require.ErrorIs(t, got.Skipped[1].Reason, boom)
 }
 
 func TestBulkDispatch_RefusesMoreThanAHundred(t *testing.T) {

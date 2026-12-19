@@ -24,4 +24,5 @@ const (
 	errCodeForbidden               = "forbidden"
 	errCodeUnauthenticated         = "unauthenticated"
 	errCodeInternalError           = "internal_error"
+	errCodeInvalidConsignmentNote  = "invalid_consignment_note"
 )

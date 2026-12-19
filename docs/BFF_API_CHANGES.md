@@ -1697,25 +1697,25 @@ Every cursor the API issues now carries the list it came from and the company it
 
 ## 5be. Deactivate or reactivate selected medicines (branch `feat/w3-lists-5-bc`, 2026-12-19; W3 lists plan 5, B6)
 
-`POST /api/v1/inventory/products/deactivations` and `/reactivations`, body `{ "product_ids": [] }` (1 to 200), gate `inventory.catalog.manage`, answer `{ "changed": 2, "skipped": [{ "product_id": "…", "code": "unchanged" | "product_not_found" }] }`. 400 `invalid_selection`, `invalid_id`, `too_many_products`. Send `X-Command-Id`: a retry replays the answer. A 500 may have changed some of them; sending the call again is safe.
+`POST /api/v1/inventory/products/deactivations` and `/reactivations`, body `{ "product_ids": [] }` (1 to 200), gate `inventory.catalog.manage`, answer `{ "changed": 2, "skipped": [{ "product_id": "…", "code": "unchanged" | "product_not_found" | "internal_error" }] }`. 400 `invalid_selection`, `invalid_id`, `too_many_products`. Send `X-Command-Id`: a retry replays the answer. A medicine whose change failed is skipped as `internal_error` and the others still go on (200); a 500 means none was tried. Sending the call again is safe.
 
-### 5bf. Dispatch list filters (W3 lists 5)
+## 5bf. Dispatch list filters (W3 lists 5)
 
 - **`GET /dispatch/consignment-notes` is on the list grammar** (key `dispatch.consignment_notes`): `sort` (`created:desc`; the answer carries `sort`). New filters: `status` is now repeatable and takes `withdrawn`; `carrier`, `failure_reason` (repeatable; matches the reason as recorded, a courier's words or a refusal code); `created_from` / `created_to`, `dispatched_from` / `dispatched_to` (business days, inclusive); `owner` (repeatable) / `team` (`owner=none` is refused); `docket` and `customer` (starts-with, at least 3 characters).
 - **Keep asking while `has_more` is true**: under a sparse filter a page may be short or empty.
 - A bad query now answers the shared codes (`invalid_sort`, `invalid_filter`, `too_many_values`, `invalid_created_from`, …). A customer text that matches too many leads answers `customer_query_too_broad`; a docket start that matches more than 2,000 notes answers `search_too_broad` (type more of it).
 - `?order_id=` still refuses every list parameter.
 
-### 5bg. Dispatch sorts (W3 lists 5)
+## 5bg. Dispatch sorts (W3 lists 5)
 
 - **`GET /dispatch/consignment-notes`** takes `sort=dispatched:desc` (newest dispatch first) and `sort=expected_delivery:asc` (soonest expected first) besides `created:desc`. Under both, the notes without that date come last.
 - A cursor belongs to its sort and filters: send the same ones with it.
 - **Keep asking while `has_more` is true**: under a filter (a `status` included) a page may be short or empty.
-### 5bh. Bulk mark dispatched (W3 lists 5)
+## 5bh. Bulk mark dispatched (W3 lists 5)
 
 - **`POST /dispatch/consignment-notes/dispatches`** body `{"consignment_notes": [{"consignment_note_id", "docket_number"}]}`, 1 to 100 notes. Each note needs its own docket; there is no shared `carrier` or `dispatched_at` (the carrier is set on the note, the time is the saga's).
 - Answers `200 {"dispatched": n, "skipped": [{"consignment_note_id", "code"}]}`. `dispatched` counts requests accepted: the notes read `dispatching` until the saga settles them.
-- Skip codes are the single call's (`consignment_note_not_found`, `invalid_status_transition`, `dispatch_in_progress`, `missing_field`, ...). For `missing_field` the single call names the customer and the field.
+- Skip codes are the single call's (`consignment_note_not_found`, `invalid_status_transition`, `dispatch_in_progress`, `missing_field`, ...). For `missing_field` the single call names the customer and the field. A note the call refuses as invalid is `invalid_consignment_note`; a note whose request failed is `internal_error` and the others still go on (200). A 500 means none was asked.
 - 400: `invalid_selection`, `too_many_consignment_notes`, `docket_number_required`, `invalid_consignment_note_id`, `invalid_body`. Send `X-Command-Id` to retry safely.
 
 

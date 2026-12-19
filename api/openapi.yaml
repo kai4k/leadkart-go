@@ -17284,7 +17284,7 @@ components:
             required: [product_id, code]
             properties:
               product_id: { type: string, format: uuid }
-              code:       { type: string, enum: [product_not_found, unchanged] }
+              code:       { type: string, enum: [product_not_found, unchanged, internal_error] }
 
     ProductCategoryDto:
       type: object

@@ -2,10 +2,8 @@ package command
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
-	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -30,7 +28,7 @@ type BulkDispatchCommand struct {
 	RequestedBy membership.ID
 }
 
-// SkippedNote is a note a bulk dispatch left as it was, with the refusal.
+// SkippedNote is a note a bulk dispatch left as it was, with the refusal or failure.
 type SkippedNote struct {
 	ID     consignmentnote.ID
 	Reason error
@@ -53,8 +51,8 @@ func NewBulkDispatchHandler(request RequestDispatchHandler) BulkDispatchHandler 
 	return BulkDispatchHandler{request: request}
 }
 
-// Handle requests each note's dispatch. A note the single request refuses is skipped. Any other failure
-// stops the call: the notes already asked stay asked, and the call can be sent again (the same docket
+// Handle requests each note's dispatch. A note whose request fails, refused or not, is skipped with its error:
+// the notes already asked stay asked and are always answered, and the call can be sent again (the same docket
 // starts nothing twice).
 func (h BulkDispatchHandler) Handle(ctx context.Context, cmd BulkDispatchCommand) (BulkDispatchResult, error) {
 	var out BulkDispatchResult
@@ -66,24 +64,11 @@ func (h BulkDispatchHandler) Handle(ctx context.Context, cmd BulkDispatchCommand
 			TenantID: cmd.TenantID, ConsignmentNoteID: n.ConsignmentNoteID,
 			DocketNumber: n.DocketNumber, RequestedBy: cmd.RequestedBy,
 		})
-		switch {
-		case err == nil:
-			out.Dispatched++
-		case dispatchRefused(err):
+		if err != nil {
 			out.Skipped = append(out.Skipped, SkippedNote{ID: n.ConsignmentNoteID, Reason: err})
-		default:
-			return out, fmt.Errorf("bulk dispatch %s: %w", n.ConsignmentNoteID, err)
+			continue
 		}
+		out.Dispatched++
 	}
 	return out, nil
-}
-
-// dispatchRefused reports whether err is a refusal of this one note, as opposed to a failure of the call.
-func dispatchRefused(err error) bool {
-	var missing *completeness.MissingError
-	return errors.As(err, &missing) ||
-		errors.Is(err, consignmentnote.ErrNotFound) ||
-		errors.Is(err, consignmentnote.ErrInvalid) ||
-		errors.Is(err, consignmentnote.ErrInvalidTransition) ||
-		errors.Is(err, consignmentnote.ErrDispatchInProgress)
 }

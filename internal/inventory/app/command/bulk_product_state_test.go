@@ -1,6 +1,8 @@
 package command_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
@@ -63,4 +66,44 @@ func TestBulkProductState_Refuses(t *testing.T) {
 
 	_, err = h.Handle(t.Context(), command.BulkProductStateCommand{ActorMembershipID: newMembershipID(t), ProductIDs: ids[:1]})
 	assert.Error(t, err, "a missing tenant must be refused")
+}
+
+// failingFor is a product repository whose update of one medicine fails.
+type failingFor struct {
+	product.Repository
+	id  product.ID
+	err error
+}
+
+func (f failingFor) UpdateByID(ctx context.Context, tid tenant.ID, id product.ID, fn func(*product.Product) (bool, error)) error {
+	if id == f.id {
+		return f.err
+	}
+	return f.Repository.UpdateByID(ctx, tid, id, fn)
+}
+
+// An unexpected failure of one medicine skips it and the rest are still changed: the changes already made are never
+// hidden behind a failed call.
+func TestBulkDeactivate_AnUnexpectedFailureSkipsThatMedicineAndGoesOn(t *testing.T) {
+	t.Parallel()
+	repo := newFakeProductRepo()
+	tid := newTenantID(t)
+	actor := newMembershipID(t)
+	broken := seedProduct(t, repo, tid, actor, "BULK-3")
+	fine := seedProduct(t, repo, tid, actor, "BULK-4")
+	boom := errors.New("database is down")
+	failing := failingFor{Repository: repo, id: broken.ID(), err: boom}
+	now := func() time.Time { return fixedNow }
+	h := command.NewBulkProductStateHandler(command.NewDeactivateProductHandler(failing, now), command.NewReactivateProductHandler(failing, now))
+
+	got, err := h.Handle(t.Context(), command.BulkProductStateCommand{
+		TenantID: tid, ActorMembershipID: actor, ProductIDs: []product.ID{broken.ID(), fine.ID()},
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Changed)
+	require.Len(t, got.Skipped, 1)
+	assert.Equal(t, broken.ID(), got.Skipped[0].ID)
+	assert.Equal(t, "internal_error", got.Skipped[0].Code)
+	assert.ErrorIs(t, got.Skipped[0].Err, boom)
 }

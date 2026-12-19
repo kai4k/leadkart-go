@@ -74,6 +74,9 @@ func handleBulkProductState(log *slog.Logger, a app.Application, active bool) ht
 		}
 		resp := BulkProductsResponse{Changed: out.Changed, Skipped: make([]BulkProductSkippedDto, 0, len(out.Skipped))}
 		for _, s := range out.Skipped {
+			if s.Err != nil {
+				log.ErrorContext(r.Context(), "bulk product state: one medicine failed", "product_id", s.ID, "err", s.Err)
+			}
 			resp.Skipped = append(resp.Skipped, BulkProductSkippedDto{ProductID: s.ID.String(), Code: s.Code})
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, resp)

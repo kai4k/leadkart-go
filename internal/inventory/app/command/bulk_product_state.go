@@ -17,6 +17,7 @@ const MaxBulkProducts = 200
 const (
 	SkipProductNotFound  = "product_not_found"
 	SkipProductUnchanged = "unchanged"
+	SkipProductFailed    = "internal_error"
 )
 
 // ErrBulkTooManyProducts is a bulk call naming more than [MaxBulkProducts].
@@ -30,10 +31,12 @@ type BulkProductStateCommand struct {
 	ActorMembershipID membership.ID
 }
 
-// SkippedProduct is a medicine a bulk call did not change, with why.
+// SkippedProduct is a medicine a bulk call did not change, with why. Err is the failure behind
+// [SkipProductFailed], for the log.
 type SkippedProduct struct {
 	ID   product.ID
 	Code string
+	Err  error
 }
 
 // BulkProductStateResult counts the medicines changed and names the skipped ones.
@@ -54,12 +57,15 @@ func NewBulkProductStateHandler(deactivate DeactivateProductHandler, reactivate 
 	return BulkProductStateHandler{deactivate: deactivate, reactivate: reactivate}
 }
 
-// Handle changes each medicine; one already in that state, or not in the company, is skipped. Any other
-// failure stops the call: the medicines already changed stay changed, and the call can be sent again.
+// Handle changes each medicine; one already in that state, or not in the company, is skipped, and so is one
+// whose change failed: the medicines already changed stay changed and are always answered.
 func (h BulkProductStateHandler) Handle(ctx context.Context, cmd BulkProductStateCommand) (BulkProductStateResult, error) {
 	var out BulkProductStateResult
 	if len(cmd.ProductIDs) > MaxBulkProducts {
 		return out, ErrBulkTooManyProducts
+	}
+	if cmd.TenantID.IsZero() {
+		return out, errors.New("bulk_product_state: tenant id required")
 	}
 	change := h.deactivate.change
 	if cmd.Active {
@@ -71,7 +77,7 @@ func (h BulkProductStateHandler) Handle(ctx context.Context, cmd BulkProductStat
 		case errors.Is(err, product.ErrNotFound):
 			out.Skipped = append(out.Skipped, SkippedProduct{ID: id, Code: SkipProductNotFound})
 		case err != nil:
-			return out, fmt.Errorf("bulk product state %s: %w", id, err)
+			out.Skipped = append(out.Skipped, SkippedProduct{ID: id, Code: SkipProductFailed, Err: err})
 		case !changed:
 			out.Skipped = append(out.Skipped, SkippedProduct{ID: id, Code: SkipProductUnchanged})
 		default:
