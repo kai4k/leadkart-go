@@ -175,7 +175,7 @@ func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t
 	st := pgtest.ShippedStatement(t, "sql/products.sql", "ListProductStockPage")
 	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tenantID, "min_sellable": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), "include_active": true, "include_inactive": false,
-		"search": "", "category": "", "dosage_form": "", "manufacturer": "", "low_stock": false, "quarantined": true, "missing": "",
+		"search": "", "categories": nil, "dosage_forms": nil, "manufacturers": nil, "schedule_ids": nil, "gst_rate_ids": nil, "hsn_prefix": "", "out_of_stock": false, "own_brand": false, "low_stock": false, "quarantined": true, "missing": "",
 		"expiring_filter": false, "expiring_upper": time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
 		"cursor_created_at": pagination.FirstPageSortValue(), "cursor_id": uuid.Max, "limit": 51,
 	})

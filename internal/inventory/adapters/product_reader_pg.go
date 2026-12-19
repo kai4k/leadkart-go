@@ -134,6 +134,18 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 		expiringUpper = expiry.LatestExpiryBy(w.Today.AddDate(0, 0, *filter.ExpiringWithinDays), w.StopMonthsBefore)
 	}
 
+	// A nil list binds as NULL, which is the filter being off.
+	var scheduleIDs, gstRateIDs []pgtype.UUID
+	if filter.ScheduleClassIDs != nil {
+		if scheduleIDs, err = pgconv.ParseUUIDs("drug schedule id", filter.ScheduleClassIDs); err != nil {
+			return nil, fmt.Errorf("product reader: %w", err)
+		}
+	}
+	if filter.GSTRateIDs != nil {
+		if gstRateIDs, err = pgconv.ParseUUIDs("gst rate id", filter.GSTRateIDs); err != nil {
+			return nil, fmt.Errorf("product reader: %w", err)
+		}
+	}
 	out := []query.ProductView{}
 	err = r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
 		rows, qerr := r.q.WithTx(tx).ListProductStockPage(ctx, db.ListProductStockPageParams{
@@ -142,9 +154,14 @@ func (r *ProductReader) ListProducts(ctx context.Context, tenantID tenant.ID, fi
 			IncludeActive:   filter.Status.IncludesActive(),
 			IncludeInactive: filter.Status.IncludesInactive(),
 			Search:          filter.Search,
-			Category:        filter.Category,
-			DosageForm:      filter.DosageForm,
-			Manufacturer:    filter.Manufacturer,
+			Categories:      filter.Categories,
+			DosageForms:     filter.DosageForms,
+			Manufacturers:   filter.Manufacturers,
+			ScheduleIds:     scheduleIDs,
+			GstRateIds:      gstRateIDs,
+			HsnPrefix:       filter.HSNPrefix,
+			OutOfStock:      filter.OutOfStock,
+			OwnBrand:        filter.OwnBrand,
 			LowStock:        filter.LowStock,
 			Quarantined:     filter.Quarantined,
 			Missing:         filter.Missing,

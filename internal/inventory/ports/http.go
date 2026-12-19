@@ -15,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
-	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -221,87 +220,6 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		httpanswer.WriteJSON(w, http.StatusCreated, CreateProductResponse{ProductID: out.ProductID.String()})
-	})
-}
-
-func handleListProducts(log *slog.Logger, a app.Application) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		effTenant, ok := authn.EffectiveTenantID(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
-			return
-		}
-		_, ok = authn.ClaimsFromContext(r.Context())
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusUnauthorized, ErrCodeUnauthenticated, "")
-			return
-		}
-		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListInventoryProducts, effTenant))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
-			return
-		}
-		pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
-		if !ok {
-			return
-		}
-		status, ok := lifecycle.ParseStatusFilter(q.Get("status"))
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidStatusFilter, "status must be one of active, inactive, all")
-			return
-		}
-		// A filter is text sent to PostgreSQL, which cannot take U+0000 (%00).
-		for _, name := range []string{"dosage_form", "manufacturer", "search"} {
-			if strings.IndexByte(q.Get(name), 0) >= 0 {
-				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidQuery, name+" must not contain the NUL character")
-				return
-			}
-		}
-		missing, ok := missingFilter(q.Get("missing"))
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidMissingFilter,
-				"missing must be a product field ("+strings.Join(product.GapFields(), ", ")+") or batch.<field> ("+strings.Join(batch.GapFields(), ", ")+")")
-			return
-		}
-		filter := query.ProductListFilter{
-			Status:       status,
-			DosageForm:   strings.TrimSpace(q.Get("dosage_form")),
-			Manufacturer: strings.TrimSpace(q.Get("manufacturer")),
-			Search:       strings.TrimSpace(q.Get("search")),
-			Missing:      missing,
-		}
-		if errs := productStockFilters(q, &filter); errs != nil {
-			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, ErrCodeInvalidQuery, errs)
-			return
-		}
-		page, err := a.Queries.ListProductsPage.Handle(r.Context(), query.ListProductsPageQuery{
-			TenantID: tenant.ID(effTenant),
-			Cursor:   cursor,
-			PageSize: pageSize,
-			Filter:   filter,
-		})
-		if err != nil {
-			log.ErrorContext(r.Context(), "list products failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		}
-		items := make([]ProductDto, 0, len(page.Items))
-		for _, v := range page.Items {
-			items = append(items, productViewToDto(v))
-		}
-		out := ListProductsResponse{Items: items, HasMore: page.HasMore, NextCursor: page.NextCursor}
-		// The status chips' counts ride the FIRST page only (no cursor).
-		if cursor.ID == "" && cursor.SortValue.IsZero() {
-			counts, cerr := a.Queries.CountProductsByStatus.Handle(r.Context(), query.CountProductsByStatusQuery{TenantID: tenant.ID(effTenant)})
-			if cerr != nil {
-				log.ErrorContext(r.Context(), "count products by status failed", "err", cerr)
-				httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-				return
-			}
-			out.StatusCounts = &counts
-		}
-		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
 }
 

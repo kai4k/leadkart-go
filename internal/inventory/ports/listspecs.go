@@ -13,7 +13,19 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{batchRegisterSpec, movementRegisterSpec}
+	return []*listquery.ListSpec{productListSpec, batchRegisterSpec, movementRegisterSpec}
+}
+
+// productListSpec is GET /inventory/products: the medicines, newest first. Filters: the status, a search of code and
+// name, the category, dosage form, maker, drug schedule, GST rate (several of each), an HSN prefix, the stock views
+// and a gap.
+var productListSpec = &listquery.ListSpec{
+	Key:   pagination.ListInventoryProducts,
+	Route: "GET /api/v1/inventory/products",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"status", "search", "category", "dosage_form", "manufacturer", "schedule", "gst_rate", "hsn", "low_stock", "out_of_stock", "quarantined", "expiring_within_days", "own_brand", "missing"},
 }
 
 // batchRegisterSpec is GET /inventory/batches: every batch of the company by expiry (soonest first by default, the

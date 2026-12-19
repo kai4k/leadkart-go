@@ -163,6 +163,8 @@ type ListProductsResponse struct {
 	Items      []ProductDto `json:"items"`
 	HasMore    bool         `json:"has_more"`
 	NextCursor string       `json:"next_cursor,omitzero"`
+	// Sort is the order applied.
+	Sort string `json:"sort"`
 	// StatusCounts is on the first page only (no cursor): products per status, for the
 	// status chips, whatever ?status= is.
 	StatusCounts *lifecycle.Counts `json:"status_counts,omitzero"`

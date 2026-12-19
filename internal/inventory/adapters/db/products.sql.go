@@ -882,23 +882,28 @@ AND    (
         $5::text = ''
         OR (lower(p.sku) || ' ' || lower(p.name)) ILIKE '%' || lower($5) || '%'
        )
-AND    ($6::text = '' OR lower(p.product_category) = lower($6))
-AND    ($7::text = '' OR lower(p.dosage_form) = lower($7))
-AND    ($8::text = '' OR lower(p.manufacturer) = lower($8))
+AND    ($6::text[] IS NULL OR lower(p.product_category) = ANY($6::text[]))
+AND    ($7::text[] IS NULL OR lower(p.dosage_form) = ANY($7::text[]))
+AND    ($8::text[] IS NULL OR lower(p.manufacturer) = ANY($8::text[]))
+AND    ($9::uuid[] IS NULL OR p.drug_schedule_class_id = ANY($9::uuid[]))
+AND    ($10::uuid[] IS NULL OR p.gst_rate_id = ANY($10::uuid[]))
+AND    ($11::text = '' OR p.hsn_code LIKE $11::text || '%')
+AND    (NOT $12::boolean OR COALESCE(s.stock_sellable, 0) = 0)
+AND    (NOT $13::boolean OR p.own_brand IS TRUE)
 AND    (
-        NOT $9::boolean
+        NOT $14::boolean
         OR (p.reorder_level > 0 AND COALESCE(s.stock_sellable, 0) < p.reorder_level)
        )
 AND    (
-        NOT $10::boolean
-        OR s.earliest_expiry <= $11::date
+        NOT $15::boolean
+        OR s.earliest_expiry <= $16::date
        )
 AND    (
-        NOT $12::boolean
+        NOT $17::boolean
         OR EXISTS (SELECT 1 FROM inventory.batches qb
                    WHERE  qb.tenant_id = p.tenant_id AND qb.product_id = p.id AND qb.quantity_quarantined > 0)
        )
-AND    CASE $13::text
+AND    CASE $18::text
            WHEN ''              THEN true
            WHEN 'dosage_form'   THEN p.dosage_form IS NULL
            WHEN 'pack_size'     THEN p.pack_size IS NULL
@@ -908,7 +913,7 @@ AND    CASE $13::text
            ELSE EXISTS (
                SELECT 1 FROM inventory.batches mb
                WHERE  mb.tenant_id = p.tenant_id AND mb.product_id = p.id
-               AND    CASE $13::text
+               AND    CASE $18::text
                           WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
                           WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
                           WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
@@ -919,9 +924,9 @@ AND    CASE $13::text
                           ELSE false
                       END)
        END
-AND    (p.created_at, p.id) < ($14::timestamptz, $15::uuid)
+AND    (p.created_at, p.id) < ($19::timestamptz, $20::uuid)
 ORDER  BY p.created_at DESC, p.id DESC
-LIMIT  $16
+LIMIT  $21
 `
 
 type ListProductStockPageParams struct {
@@ -930,9 +935,14 @@ type ListProductStockPageParams struct {
 	IncludeActive   bool
 	IncludeInactive bool
 	Search          string
-	Category        string
-	DosageForm      string
-	Manufacturer    string
+	Categories      []string
+	DosageForms     []string
+	Manufacturers   []string
+	ScheduleIds     []pgtype.UUID
+	GstRateIds      []pgtype.UUID
+	HsnPrefix       string
+	OutOfStock      bool
+	OwnBrand        bool
 	LowStock        bool
 	ExpiringFilter  bool
 	ExpiringUpper   pgtype.Date
@@ -984,9 +994,14 @@ type ListProductStockPageRow struct {
 //	include_active /     which statuses to keep (lifecycle.StatusFilter: active = (true,false),
 //	include_inactive     inactive = (false,true), all = (true,true))
 //	search               ''   substring of "sku name", case-insensitive
-//	category             ''   exact product_category, case-insensitive
-//	dosage_form          ''   exact, case-insensitive
-//	manufacturer         ''   exact, case-insensitive
+//	categories           NULL one of the lower-cased product_category values
+//	dosage_forms         NULL one of the lower-cased values
+//	manufacturers        NULL one of the lower-cased values
+//	schedule_ids         NULL one of the drug schedule list entries
+//	gst_rate_ids         NULL one of the GST rate list entries
+//	hsn_prefix           ''   the start of hsn_code (digits)
+//	out_of_stock         false; true = no sellable stock
+//	own_brand            false; true = the company's own brand
 //	low_stock            false; true = reorder_level > 0 AND sellable stock <
 //	                     reorder_level (the reorder scan's rule)
 //	quarantined          false; true = at least one batch with units set apart
@@ -1014,9 +1029,14 @@ func (q *Queries) ListProductStockPage(ctx context.Context, arg ListProductStock
 		arg.IncludeActive,
 		arg.IncludeInactive,
 		arg.Search,
-		arg.Category,
-		arg.DosageForm,
-		arg.Manufacturer,
+		arg.Categories,
+		arg.DosageForms,
+		arg.Manufacturers,
+		arg.ScheduleIds,
+		arg.GstRateIds,
+		arg.HsnPrefix,
+		arg.OutOfStock,
+		arg.OwnBrand,
 		arg.LowStock,
 		arg.ExpiringFilter,
 		arg.ExpiringUpper,

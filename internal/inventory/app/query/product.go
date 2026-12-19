@@ -11,6 +11,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/lifecycle"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -85,10 +86,18 @@ type ProductListFilter struct {
 	// Status picks the listing: active (the default), inactive or all. A product is never
 	// deleted (ADR 0073), so "all" is every product the company has.
 	Status lifecycle.StatusFilter
-	// Category, DosageForm and Manufacturer are exact, case-insensitive matches.
-	Category     string
-	DosageForm   string
-	Manufacturer string
+	// Categories, DosageForms and Manufacturers keep the products equal to one of the lower-cased values, matched
+	// without case; ScheduleClassIDs and GSTRateIDs those on one of the company's list entries. Nil is off.
+	Categories       []string
+	DosageForms      []string
+	Manufacturers    []string
+	ScheduleClassIDs []string
+	GSTRateIDs       []string
+	// HSNPrefix keeps the products whose HSN code starts with it.
+	HSNPrefix string
+	// OutOfStock keeps the products with no sellable unit; OwnBrand the company's own brands.
+	OutOfStock bool
+	OwnBrand   bool
 	// LowStock keeps products with a reorder level above 0 whose StockOnHand
 	// is below it (the rule the daily reorder scan alerts on).
 	LowStock bool
@@ -160,6 +169,7 @@ func (h GetProductHandler) Handle(ctx context.Context, q GetProductQuery) (Produ
 // ListProductsPageQuery — cursor-paginated product list under tenant scope.
 type ListProductsPageQuery struct {
 	TenantID tenant.ID
+	Sort     listquery.Sort // zero is newest first
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   ProductListFilter
@@ -206,6 +216,9 @@ func NewListProductsPageHandler(products ProductReader, policy PolicyReader, now
 // than the page holds; pagination.BuildPage turns the extra row into HasMore.
 func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQuery) (pagination.Page[ProductView], error) {
 	size := pagination.ClampPageSize(q.PageSize)
+	if q.Sort == (listquery.Sort{}) {
+		q.Sort = listquery.Sort{Key: "created", Dir: listquery.Desc}
+	}
 	w, err := saleWindow(ctx, h.policy, q.TenantID, h.now())
 	if err != nil {
 		return pagination.Page[ProductView]{}, fmt.Errorf("list products: %w", err)
@@ -222,7 +235,7 @@ func (h ListProductsPageHandler) Handle(ctx context.Context, q ListProductsPageQ
 		rows[i] = labelled(rows[i], w)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListInventoryProducts, q.TenantID), func(v ProductView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+		return pagination.Cursor{Key: q.Sort.String(), SortValue: v.CreatedAt, ID: v.ID}
 	})
 	if err != nil {
 		return pagination.Page[ProductView]{}, err

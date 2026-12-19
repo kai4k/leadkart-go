@@ -4836,27 +4836,47 @@ paths:
         Returns the caller's company products: the ACTIVE ones by default, `?status=inactive` for the
         inactive ones and `?status=all` for both (products are never deleted, ADR 0073). The first page
         (no `cursor`) also carries `status_counts`.
-        The order is fixed: newest first, (created_at, id) DESC, keyset
-        paginated with `cursor` and `page_size`; there is no `sort`
-        parameter. Every item carries its stock totals and earliest expiry
+        On the shared list grammar (ADR 0089): `sort` (default `created:desc`, newest first), then id; the
+        answer's `sort` is the one applied and a `cursor` of one sort is refused for another. Keyset
+        paginated with `cursor` and `page_size`.
+        Every item carries its stock totals and earliest expiry
         (see `ProductDto`), read in the same statement as the page. Filters
         narrow the result set and combine with AND. "Today" is the current
         UTC date; a batch is expired when its expiry date is today or
         earlier.
+
+        Refusals this list adds to the shared ones: 400 `invalid_status_filter` (`status` is not active,
+        inactive or all); `invalid_missing_filter` (a `missing` value that names no gap); `invalid_query` (a
+        `search`, `dosage_form` or `manufacturer` holding the NUL character, or a `category`, `low_stock`,
+        `quarantined` or `expiring_within_days` value the server cannot read, named in
+        `errors{<param>: [<rule>]}`).
+      x-list-key: inventory.products
       parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:desc']
+            default: 'created:desc'
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
         - { $ref: '#/components/parameters/StatusFilter' }
         - name: dosage_form
           in: query
           required: false
-          schema: { type: string }
-          description: Exact match on `dosage_form`, case-insensitive, trimmed.
+          schema: { type: array, maxItems: 25, items: { type: string } }
+          style: form
+          explode: true
+          description: 'Exact match on `dosage_form`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`).'
         - name: manufacturer
           in: query
           required: false
-          schema: { type: string }
-          description: Exact match on `manufacturer`, case-insensitive, trimmed.
+          schema: { type: array, maxItems: 25, items: { type: string } }
+          style: form
+          explode: true
+          description: 'Exact match on `manufacturer`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`).'
         - name: search
           in: query
           required: false
@@ -4865,8 +4885,10 @@ paths:
         - name: category
           in: query
           required: false
-          schema: { type: string, maxLength: 64 }
-          description: 'Exact match on `product_category`, case-insensitive, trimmed. One category. 400 `invalid_query`, `errors.category`: `too_long` (over 64 characters), `invalid_characters` (holds the NUL character).'
+          schema: { type: array, maxItems: 25, items: { type: string, maxLength: 64 } }
+          style: form
+          explode: true
+          description: 'Exact match on `product_category`, case-insensitive, trimmed. Repeat the parameter for several categories (at most 25, `too_many_values`). 400 `invalid_query`, `errors.category`: `too_long` (over 64 characters), `invalid_characters` (holds the NUL character).'
         - name: low_stock
           in: query
           required: false
@@ -4882,6 +4904,35 @@ paths:
           required: false
           schema: { type: integer, minimum: 0, maximum: 36500 }
           description: 'Only products with a SELLABLE batch holding stock whose LAST SELLABLE DAY (not the printed expiry) is on or before the business day plus this many days; the bound is inclusive. 400 `invalid_query`, `errors.expiring_within_days`: `invalid_type` (not an integer), `too_small` (below 0), `too_large` (above 36500).'
+        - name: schedule
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }
+          style: form
+          explode: true
+          description: 'Only the products on one of these entries of the company drug schedule list; repeat for several. A value that is not an id: 400 `invalid_filter`.'
+        - name: gst_rate
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }
+          style: form
+          explode: true
+          description: 'Only the products on one of these entries of the company GST rate list; repeat for several. A value that is not an id: 400 `invalid_filter`.'
+        - name: hsn
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[0-9]{1,8}$' }
+          description: 'Only the products whose `hsn_code` starts with these digits. Anything else, or a repeated parameter: 400 `invalid_filter`.'
+        - name: out_of_stock
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: '`true`: only products with no sellable unit. Any value but `true` or `false`: 400 `invalid_filter`.'
+        - name: own_brand
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: '`true`: only the company''s own brands. Any value but `true` or `false`: 400 `invalid_filter`.'
         - name: missing
           in: query
           required: false
@@ -4895,7 +4946,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListProductsResponse' }
-        '400': { description: "`invalid_status_filter` — `status` is not active, inactive or all; `invalid_cursor` — a malformed cursor, or a cursor of another company; `invalid_query` — a `search`, `dosage_form` or `manufacturer` filter holding the NUL character (`%00`; it used to be a 500); or a `category`, `low_stock` or `expiring_within_days` value the server cannot read, named in `errors{<param>: [<rule>]}` (rules on each parameter); `invalid_missing_filter` — a `missing` value that names no gap; `invalid_page_size` — `page_size` is not a positive integer", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -17246,13 +17297,14 @@ components:
 
     ListProductsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/ProductDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort: { type: string, description: The order applied. }
         status_counts: { $ref: '#/components/schemas/StatusCounts' }
 
     BatchDto:

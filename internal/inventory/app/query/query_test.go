@@ -224,7 +224,7 @@ func TestListProductsPageHandler_PassesFilterAndClockAndAsksOneExtraRow(t *testi
 	t.Parallel()
 	reader := &fakeProductReader{}
 	days := 30
-	filter := query.ProductListFilter{Status: lifecycle.FilterInactive, Category: "Cardiac", LowStock: true, ExpiringWithinDays: &days}
+	filter := query.ProductListFilter{Status: lifecycle.FilterInactive, Categories: []string{"cardiac"}, LowStock: true, ExpiringWithinDays: &days}
 
 	page, err := query.NewListProductsPageHandler(reader, policytest.Default(), clockAt(fixedNow)).Handle(t.Context(), query.ListProductsPageQuery{
 		TenantID: newTenantID(t), PageSize: 25, Filter: filter,
@@ -235,8 +235,8 @@ func TestListProductsPageHandler_PassesFilterAndClockAndAsksOneExtraRow(t *testi
 	if page.Items == nil || page.HasMore {
 		t.Fatalf("empty list: items %v has_more %v; want an empty non-nil slice and no next page", page.Items, page.HasMore)
 	}
-	if reader.gotFilter != filter {
-		t.Fatalf("filter reached the reader as %+v, want %+v", reader.gotFilter, filter)
+	if diff := cmp.Diff(filter, reader.gotFilter); diff != "" {
+		t.Fatalf("filter reached the reader changed (-want +got):\n%s", diff)
 	}
 	if reader.gotLimit != 26 || !reader.gotToday.Equal(time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("limit %d today %v; want 26 (page size + 1) and %v", reader.gotLimit, reader.gotToday, time.Date(2026, 5, 24, 0, 0, 0, 0, time.UTC))
@@ -262,7 +262,7 @@ func TestListProductsPageHandler_ExtraRowBecomesHasMore(t *testing.T) {
 	if len(page.Items) != 2 || !page.HasMore || page.NextCursor == "" {
 		t.Fatalf("items %d has_more %v cursor %q; want 2, true and a cursor", len(page.Items), page.HasMore, page.NextCursor)
 	}
-	cur, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListInventoryProducts, tid))
+	cur, err := pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListInventoryProducts, tid), "created:desc", pagination.ValueTime)
 	if err != nil {
 		t.Fatalf("decode cursor: %v", err)
 	}

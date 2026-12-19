@@ -144,9 +144,14 @@ WHERE  p.id = sqlc.arg('id');
 --   include_active /     which statuses to keep (lifecycle.StatusFilter: active = (true,false),
 --   include_inactive     inactive = (false,true), all = (true,true))
 --   search               ''   substring of "sku name", case-insensitive
---   category             ''   exact product_category, case-insensitive
---   dosage_form          ''   exact, case-insensitive
---   manufacturer         ''   exact, case-insensitive
+--   categories           NULL one of the lower-cased product_category values
+--   dosage_forms         NULL one of the lower-cased values
+--   manufacturers        NULL one of the lower-cased values
+--   schedule_ids         NULL one of the drug schedule list entries
+--   gst_rate_ids         NULL one of the GST rate list entries
+--   hsn_prefix           ''   the start of hsn_code (digits)
+--   out_of_stock         false; true = no sellable stock
+--   own_brand            false; true = the company's own brand
 --   low_stock            false; true = reorder_level > 0 AND sellable stock <
 --                        reorder_level (the reorder scan's rule)
 --   quarantined          false; true = at least one batch with units set apart
@@ -206,9 +211,14 @@ AND    (
         sqlc.arg('search')::text = ''
         OR (lower(p.sku) || ' ' || lower(p.name)) ILIKE '%' || lower(sqlc.arg('search')) || '%'
        )
-AND    (sqlc.arg('category')::text = '' OR lower(p.product_category) = lower(sqlc.arg('category')))
-AND    (sqlc.arg('dosage_form')::text = '' OR lower(p.dosage_form) = lower(sqlc.arg('dosage_form')))
-AND    (sqlc.arg('manufacturer')::text = '' OR lower(p.manufacturer) = lower(sqlc.arg('manufacturer')))
+AND    (sqlc.narg('categories')::text[] IS NULL OR lower(p.product_category) = ANY(sqlc.narg('categories')::text[]))
+AND    (sqlc.narg('dosage_forms')::text[] IS NULL OR lower(p.dosage_form) = ANY(sqlc.narg('dosage_forms')::text[]))
+AND    (sqlc.narg('manufacturers')::text[] IS NULL OR lower(p.manufacturer) = ANY(sqlc.narg('manufacturers')::text[]))
+AND    (sqlc.narg('schedule_ids')::uuid[] IS NULL OR p.drug_schedule_class_id = ANY(sqlc.narg('schedule_ids')::uuid[]))
+AND    (sqlc.narg('gst_rate_ids')::uuid[] IS NULL OR p.gst_rate_id = ANY(sqlc.narg('gst_rate_ids')::uuid[]))
+AND    (sqlc.arg('hsn_prefix')::text = '' OR p.hsn_code LIKE sqlc.arg('hsn_prefix')::text || '%')
+AND    (NOT sqlc.arg('out_of_stock')::boolean OR COALESCE(s.stock_sellable, 0) = 0)
+AND    (NOT sqlc.arg('own_brand')::boolean OR p.own_brand IS TRUE)
 AND    (
         NOT sqlc.arg('low_stock')::boolean
         OR (p.reorder_level > 0 AND COALESCE(s.stock_sellable, 0) < p.reorder_level)
