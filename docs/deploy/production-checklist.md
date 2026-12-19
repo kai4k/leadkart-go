@@ -118,6 +118,12 @@ their inbox, and the deciders of a request in theirs.
   against staging before launch, with the runbook's own commands.
 
 ## Before the deploy
+- [ ] **Documents bucket (ADR 0091).** An S3 bucket in an Indian region, created with Object Lock enabled, default retention in compliance mode of at
+    least 8 years, versioning on and server-side encryption on. The application's key may only `s3:PutObject`, `s3:GetObject`,
+    `s3:GetObjectLockConfiguration` and `s3:GetBucketObjectLockConfiguration` on it. Set `LEADKART_OBJECT_STORE__*` for both `api` and `worker`
+    (`docker/.env.example` lists them). In production both refuse to start when the retention is missing or shorter. Compliance retention cannot be
+    shortened afterwards, so try the setup in a staging bucket with no default retention first.
+
 
 1. **Deploy order: `migrate`, then the worker, then the api.** `compose.prod.yml`
    makes both `api` and `worker` wait for `migrate` (`depends_on: migrate:
@@ -242,8 +248,8 @@ would not be granted to `leadkart_app`.
 ran the migrations, apply the Up block of the grants migration by hand, of each later
 module grants migration (a module added after it carries its own, today
 `20261123000004_companysettings_grants`, `20261130060002_purchase_grants`, which also
-keeps the packing-material ledger append-only, and `20261207020003_imports_grants`, which also
-keeps the import log undeleted and its chunk ledger append-only) **and of each later migration that takes a
+keeps the packing-material ledger append-only, `20261207020003_imports_grants`, which also
+keeps the import log undeleted and its chunk ledger append-only, and `20261230010002_documents_grants`, which keeps the uploaded files and renditions append-only and the share links undeleted) **and of each later migration that takes a
 privilege away again** (`20261125000003_audit_log_is_kept_forever`: no DELETE on the
 audit trail; `20261125000004_dead_letter_replay`: no UPDATE or DELETE on the dead letters
 and their replays; `20261126100013_history_tables_append_only`: no UPDATE or DELETE on the
@@ -260,6 +266,7 @@ is append-only`). Each block is idempotent:
 ```bash
 for f in migrations/20260606000001_application_role_grants.sql migrations/20261123000004_companysettings_grants.sql \
          migrations/20261130060002_purchase_grants.sql migrations/20261207020003_imports_grants.sql \
+         migrations/20261230010002_documents_grants.sql \
          migrations/20261125000003_audit_log_is_kept_forever.sql migrations/20261125000004_dead_letter_replay.sql \
          migrations/20261126100013_history_tables_append_only.sql \
          migrations/20261130070002_backlog_history_tables_append_only.sql \

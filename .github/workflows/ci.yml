@@ -217,6 +217,7 @@ jobs:
           - { name: notifications,  pkg: ./internal/notifications/... }
           - { name: tasks,          pkg: ./internal/tasks/... }
           - { name: companysettings, pkg: ./internal/companysettings/... }
+          - { name: documents,      pkg: ./internal/documents/... }
           - { name: cmd-bootstrap,  pkg: ./cmd/bootstrap/... }
           - { name: cmd-mfa-keys,   pkg: ./cmd/mfa-keys/... }
           - { name: cmd-mfa-reset,  pkg: ./cmd/mfa-reset/... }

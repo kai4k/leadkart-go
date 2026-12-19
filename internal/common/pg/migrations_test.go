@@ -611,6 +611,10 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
 		// the inbox projection's claimed keys are added once, never rewritten or deleted
 		"imports.claimed_keys": {"SELECT", "INSERT"},
+		// uploaded images and renditions are append-only; a share link is revoked, never deleted (ADR 0091)
+		"documents.files":       {"SELECT", "INSERT"},
+		"documents.renditions":  {"SELECT", "INSERT"},
+		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)
 		"orders.opening_receivables": {"SELECT", "INSERT", "UPDATE"},

@@ -37,6 +37,7 @@ var privilegeRevokingMigrations = []string{
 	"20261227010006_orders_receipt_effect_dismissals_kept.sql",
 	"20261229010002_crm_lead_purchase_links_kept.sql",
 	"20261229010005_platform_contact_uploads_kept.sql",
+	"20261230010002_documents_grants.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -49,7 +50,7 @@ func PrivilegeRevokingMigrations() []string { return slices.Clone(privilegeRevok
 // own init migration carries the grants, see that migration's header).
 func ApplicationSchemas() []string {
 	return []string{"app", "common", "identity", "platform", "crm", "inventory",
-		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports"}
+		"shared", "tasks", "dispatch", "orders", "notifications", "companysettings", "purchase", "imports", "documents"}
 }
 
 // DefaultTablePrivileges are what the application holds on a table unless the
@@ -97,6 +98,11 @@ func TablePrivilegeExceptions() map[string][]string {
 		"imports.inbox_rows": {"SELECT", "INSERT", "UPDATE"},
 		// The claimed keys read model of the inbox's projection: added once, never changed or deleted.
 		"imports.claimed_keys": {"SELECT", "INSERT"},
+		// Uploaded images and archived renditions are append-only; a share link is updated once, to revoke
+		// it, never deleted (ADR 0091).
+		"documents.files":       {"SELECT", "INSERT"},
+		"documents.renditions":  {"SELECT", "INSERT"},
+		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).
@@ -344,7 +350,7 @@ func VerifyApplicationPrivileges(ctx context.Context, db interface {
 	if found {
 		return fmt.Errorf("pg: database role %q lacks %s: the grants migration (20260606000001_application_role_grants) did not reach this role "+
 			"(it is a no-op when the role does not exist yet, goose records it as applied and will not run it again, and `migrate up` re-applies only River's grants). "+
-			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql) "+
+			"Fix as the OWNER role that ran the migrations: run the Up block of migrations/20260606000001_application_role_grants.sql, of every later *_grants.sql migration (20261123000004_companysettings_grants.sql, 20261130060002_purchase_grants.sql, 20261207020003_imports_grants.sql, 20261230010002_documents_grants.sql) "+
 			"and of the later migrations that take privileges away again ("+strings.Join(privilegeRevokingMigrations, ", ")+") by hand "+
 			"(docs/deploy/production-checklist.md, \"The application role\"), then `migrate up`. "+
 			"To avoid it: create the role BEFORE the first migration and run every migration as the same owner role", role, missing)

@@ -193,6 +193,10 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
+	// ADR 0091: production does not start on a bucket that would not keep the documents.
+	if _, err := wireObjectStore(ctx, cfg); err != nil {
+		return err
+	}
 
 	// Redis client is the single broker for the HybridCache L2 layer
 	// (SecurityStamp + future per-resource facades) AND will host the

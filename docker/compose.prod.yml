@@ -30,6 +30,8 @@
 #   LEADKART_IDENTITY__MFA_KEYS               — MFA keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_PAGINATION__CURSOR_KEYS          — list-cursor keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_HTTP__TRUSTED_PROXIES            — the BFF's address / dedicated subnet, or "none"
+#   LEADKART_OBJECT_STORE__ENDPOINT, _REGION, _BUCKET, _ACCESS_KEY_ID, _SECRET_ACCESS_KEY
+#                                             — the documents bucket (Object Lock, compliance, 8 years)
 #   API_IMAGE                                 — ghcr.io/<org>/leadkart-go-api:<tag>
 #   WORKER_IMAGE                              — ghcr.io/<org>/leadkart-go-worker:<tag>
 #   MIGRATE_IMAGE                             — ghcr.io/<org>/leadkart-go-migrate:<tag>
@@ -138,6 +140,24 @@ services:
           memory: 256M
           cpus: "0.5"
 
+  # ---- Gotenberg: renders document PDFs (ADR 0091) -------------------------
+  # Internal network only: no published port. JavaScript off and only the request's own files
+  # readable.
+  gotenberg:
+    image: gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
+    container_name: leadkart-gotenberg
+    command:
+      - gotenberg
+      - --chromium-disable-javascript=true
+      - --chromium-allow-list=^file:///tmp/.*
+      - --api-timeout=30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+
   # ---- API (HTTP only: the outbox forwarder, subscribers and jobs run in the worker below) ----
   api:
     image: ${API_IMAGE:-ghcr.io/leadkart/leadkart-go-api:latest}
@@ -190,6 +210,9 @@ services:
       # BULK_IMPORT counts per COMPANY: every bulk import chunk (dry run or commit, any kind) spends one.
       LEADKART_RATE_LIMIT__BULK_IMPORT__BURST: "${LEADKART_RATE_LIMIT__BULK_IMPORT__BURST:-60}"
       LEADKART_RATE_LIMIT__BULK_IMPORT__PER_MINUTE: "${LEADKART_RATE_LIMIT__BULK_IMPORT__PER_MINUTE:-30}"
+      # SHARED_DOCUMENT counts per client: the one document read that needs no sign-in (ADR 0091).
+      LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST:-10}"
+      LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE:-30}"
       LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL: "${LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL:-24h}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST:-5}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE:-5}"
@@ -227,6 +250,16 @@ services:
       # superuser or lacks a privilege (pg.VerifyApplicationPrivileges), and when
       # LEADKART_HTTP__TRUSTED_PROXIES is unset or too wide (config.Validate).
       LEADKART_ENV: "production"
+      # REQUIRED in production (config.Validate, ADR 0091): the S3 bucket of the documents, in an
+      # Indian region, with Object Lock in compliance mode for 8 years (checked at start-up).
+      LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:?set to the S3 host, e.g. s3.ap-south-1.amazonaws.com}"
+      LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:?set to the bucket's region, e.g. ap-south-1}"
+      LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:?set to the documents bucket}"
+      LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:?set to the access key of the documents bucket}"
+      LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:?set to the secret key of the documents bucket}"
+      LEADKART_OBJECT_STORE__USE_TLS: "true"
+      LEADKART_OBJECT_STORE__RETENTION_YEARS: "8"
+      LEADKART_DOCUMENTS__GOTENBERG_URL: "http://gotenberg:3000"
       # REQUIRED: the address or CIDR of the BFF / ingress in front of the api
       # (private, loopback, link-local, CGNAT or ULA; nothing wider than /8 IPv4 or
       # /32 IPv6), or the word "none" when the api is directly exposed. Unset = the
@@ -275,6 +308,16 @@ services:
       LEADKART_JWT__SIGNING_KEY: "${JWT_SIGNING_KEY}"
       LEADKART_REFRESH__ABSOLUTE_TTL: "336h"
       LEADKART_ENV: "production"
+      # REQUIRED in production (config.Validate, ADR 0091): the S3 bucket of the documents, in an
+      # Indian region, with Object Lock in compliance mode for 8 years (checked at start-up).
+      LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:?set to the S3 host, e.g. s3.ap-south-1.amazonaws.com}"
+      LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:?set to the bucket's region, e.g. ap-south-1}"
+      LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:?set to the documents bucket}"
+      LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:?set to the access key of the documents bucket}"
+      LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:?set to the secret key of the documents bucket}"
+      LEADKART_OBJECT_STORE__USE_TLS: "true"
+      LEADKART_OBJECT_STORE__RETENTION_YEARS: "8"
+      LEADKART_DOCUMENTS__GOTENBERG_URL: "http://gotenberg:3000"
       TZ: "UTC"
     healthcheck:
       # The binary is its own probe (distroless, no shell): GET /alive on the worker
