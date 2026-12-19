@@ -657,7 +657,9 @@ type DebitNoteDto struct {
 	CGSTPaise         int64              `json:"cgst_paise"`
 	SGSTPaise         int64              `json:"sgst_paise"`
 	IGSTPaise         int64              `json:"igst_paise"`
-	AmountPaise       int64              `json:"amount_paise"`
+	// RoundOffPaise is the bill's invoice round-off, on the note that debits its last units (else 0); signed, inside AmountPaise.
+	RoundOffPaise int64 `json:"round_off_paise"`
+	AmountPaise   int64 `json:"amount_paise"`
 	// UnappliedPaise is the credit an issued note that names no bill still holds to apply (0 for any other note).
 	UnappliedPaise int64     `json:"unapplied_paise"`
 	Version        int64     `json:"version"`

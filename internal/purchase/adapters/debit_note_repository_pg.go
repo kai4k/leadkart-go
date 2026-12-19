@@ -75,6 +75,7 @@ func (r *DebitNoteRepository) Add(ctx context.Context, d *debitnote.DebitNote) e
 			CreatedAt: pgconv.PgRequiredTimestamp(d.CreatedAt()), CreatedByMembershipID: pgconv.PgUUID(by),
 			Status: string(d.Status()), FailureCode: string(d.Failure().Code), FailureBatchID: d.Failure().BatchID,
 			FailedAt: pgconv.PgTimestamp(d.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(d.RequestedAt()), UnappliedPaise: d.UnappliedPaise(),
+			RoundOffPaise: d.RoundOff(),
 		}); err != nil {
 			return fmt.Errorf("debit note repo: insert: %w", err)
 		}
@@ -191,7 +192,7 @@ func rowToDebitNote(row db.PurchaseDebitNote) (*debitnote.DebitNote, error) {
 		NumberSeq: row.NumberSeq, SupplierID: pgconv.UUIDFromPg(row.SupplierID).String(), BillID: billID,
 		Reason: debitnote.Reason(row.Reason), SupplierCreditRef: row.SupplierCreditRef, Status: debitnote.Status(row.Status),
 		Failure: debitnote.Failure{Code: debitnote.FailureCode(row.FailureCode), BatchID: row.FailureBatchID}, FailedAt: pgconv.TimeFromPg(row.FailedAt),
-		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
+		RequestedAt: pgconv.TimeFromPg(row.RequestedAt), Lines: lines, RoundOffPaise: row.RoundOffPaise, UnappliedPaise: row.UnappliedPaise, Version: row.Version,
 		CreatedAt: pgconv.TimeFromPg(row.CreatedAt), CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
 	}), nil
 }

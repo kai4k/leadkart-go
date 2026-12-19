@@ -112,7 +112,9 @@ type NewInput struct {
 	BillID string
 	Reason Reason
 	Lines  []LineInput
-	Now    time.Time
+	// RoundOffPaise is the bill's invoice round-off the note carries, when it debits the bill's last units.
+	RoundOffPaise int64
+	Now           time.Time
 }
 
 // DebitNote is the aggregate root.
@@ -132,6 +134,7 @@ type DebitNote struct {
 	lines       []Line
 	// unapplied is the credit of an issued note that names no bill, not yet applied to the supplier's bills.
 	unapplied int64
+	roundOff  int64 // the bill's invoice round-off, on the note that debits its last units
 	version   int64
 	createdAt time.Time
 	createdBy membership.ID
@@ -234,6 +237,18 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 	return out, nil
 }
 
+// checkRoundOff bounds the carried round-off: only units of a named bill carry one, and the note still
+// takes something off it.
+func (d *DebitNote) checkRoundOff() error {
+	if d.roundOff == 0 {
+		return nil
+	}
+	if d.billID == "" || d.reason == ReasonRateDifference || d.roundOff < -validate.MaxRoundOffPaise || d.roundOff > validate.MaxRoundOffPaise || d.Amount() <= 0 {
+		return fmt.Errorf("%w: round_off_paise %d", ErrInvalid, d.roundOff)
+	}
+	return nil
+}
+
 // New constructs a debit note.
 func New(in NewInput) (*DebitNote, error) {
 	if err := fieldcheck.UUID(ErrInvalid, "id", in.ID.String()); err != nil {
@@ -262,7 +277,10 @@ func New(in NewInput) (*DebitNote, error) {
 	}
 	now := in.Now.UTC()
 	d := &DebitNote{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, billID: in.BillID,
-		reason: in.Reason, status: StatusIssued, lines: lines, createdAt: now, createdBy: in.Actor, requestedAt: now}
+		reason: in.Reason, status: StatusIssued, lines: lines, roundOff: in.RoundOffPaise, createdAt: now, createdBy: in.Actor, requestedAt: now}
+	if err := d.checkRoundOff(); err != nil {
+		return nil, err
+	}
 	if in.Reason.ReturnsGoods() {
 		d.status = StatusPending
 		d.recordEvent(d.recorded(now))
@@ -415,6 +433,7 @@ type Snapshot struct {
 	RequestedAt       time.Time
 	Lines             []Line
 	UnappliedPaise    int64
+	RoundOffPaise     int64
 	Version           int64
 	CreatedAt         time.Time
 	CreatedBy         membership.ID
@@ -423,7 +442,7 @@ type Snapshot struct {
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *DebitNote {
 	return &DebitNote{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID, billID: s.BillID,
-		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, unapplied: s.UnappliedPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		reason: s.Reason, supplierCreditRef: s.SupplierCreditRef, status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, lines: s.Lines, roundOff: s.RoundOffPaise, unapplied: s.UnappliedPaise, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
 }
 
 // Version is the optimistic-concurrency token.
@@ -486,9 +505,13 @@ func (d *DebitNote) Lines() []Line { return append([]Line(nil), d.lines...) }
 // for any other note.
 func (d *DebitNote) UnappliedPaise() int64 { return d.unapplied }
 
-// Amount is the value of the note with GST.
+// RoundOff is the share of the bill's invoice round-off the note carries (signed; 0 for all but the note that
+// debits the last units of its bill).
+func (d *DebitNote) RoundOff() int64 { return d.roundOff }
+
+// Amount is what comes off the bill: the value of the note with GST, and its round-off.
 func (d *DebitNote) Amount() int64 {
-	var t int64
+	t := d.roundOff
 	for _, l := range d.lines {
 		t += l.Total()
 	}

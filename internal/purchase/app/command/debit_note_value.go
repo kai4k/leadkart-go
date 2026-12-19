@@ -54,7 +54,9 @@ func billLineOf(b *bill.Bill, l debitnote.Line) int {
 // value debited so far less what earlier notes took, so its input credit is reversed to the paisa too. A rate
 // difference is at most what is left of the line's value. A returned batch no bill line billed is worth its
 // quantity at the receipt's rate.
-func valueLines(lines []debitnote.LineInput, reason debitnote.Reason, b *bill.Bill, prior []*debitnote.DebitNote, d supplier.Details, companyState string) error {
+//
+// It returns the round-off the note carries ([roundOffOf]).
+func valueLines(lines []debitnote.LineInput, reason debitnote.Reason, b *bill.Bill, prior []*debitnote.DebitNote, d supplier.Details, companyState string) (int64, error) {
 	taken := map[int]*debited{}
 	of := func(i int) *debited {
 		if taken[i] == nil {
@@ -85,19 +87,43 @@ func valueLines(lines []debitnote.LineInput, reason debitnote.Reason, b *bill.Bi
 		if i >= 0 {
 			before = *of(i)
 			if err := valueBilled(l, reason, b.Lines()[i], before); err != nil {
-				return fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, n+1, err)
+				return 0, fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, n+1, err)
 			}
 		}
 		if d.GSTIN != "" {
 			if err := taxLine(l, before, d.StateCode, companyState); err != nil {
-				return fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, n+1, err)
+				return 0, fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, n+1, err)
 			}
 		}
 		if i >= 0 {
 			of(i).add(reason, *l)
 		}
 	}
-	return nil
+	return roundOffOf(lines, reason, b, prior, taken), nil
+}
+
+// roundOffOf is the bill's invoice round-off when this note debits the last units of the whole bill (every
+// line's units, or all its value, taken by the live notes and this one) and no live note carries it yet, so a
+// fully returned bill owes nothing and a failed note restores what it took. A rounded-up total is taken only as
+// far as is still owed after the lines: money already paid towards it stays paid.
+func roundOffOf(lines []debitnote.LineInput, reason debitnote.Reason, b *bill.Bill, prior []*debitnote.DebitNote, taken map[int]*debited) int64 {
+	if b == nil || reason == debitnote.ReasonRateDifference ||
+		slices.ContainsFunc(prior, func(n *debitnote.DebitNote) bool { return n.RoundOff() != 0 }) {
+		return 0
+	}
+	for i, whole := range b.Lines() {
+		if t := taken[i]; t == nil || (t.qty < whole.Qty && t.allPaise < whole.TaxablePaise) {
+			return 0
+		}
+	}
+	if b.RoundOff() <= 0 {
+		return b.RoundOff()
+	}
+	owed := b.Outstanding()
+	for _, l := range lines {
+		owed -= l.TaxablePaise + l.CGSTPaise + l.SGSTPaise + l.IGSTPaise
+	}
+	return min(b.RoundOff(), max(owed, 0))
 }
 
 // valueBilled holds a note line to what is left of its bill line, and values the units it debits.

@@ -20905,7 +20905,7 @@ components:
 
     PurchaseDebitNote:
       type: object
-      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, amount_paise, unapplied_paise, created_at, status, stalled]
+      required: [id, number, supplier_id, supplier_name, reason, supplier_credit_ref, lines, round_off_paise, amount_paise, unapplied_paise, created_at, status, stalled]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, example: DN-0002 }
@@ -20919,7 +20919,13 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
-        amount_paise: { type: integer, format: int64, description: 'The value with GST, what comes off the bill' }
+        round_off_paise:
+          type: integer
+          format: int64
+          description: |
+            The bill's invoice round-off (signed), on the note that debits the last units of the whole bill, so a
+            fully returned bill owes nothing (a rounded-up total only as far as is still owed); 0 on any other note.
+        amount_paise: { type: integer, format: int64, description: 'What comes off the bill: the value with GST plus `round_off_paise`' }
         unapplied_paise: { type: integer, format: int64, minimum: 0, description: 'The credit an issued note that names no bill still holds to apply (POST /purchase/credit-applications, `source_kind: debit_note`); 0 for any other note.' }
         version: { type: integer, format: int64 }
         created_at: { type: string, format: date-time }

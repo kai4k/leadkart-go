@@ -1850,6 +1850,7 @@ type PurchaseDebitNote struct {
 	FailedAt       pgtype.Timestamptz
 	RequestedAt    pgtype.Timestamptz
 	UnappliedPaise int64
+	RoundOffPaise  int64
 }
 
 type PurchaseDocumentCounter struct {

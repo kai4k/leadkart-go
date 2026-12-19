@@ -142,7 +142,8 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 				return fmt.Errorf("issue debit note: %w", err)
 			}
 		}
-		if err := valueLines(lines, cmd.Reason, b, prior, sup.Details(), companyState); err != nil {
+		roundOff, err := valueLines(lines, cmd.Reason, b, prior, sup.Details(), companyState)
+		if err != nil {
 			return err
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindDebitNote)
@@ -151,7 +152,7 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		}
 		number := docnumber.Format(docnumber.KindDebitNote, seq)
 		d, err := debitnote.New(debitnote.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor,
-			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, Now: h.now()})
+			SupplierID: cmd.SupplierID, BillID: cmd.BillID, Reason: cmd.Reason, Lines: lines, RoundOffPaise: roundOff, Now: h.now()})
 		if err != nil {
 			return err
 		}

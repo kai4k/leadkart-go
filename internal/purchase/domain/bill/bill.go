@@ -78,7 +78,7 @@ const MSMEDueCapDays = 45
 // MaxRoundOffPaise bounds how far the supplier's invoice total may be from the computed total: the
 // company chooses its own tolerance (purchase.invoice_total_tolerance_paise, default one rupee, the
 // round-off of an invoice printed to the rupee) up to ₹100 each way (the column's CHECK).
-const MaxRoundOffPaise = 10000
+const MaxRoundOffPaise = validate.MaxRoundOffPaise
 
 // ID is the bill primary key (UUIDv7).
 type ID string
