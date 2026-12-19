@@ -68,16 +68,18 @@ func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp
 	if cfg.GotenbergURL != "" {
 		renderer = documentsadapters.NewGotenberg(cfg.GotenbergURL, cfg.RenderTimeout, documentsadapters.NewRendererClient())
 	}
+	letterheads := newDocumentLetterheads(deps, store)
 	return documentsapp.New(documentsapp.Deps{
-		Files:      documentsadapters.NewFileRepository(deps.Tx),
-		Renditions: documentsadapters.NewRenditionRepository(deps.Tx),
-		ShareLinks: documentsadapters.NewShareLinkRepository(deps.Tx),
-		Names:      bridges.NewMemberNames(deps.Tx),
-		Store:      store,
-		Renderer:   renderer,
-		Pages:      kit,
-		Kinds:      kind.Registered(),
-		Loaders:    documentLoaders(deps, store),
+		Files:       documentsadapters.NewFileRepository(deps.Tx),
+		Renditions:  documentsadapters.NewRenditionRepository(deps.Tx),
+		ShareLinks:  documentsadapters.NewShareLinkRepository(deps.Tx),
+		Names:       bridges.NewMemberNames(deps.Tx),
+		Store:       store,
+		Renderer:    renderer,
+		Pages:       kit,
+		Kinds:       kind.Registered(),
+		Loaders:     documentLoaders(deps, letterheads),
+		Letterheads: letterheads,
 		Labels: bridges.CopyLabels{Labels: companysettingsquery.NewCopyLabelsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(deps.Pool, deps.Tx))},
 		LeadTeam: newProductionHierarchyReader(deps.Tx),
@@ -86,17 +88,23 @@ func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp
 	}), nil
 }
 
-// documentLoaders binds each printed kind to its loader, which reads the record and the company's
-// letterhead from the owning modules through bridges.
-func documentLoaders(deps hostDeps, store documentsapp.ObjectStore) printdoc.Loaders {
+// newDocumentLetterheads reads the company's letterhead from the modules that own its parts.
+func newDocumentLetterheads(deps hostDeps, store documentsapp.ObjectStore) sources.Letterheads {
 	pool, tx := deps.Pool, deps.Tx
 	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
-	letterheads := sources.NewLetterheads(bridges.DocumentLetterhead{
+	return sources.NewLetterheads(bridges.DocumentLetterhead{
 		Company:  identityquery.NewCompanyProfileHandler(identityadapters.NewTenantRepository(pool, tx)),
 		Licences: identityquery.NewValidLicencesHandler(identityadapters.NewCompanyLicenceRepository(tx)),
 		Settings: companysettingsquery.NewPrintSettingsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(pool, tx), bankAccounts),
 	}, documentsquery.NewFileContentHandler(documentsadapters.NewFileRepository(tx), store))
+}
+
+// documentLoaders binds each printed kind to its loader, which reads the record and the company's
+// letterhead from the owning modules through bridges.
+func documentLoaders(deps hostDeps, letterheads sources.Letterheads) printdoc.Loaders {
+	pool, tx := deps.Pool, deps.Tx
+	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
 
 	base := purchaseadapters.NewReader(pool, tx)
 	purchases := bridges.DocumentPurchases{

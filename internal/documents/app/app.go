@@ -18,6 +18,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Application is the documents facade.
@@ -46,6 +47,8 @@ type Queries struct {
 	FileInfo       query.FileInfoHandler
 	ShareLinks     query.ShareLinksHandler
 	SharedDocument query.SharedDocumentHandler
+	// RenderUnarchived prints a statement or a report, which is not kept.
+	RenderUnarchived query.RenderUnarchivedHandler
 }
 
 // TeamReader reads the reporting tree under a member.
@@ -59,21 +62,27 @@ type NameReader interface {
 	MemberNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
 }
 
+// LetterheadReader reads the company's letterhead as of a day.
+type LetterheadReader interface {
+	Letterhead(ctx context.Context, tenantID tenant.ID, day time.Time) (printdoc.Letterhead, error)
+}
+
 // Deps is what the module is composed over.
 type Deps struct {
-	Files      file.Repository
-	Renditions rendition.Repository
-	ShareLinks sharelink.Repository
-	Names      NameReader
-	Store      ObjectStore
-	Renderer   PDFRenderer
-	Pages      PageLayouter
-	Kinds      kind.Registry
-	Loaders    printdoc.Loaders
-	Labels     printdoc.LabelReader
-	LeadTeam   TeamReader
-	Now        func() time.Time
-	Meter      metric.Meter
+	Files       file.Repository
+	Renditions  rendition.Repository
+	ShareLinks  sharelink.Repository
+	Names       NameReader
+	Store       ObjectStore
+	Renderer    PDFRenderer
+	Pages       PageLayouter
+	Kinds       kind.Registry
+	Loaders     printdoc.Loaders
+	Letterheads LetterheadReader
+	Labels      printdoc.LabelReader
+	LeadTeam    TeamReader
+	Now         func() time.Time
+	Meter       metric.Meter
 }
 
 // New composes the module.
@@ -92,11 +101,12 @@ func New(d Deps) Application {
 			RevokeShareLink: command.NewRevokeShareLinkHandler(d.Loaders, d.ShareLinks, d.Now),
 		},
 		Queries: Queries{
-			GetFile:        query.NewGetFileHandler(d.Files),
-			FileContent:    query.NewFileContentHandler(d.Files, d.Store),
-			FileInfo:       query.NewFileInfoHandler(d.Files),
-			ShareLinks:     query.NewShareLinksHandler(d.Loaders, d.ShareLinks, d.Names),
-			SharedDocument: query.NewSharedDocumentHandler(d.ShareLinks, d.Renditions, d.Store),
+			GetFile:          query.NewGetFileHandler(d.Files),
+			FileContent:      query.NewFileContentHandler(d.Files, d.Store),
+			FileInfo:         query.NewFileInfoHandler(d.Files),
+			ShareLinks:       query.NewShareLinksHandler(d.Loaders, d.ShareLinks, d.Names),
+			SharedDocument:   query.NewSharedDocumentHandler(d.ShareLinks, d.Renditions, d.Store),
+			RenderUnarchived: query.NewRenderUnarchivedHandler(d.Letterheads, d.Pages, d.Renderer),
 		},
 	}
 }

@@ -23,6 +23,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	companysettingsports "github.com/leadkart/leadkart-go/internal/companysettings/ports"
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
+	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
+	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -219,4 +221,22 @@ func TestE2E_DebitNoteDocument(t *testing.T) {
 	_, nobody := f.createMemberAndLogin(t, r.reg, "clerk")
 	denied := f.authedJSON(t, http.MethodGet, "/api/v1/documents/debit-note/"+note, nobody, nil)
 	f.wantStatus(t, "without purchase read", denied, http.StatusForbidden)
+}
+
+// A statement or report is printed with the company's letterhead and not kept.
+func TestE2E_RenderUnarchivedIsComposed(t *testing.T) {
+	f := newSourcesFixture(t)
+	owner := f.registerAndLogin(t, "unarchived-co")
+	documents, err := wireDocuments(config.DocumentsConfig{GotenbergURL: echoRenderer(t).URL, RenderTimeout: 5 * time.Second},
+		depsOf(f.Pool, time.Now), &memoryObjects{objects: map[string][]byte{}})
+	require.NoError(t, err)
+	data := &sources.PurchaseOrderData{ExpectedOn: "31-12-2026"}
+
+	pdf, err := documents.Queries.RenderUnarchived.Handle(t.Context(), documentsquery.RenderUnarchivedQuery{
+		TenantID: tenant.ID(owner.TenantID), Template: "purchase-order", Data: data, Day: time.Now(),
+	})
+
+	require.NoError(t, err)
+	assert.NotEmpty(t, data.Letterhead.LegalName)
+	assert.Contains(t, string(pdf), "31-12-2026")
 }

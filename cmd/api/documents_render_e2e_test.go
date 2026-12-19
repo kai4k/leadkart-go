@@ -105,10 +105,11 @@ func newPrintFixture(t *testing.T) printFixture {
 			Slug: sampleSlug, Title: "Sample", ReadPermission: "orders.invoices.read",
 			Template: "sample", TemplateVersion: 1,
 		}},
-		Loaders: printdoc.Loaders{sampleSlug: sampleDocuments{}},
-		Labels:  sampleDocuments{},
-		Now:     time.Now,
-		Meter:   otel.GetMeterProvider().Meter("leadkart/api"),
+		Loaders:     printdoc.Loaders{sampleSlug: sampleDocuments{}},
+		Letterheads: sampleDocuments{},
+		Labels:      sampleDocuments{},
+		Now:         time.Now,
+		Meter:       otel.GetMeterProvider().Meter("leadkart/api"),
 	})
 	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, time.Now)),
 		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
@@ -148,4 +149,8 @@ func TestE2E_Documents_RenderTestKind(t *testing.T) {
 	f.wantStatus(t, "renderer down", fresh, http.StatusServiceUnavailable)
 	assert.Equal(t, "5", fresh.header.Get("Retry-After"))
 	assert.Contains(t, string(fresh.body), "renderer_unavailable")
+}
+
+func (sampleDocuments) Letterhead(context.Context, tenant.ID, time.Time) (printdoc.Letterhead, error) {
+	return printdoc.Letterhead{}, nil
 }
