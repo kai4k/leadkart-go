@@ -45,7 +45,7 @@ const factsTable = `(
 
 // sellableBatch is a batch of the alias in alias that can be sold once its expiry is in date: it is printed and has
 // stock that is not set apart (ListProductStockPage's earliest_expiry). It is the predicate of
-// idx_inventory_batches_tenant_sellable_expiry, so it is written in that form.
+// idx_inventory_batches_tenant_sellable_expiry and idx_inventory_batches_tenant_product_sellable, so it is written in that form.
 func sellableBatch(alias string) string {
 	return strings.ReplaceAll(`b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0`, "b.", alias+".")
 }
@@ -148,7 +148,9 @@ func sets() ([]listsqlgen.WalkSet, error) {
 		Statements: []listsqlgen.WalkStatement{{
 			Name: "WalkProductsByNearestExpiryAsc", Doc: "The medicines by nearest expiry, soonest first: those with a sellable batch, a walk of idx_inventory_batches_tenant_sellable_expiry.",
 			Key: "nearest_expiry", KeyParam: "sqlc.arg(cursor_date)::date",
-			Seek:      seek + " AND nearest_expiry >= sqlc.arg(min_sellable)::date",
+			// under the expiring filter nothing past its window can match, so the seek ends there
+			Seek: seek + " AND nearest_expiry >= sqlc.arg(min_sellable)::date" +
+				" AND nearest_expiry <= CASE WHEN sqlc.arg(expiring_filter)::boolean THEN sqlc.arg(expiring_upper)::date ELSE 'infinity'::date END",
 			Residuals: slices.Concat(residuals, []string{noEarlier}),
 		}},
 	}

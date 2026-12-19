@@ -315,7 +315,7 @@ WITH RECURSIVE walk AS (
                             ) p
                      WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
-                 WHERE  tenant_id = $21::uuid AND nearest_expiry >= $15::date
+                 WHERE  tenant_id = $21::uuid AND nearest_expiry >= $15::date AND nearest_expiry <= CASE WHEN $17::boolean THEN $18::date ELSE 'infinity'::date END
                  AND    (nearest_expiry, id) > (c.nearest_expiry, c.id)
                  ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x
@@ -385,7 +385,7 @@ WITH RECURSIVE walk AS (
                             ) p
                      WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
-                 WHERE  tenant_id = $21::uuid AND nearest_expiry >= $15::date
+                 WHERE  tenant_id = $21::uuid AND nearest_expiry >= $15::date AND nearest_expiry <= CASE WHEN $17::boolean THEN $18::date ELSE 'infinity'::date END
                  AND    (nearest_expiry, id) > (w.nearest_expiry, w.id)
                  ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x

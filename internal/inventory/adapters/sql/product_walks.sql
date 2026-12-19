@@ -762,7 +762,7 @@ WITH RECURSIVE walk AS (
                             ) p
                      WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
-                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry >= sqlc.arg(min_sellable)::date
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry >= sqlc.arg(min_sellable)::date AND nearest_expiry <= CASE WHEN sqlc.arg(expiring_filter)::boolean THEN sqlc.arg(expiring_upper)::date ELSE 'infinity'::date END
                  AND    (nearest_expiry, id) > (c.nearest_expiry, c.id)
                  ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x
@@ -832,7 +832,7 @@ WITH RECURSIVE walk AS (
                             ) p
                      WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
-                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry >= sqlc.arg(min_sellable)::date
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry >= sqlc.arg(min_sellable)::date AND nearest_expiry <= CASE WHEN sqlc.arg(expiring_filter)::boolean THEN sqlc.arg(expiring_upper)::date ELSE 'infinity'::date END
                  AND    (nearest_expiry, id) > (w.nearest_expiry, w.id)
                  ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x

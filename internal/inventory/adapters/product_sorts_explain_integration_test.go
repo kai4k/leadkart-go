@@ -10,6 +10,7 @@ package adapters_test
 import (
 	"context"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +56,14 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 		   SELECT md5($1::text || 'b' || g)::uuid, md5($1::text || 'p' || g)::uuid, md5($1::text || CASE WHEN g < 8000 THEN 0 ELSE 1 + g % 4 END)::uuid,
 		          'LOT-' || g, DATE '2026-01-01', (date_trunc('month', DATE '2027-01-01' + (g * 7) % 900) + INTERVAL '1 month - 1 day')::date, 'Acme', 'ML-1', CASE WHEN g % 10 = 3 THEN NULL ELSE 1000 END, 500, (g * 37) % 400, now(), now(), gen_random_uuid()
 		   FROM generate_series(0, 19999) g`,
+		// medicine 0 of the gated company was received 200 more times: mostly sold out, so a step's probe of its earlier
+		// batches must not read them.
+		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
+		        manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
+		   SELECT md5($1::text || 'm' || g)::uuid, md5($1::text || 'p0')::uuid, md5($1::text || '0')::uuid, 'MULTI-' || g, DATE '2026-01-01',
+		          (date_trunc('month', DATE '2027-01-01' + make_interval(months => g % 30)) + INTERVAL '1 month - 1 day')::date, 'Acme', 'ML-1', 1000, 500,
+		          CASE WHEN g % 20 = 0 THEN 10 ELSE 0 END, now(), now(), gen_random_uuid()
+		   FROM generate_series(0, 199) g`,
 		`ANALYZE inventory.products`,
 		`ANALYZE inventory.batches`,
 		`ANALYZE inventory.product_stock_facts`,
@@ -113,13 +122,24 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 				r.WantIndexes = append(r.WantIndexes, "uq_products_id_tenant") // the step's medicine
 				r.PlanChecks = []func(testing.TB, pgtest.PlanMode, string){probesByKey}
 				if strings.Contains(s.statement, "NearestExpiry") {
-					r.WantIndexes = append(r.WantIndexes, "idx_batches_product") // the step's other batches
+					r.WantIndexes = append(r.WantIndexes, "idx_inventory_batches_tenant_product_sellable") // the step's earlier batches
+					named["has_residual"] = true                                                           // as production runs it
 				}
 			}
 			if s.products {
 				r.ScanBudget, r.StepsColumn, r.PageReads = pagination.ScanBudget, "scanned", 51
 			}
 			rows = append(rows, r)
+		}
+		if s.statement == "WalkProductsByNearestExpiryAsc" {
+			// the expiring filter bounds the seek, so the walk ends at the window's last expiry
+			expiring := rows[0]
+			named := maps.Clone(expiring.Named)
+			maps.Copy(named, s.first)
+			named["cursor_id"], named["expiring_filter"], named["expiring_upper"] = uuid.Nil.String(), true, day.AddDate(0, 6, 0)
+			expiring.Name, expiring.Named = s.name+"/the expiring filter", named
+			expiring.PlanChecks = append(slices.Clone(expiring.PlanChecks), boundedAbove(s.index))
+			rows = append(rows, expiring)
 		}
 		if s.products {
 			named := maps.Clone(rows[0].Named)
@@ -149,4 +169,16 @@ func probesByKey(t testing.TB, mode pgtest.PlanMode, plan string) {
 	t.Helper()
 	assert.NotContains(t, plan, "Seq Scan", "%s plan", mode)
 	assert.NotContains(t, plan, "Hash Join", "%s plan", mode)
+}
+
+// boundedAbove fails a plan whose read of the walk's index has no upper expiry bound.
+func boundedAbove(index string) func(testing.TB, pgtest.PlanMode, string) {
+	return func(t testing.TB, mode pgtest.PlanMode, plan string) {
+		t.Helper()
+		bounded := false
+		pgtest.ParsePlan(t, plan).Walk(func(n pgtest.PlanNode) {
+			bounded = bounded || (n.IndexName == index && strings.Contains(n.IndexCond, "expiry_date <="))
+		})
+		assert.True(t, bounded, "%s plan has no upper bound on %s:\n%s", mode, index, plan)
+	}
 }
