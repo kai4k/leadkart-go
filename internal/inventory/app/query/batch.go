@@ -53,7 +53,10 @@ type BatchView struct {
 	PastPrintedExpiry bool
 	Version           int64
 	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// Committed is true once the batch has been reserved, sold or returned to its maker: its printed
+	// details are then not corrected.
+	Committed bool
+	UpdatedAt time.Time
 }
 
 // projectBatch maps the write aggregate to the flat read View — the
@@ -90,6 +93,7 @@ func projectBatch(b *batch.Batch, w batch.SaleWindow) BatchView {
 		PastPrintedExpiry:          b.HasExpiry() && w.IsPastPrintedExpiry(b.ExpiryDate()),
 		Version:                    b.Version(),
 		CreatedAt:                  b.CreatedAt(),
+		Committed:                  !b.CommittedAt().IsZero(),
 		UpdatedAt:                  b.UpdatedAt(),
 	}
 }

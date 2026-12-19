@@ -72,6 +72,8 @@ func TestReserveOrderStock_ReservesAcrossFefoBatches(t *testing.T) {
 	// FEFO: b1 (earlier expiry) takes 30, b2 takes the remaining 10.
 	require.Equal(t, int64(30), b1.QuantityReserved())
 	require.Equal(t, int64(10), b2.QuantityReserved())
+	require.Equal(t, fixedClock().UTC(), b1.CommittedAt(), "a reservation commits each batch it holds")
+	require.Equal(t, fixedClock().UTC(), b2.CommittedAt())
 	require.Equal(t, 2, countMovements(movements, batch.MovementReservation))
 	require.Len(t, enq.events, 1, "the held answer")
 }

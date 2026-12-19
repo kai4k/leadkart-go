@@ -298,6 +298,7 @@ func (r *batchRows) add(p db.UpdateBatchWithVersionCheckParams) {
 	a.SupplierIds = append(a.SupplierIds, p.SupplierID)
 	a.PendingMakerKeys = append(a.PendingMakerKeys, derefText(p.PendingMakerKey))
 	a.OpeningStocksPending = append(a.OpeningStocksPending, derefText(p.OpeningStockPending))
+	a.CommittedAts = append(a.CommittedAts, p.CommittedAt)
 }
 
 func (r *batchRows) params() db.UpdateBatchesManyParams { return r.a }

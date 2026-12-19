@@ -1951,6 +1951,25 @@ signature and contacts from the document settings). Put Print and Share on the f
 
 `GET /api/v1/tasks/work-items` takes `state`, `type`, `priority` and `assignee` (each repeated), `team` (one membership id: that member and everyone under them, added to any `assignee`), `due_from` / `due_to` (dates, business days, inclusive) and `sort=due:asc` (default), `created:desc` or `priority:desc` (within a priority the latest due first). `lead_id`, `open`, `batch_id`, `due_before`, `due_after` stay. The response adds `sort`. **The default order changed from latest due first to soonest due first**, and cursors issued before this release are refused (`400 invalid_cursor`): restart from page 1. A page may be short or empty with `has_more` true: keep loading. An `assignee` outside the caller's scope is still 403; a `team` outside it reads nothing. Refusals: `400 invalid_sort`, `invalid_filter`, `too_many_values`, `invalid_cursor`.
 
+## 5bs. Correct a batch's printed details before first use (branch `feat/w1-purchase-stock-inventory`)
+
+- **`POST /api/v1/inventory/batches/{batchId}/corrections`** (new; gate `inventory.stock.manage`; `X-Command-Id` replayed). Body `{reason, batch_number?, expiry?, manufacture_date?, mrp_paise?, manufacturer_name?, manufacturing_licence_number?}`; `reason` 1-500 characters; `expiry` is the printed month (`2027-03`). Omitted members stay. `200` the batch as its `GET`.
+  - `409 batch_committed`: the batch has been reserved, sold or returned to its maker.
+  - `409 batch_number_taken` with `errors: {batch_number: ["batch_number_taken"]}`.
+  - `422 field_not_set` with `errors: {<member>: ["field_not_set"]}`: the batch has no value there yet. A correction changes a saved value; fill a blank one with `PATCH /inventory/batches/{batchId}` (a committed batch included).
+  - `422 nothing_to_correct`: no member differs from the batch.
+  - `422 validation_failed` (`errors.expiry: invalid_format`, `errors.manufacture_date: in_future`, or a bad value).
+- **`BatchDto`** (every batch read, the register rows included) gains `committed` (bool), `replaced_by_batch_id` and `rebatch_in_transit` (both null for now). Offer "Correct" only while `committed` is false.
+- Event `inventory.batch_corrected.v1` (additive).
+
+## 5bt. Correct a product's HSN code, pack size and dosage form; own brand editable (branch `feat/w1-purchase-stock-inventory`)
+
+- **`POST /api/v1/inventory/products/{productId}/corrections`** (new; gate `inventory.catalog.manage`; `X-Command-Id` replayed). Body `{reason, hsn_code?, pack_size?, dosage_form?}`; `reason` 1-500 characters. Omitted members stay. `200` the product as its `GET`. `404` not found; `422 nothing_to_correct`; `422 validation_failed` (field errors); `409 concurrency_conflict`.
+  - `422 field_not_set` with `errors: {<member>: ["field_not_set"]}`: the product has no value there yet; fill it with `PATCH`.
+- **`POST /api/v1/inventory/products`** takes `own_brand` (boolean, optional) and keeps it.
+- **`PATCH /api/v1/inventory/products/{productId}`** takes `own_brand` (boolean; omitted or null leaves it). `hsn_code`, `pack_size` and `dosage_form` stay fill-only there.
+- New event `inventory.product_corrected.v1`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

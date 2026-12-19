@@ -48,6 +48,18 @@ type UpdatedEvent struct {
 
 func (UpdatedEvent) isProductEvent() {}
 
+// CorrectedEvent fires on [Product.Correct]. ChangedFields is sorted. Maps to ProductCorrectedV1.
+type CorrectedEvent struct {
+	ProductID     ID
+	TenantID      tenant.ID
+	ActorID       membership.ID
+	ChangedFields []string
+	Reason        string
+	At            time.Time
+}
+
+func (CorrectedEvent) isProductEvent() {}
+
 // DeactivatedEvent fires on [Product.Deactivate] when the product goes inactive. Maps to
 // ProductDeactivatedV1.
 type DeactivatedEvent struct {

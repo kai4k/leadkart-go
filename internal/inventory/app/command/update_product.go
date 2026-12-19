@@ -36,6 +36,8 @@ type UpdateProductCommand struct {
 	StorageCondition         *string
 	// DrugSchedule is the class id; a pointer to "" clears it. nil leaves it alone.
 	DrugSchedule *string
+	// OwnBrand says whether the company sells the product under its own brand; nil leaves it alone.
+	OwnBrand *bool
 	// DosageForm, PackSize and HSNCode fill a field an import left missing ([product.Product.Fill]):
 	// fill-only, so a product that has a different value refuses with [completeness.ErrAlreadySet].
 	DosageForm *string
@@ -112,6 +114,7 @@ func (h UpdateProductHandler) Handle(ctx context.Context, cmd UpdateProductComma
 			ReorderLevel:             cmd.ReorderLevel,
 			ExpiryAlertThresholdDays: cmd.ExpiryAlertThresholdDays,
 			ProductCategory:          cmd.ProductCategory,
+			OwnBrand:                 cmd.OwnBrand,
 		}, now); err != nil {
 			return false, err
 		}

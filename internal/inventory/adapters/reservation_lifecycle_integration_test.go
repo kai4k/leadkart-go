@@ -143,6 +143,8 @@ func TestReservationLifecycle_ReserveReleaseRoundTrip(t *testing.T) {
 	require.Equal(t, int64(40), got.QuantityReserved())
 	require.Equal(t, int64(60), got.AvailableQuantity())
 	require.Equal(t, int64(100), got.QuantityOnHand())
+	require.False(t, got.CommittedAt().IsZero(), "a reservation commits the batch")
+	committedAt := got.CommittedAt()
 
 	// Idempotent re-reserve (the same request redelivered): AlreadyReserved, hold unchanged.
 	res2, err := rig.reserve.Handle(rig.ctx, command.ReserveOrderStockCommand{
@@ -166,6 +168,7 @@ func TestReservationLifecycle_ReserveReleaseRoundTrip(t *testing.T) {
 	got, err = rig.batches.GetByID(rig.ctx, rig.tid, b.ID())
 	require.NoError(t, err)
 	require.Zero(t, got.QuantityReserved())
+	require.True(t, committedAt.Equal(got.CommittedAt()), "a release does not uncommit it")
 	require.Equal(t, int64(100), got.QuantityOnHand())
 
 	// Idempotent release: nothing outstanding → no-op.

@@ -322,6 +322,7 @@ func productUpdateParams(p *product.Product) (db.UpdateProductParams, error) {
 		StorageCondition:         p.StorageCondition(),
 		DrugScheduleClassID:      optionalUUID(p.DrugScheduleClassID()),
 		PendingMakerKey:          pgconv.ZeroToNil(p.PendingMakerKey()),
+		OwnBrand:                 p.OwnBrand(),
 	}, nil
 }
 

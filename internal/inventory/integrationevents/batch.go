@@ -34,3 +34,32 @@ var (
 
 	_ = register(BatchFilledV1{})
 )
+
+// BatchCorrectedV1 — printed details of a batch that had not been reserved, sold or returned to its
+// maker were corrected. ChangedFields are the field codes changed (batch_number, expiry_date,
+// manufacture_date, mrp, manufacturer_name, manufacturing_licence_number). Consumers: none yet; the
+// outbox row is the audit trail of who corrected what and why.
+type BatchCorrectedV1 struct {
+	BatchID               uuid.UUID `json:"batch_id"`
+	ProductID             uuid.UUID `json:"product_id"`
+	TenantIDClaim         uuid.UUID `json:"tenant_id"`
+	ChangedFields         []string  `json:"changed_fields"`
+	Reason                string    `json:"reason"`
+	CorrectedByMembership uuid.UUID `json:"corrected_by_membership_id"`
+	OccurredAtUTC         time.Time `json:"occurred_at_utc"`
+}
+
+// Topic returns the canonical wire alias.
+func (BatchCorrectedV1) Topic() string { return "inventory.batch_corrected.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e BatchCorrectedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e BatchCorrectedV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_ TenantScoped = BatchCorrectedV1{}
+
+	_ = register(BatchCorrectedV1{})
+)

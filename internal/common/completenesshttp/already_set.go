@@ -22,13 +22,34 @@ func WriteAlreadySet(w http.ResponseWriter, err error, wire map[string]string) b
 	if !ok {
 		return false
 	}
-	members := make(map[string][]string, len(set.Fields))
-	for _, f := range set.Fields {
+	writeFields(w, ErrCodeFieldAlreadySet, set.Fields, wire)
+	return true
+}
+
+// ErrCodeFieldNotSet is a correction of a field the record does not have (a blank one is filled);
+// errors names each such request member.
+const ErrCodeFieldNotSet = "field_not_set"
+
+// WriteNotSet answers 422 field_not_set when err is (or wraps) a [*completeness.NotSetError],
+// errors keyed as [WriteAlreadySet] keys them. It reports false and writes nothing for any other
+// error.
+func WriteNotSet(w http.ResponseWriter, err error, wire map[string]string) bool {
+	unset, ok := errors.AsType[*completeness.NotSetError](err)
+	if !ok {
+		return false
+	}
+	writeFields(w, ErrCodeFieldNotSet, unset.Fields, wire)
+	return true
+}
+
+// writeFields answers 422 with code, errors keyed by each field's request member.
+func writeFields(w http.ResponseWriter, code string, fields []string, wire map[string]string) {
+	members := make(map[string][]string, len(fields))
+	for _, f := range fields {
 		if name, renamed := wire[f]; renamed {
 			f = name
 		}
-		members[f] = []string{ErrCodeFieldAlreadySet}
+		members[f] = []string{code}
 	}
-	httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeFieldAlreadySet, members)
-	return true
+	httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, code, members)
 }
