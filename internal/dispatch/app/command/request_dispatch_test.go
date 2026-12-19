@@ -221,7 +221,12 @@ func (l *lockingRepo) Add(ctx context.Context, cn *consignmentnote.ConsignmentNo
 func (l *lockingRepo) GetByID(ctx context.Context, tID tenant.ID, id consignmentnote.ID) (*consignmentnote.ConsignmentNote, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.repo.GetByID(ctx, tID, id)
+	cn, err := l.repo.GetByID(ctx, tID, id)
+	if err != nil {
+		return nil, err
+	}
+	read := *cn // a copy, as the real repository hydrates: the fake's aggregate is mutated by UpdateByID
+	return &read, nil
 }
 
 func (l *lockingRepo) GetByOrderID(ctx context.Context, tID tenant.ID, o consignmentnote.OrderID) (*consignmentnote.ConsignmentNote, error) {
