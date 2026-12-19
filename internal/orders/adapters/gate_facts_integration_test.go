@@ -13,8 +13,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
+	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 )
 
 // bounded is the books' context with the test's time limit.
@@ -133,4 +137,36 @@ func TestOrderRead_BouncedChequeTokenIsNotPaid(t *testing.T) {
 
 	b.bounceCleared(id)
 	require.Equal(t, &query.AdvanceView{Mode: "any_amount", RequiredPaise: 1}, b.orderRead(o).Advance)
+}
+
+// The advance rule counts money paid on the invoice by any route: a bill with no token on it, paid by an ordinary receipt.
+func TestGateFacts_AdvanceCountsMoneyPaidOnTheInvoice(t *testing.T) {
+	// arch-test:serial — integration: its own company's books on the shared database
+	b := newMoneyBooks(t)
+	b.ctx = bounded(t, b.ctx)
+	b.storePayment(1, func(p *commercepolicy.Payment) {
+		p.AdvanceMode, p.AdvanceValue = commercepolicy.AdvanceFixed, 2_000
+		p.DispatchGate = commercepolicy.DispatchGateAdvanceMet
+	})
+	lead := "77777777-7777-4777-8777-777777777777"
+	// confirmed on a token of 3,000, which is cancelled once the order is billed
+	o, token := b.heldTokenOn(b.newOrder(lead))
+	o = b.reload(o, func(o *order.Order) error {
+		return o.Confirm(order.ConfirmInput{Actor: b.actor, Now: nowUTC(), ReservationRequestID: "88888888-8888-4888-8888-888888888888",
+			AdvanceRequiredPaise: 2_000, AdvancePaidPaise: 3_000})
+	}, b.packed)
+	inv := b.issue(o, nowUTC(), invoice.Issuer{MembershipID: b.actor})
+	require.NoError(t, b.openReceivable(b.tx, o, inv))
+	require.NoError(t, b.cancelReceipt(b.tx).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, ReceiptID: token, Reason: "entered by mistake"}))
+	require.False(t, b.gateFacts(o).DispatchGate().Met)
+
+	_, err := b.recordReceipt().Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, CustomerLeadID: lead, AmountPaise: 2_000, Method: string(payment.MethodUPI),
+		Applications: []creditapplication.Line{toInvoice(inv, 2_000)}})
+	require.NoError(t, err)
+
+	got := b.gateFacts(o)
+	require.Equal(t, int64(2_000), got.InvoicePaidPaise)
+	require.True(t, got.DispatchGate().Met)
 }

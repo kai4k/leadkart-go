@@ -78,6 +78,7 @@ func (g *GateFacts) read(ctx context.Context, tid tenant.ID, o *order.Order, f *
 			return err
 		default:
 			f.OutstandingPaise = &r.OutstandingPaise
+			f.InvoicePaidPaise = max(r.ReceivedPaise+r.AppliedInPaise-r.AppliedOutPaise, 0)
 		}
 	}
 	f.ChequesInHandPaise, err = g.chequeShare(ctx, tid, o.ID())

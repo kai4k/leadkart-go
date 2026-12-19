@@ -88,6 +88,9 @@ type GateFacts struct {
 	AdvanceRequiredPaise int64
 	// AdvancePaidPaise is the live money on the order's token.
 	AdvancePaidPaise int64
+	// InvoicePaidPaise is the money paid on the order's invoice by any route (payments net of returns and refunds, plus
+	// customer credit set against it, less its own credit used elsewhere); 0 while its receivable is not open.
+	InvoicePaidPaise int64
 	Waived           bool
 	// OutstandingPaise is what the order's invoice still owes, nil while its receivable is not open.
 	OutstandingPaise *int64

@@ -30,7 +30,8 @@ func (in GateFacts) DispatchGate() GateAnswer {
 	}
 	switch rule {
 	case commercepolicy.DispatchGateAdvanceMet:
-		a.NeededPaise, a.CountedPaise = in.AdvanceRequiredPaise, in.AdvancePaidPaise+cheques
+		// money on the invoice by any route counts: the token is part of it once invoiced, so take the larger, never the sum
+		a.NeededPaise, a.CountedPaise = in.AdvanceRequiredPaise, max(in.AdvancePaidPaise, in.InvoicePaidPaise)+cheques
 		a.Met = in.Waived || a.CountedPaise >= a.NeededPaise
 	case commercepolicy.DispatchGateFullPay:
 		a.CountedPaise = cheques
