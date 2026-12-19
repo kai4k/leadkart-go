@@ -2,7 +2,7 @@
 
 -- name: InsertUnverifiedContact :exec
 INSERT INTO platform.unverified_contacts (
-    id, state, rejection_reason,
+    id, state, rejection_reason, rejection_reason_code,
     busy_callback_at, busy_callback_end_at, platform_lead_id,
     contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
     has_drug_licence, has_gst, gst_number, has_pan, pan_number,
@@ -10,9 +10,9 @@ INSERT INTO platform.unverified_contacts (
     order_value, buy_timeline,
     created_at, created_by_membership_id,
     verified_at, verified_by_membership_id,
-    rejected_at, rejected_by_membership_id
+    rejected_at, rejected_by_membership_id, upload_id
 ) VALUES (
-    $1, $2, $3,
+    $1, $2, $3, $32,
     $4, $5, $6,
     $7, $8, $9, $10, $11, $12, $13, $14,
     $15, $16, $17, $18, $19,
@@ -20,13 +20,14 @@ INSERT INTO platform.unverified_contacts (
     $24, $25,
     $26, $27,
     $28, $29,
-    $30, $31
+    $30, $31, $33
 );
 
 -- name: UpdateUnverifiedContact :exec
 UPDATE platform.unverified_contacts SET
     state                     = $2,
     rejection_reason          = $3,
+    rejection_reason_code     = $30,
     busy_callback_at          = $4,
     busy_callback_end_at      = $5,
     platform_lead_id          = $6,
@@ -50,7 +51,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key
+       contact_name_key, city_key, rejection_reason_code, upload_id
 FROM   platform.unverified_contacts
 WHERE  id = $1;
 
@@ -66,12 +67,12 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key
+       contact_name_key, city_key, rejection_reason_code, upload_id
 FROM   platform.unverified_contacts
 WHERE  id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: ListContactCallsNewest :many
-SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id, consent_given
 FROM   platform.verification_calls
 WHERE  contact_id = sqlc.arg(contact_id)::uuid
 AND    (logged_at, id) < (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
@@ -79,7 +80,7 @@ ORDER  BY logged_at DESC, id DESC
 LIMIT  sqlc.arg(page_size);
 
 -- name: ListContactCallsOldest :many
-SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id
+SELECT id, contact_id, outcome_code, notes, callback_window_start_at, callback_window_end_at, logged_at, logged_by_membership_id, consent_given
 FROM   platform.verification_calls
 WHERE  contact_id = sqlc.arg(contact_id)::uuid
 AND    (logged_at, id) > (sqlc.arg(cursor_time)::timestamptz, sqlc.arg(cursor_id)::uuid)
@@ -146,7 +147,7 @@ SELECT id, state, rejection_reason,
        created_at, created_by_membership_id,
        verified_at, verified_by_membership_id,
        rejected_at, rejected_by_membership_id,
-       contact_name_key, city_key
+       contact_name_key, city_key, rejection_reason_code, upload_id
 FROM   platform.unverified_contacts
 WHERE  id = $1
 FOR UPDATE;

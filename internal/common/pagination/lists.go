@@ -63,6 +63,8 @@ const (
 	ListPlatformPurchases        = "platform.purchases"
 	ListPlatformContactCalls     = "platform.contact_calls"
 	ListPlatformWalletEntries    = "platform.wallet_entries"
+	ListPlatformCatalogueLeads   = "platform.catalogue_leads"
+	ListPlatformContactUploads   = "platform.contact_uploads"
 	// purchase
 	ListPurchaseOrders        = "purchase.orders"
 	ListPurchaseReceipts      = "purchase.receipts"

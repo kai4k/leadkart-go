@@ -27,7 +27,7 @@ func ownerConn(t *testing.T) *pgx.Conn {
 
 // contactCopyColumns are the columns of a contact a bulk copy writes: every one but the generated name and city keys, which Postgres
 // computes.
-const contactCopyColumns = `id, state, rejection_reason, busy_callback_at, busy_callback_end_at, platform_lead_id, contact_name, mobile_e164, email,
+const contactCopyColumns = `id, state, rejection_reason, rejection_reason_code, busy_callback_at, busy_callback_end_at, platform_lead_id, contact_name, mobile_e164, email,
 	pincode, city, district, state_geo, street, has_drug_licence, has_gst, gst_number, has_pan, pan_number, business_type, medicine_system,
 	product_ranges, dosage_forms, order_value, buy_timeline, created_at, created_by_membership_id, verified_at, verified_by_membership_id,
 	rejected_at, rejected_by_membership_id`
@@ -45,7 +45,7 @@ func bulkLeadStatements(n int) []string {
 		fmt.Sprintf(`INSERT INTO platform.platform_leads (%s)
 		   SELECT %s FROM (SELECT (jsonb_populate_record(NULL::platform.platform_leads, to_jsonb(t) || jsonb_build_object(
 		     'id', md5('l-' || g)::uuid, 'source_contact_id', md5('c-' || g)::uuid,
-		     'mobile_e164', '+9199' || lpad(g::text, 8, '0'), 'phone_key', NULL,
+		     'mobile_e164', '+9199' || lpad(g::text, 8, '0'),
 		     'listing_state', CASE WHEN g %% 10 = 0 THEN 'unlisted' ELSE 'listed' END,
 		     'sale_limit', CASE g %% 8 WHEN 0 THEN 1 WHEN 1 THEN 5 WHEN 2 THEN 5 ELSE 3 END,
 		     'purchase_count', CASE WHEN g %% 10 BETWEEN 1 AND 3 THEN (CASE g %% 8 WHEN 0 THEN 1 WHEN 1 THEN 5 WHEN 2 THEN 5 ELSE 3 END)
@@ -98,5 +98,5 @@ func containsDollarOne(s string) bool {
 const leadCopyColumns = `id, source_contact_id, contact_name, mobile_e164, email, pincode, city, district, state_geo, street, has_drug_licence, has_gst,
 	gst_number, gst_verified, has_pan, pan_number, business_type, medicine_system, product_ranges, dosage_forms, order_value, buy_timeline,
 	verified_at, verified_by_membership_id, created_at, tier, sale_limit, listing_state, base_price_paisa, price_override_paisa, purchase_count,
-	current_price_paisa, order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason, phone_key,
+	current_price_paisa, order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note, unlisted_reason,
 	search_tokens, version, masked_name, masked_pincode, dnc_version, dnc_on`

@@ -203,3 +203,8 @@ func NewActiveMembers(tx *pg.Transactor) ActiveMembers {
 func NewLeadConvertedRecipients(tx *pg.Transactor, tree *identityadapters.ReportingTreePG) LeadConvertedRecipients {
 	return LeadConvertedRecipients{Owners: NewLeadOwner(tx), Managers: tree, Active: NewActiveMembers(tx)}
 }
+
+// NewMarketplaceAlertRecipients binds the lead allowance alert addressees to Identity's holders.
+func NewMarketplaceAlertRecipients(tx *pg.Transactor) MarketplaceAlertRecipients {
+	return MarketplaceAlertRecipients{Holders: activeHolders(tx)}
+}

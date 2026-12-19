@@ -309,3 +309,41 @@ func TestFromDomainEvent_BulkConvertedAndLostCarryTheBatch(t *testing.T) {
 		t.Fatalf("lost batch = %s", got)
 	}
 }
+
+func TestMapping_RegisteredCarriesThePurchase(t *testing.T) {
+	t.Parallel()
+	purchase := uuid.MustParse("01923400-0000-7000-8000-000000000009")
+	e := registered(leadID, crmlead.RegisteredPurchased, nil)
+	e.PurchaseID = purchase.String()
+	got, err := integrationevents.FromDomainEvent(e)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if item := got.(integrationevents.LeadsRegisteredV1).Items[0]; item.PurchaseID != purchase {
+		t.Fatalf("item: %+v", item)
+	}
+	// No purchase: it is left off the wire.
+	got, err = integrationevents.FromDomainEvent(registered(leadID, crmlead.RegisteredImport, &bulkimport.Origin{}))
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if it := got.(integrationevents.LeadsRegisteredV1).Items[0]; it.PurchaseID != uuid.Nil {
+		t.Fatalf("item: %+v", it)
+	}
+}
+
+func TestMapping_PurchaseAttachedV1(t *testing.T) {
+	t.Parallel()
+	purchase := uuid.MustParse("01923400-0000-7000-8000-00000000000a")
+	platformLead := uuid.MustParse("01923400-0000-7000-8000-00000000000b")
+	got, err := integrationevents.FromDomainEvent(crmlead.PurchaseAttachedEvent{
+		LeadID: crmlead.ID(leadID.String()), TenantID: tenant.ID(tenantID.String()),
+		PurchaseID: purchase.String(), PlatformLeadID: platformLead.String(), At: at})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	v1, ok := got.(integrationevents.CrmPurchaseAttachedV1)
+	if !ok || v1.Topic() != "crm.purchase_attached.v1" || v1.LeadID != leadID || v1.PurchaseID != purchase || v1.PlatformLeadID != platformLead {
+		t.Fatalf("event: %T %+v", got, got)
+	}
+}

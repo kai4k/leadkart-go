@@ -1,7 +1,11 @@
 package subscribers_test
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory/assignmenthistorytest"
 	"slices"
 	"testing"
 	"time"
@@ -55,7 +59,7 @@ func validEvent(tenantID string, purchase string) platformevents.LeadPurchasedV1
 func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, leads, assignmenthistorytest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, everyoneCurrent{}, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -74,7 +78,7 @@ func TestPurchasedLeadIngestor_HappyPath(t *testing.T) {
 func TestPurchasedLeadIngestor_IdempotentOnReplay(t *testing.T) {
 	t.Parallel()
 	leads := crmleadtest.NewFakeRepository()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(leads, leads, assignmenthistorytest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, everyoneCurrent{}, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }))
 	tenantID := uuid.NewString()
 	purchase := uuid.NewString()
 	evt := validEvent(tenantID, purchase)
@@ -169,9 +173,17 @@ func TestLeadPurchasedV1_FrozenWireContract(t *testing.T) {
 // unique uq_crm_leads_source_purchase holds it, crm/adapters TestH9_DoubleDeliveryIdempotent).
 func TestPurchasedLeadIngestor_IsReplaySafe(t *testing.T) {
 	t.Parallel()
-	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(crmleadtest.NewFakeRepository(), time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }))
+	fakeLeads := crmleadtest.NewFakeRepository()
+	h := subscribers.NewPurchasedLeadIngestor(command.NewIngestPurchasedLeadHandler(fakeLeads, fakeLeads, assignmenthistorytest.NewFakeRepository(), crmleadtest.InlineTenantUoW{}, everyoneCurrent{}, time.Now, func() crmlead.ID { return crmlead.ID(uuid.NewString()) }, func() assignmenthistory.ID { return assignmenthistory.ID(uuid.NewString()) }))
 	names := messaging.ReplaySafeHandlerNames(subscribers.Handlers(h, nil, nil))
 	if !slices.Contains(names, subscribers.HandlerIngestLeadPurchased) {
 		t.Fatalf("replay-safe handlers %v, want %s", names, subscribers.HandlerIngestLeadPurchased)
 	}
+}
+
+// everyoneCurrent is a member directory in which nobody has left.
+type everyoneCurrent struct{}
+
+func (everyoneCurrent) IsCurrentMember(context.Context, tenancy.ID, string) (bool, error) {
+	return true, nil
 }

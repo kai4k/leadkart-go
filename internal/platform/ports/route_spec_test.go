@@ -20,7 +20,7 @@ import (
 
 // platformCodeRoutesPaths are the files whose mux.Handle patterns this gate reads: the platform group and the
 // company-side marketplace and wallet groups (tenant plane, design call 3).
-var platformCodeRoutesPaths = []string{"http.go", "marketplace_http.go", "wallet_http.go"}
+var platformCodeRoutesPaths = []string{"http.go", "marketplace_http.go", "wallet_http.go", "upload_http.go"}
 
 const platformSpecPath = "../../../api/openapi.yaml"
 
@@ -30,6 +30,7 @@ const platformSpecPath = "../../../api/openapi.yaml"
 // New sub-resource = append here AND add the spec entry; the gate enforces both.
 var platformOwnedPrefixes = []string{
 	"/api/v1/platform/unverified-contacts",
+	"/api/v1/platform/contact-uploads",
 	"/api/v1/marketplace/",
 	"/api/v1/lead-wallet",
 	"/api/v1/platform/lead-credits",

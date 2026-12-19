@@ -19,23 +19,26 @@ var ErrContactNotFound = errors.New("query: contact not found")
 // it became.
 type ContactDetail struct {
 	UnverifiedContactView
-	RejectionReason  string
-	Email            string
-	Pincode          string
-	District         string
-	Street           string
-	HasDrugLicence   bool
-	HasGst           bool
-	GstNumber        string
-	HasPan           bool
-	PanNumber        string
-	BusinessType     string
-	MedicineSystem   string
-	ProductRanges    []string
-	DosageForms      []string
-	OrderValue       string
-	BuyTimeline      string
-	PlatformLeadID   string
+	RejectionReason     string
+	RejectionReasonCode string
+	Email               string
+	Pincode             string
+	District            string
+	Street              string
+	HasDrugLicence      bool
+	HasGst              bool
+	GstNumber           string
+	HasPan              bool
+	PanNumber           string
+	BusinessType        string
+	MedicineSystem      string
+	ProductRanges       []string
+	DosageForms         []string
+	OrderValue          string
+	BuyTimeline         string
+	PlatformLeadID      string
+	// Publishing is true while the contact has the id of a lead the publish step has not written yet.
+	Publishing       bool
 	VerifiedAt       *time.Time
 	RejectedAt       *time.Time
 	DoNotContactMark ContactDNC
@@ -61,6 +64,8 @@ type ContactCall struct {
 	CallbackEndAt      *time.Time
 	LoggedAt           time.Time
 	LoggedByMembership string
+	// ConsentGiven is the call's answer to the consent question; nil when it did not ask.
+	ConsentGiven *bool
 }
 
 // SortCallLoggedAt is the sort key of a contact's calls (its OpenAPI enum values are "logged_at:desc" and "logged_at:asc").

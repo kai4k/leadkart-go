@@ -126,3 +126,24 @@ func TestNew_RejectsZeroFields(t *testing.T) {
 		})
 	}
 }
+
+// A call may record the one consent question (D9 trimmed): yes, no, or not asked at all.
+func TestRecordConsent_KeepsTheAnswerAndIsAskedOnce(t *testing.T) {
+	t.Parallel()
+	c, err := verificationcall.New(callID, contactID, verificationcall.OutcomeVerified, "", time.Time{}, time.Time{}, agentID, now)
+	if err != nil {
+		t.Fatalf("unexpected: %v", err)
+	}
+	if c.ConsentGiven() != nil {
+		t.Fatalf("a call that did not ask holds no answer, got %v", *c.ConsentGiven())
+	}
+	if err := c.RecordConsent(false); err != nil {
+		t.Fatalf("RecordConsent: %v", err)
+	}
+	if got := c.ConsentGiven(); got == nil || *got {
+		t.Fatalf("consent = %v, want a recorded no", got)
+	}
+	if err := c.RecordConsent(true); !errors.Is(err, verificationcall.ErrInvalid) {
+		t.Fatalf("answering twice: %v, want ErrInvalid", err)
+	}
+}

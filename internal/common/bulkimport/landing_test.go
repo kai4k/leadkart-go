@@ -23,11 +23,11 @@ func TestLandingCodes_WireValues(t *testing.T) {
 	}
 }
 
-// The workbook kinds land per row; users keeps the all-or-nothing contract (ADR 0081).
+// The workbook kinds land per row; users and the platform's contact upload keep the all-or-nothing contract (ADR 0081).
 func TestKind_LandsPerRow(t *testing.T) {
 	t.Parallel()
 	for _, k := range bulkimport.Kinds() {
-		want := k != bulkimport.KindUsers
+		want := k != bulkimport.KindUsers && k != bulkimport.KindPlatformContacts
 		require.Equal(t, want, k.LandsPerRow(), k)
 	}
 	require.False(t, bulkimport.Kind("orders").LandsPerRow())

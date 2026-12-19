@@ -104,6 +104,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/crm/reminders/{reminderId}/sent", manage(handleMarkReminderSent(log, a)))
 	mux.Handle("POST /api/v1/crm/reminders/{reminderId}/cancel", manage(handleCancelReminder(log, a)))
 	mux.Handle("POST /api/v1/crm/reminders/{reminderId}/reschedule", manage(handleRescheduleReminder(log, a)))
+
+	// Distribution rules (marketplace 2.11): the company's rules for who a new lead goes to.
+	mux.Handle("GET /api/v1/crm/distribution-rules", authn.RequireAnyPermission(verifier, stampValidator, permission.IdentityPermissions.Crm.DistributionRules.Manage, permission.IdentityPermissions.Crm.Leads.Assign)(handleGetDistributionRules(log, a)))
+	mux.Handle("PUT /api/v1/crm/distribution-rules", authn.RequirePermission(verifier, stampValidator, permission.IdentityPermissions.Crm.DistributionRules.Manage)(handleSetDistributionRules(log, a)))
 }
 
 // noAssignee is a membership id no lead or reminder can carry; a restricted

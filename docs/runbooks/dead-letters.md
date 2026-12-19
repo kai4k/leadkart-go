@@ -185,6 +185,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
   version and announces it), then adds the GST rates the company uses under GST rates.
 - **Tell:** the company administrator, before they raise their first order.
 
+### crm.subscribers.AssignRoutedLead
+
+- **Does:** on `crm.lead_routed.v1`, gives the lead to the member the company's distribution rules chose, if it is still nobody's.
+- **Missed:** the lead stays in the company's pool although the rules named a member for it (its pick is recorded, so it is not routed again).
+- **Check:** `SELECT p.lead_id, p.member FROM crm.distribution_picks p JOIN crm.crm_leads l ON l.id = p.lead_id AND l.tenant_id = p.tenant_id WHERE p.member IS NOT NULL AND l.assignee_membership_id IS NULL;` (a row: missed).
+- **Remedy:** a manager assigns the lead on its page (or in bulk); do not replay the event, a lead returned to the pool since must not go back to an old pick.
+- **Tell:** the managers of the company, if more than a few leads were missed.
+
 ### crm.subscribers.CreateCallbackReminder
 
 - **Does:** on `crm.call_logged.v1` with a callback window, creates the pending callback reminder for the lead.
@@ -354,6 +362,14 @@ other placeholders come from the dead letter's event (see "How to read a dead le
 - **Missed:** one notice.
 - **Check:** `SELECT p.reorder_level, coalesce(sum(b.quantity_on_hand), 0) AS on_hand FROM inventory.products p LEFT JOIN inventory.batches b ON b.tenant_id = p.tenant_id AND b.product_id = p.id WHERE p.tenant_id = '<tenant>' AND p.id = '<product_id>' GROUP BY p.reorder_level;`
 - **Remedy:** none needed: the next stock movement or scan below the level raises it again.
+- **Tell:** nobody.
+
+### notifications.subscribers.MarketplaceAllowanceAlert
+
+- **Does:** on `platform.lead_purchase_charged.v1`, tells the company's buyers and administrators the free lead allowance is running low or used up, or the day's cap is reached.
+- **Missed:** one notice; the wallet page still shows the true figures.
+- **Check:** `SELECT allowance_used, allowance_total FROM platform.lead_accounts WHERE tenant_id = '<tenant>';` (the allowance at or under a fifth left, and no `marketplace_allowance` notice for the company: missed).
+- **Remedy:** none needed: the next charge says it again only at its own line; the wallet page is the source of truth.
 - **Tell:** nobody.
 
 ### notifications.subscribers.PurchaseBillDue

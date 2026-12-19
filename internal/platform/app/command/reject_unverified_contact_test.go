@@ -31,6 +31,7 @@ func TestRejectUnverifiedContact_HappyPath(t *testing.T) {
 	h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
 	err = h.Handle(t.Context(), command.RejectUnverifiedContactCommand{
 		ContactID:  cID,
+		ReasonCode: unverifiedcontact.ReasonOther,
 		Reason:     "Obvious test data",
 		RejectedBy: agentID,
 	})
@@ -57,6 +58,7 @@ func TestRejectUnverifiedContact_ContactNotFound(t *testing.T) {
 
 	err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{
 		ContactID:  unverifiedcontact.ID("01900000-0000-7000-8000-000000000999"),
+		ReasonCode: unverifiedcontact.ReasonOther,
 		Reason:     "anything",
 		RejectedBy: unverifiedcontact.MembershipID(ids.NewV7().String()),
 	})
@@ -89,6 +91,7 @@ func TestRejectUnverifiedContact_FromInCallState(t *testing.T) {
 	h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
 	err = h.Handle(t.Context(), command.RejectUnverifiedContactCommand{
 		ContactID:  cID,
+		ReasonCode: unverifiedcontact.ReasonOther,
 		Reason:     "Customer not interested",
 		RejectedBy: agentID,
 	})
@@ -119,11 +122,37 @@ func TestRejectUnverifiedContact_ANewContactMarkedDoNotContact(t *testing.T) {
 	markNumber(t, contacts, cID, agentID)
 
 	h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
-	if err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: cID, Reason: "wrong number", RejectedBy: agentID}); err != nil {
+	if err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: cID, ReasonCode: unverifiedcontact.ReasonWrongNumber, Reason: "wrong number", RejectedBy: agentID}); err != nil {
 		t.Fatalf("handle = %v, want the marked contact rejected", err)
 	}
 	loaded, _ := contacts.GetByID(t.Context(), cID)
 	if loaded.State() != unverifiedcontact.StateRejected || !loaded.DoNotContact().On {
 		t.Errorf("state = %q, mark on = %v; want rejected with the mark kept", loaded.State(), loaded.DoNotContact().On)
+	}
+}
+
+// A rejection names its reason from the closed set; one outside it is refused and the contact stays open.
+func TestReject_ReasonCodeClosedSet(t *testing.T) {
+	t.Parallel()
+	for _, code := range unverifiedcontact.ReasonCodes() {
+		contacts := platformtest.NewFakeUnverifiedContactRepository()
+		cID, agentID := seedNewContact(t, contacts)
+		h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
+		if err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: cID, ReasonCode: code, Reason: "typed words", RejectedBy: agentID}); err != nil {
+			t.Fatalf("code %q: %v", code, err)
+		}
+		if c, _ := contacts.GetByID(t.Context(), cID); c.RejectionReasonCode() != code {
+			t.Errorf("stored code %q, want %q", c.RejectionReasonCode(), code)
+		}
+	}
+	contacts := platformtest.NewFakeUnverifiedContactRepository()
+	cID, agentID := seedNewContact(t, contacts)
+	h := command.NewRejectUnverifiedContactHandler(contacts, nowFunc)
+	err := h.Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: cID, ReasonCode: "made_up", Reason: "x", RejectedBy: agentID})
+	if !errors.Is(err, unverifiedcontact.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+	if c, _ := contacts.GetByID(t.Context(), cID); c.State() != unverifiedcontact.StateNew {
+		t.Errorf("a refused reject left the contact %q", c.State())
 	}
 }

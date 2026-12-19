@@ -53,6 +53,8 @@ type LogVerificationCallRequest struct {
 	Notes                 string    `json:"notes,omitzero"`
 	CallbackWindowStartAt time.Time `json:"callback_window_start_at,omitzero"`
 	CallbackWindowEndAt   time.Time `json:"callback_window_end_at,omitzero"`
+	// ConsentGiven answers the one consent question; omit it when the call did not ask.
+	ConsentGiven *bool `json:"consent_given,omitzero"`
 }
 
 // LogVerificationCallResponse — 201 body, call ID.
@@ -60,17 +62,20 @@ type LogVerificationCallResponse struct {
 	CallID string `json:"call_id"`
 }
 
-// VerifyUnverifiedContactRequest — empty body (intent comes from URL).
-type VerifyUnverifiedContactRequest struct{}
-
-// VerifyUnverifiedContactResponse — 201 body, new PlatformLead ID.
-type VerifyUnverifiedContactResponse struct {
-	PlatformLeadID string `json:"platform_lead_id"`
+// VerifyUnverifiedContactRequest is the POST .../{id}/verify body: what the lead is published with. Consent is required.
+type VerifyUnverifiedContactRequest struct {
+	Tier               string `json:"tier"`
+	SaleLimit          *int   `json:"sale_limit,omitzero"`
+	PriceOverridePaisa *int64 `json:"price_override_paisa,omitzero"`
+	GstVerified        bool   `json:"gst_verified"`
+	ConsentGiven       bool   `json:"consent_given"`
+	PublicNote         string `json:"public_note,omitzero"`
 }
 
-// RejectUnverifiedContactRequest carries the audit reason.
+// RejectUnverifiedContactRequest carries the closed-set reason code and the words staff typed.
 type RejectUnverifiedContactRequest struct {
-	Reason string `json:"reason"`
+	ReasonCode string `json:"reason_code"`
+	Reason     string `json:"reason"`
 }
 
 // UnverifiedContactDto is the GET /unverified-contacts wire shape.
@@ -124,7 +129,11 @@ type DoNotContactDto struct {
 // contact became (null until verified).
 type ContactDetailDto struct {
 	UnverifiedContactDto
-	RejectionReason  string             `json:"rejection_reason"`
+	RejectionReason string `json:"rejection_reason"`
+	// RejectionReasonCode is the closed-set reason a rejected contact carries; empty otherwise.
+	RejectionReasonCode string `json:"rejection_reason_code"`
+	// Publishing is true while the verified contact has the id of a lead that is not yet written (the publish step runs by event).
+	Publishing       bool               `json:"publishing"`
 	Email            string             `json:"email"`
 	Pincode          string             `json:"pincode"`
 	District         string             `json:"district"`
@@ -164,6 +173,8 @@ type VerificationCallDto struct {
 	CallbackWindow       *CallbackWindowDto `json:"callback_window"`
 	LoggedAt             time.Time          `json:"logged_at"`
 	LoggedByMembershipID string             `json:"logged_by_membership_id"`
+	// ConsentGiven is the call's answer to the consent question; null when it did not ask.
+	ConsentGiven *bool `json:"consent_given"`
 }
 
 // ListContactCallsResponse is the cursor-paginated envelope of a contact's calls.
@@ -180,6 +191,9 @@ type ListContactCallsResponse struct {
 // The price is the lead's (ADR 0065 dynamic pricing); the client proposes no amount.
 type RequestPurchaseBody struct {
 	LeadID string `json:"lead_id"`
+	// AssignToMembershipID is the member who receives the lead in the CRM once it is bought; empty leaves it in the company's pool.
+	// Naming anyone but the buyer needs crm.leads.assign, and the member must be one the buyer may assign to.
+	AssignToMembershipID string `json:"assign_to_membership_id,omitzero"`
 }
 
 // PurchaseLeadDto is the lead of a purchase as its buyer sees it: the name masked, the place, the tier. It is null once the
@@ -279,8 +293,7 @@ type QuoteDto struct {
 
 // MarketplaceLeadDto is a lead as a company that has not bought it sees it (GET /marketplace/leads): the name and the
 // pincode masked, the place, the facts staff verified, what it would cost and how many companies hold it. No email,
-// mobile, GSTIN, PAN, street or full pincode is in it, and none is read to build it. `in_crm` is not here yet: it follows
-// when the CRM reports the numbers a company holds (Task 12).
+// mobile, GSTIN, PAN, street or full pincode is in it, and none is read to build it. Nothing in it depends on the buyer's CRM.
 type MarketplaceLeadDto struct {
 	ID             string    `json:"id"`
 	MaskedName     string    `json:"masked_name"`

@@ -44,6 +44,25 @@ func FromDomainEvent(d any) (Event, error) {
 	case crmlead.Registered:
 		return leadsRegistered(e)
 
+	case crmlead.PurchaseAttachedEvent:
+		leadID, err := parseUUID("lead_id", e.LeadID.String())
+		if err != nil {
+			return nil, err
+		}
+		tenantID, err := parseUUID("tenant_id", e.TenantID.String())
+		if err != nil {
+			return nil, err
+		}
+		purchaseID, err := parseUUID("purchase_id", e.PurchaseID)
+		if err != nil {
+			return nil, err
+		}
+		platformLeadID, err := parseUUID("platform_lead_id", e.PlatformLeadID)
+		if err != nil {
+			return nil, err
+		}
+		return CrmPurchaseAttachedV1{TenantIDClaim: tenantID, PurchaseID: purchaseID, PlatformLeadID: platformLeadID, LeadID: leadID, OccurredAtUTC: e.At.UTC()}, nil
+
 	case crmlead.AssignedEvent:
 		leadID, err := parseUUID("lead_id", e.LeadID.String())
 		if err != nil {
@@ -500,6 +519,11 @@ func leadsRegistered(e crmlead.Registered) (Event, error) {
 	item := RegisteredLead{LeadID: leadID, Stage: e.Stage.String()}
 	if e.Assignee != "" {
 		if item.Assignee, err = parseUUID("assignee", e.Assignee); err != nil {
+			return nil, err
+		}
+	}
+	if e.PurchaseID != "" {
+		if item.PurchaseID, err = parseUUID("purchase_id", e.PurchaseID); err != nil {
 			return nil, err
 		}
 	}

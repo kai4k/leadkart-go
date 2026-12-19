@@ -43,8 +43,10 @@ type Registered struct {
 	Source   RegisteredSource
 	Origin   *bulkimport.Origin
 	Stage    Stage
-	Assignee string // a lead is registered unassigned: CreateLead's assignment follows as crm.lead_assigned.v1 in the same write
-	At       time.Time
+	Assignee string // empty for a lead registered unassigned; set for a bought lead the buyer handed to a member (the assignment still follows as crm.lead_assigned.v1 in the same write)
+	// PurchaseID is the purchase a bought lead came from; empty otherwise.
+	PurchaseID string
+	At         time.Time
 }
 
 func (Registered) isCrmLeadEvent() {}

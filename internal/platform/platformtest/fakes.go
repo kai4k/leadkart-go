@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/platform/app/query"
+	"github.com/leadkart/leadkart-go/internal/platform/domain/contactupload/contactuploadtest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/donotcontact/donotcontacttest"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount/leadaccounttest"
@@ -194,10 +195,13 @@ func (f *FakeOutbox) Snapshot() func() {
 // FakeMarketplace is the marketplace browse and lead read models over fixed rows: it answers the rows it holds (at most
 // limit) whatever the sort, filter and cursor, and keeps the last call so a test can see what the port asked for.
 type FakeMarketplace struct {
-	mu       sync.Mutex
-	Leads    []query.MarketplaceLead
-	Details  map[platformlead.ID]query.MarketplaceLeadDetail
-	LastCall FakeBrowseCall
+	mu      sync.Mutex
+	Leads   []query.MarketplaceLead
+	Details map[platformlead.ID]query.MarketplaceLeadDetail
+	// DetailReads counts the full detail reads, Probes the light existence reads.
+	DetailReads int
+	Probes      int
+	LastCall    FakeBrowseCall
 }
 
 // FakeBrowseCall is what the last browse was asked.
@@ -217,6 +221,7 @@ func NewFakeMarketplace() *FakeMarketplace {
 var (
 	_ query.MarketplaceBrowser    = (*FakeMarketplace)(nil)
 	_ query.MarketplaceLeadGetter = (*FakeMarketplace)(nil)
+	_ query.MarketplaceLeadProber = (*FakeMarketplace)(nil)
 )
 
 // BrowseMarketplace answers the rows it holds.
@@ -231,11 +236,21 @@ func (f *FakeMarketplace) BrowseMarketplace(_ context.Context, tenant platformle
 func (f *FakeMarketplace) GetMarketplaceLead(_ context.Context, _ platformlead.TenantID, id platformlead.ID) (query.MarketplaceLeadDetail, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.DetailReads++
 	d, ok := f.Details[id]
 	if !ok {
 		return query.MarketplaceLeadDetail{}, platformlead.ErrNotFound
 	}
 	return d, nil
+}
+
+// MarketplaceLeadVisible answers whether it holds the lead's detail.
+func (f *FakeMarketplace) MarketplaceLeadVisible(_ context.Context, _ platformlead.TenantID, id platformlead.ID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Probes++
+	_, ok := f.Details[id]
+	return ok, nil
 }
 
 // ----- purchases and statement read model fakes -----------------------------
@@ -309,4 +324,12 @@ type FakeDoNotContactRepository = donotcontacttest.FakeRepository
 // are one store of marks, as the adapter's contacts read the register under the number's lock.
 func NewFakeDoNotContactRepository(contacts *FakeUnverifiedContactRepository) *FakeDoNotContactRepository {
 	return contacts.Numbers
+}
+
+// FakeContactUploadRepository aliases the canonical [contactuploadtest.FakeRepository].
+type FakeContactUploadRepository = contactuploadtest.FakeRepository
+
+// NewFakeContactUploadRepository forwards to the canonical constructor.
+func NewFakeContactUploadRepository() *FakeContactUploadRepository {
+	return contactuploadtest.NewFakeRepository()
 }

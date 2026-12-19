@@ -73,6 +73,11 @@ type Commands struct {
 	MarkReminderSent      command.MarkReminderSentHandler
 	CancelReminder        command.CancelReminderHandler
 	RescheduleReminder    command.RescheduleReminderHandler
+	// SetDistributionRules, RouteLead, AssignRoutedLead and CreateFirstCallReminder are the company's distribution rules (marketplace 2.11).
+	SetDistributionRules    command.SetDistributionRulesHandler
+	RouteLead               command.RouteLeadHandler
+	AssignRoutedLead        command.AssignRoutedLeadHandler
+	CreateFirstCallReminder command.CreateFirstCallReminderHandler
 	// ImportCustomers is the customers kind of the workbook importer (D5); nil until the composition root wires it,
 	// and an unwired CRM serves no such route.
 	ImportCustomers *command.ImportCustomersHandler
@@ -95,6 +100,8 @@ type Queries struct {
 	ListCallLogs          query.ListCallLogsHandler
 	// ListLeadNotes is a lead's append-only notes, newest first.
 	ListLeadNotes query.ListLeadNotesHandler
+	// GetDistributionRules is the company's distribution rules.
+	GetDistributionRules query.GetDistributionRulesHandler
 	// ListReminderAssignments is the trail of reminders following their lead (ADR 0076 W7).
 	ListReminderAssignments query.ListReminderAssignmentsHandler
 	// ListClosedLeadReminders is a lead's sent and cancelled reminders, newest closed first.

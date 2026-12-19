@@ -31,7 +31,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	dispatchapp "github.com/leadkart/leadkart-go/internal/dispatch/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -97,22 +96,37 @@ func newPlatformE2E(t *testing.T) platformE2E {
 	tiers := platformadapters.NewLeadTierReader(pool)
 	reader := platformadapters.NewUnverifiedContactReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
+	catalogue := platformadapters.NewCatalogueReader(pool, tx)
 	outboxEnq := platformadapters.NewOutboxEnqueuer()
+	uploads := platformadapters.NewContactUploadRepository(pool, tx)
 
+	requestPurchase := platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) })
+	getAccount := platformquery.NewGetLeadAccountHandler(accounts, now)
 	platformApp := platformapp.Application{
+		LeadTeam: newProductionHierarchyReader(tx),
+		Members:  newProductionHierarchyReader(tx),
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(pool, tx), tiers, outboxEnq, now, func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
-			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }),
+			RequestPurchase:         requestPurchase,
+			Checkout:                platformcommand.NewCheckoutHandler(requestPurchase, platformadapters.NewAccountCapacity(getAccount, pool, tx)),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
 			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
+			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, platformadapters.NewMobileRegistry(pool), now, func() unverifiedcontact.ID { return unverifiedcontact.ID(ids.NewV7().String()) }),
+			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
+			EditListing:             platformcommand.NewEditListingHandler(leads, tiers, now),
+			UnlistLead:              platformcommand.NewUnlistLeadHandler(leads, now),
+			RelistLead:              platformcommand.NewRelistLeadHandler(tx, contacts, platformadapters.NewMobileRegistry(pool), leads, now),
+			// staff re-verify an hour after the fixed clock verified the lead, so the lead has a newer time to move to
+			ReverifyContact: platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, func() time.Time { return now().Add(time.Hour) }, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
+			SetTier:         platformcommand.NewSetTierHandler(catalogue, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(reader, now),
@@ -120,18 +134,24 @@ func newPlatformE2E(t *testing.T) platformE2E {
 			ListContactCalls:       platformquery.NewListContactCallsHandler(reader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
 			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
-			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			LeadVisible:            platformquery.NewLeadVisibleHandler(browse),
+			GetLeadAccount:         getAccount,
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(platformadapters.NewLeadAccountReader(pool, tx), now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 			GetPurchase:            platformquery.NewGetPurchaseHandler(platformadapters.NewPurchaseReader(pool, tx), now),
 			ListPurchases:          platformquery.NewListPurchasesHandler(platformadapters.NewPurchaseReader(pool, tx), now),
 			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
+			ListUploads:            platformquery.NewListUploadsHandler(platformadapters.NewContactUploadReader(pool, tx)),
+			GetUpload:              platformquery.NewGetUploadHandler(platformadapters.NewContactUploadReader(pool, tx)),
+			ListCatalogue:          platformquery.NewListCatalogueHandler(catalogue),
+			GetCatalogueLead:       platformquery.NewGetCatalogueLeadHandler(catalogue),
+			GetTiers:               platformquery.NewGetTiersHandler(catalogue),
 		},
 	}
 
 	// the replay of X-Command-Id is the public chain's (idempotency middleware): the marketplace e2e tests exercise it
 	idem := idempotency.Middleware(idempotency.NewPostgresStore(pool), time.Now, 0, authn.IdempotencyCallerKeyer(wiring.Issuer), silentLogger())
-	srv := httptest.NewServer(idem(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, crmapp.Application{}, tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator)))
+	srv := httptest.NewServer(idem(newServer(silentLogger(), wiring.App, platformApp, inventoryapp.Application{}, wireCrm(depsOf(pool, now)), tasksapp.Application{}, dispatchapp.Application{}, ordersapp.Application{}, wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)), wiring.Issuer, wiring.StampValidator, withBulkImports(wiring.BulkImport))))
 	t.Cleanup(srv.Close)
 
 	return platformE2E{
@@ -191,6 +211,7 @@ func (f platformE2E) mintPlatformOperatorToken(t *testing.T) string {
 		permission.IdentityPermissions.Marketplace.Leads.Browse,
 		permission.IdentityPermissions.Marketplace.Leads.Purchase,
 		permission.IdentityPermissions.PlatformLeadEntitlements.Manage,
+		permission.IdentityPermissions.PlatformMarketplaceCatalogue.Manage,
 		permission.IdentityPermissions.Marketplace.Wallet.Read,
 	}, false)
 }
@@ -253,19 +274,9 @@ func TestE2E_Platform_FullFlow_CreateVerifyBrowsePurchase(t *testing.T) {
 		t.Fatalf("log call: status %d body %s", callResp.status, callResp.body)
 	}
 
-	// Step 3: Verify the contact → creates PlatformLead.
-	verifyResp := f.id.authedJSON(t, http.MethodPost,
-		"/api/v1/platform/unverified-contacts/"+created.ID+"/verify", opToken, nil)
-	if verifyResp.status != http.StatusCreated {
-		t.Fatalf("verify: status %d body %s", verifyResp.status, verifyResp.body)
-	}
-	var verified platformports.VerifyUnverifiedContactResponse
-	if err := json.Unmarshal(verifyResp.body, &verified); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if verified.PlatformLeadID == "" {
-		t.Fatal("PlatformLeadID missing")
-	}
+	// Step 3: Verify the contact → the worker step publishes the PlatformLead.
+	f.startPublishStep(t)
+	verified := struct{ PlatformLeadID string }{PlatformLeadID: f.verifyAndAwaitLead(t, opToken, created.ID)}
 
 	// Step 4: Buyer browses the marketplace.
 	browseResp := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", buyer.AccessToken, nil)

@@ -1,6 +1,8 @@
 -- Platform module — PlatformLead queries. Per ADR 0059 + ADR 0065 (multi-buyer).
 
--- name: InsertPlatformLead :exec
+-- name: InsertPlatformLead :execrows
+-- A conflict (the id, or the contact the lead is published from: uq_pl_source_contact) writes nothing and answers 0 rows: the
+-- publish of a contact is a replay (platformlead.ErrExists).
 INSERT INTO platform.platform_leads (
     id, source_contact_id, tier, sale_limit,
     contact_name, mobile_e164, email, pincode, city, district, state_geo, street,
@@ -10,7 +12,7 @@ INSERT INTO platform.platform_leads (
     verified_at, verified_by_membership_id, created_at,
     listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa,
     order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note,
-    phone_key, search_tokens, version, masked_name, masked_pincode,
+    search_tokens, version, masked_name, masked_pincode,
     dnc_version, dnc_on
 ) VALUES (
     $1, $2, $3, $4,
@@ -21,9 +23,10 @@ INSERT INTO platform.platform_leads (
     $25, $26, $27,
     $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37, $38,
-    $39, $40, $41, $42, $43,
-    $44, $45
-);
+    $39, $40, $41, $42,
+    $43, $44
+)
+ON CONFLICT DO NOTHING;
 
 -- name: UpdatePlatformLeadListing :exec
 -- Every mutable column of the lead row: the listing facts, the slots held, the GST check. The version moves with it.
@@ -57,3 +60,7 @@ SELECT id, source_contact_id, tier, sale_limit, listing_state, base_price_paisa,
 FROM   platform.platform_leads
 WHERE  id = $1
 FOR UPDATE;
+
+-- name: PlatformLeadExists :one
+-- Whether the lead a verified contact was given exists yet: the contact is "publishing" until the subscriber writes it.
+SELECT EXISTS (SELECT 1 FROM platform.platform_leads WHERE id = $1);

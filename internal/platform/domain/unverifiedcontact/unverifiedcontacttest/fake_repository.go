@@ -113,6 +113,8 @@ func (r *FakeRepository) Snapshot() func() {
 			Form:                   v.Form(),
 			State:                  v.State(),
 			RejectionReason:        v.RejectionReason(),
+			RejectionReasonCode:    v.RejectionReasonCode(),
+			UploadID:               v.UploadID(),
 			BusyCallbackAt:         v.BusyCallbackAt(),
 			BusyCallbackEndAt:      v.BusyCallbackEndAt(),
 			PlatformLeadID:         v.PlatformLeadID(),

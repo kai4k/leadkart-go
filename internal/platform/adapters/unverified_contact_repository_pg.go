@@ -126,6 +126,8 @@ func insertUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		ID:                     pgconv.PgUUID(uid),
 		State:                  c.State().String(),
 		RejectionReason:        c.RejectionReason(),
+		RejectionReasonCode:    string(c.RejectionReasonCode()),
+		UploadID:               pgUUIDOptStr(c.UploadID()),
 		BusyCallbackAt:         pgconv.PgTimestamp(c.BusyCallbackAt()),
 		BusyCallbackEndAt:      pgconv.PgTimestamp(c.BusyCallbackEndAt()),
 		PlatformLeadID:         pgUUIDOptStr(c.PlatformLeadID()),
@@ -171,6 +173,7 @@ func updateUnverifiedContactRow(ctx context.Context, q *db.Queries, c *unverifie
 		ID:                     pgconv.PgUUID(uid),
 		State:                  c.State().String(),
 		RejectionReason:        c.RejectionReason(),
+		RejectionReasonCode:    string(c.RejectionReasonCode()),
 		BusyCallbackAt:         pgconv.PgTimestamp(c.BusyCallbackAt()),
 		BusyCallbackEndAt:      pgconv.PgTimestamp(c.BusyCallbackEndAt()),
 		PlatformLeadID:         pgUUIDOptStr(c.PlatformLeadID()),
@@ -235,6 +238,7 @@ func rowToUnverifiedContact(row db.PlatformUnverifiedContact, mark unverifiedcon
 		Form:                   form,
 		State:                  state,
 		RejectionReason:        row.RejectionReason,
+		RejectionReasonCode:    unverifiedcontact.ReasonCode(row.RejectionReasonCode),
 		BusyCallbackAt:         pgconv.TimeFromPg(row.BusyCallbackAt),
 		BusyCallbackEndAt:      pgconv.TimeFromPg(row.BusyCallbackEndAt),
 		PlatformLeadID:         uuidStringIfValid(row.PlatformLeadID),
@@ -244,6 +248,7 @@ func rowToUnverifiedContact(row db.PlatformUnverifiedContact, mark unverifiedcon
 		VerifiedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.VerifiedByMembershipID)),
 		RejectedAt:             pgconv.TimeFromPg(row.RejectedAt),
 		RejectedByMembershipID: unverifiedcontact.MembershipID(uuidStringIfValid(row.RejectedByMembershipID)),
+		UploadID:               uuidStringIfValid(row.UploadID),
 		DoNotContact:           mark,
 	}), nil
 }

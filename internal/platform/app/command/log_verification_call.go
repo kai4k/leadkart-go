@@ -20,6 +20,8 @@ type LogVerificationCallCommand struct {
 	CallbackWindowStartAt time.Time
 	CallbackWindowEndAt   time.Time
 	LoggedBy              unverifiedcontact.MembershipID
+	// ConsentGiven is the answer to the one consent question the call asked; nil when it did not ask.
+	ConsentGiven *bool
 }
 
 // LogVerificationCallResult holds the new call-log row's ID.
@@ -110,6 +112,11 @@ func (h LogVerificationCallHandler) Handle(
 		)
 		if err != nil {
 			return fmt.Errorf("construct call: %w", err)
+		}
+		if cmd.ConsentGiven != nil {
+			if err := call.RecordConsent(*cmd.ConsentGiven); err != nil {
+				return fmt.Errorf("record consent: %w", err)
+			}
 		}
 		if err := h.calls.Add(ctx, call); err != nil {
 			return fmt.Errorf("persist call: %w", err)

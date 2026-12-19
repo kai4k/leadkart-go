@@ -54,11 +54,17 @@ func wireNotifications(deps hostDeps) moduleWiring {
 	notificationsPurchaseAlertSub := notificationssubscribers.NewPurchaseAlertSubscriber(notificationsCreate,
 		bridges.NewPurchaseAlertRecipients(tx), logger)
 
+	// Lead allowance alerts (marketplace 2.14): a charge that leaves a fifth of the free allowance, none, or reaches the day's cap
+	// tells the company's buyers and administrators.
+	notificationsMarketplaceAlertSub := notificationssubscribers.NewMarketplaceAlertSubscriber(notificationsCreate,
+		bridges.NewMarketplaceAlertRecipients(tx), logger)
+
 	handlers := notificationssubscribers.Handlers(notificationsLeadAssignedSub, notificationsWorkItemCreatedSub, notificationsWorkItemOverdueSub, notificationsOrderConfirmedSub, notificationsStockAlertSub, notificationssubscribers.NewMemberHandoverSubscriber(notificationsCreate, logger), notificationsTargetSetSub, notificationsApprovalSub,
 		notificationsEmailChangeSub)
 	handlers = append(handlers, notificationssubscribers.MembersRegisteredHandlers(notificationssubscribers.NewMembersRegisteredSubscriber(notificationsCreate))...)
 	handlers = append(handlers, notificationssubscribers.ReceivableAlertHandlers(notificationsReceivableAlertSub)...)
 	handlers = append(handlers, notificationssubscribers.PurchaseAlertHandlers(notificationsPurchaseAlertSub)...)
+	handlers = append(handlers, notificationssubscribers.MarketplaceAlertHandlers(notificationsMarketplaceAlertSub)...)
 	// One device per login (ADR 0079 amendment fix round 1): a sign-in that ends the login's earlier
 	// session tells that company's admins and the member's manager; no other company.
 	signedInElsewhere := bridges.NewSignedInElsewhere(tx)

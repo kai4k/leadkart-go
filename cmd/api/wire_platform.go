@@ -28,7 +28,7 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	contacts := platformadapters.NewUnverifiedContactRepository(pool, tx)
 	mobiles := platformadapters.NewMobileRegistry(pool)
 	calls := platformadapters.NewVerificationCallRepository(pool, tx)
-	leads := platformadapters.NewPlatformLeadRepository(pool, tx, platformadapters.WithPhoneKeyer(platformadapters.NewPhoneKeyer(deps.PhoneKeySecret)))
+	leads := platformadapters.NewPlatformLeadRepository(pool, tx)
 	accounts := platformadapters.NewLeadAccountRepository(pool, tx)
 	tiers := platformadapters.NewLeadTierReader(pool)
 	accountReader := platformadapters.NewLeadAccountReader(pool, tx)
@@ -41,23 +41,41 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 	newCallID := func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }
 	newLeadID := func() platformlead.ID { return platformlead.ID(ids.NewV7().String()) }
 	newPurchaseID := func() platformlead.PurchaseID { return platformlead.PurchaseID(ids.NewV7().String()) }
+	uploads := platformadapters.NewContactUploadRepository(pool, tx)
+	uploadReader := platformadapters.NewContactUploadReader(pool, tx)
 	purchases := platformadapters.NewPurchaseReader(pool, tx)
 	browse := platformadapters.NewBrowseReader(pool, tx)
+	catalogue := platformadapters.NewCatalogueReader(pool, tx)
 
+	tree := newProductionHierarchyReader(tx)
+
+	requestPurchase := platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID)
+	getAccount := platformquery.NewGetLeadAccountHandler(accounts, now)
 	return platformapp.Application{
+		// the buyer's reach judges who a purchase may be assigned to (ADR 0076 W5), as the CRM's own assign does
+		LeadTeam: tree,
+		Members:  tree,
 		Commands: platformapp.Commands{
 			CreateUnverifiedContact: platformcommand.NewCreateUnverifiedContactHandler(tx, contacts, mobiles, now, newContactID),
 			LogVerificationCall:     platformcommand.NewLogVerificationCallHandler(tx, calls, contacts, now, newCallID),
-			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, leads, tiers, outboxEnq, now, newLeadID),
+			VerifyUnverifiedContact: platformcommand.NewVerifyUnverifiedContactHandler(tx, contacts, platformadapters.NewVerificationCallRepository(pool, tx), tiers, outboxEnq, now, newLeadID),
 			RejectUnverifiedContact: platformcommand.NewRejectUnverifiedContactHandler(contacts, now),
 			EditUnverifiedContact:   platformcommand.NewEditUnverifiedContactHandler(tx, contacts, mobiles, now),
 			SetDoNotContact:         platformcommand.NewSetDoNotContactHandler(tx, contacts, platformadapters.NewDoNotContactRepository(pool, tx), now),
-			RequestPurchase:         platformcommand.NewRequestPurchaseHandler(leads, now, newPurchaseID),
+			RequestPurchase:         requestPurchase,
+			Checkout:                platformcommand.NewCheckoutHandler(requestPurchase, platformadapters.NewAccountCapacity(getAccount, pool, tx)),
 			RetryPurchase:           platformcommand.NewRetryPurchaseHandler(tx, leads, outboxEnq, now),
 			ChargeAccount:           platformcommand.NewChargeAccountHandler(tx, accounts, outboxEnq, now),
 			ConfirmPurchase:         platformcommand.NewConfirmPurchaseHandler(tx, leads, outboxEnq, now),
 			FailPurchase:            platformcommand.NewFailPurchaseHandler(leads, now),
 			SetEntitlement:          platformcommand.NewSetEntitlementHandler(accounts, bridges.NewLeadAccountCompany(tx), now),
+			ImportContacts:          platformcommand.NewImportContactsHandler(tx, contacts, uploads, mobiles, now, newContactID),
+			ApproveUpload:           platformcommand.NewApproveUploadHandler(tx, uploads, outboxEnq, now),
+			EditListing:             platformcommand.NewEditListingHandler(leads, tiers, now),
+			UnlistLead:              platformcommand.NewUnlistLeadHandler(leads, now),
+			RelistLead:              platformcommand.NewRelistLeadHandler(tx, contacts, mobiles, leads, now),
+			ReverifyContact:         platformcommand.NewReverifyContactHandler(tx, leads, contacts, platformadapters.NewVerificationCallRepository(pool, tx), outboxEnq, now, func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) }),
+			SetTier:                 platformcommand.NewSetTierHandler(catalogue, now),
 		},
 		Queries: platformapp.Queries{
 			ListUnverifiedContacts: platformquery.NewListUnverifiedContactsHandler(contactReader, now),
@@ -65,12 +83,18 @@ func wirePlatform(deps hostDeps) platformapp.Application {
 			ListContactCalls:       platformquery.NewListContactCallsHandler(contactReader),
 			BrowseMarketplace:      platformquery.NewBrowseMarketplaceHandler(browse, now),
 			GetMarketplaceLead:     platformquery.NewGetMarketplaceLeadHandler(browse),
-			GetLeadAccount:         platformquery.NewGetLeadAccountHandler(accounts, now),
+			LeadVisible:            platformquery.NewLeadVisibleHandler(browse),
+			GetLeadAccount:         getAccount,
 			ListEntitlements:       platformquery.NewListEntitlementsHandler(accountReader, now),
 			GetEntitlement:         platformquery.NewGetEntitlementHandler(accounts, now),
 			GetPurchase:            platformquery.NewGetPurchaseHandler(purchases, now),
 			ListPurchases:          platformquery.NewListPurchasesHandler(purchases, now),
 			ListWalletEntries:      platformquery.NewListWalletEntriesHandler(platformadapters.NewWalletEntryReader(pool, tx)),
+			ListUploads:            platformquery.NewListUploadsHandler(uploadReader),
+			GetUpload:              platformquery.NewGetUploadHandler(uploadReader),
+			ListCatalogue:          platformquery.NewListCatalogueHandler(catalogue),
+			GetCatalogueLead:       platformquery.NewGetCatalogueLeadHandler(catalogue),
+			GetTiers:               platformquery.NewGetTiersHandler(catalogue),
 		},
 	}
 }

@@ -171,7 +171,7 @@ func TestMobileClaim_AnswersTheHolderAndTheRejectedWarning(t *testing.T) {
 	live := rig.created(t, "Live", "+919811100010")
 	rejected := rig.created(t, "Rejected", "+919811100011")
 	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{
-		ContactID: rejected, Reason: "wrong number", RejectedBy: unverifiedcontact.MembershipID(ids.NewV7().String()),
+		ContactID: rejected, ReasonCode: unverifiedcontact.ReasonOther, Reason: "wrong number", RejectedBy: unverifiedcontact.MembershipID(ids.NewV7().String()),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
 	if _, _, err := claim(""); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 		t.Errorf("claim while a live contact carries the mark = %v, want ErrDoNotContact", err)
 	}
-	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: id, Reason: "wrong number", RejectedBy: agent}); err != nil {
+	if err := command.NewRejectUnverifiedContactHandler(rig.contacts, nowUTC).Handle(t.Context(), command.RejectUnverifiedContactCommand{ContactID: id, ReasonCode: unverifiedcontact.ReasonOther, Reason: "wrong number", RejectedBy: agent}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := claim(""); !errors.Is(err, unverifiedcontact.ErrDoNotContact) {

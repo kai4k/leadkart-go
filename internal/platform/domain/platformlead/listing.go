@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadform"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
@@ -26,6 +27,8 @@ var (
 	ErrPurchasePending = errors.New("platformlead: a purchase of the lead is pending")
 	// ErrPurchaseNotFound: the lead holds no purchase with that id (a malformed or foreign event).
 	ErrPurchaseNotFound = errors.New("platformlead: purchase not found on the lead")
+	// ErrPurchaseNotConfirmed: the purchase is not confirmed, so no CRM lead can have come of it.
+	ErrPurchaseNotConfirmed = errors.New("platformlead: the purchase is not confirmed")
 	// ErrPurchaseSettled: the purchase already ended the other way (a failed one is never confirmed, a confirmed one
 	// never fails): the account's answer for a purchase is final (ruling 7), so this is a visible refusal.
 	ErrPurchaseSettled = errors.New("platformlead: the purchase already ended the other way")
@@ -70,6 +73,9 @@ type Publish struct {
 	// DoNotContactVersion is the do-not-contact register's version the lead was verified at (the contact was not marked then): the
 	// lead follows only the changes newer than it.
 	DoNotContactVersion int64
+	// DoNotContactOn: the number carries the mark at that version, so the lead is written unlisted for it (a mark that landed between the
+	// verify and this publish).
+	DoNotContactOn bool
 }
 
 // maxPublicNote bounds the note a company sees beside the lead.
@@ -137,6 +143,9 @@ func newListing(p Publish, now time.Time) (listing, error) {
 		state: Listed, saleLimit: p.SaleLimit, basePrice: p.BasePricePaisa, override: cloneInt64(p.PriceOverridePaisa),
 		verifiedVia: p.VerifiedVia, lastVerifiedAt: now, consent: p.Consent, publicNote: strings.TrimSpace(p.PublicNote), version: 1,
 		dncVersion: p.DoNotContactVersion,
+	}
+	if p.DoNotContactOn {
+		li.state, li.unlistedReason, li.dncOn = Unlisted, UnlistedForDoNotContact, true
 	}
 	li.currentPrice = li.priceFor(0)
 	return li, nil
@@ -362,3 +371,31 @@ func (l *PlatformLead) FollowDoNotContact(version int64, on bool, now time.Time)
 
 // DoNotContactOn reports whether the lead's own record of its number's mark is on: the last change it applied turned it on.
 func (l *PlatformLead) DoNotContactOn() bool { return l.listing.dncOn }
+
+// ErrExists says the lead is already stored, by its id or by the contact it was published from (a contact publishes once). A
+// publish that meets it is a replay and does nothing.
+var ErrExists = errors.New("platformlead: already published")
+
+// The bounds of what staff publish a lead with.
+const (
+	// MaxSaleLimit is the most companies one lead may be sold to.
+	MaxSaleLimit = 50
+	// MaxPricePaisa is the highest base price staff may set by hand (₹100,000).
+	MaxPricePaisa = 10_000_000
+)
+
+// CheckPublishInput refuses what staff typed when they published a lead: a tier outside the closed set, a sale limit outside
+// 1..[MaxSaleLimit] and a price override outside 0..[MaxPricePaisa]. Each refusal names its field (a fieldcheck error matching
+// [ErrInvalid]) so the port answers errors[field] = [code]. A nil limit or override is "the tier's own".
+func CheckPublishInput(tier Tier, saleLimit *int, override *int64) error {
+	if !tier.IsValid() {
+		return fieldcheck.Invalid(ErrInvalid, "tier", "invalid_tier", "tier %q is not offered", tier)
+	}
+	if saleLimit != nil && (*saleLimit < 1 || *saleLimit > MaxSaleLimit) {
+		return fieldcheck.Invalid(ErrInvalid, "sale_limit", "invalid_sale_limit", "sale_limit must be 1 to %d", MaxSaleLimit)
+	}
+	if override != nil && (*override < 0 || *override > MaxPricePaisa) {
+		return fieldcheck.Invalid(ErrInvalid, "price_override_paisa", "invalid_price", "price_override_paisa must be 0 to %d", MaxPricePaisa)
+	}
+	return nil
+}

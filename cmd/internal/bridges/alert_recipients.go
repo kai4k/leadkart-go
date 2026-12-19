@@ -138,3 +138,17 @@ func (r LeadConvertedRecipients) LeadConvertedRecipients(ctx context.Context, te
 	}
 	return out, nil
 }
+
+// MarketplaceAlertRecipients binds the Notifications port of the lead allowance alert addressees to Identity's holders.
+type MarketplaceAlertRecipients struct {
+	Holders identityquery.ActiveHoldersOfHandler
+}
+
+var _ notificationscommand.MarketplaceAlertRecipientResolver = MarketplaceAlertRecipients{}
+
+// MarketplaceAlertRecipients are the administrators (who hold every permission by implication) and the holders of
+// marketplace.leads.purchase.
+func (r MarketplaceAlertRecipients) MarketplaceAlertRecipients(ctx context.Context, tenantID tenant.ID) ([]membership.ID, error) {
+	p := permission.IdentityPermissions
+	return holdersOf(ctx, r.Holders, tenantID, p.Meta.TenantAdmin, p.Marketplace.Leads.Purchase)
+}

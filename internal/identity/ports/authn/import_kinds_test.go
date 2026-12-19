@@ -28,6 +28,7 @@ func TestImportPermission_EveryKindHasItsModulesPermission(t *testing.T) {
 		bulkimport.KindLeadFollowUps:      p.Crm.Leads.Import,
 		bulkimport.KindCustomerAccounts:   p.Orders.Customers.Import,
 		bulkimport.KindOpeningReceivables: p.Orders.Customers.Import,
+		bulkimport.KindPlatformContacts:   p.PlatformUnverifiedContacts.Manage,
 	}
 	for _, k := range bulkimport.Kinds() {
 		got, ok := authn.ImportPermission(k)

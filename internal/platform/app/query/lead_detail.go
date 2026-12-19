@@ -66,3 +66,32 @@ func (h GetMarketplaceLeadHandler) Handle(ctx context.Context, q GetMarketplaceL
 	}
 	return d, nil
 }
+
+// MarketplaceLeadProber answers whether a company may see a lead at all: one existence read under the company's own scope, none of the
+// lead's columns.
+type MarketplaceLeadProber interface {
+	MarketplaceLeadVisible(ctx context.Context, tenant platformlead.TenantID, id platformlead.ID) (bool, error)
+}
+
+// LeadVisibleQuery names the lead and the company asking.
+type LeadVisibleQuery struct {
+	TenantID platformlead.TenantID
+	LeadID   platformlead.ID
+}
+
+// LeadVisibleHandler tells whether a company may see a lead (the purchase's way to choose 404 over another refusal).
+type LeadVisibleHandler struct{ leads MarketplaceLeadProber }
+
+// NewLeadVisibleHandler wires the handler.
+func NewLeadVisibleHandler(leads MarketplaceLeadProber) LeadVisibleHandler {
+	return LeadVisibleHandler{leads: leads}
+}
+
+// Handle answers whether the lead is visible to the company.
+func (h LeadVisibleHandler) Handle(ctx context.Context, q LeadVisibleQuery) (bool, error) {
+	ok, err := h.leads.MarketplaceLeadVisible(ctx, q.TenantID, q.LeadID)
+	if err != nil {
+		return false, fmt.Errorf("lead visible: %w", err)
+	}
+	return ok, nil
+}

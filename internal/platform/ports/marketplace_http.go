@@ -27,6 +27,7 @@ import (
 //	GET  /api/v1/marketplace/purchases  My purchases (marketplace.purchases.read)
 //	GET  /api/v1/marketplace/purchases/{purchaseId}  read a purchase (marketplace.purchases.read, or marketplace.leads.purchase for one's own)
 //	POST /api/v1/marketplace/purchases/{purchaseId}/retry  try again on a pending purchase (marketplace.leads.purchase; refuses operator scope)
+//	POST /api/v1/marketplace/checkouts  buy a cart of leads (marketplace.leads.purchase; refuses operator scope and impersonation)
 //
 // The browse is a read: an operator's X-Tenant-Id reads the scoped company's view, as everywhere on the
 // tenant plane. The purchase spends the buyer's own allowance, so it carries no scope and no impersonation.
@@ -45,6 +46,7 @@ func AddMarketplaceRoutes(mux *http.ServeMux, log *slog.Logger, a app.Applicatio
 	mux.Handle("GET /api/v1/marketplace/purchases", listPurchases(handleListPurchases(log, a)))
 	mux.Handle("GET /api/v1/marketplace/purchases/{purchaseId}", readPurchase(handleGetPurchase(log, a)))
 	mux.Handle("POST /api/v1/marketplace/purchases/{purchaseId}/retry", authn.RejectTenantScope(purchase(handleRetryPurchase(log, a))))
+	mux.Handle("POST /api/v1/marketplace/checkouts", authn.RejectTenantScope(purchase(handleCheckout(log, a))))
 }
 
 // handleRequestPurchase starts the purchase saga: the early refusals are courtesy reads (no lock), the request itself
@@ -69,19 +71,22 @@ func handleRequestPurchase(log *slog.Logger, a app.Application) http.Handler {
 			return
 		}
 		tenant := platformlead.TenantID(c.TenantID)
-		// Courtesy precheck: an account that cannot buy is told so before a slot is taken. The account's own answer, in the
-		// saga, stays the decision (a refusal there is recorded and the purchase fails).
-		if code, err := purchaseBlock(r.Context(), a, tenant); err != nil {
-			log.ErrorContext(r.Context(), "purchase precheck failed", "err", err)
-			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
-			return
-		} else if code != "" {
-			httpanswer.WriteProblem(w, http.StatusConflict, code, "this company cannot buy leads now")
+		assignee := ""
+		if req.AssignToMembershipID != "" {
+			if assignee, ok = authn.CanonicalID(req.AssignToMembershipID); !ok {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidBody, "assign_to_membership_id must be a UUID")
+				return
+			}
+		}
+		// Courtesy prechecks: a buyer or account that cannot go on is told so before a slot is taken. The account's own answer, in
+		// the saga, stays the decision (a refusal there is recorded and the purchase fails).
+		if !purchasePrechecks(w, r, log, a, tenant, platformlead.ID(leadID), membershipID, assignee) {
 			return
 		}
 		member := unverifiedcontact.MembershipID(membershipID)
 		out, err := a.Commands.RequestPurchase.Handle(r.Context(), command.RequestPurchaseCommand{
 			PlatformLeadID: platformlead.ID(leadID), TenantID: tenant, MembershipID: member,
+			AssignToMembershipID: unverifiedcontact.MembershipID(assignee),
 		})
 		httpanswer.Answer(w, r, httpanswer.Mutation[PurchaseDto]{
 			Log: log, What: "read purchase after request", Status: http.StatusCreated, CreatedID: out.PurchaseID.String(), Err: err, WriteJSON: httpanswer.WriteJSON,

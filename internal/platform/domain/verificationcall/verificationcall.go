@@ -69,6 +69,8 @@ type VerificationCall struct {
 	callbackWindowEndAt   time.Time
 	loggedAt              time.Time
 	loggedByMembershipID  unverifiedcontact.MembershipID
+	// consentGiven is the answer to the one consent question; nil when the call did not ask.
+	consentGiven *bool
 
 	events []Event
 }
@@ -160,6 +162,7 @@ type Snapshot struct {
 	CallbackWindowEndAt   time.Time
 	LoggedAt              time.Time
 	LoggedByMembershipID  unverifiedcontact.MembershipID
+	ConsentGiven          *bool
 }
 
 // UnmarshalFromDB rehydrates the aggregate without re-validating.
@@ -173,6 +176,7 @@ func UnmarshalFromDB(s Snapshot) *VerificationCall {
 		callbackWindowEndAt:   s.CallbackWindowEndAt,
 		loggedAt:              s.LoggedAt,
 		loggedByMembershipID:  s.LoggedByMembershipID,
+		consentGiven:          s.ConsentGiven,
 	}
 }
 
@@ -198,6 +202,19 @@ func (c *VerificationCall) CallbackWindowEndAt() time.Time { return c.callbackWi
 
 // LoggedAt returns the call-log timestamp.
 func (c *VerificationCall) LoggedAt() time.Time { return c.loggedAt }
+
+// ConsentGiven is the answer to the consent question the call asked; nil when it did not ask.
+func (c *VerificationCall) ConsentGiven() *bool { return c.consentGiven }
+
+// RecordConsent records the answer to the one consent question (D9 trimmed): did the contact agree that LeadKart may
+// share the details with buying companies. A call is asked once, before it is persisted.
+func (c *VerificationCall) RecordConsent(given bool) error {
+	if c.consentGiven != nil {
+		return fmt.Errorf("%w: consent already recorded", ErrInvalid)
+	}
+	c.consentGiven = &given
+	return nil
+}
 
 // LoggedByMembershipID returns the Lead Agent's membership.
 func (c *VerificationCall) LoggedByMembershipID() unverifiedcontact.MembershipID {

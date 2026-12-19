@@ -143,6 +143,7 @@ func allRoutesServeMux(verifier authn.Verifier, validator authn.StampValidator) 
 	ordersports.AddBulkRoutes(mux, log, orders, openBulkBudget{}, verifier, validator)
 	purchaseports.AddBulkRoutes(mux, log, purchase, openBulkBudget{}, verifier, validator)
 	crmports.AddBulkRoutes(mux, log, crm, openBulkBudget{}, verifier, validator)
+	platformports.AddUploadRoutes(mux, log, platformapp.Application{}, openBulkBudget{}, verifier, validator)
 	return mux
 }
 
@@ -313,6 +314,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"POST /api/v1/email-change-requests/{requestId}/approve",
 	"POST /api/v1/email-change-requests/{requestId}/cancel",
 	"POST /api/v1/email-change-requests/{requestId}/deny",
+	"POST /api/v1/marketplace/checkouts",
 	"POST /api/v1/marketplace/purchases",
 	"POST /api/v1/marketplace/purchases/{purchaseId}/retry",
 	"POST /api/v1/orders/approvals/{approvalId}/approve",
