@@ -161,7 +161,6 @@ func TestConfirmOrder_CreditHoldStillStopsACreditSale(t *testing.T) {
 func TestAdvancePaid_CountsOnlyALiveToken(t *testing.T) {
 	t.Parallel()
 	rules := withAdvance(creditOff(), commercepolicy.AdvanceFixed, 60_000)
-	exposure := customeraccounttest.NewFakeExposure()
 	for _, c := range []struct {
 		name string
 		take func(*receipt.Receipt)
@@ -177,7 +176,7 @@ func TestAdvancePaid_CountsOnlyALiveToken(t *testing.T) {
 			ref, ok := r.order(t).TokenRef()
 			require.True(t, ok)
 			c.take(r.receipts.Receipts[receipt.ID(ref.ID)])
-			requireNotMet(t, r.confirm(t, rules, exposure, nil), 60_000, c.paid)
+			requireNotMet(t, r.confirm(t, rules, customeraccounttest.NewFakeExposure(), nil), 60_000, c.paid)
 		})
 	}
 
