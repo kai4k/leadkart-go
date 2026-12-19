@@ -144,6 +144,7 @@ func (h GetTargetsHandler) Handle(ctx context.Context, q GetTargetsQuery) (Targe
 	if err != nil {
 		return TargetsView{}, err
 	}
+	// policy-reads: targets.basis
 	view := TargetsView{
 		Basis: pol.Policy.Targets.Basis, From: from.String(), To: to.String(), AsOf: asOf,
 		CurrentPeriod: targetplan.PeriodOf(today).String(), CurrentDay: today.Day(), Nodes: []TargetNodeView{},

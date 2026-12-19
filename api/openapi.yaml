@@ -14350,7 +14350,7 @@ components:
     CompanySettingOption:
       type: object
       description: One patchable setting and how to render its control.
-      required: [key, group, kind, default, permission]
+      required: [key, group, kind, default, permission, in_use]
       properties:
         key: { type: string, description: '`<group>.<setting>`' }
         group: { type: string }
@@ -14361,6 +14361,7 @@ components:
         max_items: { type: integer }
         default: { description: 'The default value (any JSON type, by kind).' }
         permission: { type: string, enum: [manage, tax.manage], description: 'The `company_settings.<permission>` that changes it.' }
+        in_use: { type: boolean, description: 'Whether the server reads the setting yet. `false`: changing it has no effect; hide or disable the control.' }
 
     CompanySettingsDto:
       type: object

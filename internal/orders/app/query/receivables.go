@@ -112,6 +112,7 @@ func businessToday(ctx context.Context, policy PolicyReader, tid tenant.ID, now 
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("read the business day: %w", err)
 	}
+	// policy-reads: credit.due_soon_days
 	return expiry.BusinessDay(now, p.Policy.Expiry.BusinessDayUTCOffsetMinutes), p.Policy.Credit.DueSoonDays, nil
 }
 

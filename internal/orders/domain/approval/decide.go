@@ -63,9 +63,11 @@ func Below(caller membership.ID, walk []string) []membership.ID {
 // limit.
 func Limit(p commercepolicy.Policy, c Caller, kind Kind) *int64 {
 	if kind == KindDiscount {
+		// policy-reads: approvals.discount_limit_bps.default approvals.discount_limit_bps.team_lead approvals.discount_limit_bps.manager approvals.discount_limit_bps.senior_manager
 		v := int64(p.DiscountLimitBps(c.Rank))
 		return &v
 	}
+	// policy-reads: approvals.write_off_limit_paise.default approvals.write_off_limit_paise.team_lead approvals.write_off_limit_paise.manager approvals.write_off_limit_paise.senior_manager
 	w := p.WriteOffLimit(c.Rank)
 	if w.Unlimited {
 		return nil

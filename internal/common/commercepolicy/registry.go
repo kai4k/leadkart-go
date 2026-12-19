@@ -57,6 +57,9 @@ type Setting struct {
 	MaxItems int
 
 	ptr func(*Policy) any
+	// InUse is whether Go reads the setting. An architecture test holds it to the
+	// "// policy-reads:" markers beside the readers.
+	InUse bool
 }
 
 // codeRE is the shape of a document prefix: a letter, then letters and digits (the e-invoice
@@ -72,68 +75,68 @@ var fyRE = regexp.MustCompile(`^(\d{4})-(\d{2})$`)
 // registry lists every patchable setting in display order. The GST rate list is
 // deliberately absent: it has its own routes ([ManagedElsewhereKey]).
 var registry = []Setting{
-	{Key: "expiry.stop_months_before", Kind: KindInt, Min: 0, Max: 24, ptr: func(p *Policy) any { return &p.Expiry.StopMonthsBefore }},
-	{Key: "expiry.warning_days", Kind: KindIntList, Min: 1, Max: 730, MaxItems: 4, ptr: func(p *Policy) any { return &p.Expiry.WarningDays }},
+	{Key: "expiry.stop_months_before", InUse: true, Kind: KindInt, Min: 0, Max: 24, ptr: func(p *Policy) any { return &p.Expiry.StopMonthsBefore }},
+	{Key: "expiry.warning_days", InUse: true, Kind: KindIntList, Min: 1, Max: 730, MaxItems: 4, ptr: func(p *Policy) any { return &p.Expiry.WarningDays }},
 
-	{Key: "fulfilment.shortage_allowed", Kind: KindEnumSet, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageAllowed }},
-	{Key: "fulfilment.shortage_default", Kind: KindEnum, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageDefault }},
-	{Key: "fulfilment.hold_keeps_available", Kind: KindBool, ptr: func(p *Policy) any { return &p.Fulfilment.HoldKeepsAvailable }},
-	{Key: "fulfilment.invoice_timing", TaxManage: true, Kind: KindEnum, Options: []string{InvoiceAtPack, InvoiceAtDispatch}, ptr: func(p *Policy) any { return &p.Fulfilment.InvoiceTiming }},
+	{Key: "fulfilment.shortage_allowed", InUse: false, Kind: KindEnumSet, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageAllowed }},
+	{Key: "fulfilment.shortage_default", InUse: false, Kind: KindEnum, Options: []string{ShortageHold, ShortageRefuse, ShortagePartialBackord, ShortagePartialReduce}, ptr: func(p *Policy) any { return &p.Fulfilment.ShortageDefault }},
+	{Key: "fulfilment.hold_keeps_available", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Fulfilment.HoldKeepsAvailable }},
+	{Key: "fulfilment.invoice_timing", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{InvoiceAtPack, InvoiceAtDispatch}, ptr: func(p *Policy) any { return &p.Fulfilment.InvoiceTiming }},
 
-	{Key: "pricing.rate_override", Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.RateOverride }},
-	{Key: "pricing.discount_enabled", Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.DiscountEnabled }},
-	{Key: "pricing.discount_max_bps", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Pricing.DiscountMaxBps }},
-	{Key: "pricing.scheme_enabled", Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.SchemeEnabled }},
-	{Key: "pricing.scheme_valuation", TaxManage: true, Kind: KindEnum, Options: []string{SchemeFreeQuantity, SchemeDiscountEquivalent}, ptr: func(p *Policy) any { return &p.Pricing.SchemeValuation }},
+	{Key: "pricing.rate_override", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.RateOverride }},
+	{Key: "pricing.discount_enabled", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.DiscountEnabled }},
+	{Key: "pricing.discount_max_bps", InUse: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Pricing.DiscountMaxBps }},
+	{Key: "pricing.scheme_enabled", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Pricing.SchemeEnabled }},
+	{Key: "pricing.scheme_valuation", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{SchemeFreeQuantity, SchemeDiscountEquivalent}, ptr: func(p *Policy) any { return &p.Pricing.SchemeValuation }},
 
-	{Key: "invoice.round_off", TaxManage: true, Kind: KindEnum, Options: []string{RoundOffNone, RoundOffNearestRupee}, ptr: func(p *Policy) any { return &p.Invoice.RoundOff }},
+	{Key: "invoice.round_off", InUse: true, TaxManage: true, Kind: KindEnum, Options: []string{RoundOffNone, RoundOffNearestRupee}, ptr: func(p *Policy) any { return &p.Invoice.RoundOff }},
 
-	{Key: "tax.credit_note_split", TaxManage: true, Kind: KindEnum, Options: []string{CreditSplitProRata, CreditSplitManualByRate}, ptr: func(p *Policy) any { return &p.Tax.CreditNoteSplit }},
-	{Key: "tax.annual_return_filed", TaxManage: true, Kind: KindDateMap, ptr: func(p *Policy) any { return &p.Tax.AnnualReturnFiled }},
+	{Key: "tax.credit_note_split", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{CreditSplitProRata, CreditSplitManualByRate}, ptr: func(p *Policy) any { return &p.Tax.CreditNoteSplit }},
+	{Key: "tax.annual_return_filed", InUse: false, TaxManage: true, Kind: KindDateMap, ptr: func(p *Policy) any { return &p.Tax.AnnualReturnFiled }},
 
-	{Key: "doc.invoice_prefix", TaxManage: true, Kind: KindCode, ptr: func(p *Policy) any { return &p.Doc.InvoicePrefix }},
-	{Key: "doc.credit_note_prefix", TaxManage: true, Kind: KindCode, ptr: func(p *Policy) any { return &p.Doc.CreditNotePrefix }},
-	{Key: "einvoice.mode", TaxManage: true, Kind: KindEnum, Options: []string{EInvoiceOff, EInvoiceManualIRN}, ptr: func(p *Policy) any { return &p.EInvoice.Mode }},
-	{Key: "eway.enforcement", TaxManage: true, Kind: KindEnum, Options: []string{EwayWarn, EwayBlock}, ptr: func(p *Policy) any { return &p.Eway.Enforcement }},
+	{Key: "doc.invoice_prefix", InUse: true, TaxManage: true, Kind: KindCode, ptr: func(p *Policy) any { return &p.Doc.InvoicePrefix }},
+	{Key: "doc.credit_note_prefix", InUse: true, TaxManage: true, Kind: KindCode, ptr: func(p *Policy) any { return &p.Doc.CreditNotePrefix }},
+	{Key: "einvoice.mode", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{EInvoiceOff, EInvoiceManualIRN}, ptr: func(p *Policy) any { return &p.EInvoice.Mode }},
+	{Key: "eway.enforcement", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{EwayWarn, EwayBlock}, ptr: func(p *Policy) any { return &p.Eway.Enforcement }},
 
-	{Key: "payment.advance_mode", Kind: KindEnum, Options: []string{AdvanceNone, AdvanceAnyAmount, AdvancePercent, AdvanceFixed}, ptr: func(p *Policy) any { return &p.Payment.AdvanceMode }},
-	{Key: "payment.advance_value", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.AdvanceValue }},
-	{Key: "payment.part_payments", Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.PartPayments }},
-	{Key: "payment.overpayment", Kind: KindEnum, Options: []string{OverpayRefuse, OverpayCustomerCredit, OverpayRefundDue}, ptr: func(p *Policy) any { return &p.Payment.Overpayment }},
-	{Key: "payment.dispatch_gate", Kind: KindEnum, Options: []string{DispatchGateNone, DispatchGateAdvanceMet, DispatchGateFullPay}, ptr: func(p *Policy) any { return &p.Payment.DispatchGate }},
-	{Key: "payment.completion_rule", Kind: KindEnum, Options: []string{CompletionFullPayment, CompletionOnDelivery}, ptr: func(p *Policy) any { return &p.Payment.CompletionRule }},
-	{Key: "payment.cheque_bounce_charge_paise", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.ChequeBounceChargePaise }},
-	{Key: "payment.cheque_in_hand_meets_gate", Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.ChequeInHandMeetsGate }},
+	{Key: "payment.advance_mode", InUse: false, Kind: KindEnum, Options: []string{AdvanceNone, AdvanceAnyAmount, AdvancePercent, AdvanceFixed}, ptr: func(p *Policy) any { return &p.Payment.AdvanceMode }},
+	{Key: "payment.advance_value", InUse: false, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.AdvanceValue }},
+	{Key: "payment.part_payments", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.PartPayments }},
+	{Key: "payment.overpayment", InUse: false, Kind: KindEnum, Options: []string{OverpayRefuse, OverpayCustomerCredit, OverpayRefundDue}, ptr: func(p *Policy) any { return &p.Payment.Overpayment }},
+	{Key: "payment.dispatch_gate", InUse: false, Kind: KindEnum, Options: []string{DispatchGateNone, DispatchGateAdvanceMet, DispatchGateFullPay}, ptr: func(p *Policy) any { return &p.Payment.DispatchGate }},
+	{Key: "payment.completion_rule", InUse: false, Kind: KindEnum, Options: []string{CompletionFullPayment, CompletionOnDelivery}, ptr: func(p *Policy) any { return &p.Payment.CompletionRule }},
+	{Key: "payment.cheque_bounce_charge_paise", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.ChequeBounceChargePaise }},
+	{Key: "payment.cheque_in_hand_meets_gate", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.ChequeInHandMeetsGate }},
 
-	{Key: "credit.enabled", Kind: KindBool, ptr: func(p *Policy) any { return &p.Credit.Enabled }},
-	{Key: "credit.enforcement", Kind: KindEnum, Options: []string{CreditWarn, CreditBlock}, ptr: func(p *Policy) any { return &p.Credit.Enforcement }},
-	{Key: "credit.default_limit_paise", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Credit.DefaultLimitPaise }},
-	{Key: "credit.default_terms_days", Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.DefaultTermsDays }},
-	{Key: "credit.block_on_overdue", Kind: KindBool, ptr: func(p *Policy) any { return &p.Credit.BlockOnOverdue }},
-	{Key: "credit.overdue_grace_days", Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.OverdueGraceDays }},
-	{Key: "credit.due_soon_days", Kind: KindInt, Min: 0, Max: 30, ptr: func(p *Policy) any { return &p.Credit.DueSoonDays }},
+	{Key: "credit.enabled", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Credit.Enabled }},
+	{Key: "credit.enforcement", InUse: true, Kind: KindEnum, Options: []string{CreditWarn, CreditBlock}, ptr: func(p *Policy) any { return &p.Credit.Enforcement }},
+	{Key: "credit.default_limit_paise", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Credit.DefaultLimitPaise }},
+	{Key: "credit.default_terms_days", InUse: true, Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.DefaultTermsDays }},
+	{Key: "credit.block_on_overdue", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Credit.BlockOnOverdue }},
+	{Key: "credit.overdue_grace_days", InUse: true, Kind: KindInt, Min: 0, Max: 365, ptr: func(p *Policy) any { return &p.Credit.OverdueGraceDays }},
+	{Key: "credit.due_soon_days", InUse: true, Kind: KindInt, Min: 0, Max: 30, ptr: func(p *Policy) any { return &p.Credit.DueSoonDays }},
 
-	{Key: "drug_schedule.mode", TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
+	{Key: "drug_schedule.mode", InUse: true, TaxManage: true, Kind: KindEnum, Options: []string{DrugScheduleOff, DrugScheduleOptional, DrugScheduleRequired}, ptr: func(p *Policy) any { return &p.DrugSchedule.Mode }},
 
 	// The purchase tolerances bound the receipt and bill controls (GOR-M13): a receipt may exceed its order
 	// by at most 10% and a billed rate drift by at most 20% before the variance review; wider would switch
 	// the control off. Like the other money controls they need the tax-manage permission.
-	{Key: "purchase.over_receipt_bps", TaxManage: true, Kind: KindInt, Min: 0, Max: MaxOverReceiptBps, ptr: func(p *Policy) any { return &p.Purchase.OverReceiptBps }},
-	{Key: "purchase.rate_tolerance_bps", TaxManage: true, Kind: KindInt, Min: 0, Max: MaxRateToleranceBps, ptr: func(p *Policy) any { return &p.Purchase.RateToleranceBps }},
-	{Key: "purchase.invoice_total_tolerance_paise", TaxManage: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.InvoiceTotalTolerancePaise }},
+	{Key: "purchase.over_receipt_bps", InUse: true, TaxManage: true, Kind: KindInt, Min: 0, Max: MaxOverReceiptBps, ptr: func(p *Policy) any { return &p.Purchase.OverReceiptBps }},
+	{Key: "purchase.rate_tolerance_bps", InUse: true, TaxManage: true, Kind: KindInt, Min: 0, Max: MaxRateToleranceBps, ptr: func(p *Policy) any { return &p.Purchase.RateToleranceBps }},
+	{Key: "purchase.invoice_total_tolerance_paise", InUse: true, TaxManage: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Purchase.InvoiceTotalTolerancePaise }},
 
-	{Key: "targets.basis", Kind: KindEnum, Options: []string{TargetsBilled, TargetsBooked}, ptr: func(p *Policy) any { return &p.Targets.Basis }},
+	{Key: "targets.basis", InUse: true, Kind: KindEnum, Options: []string{TargetsBilled, TargetsBooked}, ptr: func(p *Policy) any { return &p.Targets.Basis }},
 
 	// The approval limits per rank tier (orders.approval_requests). Tiers are monotone (validated);
 	// the discount cap bounds every discount tier at use.
-	{Key: "approvals.discount_limit_bps.default", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.Default }},
-	{Key: "approvals.discount_limit_bps.team_lead", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.TeamLead }},
-	{Key: "approvals.discount_limit_bps.manager", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.Manager }},
-	{Key: "approvals.discount_limit_bps.senior_manager", Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.SeniorManager }},
-	{Key: "approvals.write_off_limit_paise.default", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Default }},
-	{Key: "approvals.write_off_limit_paise.team_lead", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.TeamLead }},
-	{Key: "approvals.write_off_limit_paise.manager", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Manager }},
-	{Key: "approvals.write_off_limit_paise.senior_manager", Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.SeniorManager }},
+	{Key: "approvals.discount_limit_bps.default", InUse: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.Default }},
+	{Key: "approvals.discount_limit_bps.team_lead", InUse: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.TeamLead }},
+	{Key: "approvals.discount_limit_bps.manager", InUse: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.Manager }},
+	{Key: "approvals.discount_limit_bps.senior_manager", InUse: true, Kind: KindInt, Min: 0, Max: 10000, ptr: func(p *Policy) any { return &p.Approvals.DiscountLimitBps.SeniorManager }},
+	{Key: "approvals.write_off_limit_paise.default", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Default }},
+	{Key: "approvals.write_off_limit_paise.team_lead", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.TeamLead }},
+	{Key: "approvals.write_off_limit_paise.manager", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.Manager }},
+	{Key: "approvals.write_off_limit_paise.senior_manager", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Approvals.WriteOffLimitPaise.SeniorManager }},
 }
 
 // The bounds of the purchase tolerances (GOR-M13): past them the over-receipt check and the bill's rate
@@ -563,6 +566,7 @@ type SettingInfo struct {
 	MaxItems   int             `json:"max_items,omitzero"`
 	Default    json.RawMessage `json:"default"`
 	Permission string          `json:"permission"`
+	InUse      bool            `json:"in_use"`
 }
 
 // Permission names a setting is changed under (the suffix of
@@ -579,7 +583,7 @@ func Describe() []SettingInfo {
 	for _, s := range registry {
 		info := SettingInfo{
 			Key: s.Key, Group: s.Group, Kind: s.Kind, Options: slices.Clone(s.Options),
-			MaxItems: s.MaxItems, Permission: PermissionManage,
+			MaxItems: s.MaxItems, Permission: PermissionManage, InUse: s.InUse,
 		}
 		info.Default, _ = json.Marshal(reflect.ValueOf(s.ptr(&def)).Elem().Interface())
 		if s.TaxManage {

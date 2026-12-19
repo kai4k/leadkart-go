@@ -30,6 +30,7 @@ type SaleWindow struct {
 
 // SaleWindowFrom resolves the window for an instant under a policy.
 func SaleWindowFrom(p commercepolicy.Policy, now time.Time) SaleWindow {
+	// policy-reads: expiry.stop_months_before expiry.warning_days
 	off := p.Expiry.BusinessDayUTCOffsetMinutes
 	n := p.Expiry.StopMonthsBefore
 	today := expiry.BusinessDay(now, off)

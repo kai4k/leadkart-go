@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/google/go-cmp/cmp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
@@ -354,5 +355,26 @@ func TestValidate_RejectsDuplicateGSTRates(t *testing.T) {
 	p.Tax.GSTRates = []commercepolicy.GSTRate{r, r2}
 	if len(commercepolicy.Validate(p)) == 0 {
 		t.Fatal("the same rate under the same label (any case) twice must be refused")
+	}
+}
+
+func TestDescribe_CarriesInUse(t *testing.T) {
+	t.Parallel()
+	got := map[string]bool{}
+	for _, i := range commercepolicy.Describe() {
+		got[i.Key] = i.InUse
+		raw, err := json.Marshal(i)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if !strings.Contains(string(raw), `"in_use":`) {
+			t.Errorf("%s omits in_use: %s", i.Key, raw)
+		}
+	}
+	if got["payment.advance_mode"] {
+		t.Error("payment.advance_mode is in_use before anything reads it")
+	}
+	if !got["credit.enabled"] {
+		t.Error("credit.enabled is not in_use")
 	}
 }
