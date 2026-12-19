@@ -1906,6 +1906,11 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `POST /api/v1/auth/company-switches` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/auth/me/preferences` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `PUT /api/v1/auth/me/preferences` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `GET /api/v1/saved-views` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/saved-views` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `PATCH /api/v1/saved-views/{viewId}` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `POST /api/v1/saved-views/{viewId}/archivals` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
+| `PUT /api/v1/saved-view-defaults` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `DELETE /api/v1/auth/sessions/{familyId}` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `DELETE /api/v1/auth/sessions` | signed in (any member) | ignored: the header is never read, the route is always the caller's own |
 | `GET /api/v1/tenants` | any of `identity.tenants.view`, `platform.tenants.view` | ignored: the header is never read, the route is always the caller's own |
@@ -1993,3 +1998,19 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 <!-- route-gates:end -->
 - **Fix wave 4: `search_too_broad` answers `400` on every list (AC3b I8).** `GET /crm/leads?name=` and `GET /crm/reminders?name=|phone=` answered `422 search_too_broad` while `GET /orders/receipts` and `GET /purchase/payments` answered `400`; all four are now `400 search_too_broad` (the list query refusal: the same code in the same shape). The web shows "type more of the name" on the code, never the status, so no copy changes; a client that branched on `422` for the two CRM lists branches on `400`. A search of receipts or payments that is a complete number (`RCT-1000`, `PAY-1000`) is answered even when other numbers start with it, and one narrowed by a customer, an order or a supplier over a broad prefix is still refused.
 
+
+## 5bv. Saved list views (lists lane E3)
+
+A member saves how a list looks and opens it again. Views are `private` or `team` (the creator and everyone who reports to them, at any depth), archived and never deleted, at most 50 per person per list, one default per person per list.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/v1/saved-views?list_key=` | | `200 {items: [{id, name, visibility, mine, is_default, payload, created_by_membership_id, updated_at}]}` |
+| `POST /api/v1/saved-views` | `{list_key, name, visibility, payload}` | `201 {id}` |
+| `PATCH /api/v1/saved-views/{viewId}` | any of `{name, visibility, payload}` | `204` (creator only; anyone else `404`) |
+| `POST /api/v1/saved-views/{viewId}/archivals` | | `204` (creator or company admin; repeating succeeds) |
+| `PUT /api/v1/saved-view-defaults` | `{list_key, view_id}` (`view_id: null` clears) | `200`, the list as the GET answers it |
+
+`payload`: `{v: 1, layout: "list"|"register", sort?: "key:asc|desc", url?: {name: string|string[]}, page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB, no other keys. `page` takes only the member keys the list declares, as lower-case UUIDs. `url` values are stored as given: never put a typed name or phone number there. Keys may come back in another order.
+
+Errors: `422 unknown_list | invalid_name | invalid_visibility | invalid_payload | payload_too_large | too_many_views`, `404 view_not_found`, `400 invalid_view_id`, `403 forbidden` for a write with no membership. No permission gates these routes. `X-Tenant-Id` is ignored: a member (or operator) always sees and writes their own views in their own company, whatever scope is entered.

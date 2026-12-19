@@ -452,7 +452,7 @@ type SkippedUserDto struct {
 	MembershipID string `json:"membership_id"`
 	Code         string `json:"code"`
 	// Name and Email name the member (review M5); absent for not_found (no member of the company).
-	Name  string `json:"name,omitempty"`
+	Name  string `json:"name,omitzero"`
 	Email string `json:"email,omitempty"`
 }
 
@@ -1296,4 +1296,48 @@ type CapabilitiesMfaDto struct {
 	Required bool       `json:"required"`
 	Enrolled bool       `json:"enrolled"`
 	StepUpAt *time.Time `json:"step_up_at"`
+}
+
+// SavedViewDto is one saved list view.
+type SavedViewDto struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Visibility string `json:"visibility"`
+	Mine       bool   `json:"mine"`
+	IsDefault  bool   `json:"is_default"`
+	// Payload is the view document as stored.
+	Payload               json.RawMessage `json:"payload"`
+	CreatedByMembershipID string          `json:"created_by_membership_id"`
+	UpdatedAt             string          `json:"updated_at"`
+}
+
+// SavedViewListDto is the views a member may open one list with.
+type SavedViewListDto struct {
+	Items []SavedViewDto `json:"items"`
+}
+
+// CreateSavedViewRequest saves a new view.
+type CreateSavedViewRequest struct {
+	ListKey    string          `json:"list_key"`
+	Name       string          `json:"name"`
+	Visibility string          `json:"visibility"`
+	Payload    json.RawMessage `json:"payload"`
+}
+
+// SavedViewCreatedDto names the view a create saved.
+type SavedViewCreatedDto struct {
+	ID string `json:"id"`
+}
+
+// UpdateSavedViewRequest changes what it names; a key left out is left as it is.
+type UpdateSavedViewRequest struct {
+	Name       *string         `json:"name,omitzero"`
+	Visibility *string         `json:"visibility,omitzero"`
+	Payload    json.RawMessage `json:"payload,omitzero"`
+}
+
+// SetDefaultSavedViewRequest chooses the view a list opens with; null clears the choice.
+type SetDefaultSavedViewRequest struct {
+	ListKey string  `json:"list_key"`
+	ViewID  *string `json:"view_id" nullable:"true"`
 }
