@@ -15,9 +15,6 @@ type objectPutter interface {
 	Put(ctx context.Context, key string, body []byte, contentType string) error
 }
 
-// maxDecodes bounds the pictures decoded at once.
-const maxDecodes = 2
-
 // UploadFileCommand keeps one uploaded letterhead image.
 type UploadFileCommand struct {
 	TenantID     tenant.ID
@@ -34,7 +31,7 @@ type UploadFileHandler struct {
 	store     objectPutter
 	now       func() time.Time
 	idFactory func() file.ID
-	// decodes holds a slot for each picture being decoded: one at the pixel limit is over 64 MB in memory.
+	// decodes bounds the pictures decoded at once: one at the pixel limit is over 64 MB in memory.
 	decodes chan struct{}
 }
 
@@ -43,7 +40,7 @@ func NewUploadFileHandler(files file.Repository, store objectPutter, now func() 
 	if files == nil || store == nil || now == nil || idFactory == nil {
 		panic("command: NewUploadFileHandler files, store, clock and id factory required")
 	}
-	return UploadFileHandler{files: files, store: store, now: now, idFactory: idFactory, decodes: make(chan struct{}, maxDecodes)}
+	return UploadFileHandler{files: files, store: store, now: now, idFactory: idFactory, decodes: make(chan struct{}, 2)}
 }
 
 // Handle answers the new file's id; file.ErrUnsupportedType, file.ErrTooManyPixels and

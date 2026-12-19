@@ -17,7 +17,7 @@ import (
 // expired and revoked are not told apart.
 var ErrSharedDocumentNotFound = errors.New("documents: shared document not found")
 
-// ErrObjectNotFound: the key holds no object (the store port's answer).
+// ErrObjectNotFound is the store port's answer for a key that holds no object.
 var ErrObjectNotFound = errors.New("documents: object not found")
 
 // SharedDocumentQuery asks for what a token opens at Now.
