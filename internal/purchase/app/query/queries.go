@@ -690,7 +690,7 @@ func (h ListPaymentsHandler) Handle(ctx context.Context, q ListPaymentsQuery) (p
 	if err != nil {
 		return pagination.Page[PaymentRow]{}, fmt.Errorf("purchase list_payments: %w", err)
 	}
-	bind := pagination.BindTenant(pagination.ListPurchasePayments, q.TenantID)
+	bind := q.Filter.Cursors(q.TenantID, q.Q)
 	var resume *pagination.Cursor
 	if scan.Resume != nil {
 		c := paymentCursor(q.Sort, *scan.Resume)
@@ -855,8 +855,8 @@ type ListChallansHandler struct{ r JobWorkReader }
 // NewListChallansHandler wires the handler.
 func NewListChallansHandler(r JobWorkReader) ListChallansHandler { return ListChallansHandler{r: r} }
 
-// Handle returns one page.
-func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (pagination.Page[ChallanRow], error) {
+// Filter is what the reader narrows by; return_due is resolved against Today.
+func (q ListChallansQuery) Filter() (ChallanFilter, error) {
 	f := ChallanFilter{OpenOnly: q.OpenOnly, JobWorker: q.JobWorker}
 	// inputs sent on lastDue are due back today
 	lastDue := q.Today.AddDate(0, 0, -jobwork.ReturnWindowDays)
@@ -867,7 +867,16 @@ func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (p
 	case ReturnDueOverdue:
 		f.OpenOnly, f.SentBy = true, lastDue
 	default:
-		return pagination.Page[ChallanRow]{}, fmt.Errorf("%w: return_due", ErrInvalidFilter)
+		return f, fmt.Errorf("%w: return_due", ErrInvalidFilter)
+	}
+	return f, nil
+}
+
+// Handle returns one page.
+func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (pagination.Page[ChallanRow], error) {
+	f, err := q.Filter()
+	if err != nil {
+		return pagination.Page[ChallanRow]{}, err
 	}
 	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindJobWork)
 	if err != nil {

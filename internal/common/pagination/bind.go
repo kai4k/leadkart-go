@@ -1,6 +1,10 @@
 package pagination
 
-import "errors"
+import (
+	"errors"
+	"slices"
+	"strconv"
+)
 
 // Binding is what a list's cursors are bound to besides their sort: the list's key and, for a tenant's list, the tenant. It is part of what the seal
 // authenticates, so a cursor of another list or of another company is [ErrInvalidCursor] instead of a quiet position in the wrong list. Every mint
@@ -43,3 +47,22 @@ func (b Binding) valid() bool { return b.ad != "" }
 
 // adOf is the text the seal authenticates: the binding and the sort.
 func adOf(b Binding, key string) string { return b.ad + bindSep + key }
+
+// With adds the list's filters, given as name, value pairs, to the binding: a cursor minted under one filter is
+// [ErrInvalidCursor] under another. The order of the pairs does not matter and an empty value is a filter not set.
+func (b Binding) With(pairs ...string) Binding {
+	if !b.valid() {
+		return b
+	}
+	set := make([]string, 0, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i+1] != "" {
+			set = append(set, pairs[i]+"="+strconv.Quote(pairs[i+1])) // quoted: no value forges a separator
+		}
+	}
+	slices.Sort(set)
+	for _, p := range set {
+		b.ad += bindSep + p
+	}
+	return b
+}

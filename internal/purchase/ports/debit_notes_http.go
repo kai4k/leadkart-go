@@ -119,11 +119,11 @@ func (s server) listDebitNotes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := searchPageQuery(w, r, pagination.ListPurchaseDebitNotes, tid)
+	supplierID, ok := optionalID(w, r, "supplier_id")
 	if !ok {
 		return
 	}
-	supplierID, ok := optionalID(w, r, "supplier_id")
+	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding { return query.DebitNoteCursors(tid, supplierID, q) })
 	if !ok {
 		return
 	}

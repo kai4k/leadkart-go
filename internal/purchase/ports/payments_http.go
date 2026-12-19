@@ -3,7 +3,6 @@ package ports
 import (
 	"context"
 	"fmt"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 	"strings"
 
@@ -128,10 +127,6 @@ func (s server) listPayables(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, pagination.ListPurchasePayables, tid)
-	if !ok {
-		return
-	}
 	supplierID, ok := optionalID(w, r, "supplier_id")
 	if !ok {
 		return
@@ -140,9 +135,13 @@ func (s server) listPayables(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.a.Queries.ListPayables.Handle(r.Context(), query.ListPayablesQuery{TenantID: tid, Page: p,
-		Filter: query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today,
-			Missing: strings.TrimSpace(r.URL.Query().Get("missing"))}})
+	filter := query.PayablesFilter{Bucket: r.URL.Query().Get("bucket"), Supplier: supplierID, Today: today,
+		Missing: strings.TrimSpace(r.URL.Query().Get("missing"))}
+	p, ok := pageQuery(w, r, filter.Cursors(tid))
+	if !ok {
+		return
+	}
+	page, err := s.a.Queries.ListPayables.Handle(r.Context(), query.ListPayablesQuery{TenantID: tid, Page: p, Filter: filter})
 	if err != nil {
 		s.fail(w, r, err, "list payables")
 		return

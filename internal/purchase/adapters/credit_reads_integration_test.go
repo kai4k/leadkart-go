@@ -134,7 +134,7 @@ func TestCreditApplicationLists_ReadEachEntryWithItsNumbersAndReversal(t *testin
 	// a page of one, then the next from its cursor: the keyset walks the same order
 	first := b.creditList(query.CreditApplicationFilter{PartyID: b.supplier.String()}, query.Page{PageSize: 1})
 	require.True(t, first.HasMore)
-	cur, err := pagination.Decode(first.NextCursor, pagination.BindTenant(pagination.ListPurchaseCreditApps, b.tid))
+	cur, err := pagination.Decode(first.NextCursor, query.CreditApplicationFilter{PartyID: b.supplier.String()}.Cursors(b.tid))
 	require.NoError(t, err)
 	next := b.creditList(query.CreditApplicationFilter{PartyID: b.supplier.String()}, query.Page{PageSize: 2, Cursor: cur})
 	require.Equal(t, appIDs(all[:1]), appIDs(first.Items))

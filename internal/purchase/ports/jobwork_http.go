@@ -139,17 +139,19 @@ func (s server) listChallans(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := searchPageQuery(w, r, pagination.ListPurchaseJobWork, tid)
-	if !ok {
-		return
-	}
 	worker, ok := optionalID(w, r, "job_worker_id")
 	if !ok {
 		return
 	}
-	page, err := s.a.Queries.ListChallans.Handle(r.Context(), query.ListChallansQuery{TenantID: tid,
-		OpenOnly: r.URL.Query().Get("open") == "true", JobWorker: worker, ReturnDue: r.URL.Query().Get("return_due"),
-		Today: company.BusinessDay(s.a.Now()), Page: p})
+	list := query.ListChallansQuery{TenantID: tid, OpenOnly: r.URL.Query().Get("open") == "true", JobWorker: worker,
+		ReturnDue: r.URL.Query().Get("return_due"), Today: company.BusinessDay(s.a.Now())}
+	filter, _ := list.Filter() // an unknown return_due is refused by the handler
+	p, ok := searchPageQuery(w, r, func(q string) pagination.Binding { return filter.Cursors(tid, q) })
+	if !ok {
+		return
+	}
+	list.Page = p
+	page, err := s.a.Queries.ListChallans.Handle(r.Context(), list)
 	if err != nil {
 		s.fail(w, r, err, "list job-work challans")
 		return

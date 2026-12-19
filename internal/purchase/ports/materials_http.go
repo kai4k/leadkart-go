@@ -2,7 +2,6 @@ package ports
 
 import (
 	"context"
-	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -167,7 +166,7 @@ func (s server) listMaterials(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, pagination.ListPurchaseMaterials, tid)
+	p, ok := pageQuery(w, r, query.MaterialCursors(tid, r.URL.Query().Get("active")))
 	if !ok {
 		return
 	}
@@ -205,7 +204,7 @@ func (s server) materialMovements(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, ok := pageQuery(w, r, pagination.ListPurchaseMaterialMoves, tid)
+	p, ok := pageQuery(w, r, query.MovementCursors(tid, id))
 	if !ok {
 		return
 	}
