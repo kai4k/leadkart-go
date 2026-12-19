@@ -404,6 +404,9 @@ func optionalMembership(id membership.ID, what string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(u), nil
 }
 
+// requesterHistorySort is the one order of the requester's history; its cursors are bound to it.
+const requesterHistorySort = "created:desc"
+
 // ListByRequester satisfies [permissionrequest.Repository]. Returns
 // keyset-paginated request history (all states). GUC bound from tenantID
 // (ADR 0062).
@@ -448,7 +451,7 @@ func (r *PermissionRequestRepository) ListByRequester(
 		items = append(items, got)
 	}
 	return pagination.BuildPage(items, pageSize, pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tenantID), func(req *permissionrequest.Request) pagination.Cursor {
-		return pagination.Cursor{SortValue: req.CreatedAt(), ID: req.ID().String()}
+		return pagination.Cursor{Key: requesterHistorySort, SortValue: req.CreatedAt(), ID: req.ID().String()}
 	})
 }
 

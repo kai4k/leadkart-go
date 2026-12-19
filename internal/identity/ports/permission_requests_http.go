@@ -145,9 +145,7 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 		if role == "approver" {
 			approver, sort, ok = parseApproverQueue(w, r, tid.String())
 		} else {
-			if sort, ok = parseRequesterSort(w, r); ok {
-				cursor, pageSize, ok = parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tid))
-			}
+			sort, cursor, pageSize, ok = parseRequesterHistory(w, r, tid.String())
 		}
 		if !ok {
 			return

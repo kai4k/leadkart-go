@@ -351,19 +351,21 @@ func (q *Queries) ListPendingPermissionRequestsForMembership(ctx context.Context
 
 const listPermissionRequestUnder = `-- name: ListPermissionRequestUnder :many
 WITH RECURSIVE under AS (
-    SELECT m.id, m.status FROM identity.tenant_memberships m WHERE m.reports_to = $1::uuid
+    SELECT m.id, m.status, m.tenant_id FROM identity.tenant_memberships m
+    WHERE m.reports_to = $1::uuid
   UNION
-    SELECT c.id, c.status
+    SELECT c.id, c.status, c.tenant_id
     FROM   identity.tenant_memberships c
     JOIN   under u ON c.reports_to = u.id AND u.status <> 'active'
 )
-SELECT u.id FROM under u
+SELECT u.id FROM under u WHERE u.tenant_id = app.current_tenant()
 `
 
 // The members whose EFFECTIVE manager is manager_id (the approver queue of a non-admin manager, ADR 0076 W10):
 // the direct reports, plus the reports of any report who has left, at any depth, through
 // idx_memberships_reports_to. UNION (not UNION ALL) dedupes, so a cycle written around the trigger still
-// terminates. The queue's walk reads the answer as a residual.
+// terminates. The queue's walk reads the answer as a residual. The company is filtered on the answer, not in the
+// walk, so the walk stays on idx_memberships_reports_to alone.
 func (q *Queries) ListPermissionRequestUnder(ctx context.Context, managerID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listPermissionRequestUnder, managerID)
 	if err != nil {

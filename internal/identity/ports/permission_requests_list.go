@@ -47,12 +47,24 @@ func parseApproverQueue(w http.ResponseWriter, r *http.Request, tid string) (com
 	return out, opt.Sort.String(), true
 }
 
-// parseRequesterSort reads the sort of the requester's own history. It answers the 400 itself and
-// returns false.
-func parseRequesterSort(w http.ResponseWriter, r *http.Request) (string, bool) {
-	opt, err := permissionRequestsSpec.ParseSortQueryFor(permReqRequesterView, r.URL.Query())
+// parseRequesterHistory reads the requester's own history: its sort, the cursor bound to that sort and the
+// page size. It answers the 400 itself and returns false.
+func parseRequesterHistory(w http.ResponseWriter, r *http.Request, tid string) (string, pagination.Cursor, int, bool) {
+	none := pagination.Cursor{}
+	q := r.URL.Query()
+	opt, err := permissionRequestsSpec.ParseSortQueryFor(permReqRequesterView, q)
 	if httpanswer.ListQueryProblem(w, err) {
-		return "", false
+		return "", none, 0, false
 	}
-	return opt.Sort.String(), true
+	cursor, err := pagination.DecodeFor(q.Get("cursor"), pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tid), opt.Sort.String(), opt.Kind)
+	if err != nil {
+		httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor,
+			"cursor failed to decode; retry without it to fetch first page")
+		return "", none, 0, false
+	}
+	pageSize, ok := httpanswer.PageSize(w, q.Get("page_size"))
+	if !ok {
+		return "", none, 0, false
+	}
+	return opt.Sort.String(), cursor, pageSize, true
 }
