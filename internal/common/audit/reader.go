@@ -56,6 +56,10 @@ const (
 // into a foreign company is the same one row, written as [ActionPlatformScopeWrite].
 const ActionAPIWrite = "api.write"
 
+// ActionAPIExport is the edge row of every request to an export route (ADR 0092), success, refusal or
+// a file cut short, an operator's attempt included: a read that carries records away.
+const ActionAPIExport = "api.export"
+
 // ActionBootstrapSuperAdminCreated is the row cmd/bootstrap writes, in the transaction that creates it,
 // when it creates the platform Super Admin (review AUD M-8, ADR 0087): the one authority write that
 // does not pass through the API. No actor (a deploy runs it); the platform company; the new person,

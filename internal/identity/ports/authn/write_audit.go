@@ -20,10 +20,10 @@ import (
 // not written in time is a failed row (logged at ERROR and counted); the answer stands.
 const AuditWriteTimeout = 2 * time.Second
 
-// WriteRecord is the edge record of one write: one request with a method other than GET or HEAD that
-// a route of the API answered, success or refusal (ADR 0087). It names the request by its route
-// pattern and the ids in its path, never the raw path, and holds no body and no header value but the
-// X-Command-Id and the scope reason.
+// WriteRecord is the edge record of one write or export: one request with a method other than GET or
+// HEAD, or one to an export route ([IsExportRoute]), that a route of the API answered, success or
+// refusal (ADR 0087, ADR 0092). It names the request by its route pattern and the ids in its path,
+// never the raw path, and holds no body and no header value but the X-Command-Id and the scope reason.
 type WriteRecord struct {
 	Method string
 	// Route is the matched pattern ("PATCH /api/v1/leads/{leadId}").
@@ -66,6 +66,10 @@ type WriteRecord struct {
 	// X-Tenant-Id or the path door, ADR 0076 P3); ScopeReason is the reason the operator gave.
 	Scoped      bool
 	ScopeReason string
+
+	// IsExport is true for a request to an export route; Export is what is known of its file.
+	IsExport bool
+	Export   *ExportRecord
 
 	// Targets are the ids the handler vetted and named ([NoteWriteTarget]), by [WriteTarget] name.
 	Targets map[string]string
@@ -128,6 +132,7 @@ func NoteWriteTarget(ctx context.Context, t WriteTarget, id string) {
 type writeAudit struct {
 	actor   boundActor
 	targets map[string]string
+	export  *ExportRecord
 }
 
 type boundActor struct {
@@ -178,7 +183,7 @@ func AuditWrites(rec WriteRecorder, now func() time.Time) func(http.Handler) htt
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isReadMethod(r.Method) {
+			if isReadMethod(r.Method) && !mayBeExport(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -193,7 +198,7 @@ func AuditWrites(rec WriteRecorder, now func() time.Time) func(http.Handler) htt
 					aw.status = http.StatusInternalServerError
 				}
 				// The mux sets the pattern on the request it routes; none means no route matched.
-				if routed.Pattern != "" {
+				if routed.Pattern != "" && (!isReadMethod(r.Method) || IsExportRoute(routed.Pattern)) {
 					record(r.Context(), func(ctx context.Context) { rec(ctx, writeRecordOf(routed, aw, wa, now().Sub(started))) })
 				}
 				if p != nil {
@@ -221,6 +226,12 @@ func writeRecordOf(r *http.Request, aw *auditResponseWriter, wa *writeAudit, d t
 		PersonID: a.personID, MembershipID: a.membershipID, TenantID: a.tenantID, IsSuperUser: a.superUser, IsPlatform: a.platform,
 		ActOperatorID: a.act.OperatorID, ActSessionID: a.act.SessionID, ActReason: a.act.Reason,
 		Targets: wa.targets,
+	}
+	if IsExportRoute(r.Pattern) {
+		out.IsExport, out.Export = true, wa.export
+		if out.Export == nil {
+			out.Export = askedExport(r)
+		}
 	}
 	if sr, ok := r.Context().Value(scopeRequestKey{}).(*scopeRequest); ok && sr.access != nil {
 		// The company entered, also on a path-door route whose gate keeps the operator's own tenant

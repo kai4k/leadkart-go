@@ -20,6 +20,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
@@ -73,6 +74,11 @@ type writePayload struct {
 	// Suppressed, on a before-routing summary row, is how many more refused writes of the caller its
 	// window left without a row (review AUD N-1).
 	Suppressed int `json:"suppressed,omitzero"`
+	// Format, Rows and Params are an export row's file (ADR 0092): the format, the rows that left and
+	// the filters asked, never a free-text search.
+	Format string            `json:"format,omitzero"`
+	Rows   *int              `json:"rows,omitzero"`
+	Params map[string]string `json:"params,omitzero"`
 }
 
 func writeEntry(ctx context.Context, rec authn.WriteRecord) (audit.Entry, error) {
@@ -99,20 +105,36 @@ func summaryRowID(person string, window time.Time) uuid.UUID {
 
 // rowEntry is rec as its audit row, with the correlation it carries.
 func rowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (audit.Entry, error) {
-	payload, err := json.Marshal(writePayload{
+	body := writePayload{
 		Method: rec.Method, Route: rec.Route, PathIDs: rec.PathIDs, Status: rec.Status, Code: rec.Code, CommandID: rec.CommandID,
 		MembershipID: rec.MembershipID, OperatorMembershipID: rec.OperatorMembershipID, IsSuperUser: rec.IsSuperUser,
 		IsPlatform: rec.IsPlatform, Reason: rec.ScopeReason, Targets: rec.Targets, ClientSupplied: supplied,
 		Stage: stageOf(rec), Suppressed: rec.Suppressed,
-	})
+	}
+	succeeded := rec.Status >= http.StatusOK && rec.Status < http.StatusMultipleChoices
+	aborted := rec.Export != nil && rec.Export.Aborted
+	if ex := rec.Export; ex != nil {
+		body.Format, body.Params = ex.Format, ex.Params
+		// a refused export sent nothing: it has no row count
+		if succeeded || ex.Rows > 0 {
+			body.Rows = &ex.Rows
+		}
+	}
+	// a file cut short after its headers left answered 200 and is no success
+	if aborted {
+		body.Code, succeeded = tablehttp.CodeExportAborted, false
+	}
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return audit.Entry{}, err
 	}
 	action := audit.ActionAPIWrite
-	if rec.Scoped {
+	switch {
+	case rec.IsExport:
+		action = audit.ActionAPIExport
+	case rec.Scoped:
 		action = audit.ActionPlatformScopeWrite
 	}
-	succeeded := rec.Status >= http.StatusOK && rec.Status < http.StatusMultipleChoices
 	e := audit.Entry{
 		Action:        action,
 		UserID:        uuidOrNil(rec.PersonID),
@@ -127,7 +149,7 @@ func rowEntry(rec authn.WriteRecord, correlation uuid.UUID, supplied []string) (
 		ActReason:     rec.ActReason,
 	}
 	if !succeeded {
-		e.FailureReason = rec.Code
+		e.FailureReason = body.Code
 		if e.FailureReason == "" {
 			e.FailureReason = "http_" + strconv.Itoa(rec.Status)
 		}

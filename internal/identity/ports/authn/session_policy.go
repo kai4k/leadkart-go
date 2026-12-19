@@ -59,6 +59,8 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //   - the platform-anchored routes that live on tenant paths: tenant registration,
 //     the lifecycle commands (suspend, activate), the
 //     operator omni-search;
+//   - every export route ([IsExportRoute], ADR 0092): a support session reads a
+//     company's screens, it never carries its records away;
 //   - the self-service routes that act on "the caller": credential, email,
 //     sessions, the company switch (ADR 0079: a session acts in the one company it was
 //     opened for), activity and saved look (preferences) of the synthetic membership an impersonation token
@@ -133,7 +135,7 @@ func ImpersonationRefused(pattern string) bool {
 	if pattern == "" {
 		return true
 	}
-	if slices.Contains(impersonationRefusedRoutes, pattern) {
+	if slices.Contains(impersonationRefusedRoutes, pattern) || IsExportRoute(pattern) {
 		return true
 	}
 	path := pattern
