@@ -67,7 +67,8 @@ const impersonationRefusedPrefix = "/api/v1/platform/"
 //     refuses it too), an admin's reset of a member's password, a member's
 //     reactivation (it issues a fresh temporary password, re-review 2 RR2-C1) and
 //     edit of a member's sign-in email (ADR 0078: a person's sign-in is global), and the
-//     discount and write-off approval decisions likewise; and the money requests:
+//     discount and write-off approval decisions likewise; a saved list view is a
+//     member's, so a session saves, changes, archives and defaults none; and the money requests:
 //     asking for a discount approval and posting a write-off (APR-M8). A session
 //     is Admin-equivalent with no rank, so where a company sets the default
 //     write-off tier above zero it could otherwise post a write-off directly; a
@@ -88,6 +89,7 @@ var impersonationRefusedRoutes = []string{
 	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
+	"PATCH /api/v1/saved-views/{viewId}",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/company-switches",
 	"POST /api/v1/auth/me/mfa/enrolment",
@@ -110,12 +112,15 @@ var impersonationRefusedRoutes = []string{
 	"POST /api/v1/permission-requests/{requestId}/approve",
 	"POST /api/v1/permission-requests/{requestId}/cancel",
 	"POST /api/v1/permission-requests/{requestId}/deny",
+	"POST /api/v1/saved-views",
+	"POST /api/v1/saved-views/{viewId}/archivals",
 	"POST /api/v1/tenants",
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
 	"POST /api/v1/users/{userId}/password-resets",
 	"POST /api/v1/users/{userId}/reactivate",
 	"PUT /api/v1/auth/me/preferences",
+	"PUT /api/v1/saved-view-defaults",
 	"PUT /api/v1/users/{userId}/email",
 }
 

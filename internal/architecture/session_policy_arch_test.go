@@ -304,6 +304,7 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"GET /api/v1/auth/me/preferences",
 	"GET /api/v1/auth/sessions",
 	"GET /api/v1/search",
+	"PATCH /api/v1/saved-views/{viewId}",
 	"POST /api/v1/auth/change-password",
 	"POST /api/v1/auth/company-switches",
 	"POST /api/v1/auth/me/mfa/enrolment",
@@ -326,12 +327,15 @@ var impersonationRefusedOutsideThePlatformPlane = []string{
 	"POST /api/v1/permission-requests/{requestId}/approve",
 	"POST /api/v1/permission-requests/{requestId}/cancel",
 	"POST /api/v1/permission-requests/{requestId}/deny",
+	"POST /api/v1/saved-views",
+	"POST /api/v1/saved-views/{viewId}/archivals",
 	"POST /api/v1/tenants",
 	"POST /api/v1/tenants/{tenantId}/activate",
 	"POST /api/v1/tenants/{tenantId}/suspend",
 	"POST /api/v1/users/{userId}/password-resets",
 	"POST /api/v1/users/{userId}/reactivate",
 	"PUT /api/v1/auth/me/preferences",
+	"PUT /api/v1/saved-view-defaults",
 	"PUT /api/v1/users/{userId}/email",
 }
 
@@ -351,6 +355,7 @@ var impersonationOpenSelfService = []string{
 	"GET /api/v1/home/summary",
 	"GET /api/v1/permission-requests",
 	"GET /api/v1/permission-requests/{requestId}",
+	"GET /api/v1/saved-views",
 }
 
 // impersonationOpenAuthRoutes are the authenticated /api/v1/auth/ routes an

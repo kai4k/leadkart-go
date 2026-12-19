@@ -379,6 +379,8 @@ func TestArch_ListHandlersBoundedByPaginationShape(t *testing.T) {
 		// (nine seeded, BRD Appendix C.5), written only by migrations: there
 		// is no write endpoint, and no tenant can add a row.
 		"handleListProductCategories": "platform reference table shared.product_category_gst_defaults: one row per product category, written only by migrations",
+		// Saved views of ONE list: the caller's own live views are capped per list, and a manager's likewise.
+		"handleListSavedViews": "own live views of one list (at most 50 per person per list) plus managers' team views (at most 50 per manager)",
 	}
 
 	runGate(t, "TestArch_ListHandlersBoundedByPaginationShape", func(t *testing.T, root, ext string) []finding {

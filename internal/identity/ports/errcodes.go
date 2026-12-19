@@ -627,3 +627,23 @@ const (
 	// param was outside the closed set {requester, approver}. 400 surface.
 	ErrCodePermissionRequestRoleQuery = "permission_request_role_query"
 )
+
+// ----- Saved list views -------------------------------------------------------
+const (
+	// ErrCodeSavedViewNotFound: no live view the caller may act on.
+	ErrCodeSavedViewNotFound = "view_not_found"
+	// ErrCodeInvalidSavedViewID: a view id that is not a UUID.
+	ErrCodeInvalidSavedViewID = "invalid_view_id"
+	// ErrCodeUnknownList: the list key names no list views can be saved for.
+	ErrCodeUnknownList = "unknown_list"
+	// ErrCodeInvalidName: a view name that is blank, too long or holds refused characters.
+	ErrCodeInvalidName = "invalid_name"
+	// ErrCodeInvalidVisibility: visibility is neither private nor team.
+	ErrCodeInvalidVisibility = "invalid_visibility"
+	// ErrCodeInvalidPayload: the view document is refused.
+	ErrCodeInvalidPayload = "invalid_payload"
+	// ErrCodePayloadTooLarge: the view document is over its size limit.
+	ErrCodePayloadTooLarge = "payload_too_large"
+	// ErrCodeTooManyViews: the caller already holds the most views one list takes.
+	ErrCodeTooManyViews = "too_many_views"
+)

@@ -194,6 +194,8 @@ tags:
     description: Caller-self introspection (`/me/*`)
   - name: preferences
     description: The signed-in person's saved look, per person across companies
+  - name: saved-views
+    description: Saved list views, private or shared with the creator's team
   - name: sessions
     description: Refresh-token family management (per-device sign-out)
   - name: tenants
@@ -1160,6 +1162,119 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ListAuditEventsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
+
+  # ===== SAVED LIST VIEWS ===============================================
+  /api/v1/saved-views:
+    get:
+      tags: [saved-views]
+      summary: The views the caller may open one list with
+      description: |
+        The caller's own live views of the list and the `team` views of the managers above them,
+        by name. Needs only a signed-in session and ignores `X-Tenant-Id` (the views are the
+        caller's own); an impersonation session is refused writes.
+      parameters:
+        - { name: list_key, in: query, required: true, schema: { type: string } }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The views
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedViewListDto' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/SessionRefused' }
+        '422': { description: "`unknown_list`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    post:
+      tags: [saved-views]
+      summary: Save a view of a list
+      description: |
+        At most 50 live views per person per list. `payload` is the view document:
+        `{v: 1, layout: list|register, sort?: "key:asc|desc", url?: {name: string|string[]},
+        page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB; `page` takes only the list's
+        declared member keys, as lower-case UUIDs.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateSavedViewRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedViewCreatedDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`unknown_list`, `invalid_name`, `invalid_visibility`, `invalid_payload`, `payload_too_large` or `too_many_views`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-views/{viewId}:
+    patch:
+      tags: [saved-views]
+      summary: Rename, share or re-save a view (its creator only)
+      parameters:
+        - { name: viewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateSavedViewRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`view_not_found` (also someone else's view)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`invalid_name`, `invalid_visibility`, `invalid_payload` or `payload_too_large`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-views/{viewId}/archivals:
+    post:
+      tags: [saved-views]
+      summary: Archive a view (its creator or a company admin; repeating succeeds)
+      parameters:
+        - { name: viewId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/XCommandId' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '204': { description: Archived }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`view_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/saved-view-defaults:
+    put:
+      tags: [saved-views]
+      summary: Choose or clear the view a list opens with
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetDefaultSavedViewRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The list's views as the GET answers them
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedViewListDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`forbidden` (no membership), `impersonation_not_allowed` or `tenant_scope_read_only`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '404': { description: "`view_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`unknown_list`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   # ===== SESSIONS =======================================================
   /api/v1/auth/sessions:
@@ -15252,6 +15367,54 @@ components:
         density:        { type: string, enum: [comfortable, compact] }
         transparency:   { type: string, enum: [glass, reduced, 'off'], description: 'glass is see-through, reduced is "Tinted", off is "Solid".' }
         shortcuts:      { type: boolean, description: 'Single-key shortcuts on or off; on by default.' }
+
+    SavedViewDto:
+      type: object
+      required: [id, name, visibility, mine, is_default, payload, created_by_membership_id, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        visibility: { type: string, enum: [private, team] }
+        mine: { type: boolean }
+        is_default: { type: boolean }
+        payload: { type: object, additionalProperties: true }
+        created_by_membership_id: { type: string, format: uuid }
+        updated_at: { type: string, format: date-time }
+
+    SavedViewListDto:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/SavedViewDto' } }
+
+    CreateSavedViewRequest:
+      type: object
+      required: [list_key, name, visibility, payload]
+      properties:
+        list_key: { type: string }
+        name: { type: string, maxLength: 60 }
+        visibility: { type: string, enum: [private, team] }
+        payload: { type: object, additionalProperties: true }
+
+    SavedViewCreatedDto:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    UpdateSavedViewRequest:
+      type: object
+      properties:
+        name: { type: string, maxLength: 60 }
+        visibility: { type: string, enum: [private, team] }
+        payload: { type: object, additionalProperties: true }
+
+    SetDefaultSavedViewRequest:
+      type: object
+      required: [list_key, view_id]
+      properties:
+        list_key: { type: string }
+        view_id: { type: string, format: uuid, nullable: true }
 
     PreferencesDto:
       description: |
