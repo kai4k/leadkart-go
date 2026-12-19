@@ -13876,6 +13876,24 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    ReportRefused:
+      description: '`report_too_large` (with `max_rows`), `period_too_long` or `invalid_return_period`.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RowCapProblem' }
+    ExportTooLarge:
+      description: '`export_too_large` (with `max_rows`, 100,000): more rows than one file takes. Refused before any byte.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RowCapProblem' }
+    ExportBusy:
+      description: '`export_busy`: every export slot is taken; try again after `Retry-After`.'
+      headers:
+        Retry-After:
+          schema: { type: integer, example: 5 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     MutationCommittedNoBody:
       description: >-
         The write committed and the caller gets no body (ADR 0074): the caller may write the resource
@@ -14107,6 +14125,77 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    # ===== Reports and list export (ADR 0092) ==========================
+    ExportFormat:
+      type: string
+      description: The `format` of an export route. Each route says which it offers; a list offers `csv` and `xlsx`.
+      enum: [csv, xlsx, json]
+
+    Gstr1Section:
+      type: string
+      description: A section of GSTR-1.
+      enum: [summary, b2b, b2cl, b2cs, cdnr, cdnur, nil, hsn-b2b, hsn-b2c, docs]
+
+    ReportRef:
+      type: object
+      description: The record a report row is about.
+      required: [kind, id]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [order, bill, debit_note] }
+        id: { type: string, format: uuid }
+
+    ReportColumn:
+      type: object
+      required: [key, label, kind, total, priority]
+      additionalProperties: false
+      properties:
+        key: { type: string, description: 'The member of each row.' }
+        label: { type: string }
+        kind: { type: string, enum: [text, date, money, quantity, rate, flag], description: '`money` is integer paise, `rate` integer basis points, `date` a YYYY-MM-DD string, `flag` a boolean, `quantity` an integer, `text` a string.' }
+        total: { type: boolean, description: 'Whether `totals` sums it.' }
+        priority: { type: integer, minimum: 1, maximum: 3, description: 'A narrow table keeps 1 longest.' }
+
+    Report:
+      type: object
+      description: 'The report envelope v0: every row of the period in one answer (over 5,000 rows is 422 `report_too_large`).'
+      required: [key, title, period, generated_at, columns, rows, totals, row_count, has_more]
+      additionalProperties: false
+      properties:
+        key: { type: string }
+        title: { type: string }
+        period:
+          type: object
+          required: [from, to]
+          additionalProperties: false
+          properties:
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+        generated_at: { type: string, format: date-time }
+        columns: { type: array, items: { $ref: '#/components/schemas/ReportColumn' } }
+        rows:
+          type: array
+          items:
+            type: object
+            description: One member per column key, typed by the column's kind, null when it has no value.
+            properties:
+              ref: { $ref: '#/components/schemas/ReportRef' }
+            additionalProperties: {}
+        totals:
+          type: object
+          description: The sum of each column whose `total` is true, keyed by column key.
+          additionalProperties: { type: integer, format: int64 }
+        row_count: { type: integer, minimum: 0 }
+        has_more: { type: boolean, description: 'Always false in v0.' }
+
+    RowCapProblem:
+      description: 'The 422 of a report or an export over its cap: the ErrorResponse problem with the cap.'
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            max_rows: { type: integer, description: 'Only on `report_too_large` and `export_too_large`.' }
+
     # ===== Errors ======================================================
     StatusCounts:
       type: object

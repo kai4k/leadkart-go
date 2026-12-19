@@ -1773,6 +1773,14 @@ OpenAPI is the contract; this is what the web must do:
 - **Notifications:** new category `marketplace_allowance`, target `{kind: "marketplace"}` (no id; the notice opens the marketplace). Told to the company's administrators and every holder of `marketplace.leads.purchase`, one notice each, by the purchase that crosses the line: the free allowance reaches a fifth of its total, rounded up ("N of M free leads are left"; 3 free leads warn at 1 left); the allowance is used up ("Your free lead allowance is used up"); the day's cap is reached ("You have reached today's lead limit"). An unlimited allowance warns of nothing. Label and icon the category in the inbox.
 
 
+## 5ae. Reports v0 and list export (branch `feat/w1-registers-foundation`, 2026-12-19; wave 1, Tasks 1–6)
+
+Reads of the company's own data, recorded in the audit log like writes (ADR 0092).
+
+- **Report envelope** (`components.schemas.Report`; the routes land with their tasks): `{key, title, period: {from, to}, generated_at, columns: [{key, label, kind, total, priority}], rows: [{<column key>: value, ref?: {kind, id}}], totals: {<column key>: int}, row_count, has_more: false}`. `money` is integer paise, `rate` integer basis points, `date` `YYYY-MM-DD`, `flag` a boolean; a cell with no value is `null`. `ref.kind` is `order`, `bill` or `debit_note`.
+- **Periods:** `from` and `to`, `YYYY-MM-DD`, inclusive Indian business days, at most 366 days. `400 invalid_period` (`errors.from` / `errors.to`), `422 period_too_long`, `422 invalid_return_period` (a GST return is one calendar month or one FY quarter).
+- **Caps:** `422 report_too_large` and `422 export_too_large` carry `max_rows`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

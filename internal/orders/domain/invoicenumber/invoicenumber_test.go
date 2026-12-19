@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
+	"github.com/leadkart/leadkart-go/internal/common/reportperiod"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoicenumber/invoicenumbertest"
 )
@@ -231,5 +232,26 @@ func TestRestore_KeepsThePrintedNumber(t *testing.T) {
 	n := invoicenumber.Restore(invoicenumber.KindInvoice, "2026-27", 47, "TAX1/26-27/00047")
 	if n.String() != "TAX1/26-27/00047" || n.Kind() != invoicenumber.KindInvoice || n.FinancialYear() != "2026-27" || n.Seq() != 47 {
 		t.Errorf("Restore: got %s (%s, %s, %d)", n, n.Kind(), n.FinancialYear(), n.Seq())
+	}
+}
+
+// TestFinancialYear_MatchesInvoiceNumbering pins the report period's financial
+// year (ADR 0092) to the one invoices are numbered in.
+func TestFinancialYear_MatchesInvoiceNumbering(t *testing.T) {
+	t.Parallel()
+	for _, year := range []int{2026, 2099, 2028} {
+		for _, d := range []time.Time{time.Date(year, time.March, 31, 0, 0, 0, 0, time.UTC), time.Date(year, time.April, 1, 0, 0, 0, 0, time.UTC)} {
+			_, _, label := reportperiod.FinancialYearOf(d)
+			if want := invoicenumber.FromDate(d).String(); label != want {
+				t.Errorf("%s: report year %s, invoice year %s", d.Format(time.DateOnly), label, want)
+			}
+		}
+	}
+	for _, raw := range []string{"2026-27", "2099-00", "2000-01", "", "2026", "26-27", "2026-28", "2026-2027"} {
+		_, invoiceErr := invoicenumber.ParseFinancialYear(raw)
+		_, _, reportErr := reportperiod.ParseFinancialYear(raw)
+		if (invoiceErr == nil) != (reportErr == nil) {
+			t.Errorf("%q: invoice parser %v, report parser %v", raw, invoiceErr, reportErr)
+		}
 	}
 }
