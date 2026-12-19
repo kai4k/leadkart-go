@@ -42,6 +42,9 @@ const (
 // ReturnWindowDays is the time a job worker has to return inputs (CGST Act s.143(1)): one year.
 const ReturnWindowDays = 365
 
+// ReturnDueSoonDays is how far ahead job-work inputs due back are announced and listed as due soon.
+const ReturnDueSoonDays = 30
+
 // ID is the challan primary key (UUIDv7).
 type ID string
 

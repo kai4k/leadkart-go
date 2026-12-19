@@ -338,14 +338,16 @@ SELECT b.id, b.number_seq, b.supplier_id, s.name AS supplier_name, b.invoice_no,
 FROM   purchase.bills b
 JOIN   purchase.suppliers s ON s.id = b.supplier_id
 WHERE  b.tenant_id = $1
-AND    ($2::bigint IS NULL OR b.number_seq = $2::bigint)
-AND    (b.created_at, b.id) < ($3::timestamptz, $4::uuid)
+AND    ($2::text IS NULL OR b.status = $2::text)
+AND    ($3::bigint IS NULL OR b.number_seq = $3::bigint)
+AND    (b.created_at, b.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY b.created_at DESC, b.id DESC
-LIMIT  $5
+LIMIT  $6
 `
 
 type ListBillsPageParams struct {
 	TenantID        pgtype.UUID
+	Status          *string
 	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -373,6 +375,7 @@ type ListBillsPageRow struct {
 func (q *Queries) ListBillsPage(ctx context.Context, arg ListBillsPageParams) ([]ListBillsPageRow, error) {
 	rows, err := q.db.Query(ctx, listBillsPage,
 		arg.TenantID,
+		arg.Status,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -419,6 +422,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.bills y
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = f.supplier_id
+             AND    ($6::text IS NULL OR y.status = $6::text)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -430,6 +434,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.bills y
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = w.supplier_id
+             AND    ($6::text IS NULL OR y.status = $6::text)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -449,6 +454,7 @@ type ListBillsPageOfSuppliersParams struct {
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
+	Status          *string
 }
 
 type ListBillsPageOfSuppliersRow struct {
@@ -485,6 +491,7 @@ func (q *Queries) ListBillsPageOfSuppliers(ctx context.Context, arg ListBillsPag
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.TenantID,
+		arg.Status,
 	)
 	if err != nil {
 		return nil, err

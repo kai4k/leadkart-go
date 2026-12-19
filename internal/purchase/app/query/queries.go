@@ -353,10 +353,12 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (OrderView
 
 // ----- goods receipts --------------------------------------------------------------
 
-// ReceiptFilter narrows the receipt list: ToBill lists only receipts not fully billed.
+// ReceiptFilter narrows the receipt list: ToBill lists only receipts not fully billed, Status one
+// goodsreceipt status.
 type ReceiptFilter struct {
 	ToBill   bool
 	Supplier string
+	Status   string
 }
 
 // ReceiptReader is the read port behind the goods-receipt queries.
@@ -381,11 +383,25 @@ func NewListReceiptsHandler(r ReceiptReader) ListReceiptsHandler { return ListRe
 
 // Handle returns one page.
 func (h ListReceiptsHandler) Handle(ctx context.Context, q ListReceiptsQuery) (pagination.Page[ReceiptRow], error) {
+	f := q.Filter
+	switch goodsreceipt.Status(f.Status) {
+	case "":
+	case goodsreceipt.StatusPending, goodsreceipt.StatusReceived, goodsreceipt.StatusFailed, goodsreceipt.StatusCancelling, goodsreceipt.StatusCancelled:
+		// only a received receipt is ever to bill, and the to-bill pages hold nothing else
+		if f.ToBill {
+			if goodsreceipt.Status(f.Status) != goodsreceipt.StatusReceived {
+				return pagination.Page[ReceiptRow]{}, nil
+			}
+			f.Status = ""
+		}
+	default:
+		return pagination.Page[ReceiptRow]{}, fmt.Errorf("%w: status", ErrInvalidFilter)
+	}
 	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindGoodsReceipt)
 	if err != nil {
 		return pagination.Page[ReceiptRow]{}, err
 	}
-	return h.r.ListPage(ctx, q.TenantID, q.Filter, p)
+	return h.r.ListPage(ctx, q.TenantID, f, p)
 }
 
 // GetReceiptQuery is the input of GET /purchase/goods-receipts/{id}.
@@ -425,10 +441,16 @@ func (h GetReceiptHandler) Handle(ctx context.Context, q GetReceiptQuery) (Recei
 
 // ----- bills and payables -----------------------------------------------------------
 
+// BillFilter narrows the bill list to one supplier and one bill status.
+type BillFilter struct {
+	Supplier string
+	Status   string
+}
+
 // BillReader is the read port behind the bill and payables queries.
 type BillReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, supplierID string, p Page) (pagination.Page[BillRow], error)
+	ListPage(ctx context.Context, tenantID tenant.ID, f BillFilter, p Page) (pagination.Page[BillRow], error)
 	Payables(ctx context.Context, tenantID tenant.ID, f PayablesFilter, p Page) (pagination.Page[PayableRow], error)
 	Ageing(ctx context.Context, tenantID tenant.ID, today time.Time) (Ageing, error)
 }
@@ -437,6 +459,7 @@ type BillReader interface {
 type ListBillsQuery struct {
 	TenantID tenant.ID
 	Supplier string
+	Status   string
 	Page     Page
 }
 
@@ -448,11 +471,16 @@ func NewListBillsHandler(r BillReader) ListBillsHandler { return ListBillsHandle
 
 // Handle returns one page.
 func (h ListBillsHandler) Handle(ctx context.Context, q ListBillsQuery) (pagination.Page[BillRow], error) {
+	switch bill.Status(q.Status) {
+	case "", bill.StatusLive, bill.StatusCancelled:
+	default:
+		return pagination.Page[BillRow]{}, fmt.Errorf("%w: status", ErrInvalidFilter)
+	}
 	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindBill)
 	if err != nil {
 		return pagination.Page[BillRow]{}, err
 	}
-	return h.r.ListPage(ctx, q.TenantID, q.Supplier, p)
+	return h.r.ListPage(ctx, q.TenantID, BillFilter{Supplier: q.Supplier, Status: q.Status}, p)
 }
 
 // GetBillQuery is the input of GET /purchase/bills/{id}.
@@ -780,7 +808,7 @@ func (h GetDebitNoteHandler) Handle(ctx context.Context, q GetDebitNoteQuery) (D
 // JobWorkReader is the read port behind the job-work queries.
 type JobWorkReader interface {
 	SupplierSearcher
-	ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p Page) (pagination.Page[ChallanRow], error)
+	ListPage(ctx context.Context, tenantID tenant.ID, f ChallanFilter, p Page) (pagination.Page[ChallanRow], error)
 	Balances(ctx context.Context, tenantID tenant.ID, jobWorkerID string, limit int) ([]BalanceRow, error)
 	// Itc04 reads at most limit rows of each table, [ErrTooManyRows] beyond (never a silent cut).
 	Itc04(ctx context.Context, tenantID tenant.ID, from, to time.Time, limit int) (Itc04, error)
@@ -795,11 +823,29 @@ type CompanyStateReader interface {
 	CompanyGST(ctx context.Context, tenantID tenant.ID) (company.GST, error)
 }
 
-// ListChallansQuery is the input of GET /purchase/job-work.
+// The values of the return-due filter of the challan list.
+const (
+	ReturnDueSoon    = "soon"
+	ReturnDueOverdue = "overdue"
+)
+
+// ChallanFilter narrows the challan list: open challans, one job worker, and the challan dates
+// (SentAfter, SentBy] a zero bound leaves open.
+type ChallanFilter struct {
+	OpenOnly  bool
+	JobWorker string
+	SentAfter time.Time
+	SentBy    time.Time
+}
+
+// ListChallansQuery is the input of GET /purchase/job-work. ReturnDue lists only open challans whose inputs
+// are due back within [jobwork.ReturnDueSoonDays] days (soon) or by Today (overdue).
 type ListChallansQuery struct {
 	TenantID  tenant.ID
 	OpenOnly  bool
 	JobWorker string
+	ReturnDue string
+	Today     time.Time
 	Page      Page
 }
 
@@ -811,11 +857,23 @@ func NewListChallansHandler(r JobWorkReader) ListChallansHandler { return ListCh
 
 // Handle returns one page.
 func (h ListChallansHandler) Handle(ctx context.Context, q ListChallansQuery) (pagination.Page[ChallanRow], error) {
+	f := ChallanFilter{OpenOnly: q.OpenOnly, JobWorker: q.JobWorker}
+	// inputs sent on lastDue are due back today
+	lastDue := q.Today.AddDate(0, 0, -jobwork.ReturnWindowDays)
+	switch q.ReturnDue {
+	case "":
+	case ReturnDueSoon:
+		f.OpenOnly, f.SentAfter, f.SentBy = true, lastDue, lastDue.AddDate(0, 0, jobwork.ReturnDueSoonDays)
+	case ReturnDueOverdue:
+		f.OpenOnly, f.SentBy = true, lastDue
+	default:
+		return pagination.Page[ChallanRow]{}, fmt.Errorf("%w: return_due", ErrInvalidFilter)
+	}
 	p, err := resolveSearch(ctx, h.r, q.TenantID, q.Page, docnumber.KindJobWork)
 	if err != nil {
 		return pagination.Page[ChallanRow]{}, err
 	}
-	return h.r.ListPage(ctx, q.TenantID, q.OpenOnly, q.JobWorker, p)
+	return h.r.ListPage(ctx, q.TenantID, f, p)
 }
 
 // GetChallanQuery is the input of GET /purchase/job-work/{id}.

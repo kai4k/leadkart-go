@@ -158,7 +158,7 @@ func (s server) listBills(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: supplierID, Page: p})
+	page, err := s.a.Queries.ListBills.Handle(r.Context(), query.ListBillsQuery{TenantID: tid, Supplier: supplierID, Status: r.URL.Query().Get("status"), Page: p})
 	if err != nil {
 		s.fail(w, r, err, "list bills")
 		return

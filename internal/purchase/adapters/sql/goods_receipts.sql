@@ -49,6 +49,7 @@ SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_or
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('status')::text IS NULL OR g.status = sqlc.narg('status')::text)
 AND    (sqlc.narg('number_seq')::bigint IS NULL OR g.number_seq = sqlc.narg('number_seq')::bigint)
 AND    (g.created_at, g.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
@@ -76,6 +77,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.goods_receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = f.supplier_id
+             AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -87,6 +89,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.goods_receipts y
              WHERE  y.tenant_id = sqlc.arg('tenant_id')
              AND    y.supplier_id = w.supplier_id
+             AND    (sqlc.narg('status')::text IS NULL OR y.status = sqlc.narg('status')::text)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x

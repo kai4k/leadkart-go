@@ -12494,9 +12494,13 @@ paths:
     get:
       tags: [purchase]
       summary: List goods receipts
-      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
+      description: Newest first (keyset). `to_bill=true` lists the receipts a bill has not fully taken. `status` narrows to one status (400 `invalid_filter` otherwise); with `to_bill=true` any status but `received` is an empty page. Gate `purchase.orders.read`. `q` is a receipt number (`GRN-0012`) or the start of the supplier's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, received, failed, cancelling, cancelled] }
         - name: to_bill
           in: query
           required: false
@@ -12586,9 +12590,13 @@ paths:
     get:
       tags: [purchase]
       summary: List bills
-      description: Newest first (keyset). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
+      description: Newest first (keyset). `status` narrows to `live` or `cancelled` bills (400 `invalid_filter` otherwise). Gate `purchase.bills.read`. `q` is a bill number (`PB-0012`) or the start of the supplier's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [live, cancelled] }
         - name: supplier_id
           in: query
           required: false
@@ -13269,9 +13277,13 @@ paths:
     get:
       tags: [purchase]
       summary: List job-work challans
-      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. Gate `purchase.jobwork.read`. `q` is a challan number (`JW-0012`) or the start of the job worker's name.
+      description: Newest first (keyset). `open=true` lists the challans that still have material with the job worker. `return_due` narrows to the open challans whose inputs are due back within 30 days (`soon`) or are due today or past it (`overdue`); 400 `invalid_filter` otherwise. Gate `purchase.jobwork.read`. `q` is a challan number (`JW-0012`) or the start of the job worker's name.
       parameters:
         - { $ref: '#/components/parameters/PurchaseSearch' }
+        - name: return_due
+          in: query
+          required: false
+          schema: { type: string, enum: [soon, overdue] }
         - name: open
           in: query
           required: false

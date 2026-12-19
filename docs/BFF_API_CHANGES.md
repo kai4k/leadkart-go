@@ -1963,3 +1963,13 @@ No new route. The daily scan raises a notification for an open job-work challan 
 - New notification category `purchase_job_work_return_due`; titles `Job work due back: {number}` / `Job work overdue: {number}`.
 - New notification target kind `job_work_challan` with `id` = challan id; deep link `/purchase/job-work/{challanId}`.
 - New event `purchase.job_work_return_due.v1`.
+
+## 5bo. Status and return-due list filters (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 16)
+
+New optional query params; keyset order (newest created first) and cursors are unchanged. An unknown value is 400 `invalid_filter`.
+
+- `GET /api/v1/purchase/goods-receipts?status=pending|received|failed|cancelling|cancelled`. With `to_bill=true`, any status but `received` is an empty page.
+- `GET /api/v1/purchase/bills?status=live|cancelled`.
+- `GET /api/v1/purchase/job-work-challans?return_due=soon|overdue`: open challans only. `soon` = due (challan date + 365) after today, within 30 days; `overdue` = due today or earlier.
+
+All three combine with `supplier_id` (`job_worker_id`) and `q`. As before for these lists, the cursor is not bound to the filters: drop it when a filter changes.

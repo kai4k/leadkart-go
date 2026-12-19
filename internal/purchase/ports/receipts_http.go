@@ -131,7 +131,7 @@ func (s server) listReceipts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.a.Queries.ListReceipts.Handle(r.Context(), query.ListReceiptsQuery{TenantID: tid, Page: p,
-		Filter: query.ReceiptFilter{ToBill: r.URL.Query().Get("to_bill") == "true", Supplier: supplierID}})
+		Filter: query.ReceiptFilter{ToBill: r.URL.Query().Get("to_bill") == "true", Supplier: supplierID, Status: r.URL.Query().Get("status")}})
 	if err != nil {
 		s.fail(w, r, err, "list goods receipts")
 		return

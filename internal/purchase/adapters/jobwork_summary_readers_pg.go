@@ -22,13 +22,13 @@ type JobWorkReader struct{ *Reader }
 var _ query.JobWorkReader = JobWorkReader{}
 
 // ListPage lists job-work challans, newest first.
-func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, openOnly bool, jobWorkerID string, p query.Page) (pagination.Page[query.ChallanRow], error) {
-	sc, err := scopeOf(jobWorkerID, p.Search)
+func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, f query.ChallanFilter, p query.Page) (pagination.Page[query.ChallanRow], error) {
+	sc, err := scopeOf(f.JobWorker, p.Search)
 	if err != nil {
 		return pagination.Page[query.ChallanRow]{}, err
 	}
 	return readKeyset(ctx, r.Reader, tenantID, pagination.ListPurchaseJobWork, p, func(q *db.Queries, tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID) ([]query.ChallanRow, error) {
-		rows, qerr := challanRows(ctx, q, sc, openOnly, tid, at, id, limit(p))
+		rows, qerr := challanRows(ctx, q, sc, f, tid, at, id, limit(p))
 		rows = ofSupplier(rows, sc.numberOf, func(x db.ListJobworkChallansPageRow) pgtype.UUID { return x.JobWorkerID })
 		out := make([]query.ChallanRow, 0, len(rows))
 		for _, x := range rows {
@@ -41,19 +41,19 @@ func (r JobWorkReader) ListPage(ctx context.Context, tenantID tenant.ID, openOnl
 
 // challanRows reads one page of challans through the statement of its scope: one job worker, or the job
 // workers a search named, are walked a seek at a time (ListJobworkChallansPageOfSuppliers).
-func challanRows(ctx context.Context, q *db.Queries, sc listScope, openOnly bool,
+func challanRows(ctx context.Context, q *db.Queries, sc listScope, f query.ChallanFilter,
 	tid pgtype.UUID, at pgtype.Timestamptz, id pgtype.UUID, n int32) ([]db.ListJobworkChallansPageRow, error) {
 	switch {
 	case sc.empty:
 		return nil, nil
 	case sc.suppliers != nil:
 		got, err := q.ListJobworkChallansPageOfSuppliers(ctx, db.ListJobworkChallansPageOfSuppliersParams{SupplierIds: sc.suppliers, TenantID: tid,
-			OpenOnly: openOnly, CursorCreatedAt: at, CursorID: id, RowLimit: n})
+			OpenOnly: f.OpenOnly, SentAfter: pgconv.PgDate(f.SentAfter), SentBy: pgconv.PgDate(f.SentBy), CursorCreatedAt: at, CursorID: id, RowLimit: n})
 		return convertRows(got, func(x db.ListJobworkChallansPageOfSuppliersRow) db.ListJobworkChallansPageRow {
 			return db.ListJobworkChallansPageRow(x)
 		}), err
 	default:
-		return q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: openOnly, NumberSeq: sc.number,
+		return q.ListJobworkChallansPage(ctx, db.ListJobworkChallansPageParams{TenantID: tid, OpenOnly: f.OpenOnly, SentAfter: pgconv.PgDate(f.SentAfter), SentBy: pgconv.PgDate(f.SentBy), NumberSeq: sc.number,
 			CursorCreatedAt: at, CursorID: id, RowLimit: n})
 	}
 }

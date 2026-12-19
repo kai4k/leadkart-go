@@ -17,6 +17,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -30,9 +31,6 @@ const (
 
 // DueSoonDays is how far ahead a bill coming due is announced.
 const DueSoonDays = 7
-
-// ReturnDueSoonDays is how far ahead job-work inputs due back are announced.
-const ReturnDueSoonDays = 30
 
 // LateOrder is a placed or part-received order past its expected date.
 type LateOrder struct {
@@ -152,7 +150,7 @@ func (s *Scanner) Scan(ctx context.Context, tid uuid.UUID) (int, error) {
 // scanReturns announces the job-work challans due back. A challan first seen on or after its date is
 // announced as overdue only.
 func (s *Scanner) scanReturns(ctx context.Context, tid uuid.UUID, today, at time.Time) (int, error) {
-	challans, err := s.repo.ListChallansDueBack(ctx, tid, today.AddDate(0, 0, ReturnDueSoonDays))
+	challans, err := s.repo.ListChallansDueBack(ctx, tid, today.AddDate(0, 0, jobwork.ReturnDueSoonDays))
 	if err != nil {
 		return 0, fmt.Errorf("purchase due scan: tenant %s job work: %w", tid, err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/company"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 )
 
@@ -146,7 +147,9 @@ func (s server) listChallans(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.a.Queries.ListChallans.Handle(r.Context(), query.ListChallansQuery{TenantID: tid, OpenOnly: r.URL.Query().Get("open") == "true", JobWorker: worker, Page: p})
+	page, err := s.a.Queries.ListChallans.Handle(r.Context(), query.ListChallansQuery{TenantID: tid,
+		OpenOnly: r.URL.Query().Get("open") == "true", JobWorker: worker, ReturnDue: r.URL.Query().Get("return_due"),
+		Today: company.BusinessDay(s.a.Now()), Page: p})
 	if err != nil {
 		s.fail(w, r, err, "list job-work challans")
 		return

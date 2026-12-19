@@ -386,14 +386,16 @@ SELECT g.id, g.number_seq, g.supplier_id, s.name AS supplier_name, g.purchase_or
 FROM   purchase.goods_receipts g
 JOIN   purchase.suppliers s ON s.id = g.supplier_id
 WHERE  g.tenant_id = $1
-AND    ($2::bigint IS NULL OR g.number_seq = $2::bigint)
-AND    (g.created_at, g.id) < ($3::timestamptz, $4::uuid)
+AND    ($2::text IS NULL OR g.status = $2::text)
+AND    ($3::bigint IS NULL OR g.number_seq = $3::bigint)
+AND    (g.created_at, g.id) < ($4::timestamptz, $5::uuid)
 ORDER  BY g.created_at DESC, g.id DESC
-LIMIT  $5
+LIMIT  $6
 `
 
 type ListGoodsReceiptsPageParams struct {
 	TenantID        pgtype.UUID
+	Status          *string
 	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
@@ -425,6 +427,7 @@ type ListGoodsReceiptsPageRow struct {
 func (q *Queries) ListGoodsReceiptsPage(ctx context.Context, arg ListGoodsReceiptsPageParams) ([]ListGoodsReceiptsPageRow, error) {
 	rows, err := q.db.Query(ctx, listGoodsReceiptsPage,
 		arg.TenantID,
+		arg.Status,
 		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
@@ -475,6 +478,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.goods_receipts y
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = f.supplier_id
+             AND    ($6::text IS NULL OR y.status = $6::text)
              AND    (y.created_at, y.id) < (c.created_at, c.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -486,6 +490,7 @@ WITH RECURSIVE walk AS (
              FROM   purchase.goods_receipts y
              WHERE  y.tenant_id = $5
              AND    y.supplier_id = w.supplier_id
+             AND    ($6::text IS NULL OR y.status = $6::text)
              AND    (y.created_at, y.id) < (w.created_at, w.id)
              ORDER  BY y.created_at DESC, y.id DESC
              LIMIT  1) x
@@ -506,6 +511,7 @@ type ListGoodsReceiptsPageOfSuppliersParams struct {
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	TenantID        pgtype.UUID
+	Status          *string
 }
 
 type ListGoodsReceiptsPageOfSuppliersRow struct {
@@ -546,6 +552,7 @@ func (q *Queries) ListGoodsReceiptsPageOfSuppliers(ctx context.Context, arg List
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.TenantID,
+		arg.Status,
 	)
 	if err != nil {
 		return nil, err
