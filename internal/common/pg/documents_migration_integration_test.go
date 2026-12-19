@@ -27,9 +27,9 @@ const (
 	insertRendition = `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, number,
 		template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
 		VALUES ($1, $2, 'invoice', $3, $4, $5, 'INV-1', 1, 'k', decode(repeat('ab', 32), 'hex'), 10, 1, 'requested', now())`
-	insertShareLink = `INSERT INTO documents.share_links (tenant_id, id, rendition_id, kind, source_id, token_sha256,
+	insertShareLink = `INSERT INTO documents.share_links (tenant_id, id, rendition_id, variant, kind, source_id, token_sha256,
 		expires_at, created_at, created_by_membership_id)
-		VALUES ($1, $2, $3, 'invoice', $4, decode(repeat($5, 32), 'hex'), now() + interval '7 days', now(), $6)`
+		VALUES ($1, $2, $3, 'print', 'invoice', $4, decode(repeat($5, 32), 'hex'), now() + interval '7 days', now(), $6)`
 )
 
 func documentsDB(t *testing.T) (context.Context, *sql.DB) {
