@@ -38,6 +38,7 @@ var privilegeRevokingMigrations = []string{
 	"20261229010002_crm_lead_purchase_links_kept.sql",
 	"20261229010005_platform_contact_uploads_kept.sql",
 	"20261230010002_documents_grants.sql",
+	"20261230010005_documents_lane_tables_kept.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -105,6 +106,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
 		// A company drug licence is deactivated, never deleted (ADR 0071).
 		"identity.company_drug_licences": {"SELECT", "INSERT", "UPDATE"},
+		// What a company prints on its documents is replaced, never deleted.
+		"companysettings.document_settings": {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).

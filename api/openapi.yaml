@@ -11618,6 +11618,59 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/company/document-settings:
+    get:
+      tags: [company]
+      summary: Read what the company prints on its documents
+      description: |
+        Letterhead images and contacts, signatory, the bank account and UPI id money is paid to, terms and
+        the labels of each copy. A company that has saved none reads the defaults at version 0. The bank
+        account number is masked. Requires `company_settings.read`.
+      x-required-permissions: [company_settings.read]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentSettingsDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+    put:
+      tags: [company]
+      summary: Save what the company prints on its documents
+      description: |
+        Requires `company_settings.manage`. Replaces every setting; `expected_version` is the version read
+        (409 `document_settings_version_conflict` when it moved on). `logo_file_id` and
+        `signature_file_id` are uploaded images of purpose `letterhead_logo` and `signature`;
+        `print_bank_account_id` is an active company bank account; `phone` is an Indian mobile number.
+        A refused field is named in `errors`.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveDocumentSettingsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The settings as saved (`204` when the caller may not read them)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentSettingsDto' }
+        '204': { description: Saved; the caller may not read the settings }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/company/drug-schedule-classes:
     get:
       tags: [company]
@@ -20166,6 +20219,57 @@ components:
         branch: { type: string, maxLength: 100 }
         ifsc: { type: string, pattern: '^[A-Za-z]{4}0[A-Za-z0-9]{6}$' }
         account_number: { type: string, pattern: '^[0-9]{6,20}$' }
+
+    DocumentSettingsFields:
+      type: object
+      properties:
+        logo_file_id: { type: string, description: 'Empty for none; else a file of purpose `letterhead_logo`.' }
+        signature_file_id: { type: string, description: 'Empty for none; else a file of purpose `signature`.' }
+        phone: { type: string, description: 'Indian mobile number, stored as +91…' }
+        email: { type: string, maxLength: 254 }
+        website: { type: string, maxLength: 200, description: 'An http or https address.' }
+        signatory_name: { type: string, maxLength: 100 }
+        signatory_title: { type: string, maxLength: 60 }
+        print_bank_account_id: { type: string, description: 'Empty for none; else an active company bank account.' }
+        upi_id: { type: string, maxLength: 255 }
+        show_upi_qr: { type: boolean, description: 'Needs `upi_id`.' }
+        invoice_terms: { type: string, maxLength: 2000 }
+        declaration: { type: string, maxLength: 1000 }
+        jurisdiction: { type: string, maxLength: 100 }
+        copy_labels:
+          type: object
+          description: |
+            Labels per document kind (invoice, credit-note, debit-note, job-work-challan, packing-slip);
+            a kind left out keeps its default, an empty list prints one unlabelled copy.
+          additionalProperties: { type: array, maxItems: 3, items: { type: string, maxLength: 40 } }
+
+    PrintBankAccountDto:
+      type: object
+      required: [id, label, bank, branch, ifsc, account_number_masked]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        bank: { type: string }
+        branch: { type: string }
+        ifsc: { type: string }
+        account_number_masked: { type: string }
+
+    DocumentSettingsDto:
+      allOf:
+        - $ref: '#/components/schemas/DocumentSettingsFields'
+        - type: object
+          required: [version]
+          properties:
+            print_bank_account: { $ref: '#/components/schemas/PrintBankAccountDto' }
+            version: { type: integer, format: int64, description: '0 until first saved.' }
+
+    SaveDocumentSettingsRequest:
+      allOf:
+        - $ref: '#/components/schemas/DocumentSettingsFields'
+        - type: object
+          required: [expected_version]
+          properties:
+            expected_version: { type: integer, format: int64, minimum: 0 }
 
     ChequeAllocationDto:
       type: object

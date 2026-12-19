@@ -111,6 +111,29 @@ type CompanysettingsCommercePolicy struct {
 	UpdatedByMembershipID pgtype.UUID
 }
 
+type CompanysettingsDocumentSetting struct {
+	TenantID                  pgtype.UUID
+	LogoFileID                pgtype.UUID
+	Phone                     string
+	Email                     string
+	Website                   string
+	SignatoryName             string
+	SignatoryTitle            string
+	SignatureFileID           pgtype.UUID
+	PrintBankAccountID        pgtype.UUID
+	UpiID                     string
+	ShowUpiQr                 bool
+	InvoiceTerms              string
+	Declaration               string
+	Jurisdiction              string
+	CopyLabels                []byte
+	Version                   int64
+	UpdatedAt                 pgtype.Timestamptz
+	CreatedByMembershipID     pgtype.UUID
+	UpdatedByMembershipID     pgtype.UUID
+	UpdatedByOperatorPersonID pgtype.UUID
+}
+
 // The company's own GST rate list. Starts empty. Deactivated, never deleted.
 type CompanysettingsGstRate struct {
 	ID                    pgtype.UUID

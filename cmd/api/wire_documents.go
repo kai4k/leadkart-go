@@ -10,6 +10,8 @@ import (
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/config"
+	companysettingsadapters "github.com/leadkart/leadkart-go/internal/companysettings/adapters"
+	companysettingsquery "github.com/leadkart/leadkart-go/internal/companysettings/app/query"
 	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
 	documentsrender "github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
@@ -45,8 +47,8 @@ func wireAPIDocuments(ctx context.Context, cfg config.AppConfig, deps hostDeps) 
 	return wireDocuments(cfg.Documents, deps, store)
 }
 
-// wireDocuments composes the documents module over store. No kind has a loader yet, so nothing reads
-// the company's copy labels either.
+// wireDocuments composes the documents module over store. No kind has a loader yet, so nothing is
+// printed with the company's copy labels yet.
 func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp.ObjectStore) (documentsapp.Application, error) {
 	kit, err := documentsrender.New()
 	if err != nil {
@@ -66,9 +68,10 @@ func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp
 		Pages:      kit,
 		Kinds:      kind.Registered(),
 		Loaders:    printdoc.Loaders{},
-		Labels:     bridges.NoCopyLabels{},
-		LeadTeam:   newProductionHierarchyReader(deps.Tx),
-		Now:        deps.Now,
-		Meter:      otel.GetMeterProvider().Meter("leadkart/api"),
+		Labels: bridges.CopyLabels{Labels: companysettingsquery.NewCopyLabelsHandler(
+			companysettingsadapters.NewDocumentSettingsRepository(deps.Pool, deps.Tx))},
+		LeadTeam: newProductionHierarchyReader(deps.Tx),
+		Now:      deps.Now,
+		Meter:    otel.GetMeterProvider().Meter("leadkart/api"),
 	}), nil
 }

@@ -22,7 +22,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/api"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 )
 
@@ -120,10 +122,14 @@ func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	importing := wireImporting(deps)
 	rows := &syncWriterFake{}
 	routes := &routeIndex{}
+	documents, err := wireDocuments(config.DocumentsConfig{}, deps, documentsadapters.UnconfiguredObjectStore{})
+	if err != nil {
+		t.Fatalf("wireDocuments: %v", err)
+	}
 	srv := newServer(silentLogger(), app.Application{}, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps),
 		wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), noVerifier{}, noStamp{},
 		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now), withRouteIndex(routes),
-		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}))
+		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}), withDocuments(documents))
 	// the public routes run their handlers, over an identity module with nothing wired: a panic is
 	// still a write the audit records (500), and the recover layer of the public chain answers it
 	h := httpmw.Recover(silentLogger())(srv)
