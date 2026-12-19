@@ -178,6 +178,8 @@ New module, new routes, all under `/api/v1/company/`. Nothing existing changed. 
 
 **`options[].in_use` (w1 sales rules).** Every option now carries `in_use` (bool, always present): `true` when the server reads the setting, `false` when nothing reads it yet. Hide or disable a `false` setting; do not offer a control that does nothing. `tax.annual_return_filed` is `false`. Switches turn `true` as their features ship, so read the flag, never a list in the web.
 
+**Defaults changed (w1 sales rules).** A company with nothing stored now reads `payment.advance_mode` `none` (was `any_amount`) and `credit.enabled` `true` (was `false`): credit sales, with the overdue hold on and no credit limit.
+
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
 Owner decision 2026-11-23: nothing is deleted. People are active or inactive; companies are pending, active or suspended. Privacy erasure is deferred (decide before about May 2027 or the first customer outside India). The routes below no longer exist: a call answers 404. Deactivate, reactivate, global suspension, suspend and activate are unchanged.

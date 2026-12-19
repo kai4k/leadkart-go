@@ -58,11 +58,11 @@ func TestChangeSettingsHandler_StaleVersionIsAConflict(t *testing.T) {
 	t.Parallel()
 	repo := commercesettingstest.NewFakeRepository()
 	h := command.NewChangeSettingsHandler(repo, fakeUsage{}, fakeSeries{}, now)
-	cmd := command.ChangeSettingsCommand{TenantID: tenantID, ActorMembershipID: member, MayManage: true, Changes: patch(t, map[string]any{"credit.enabled": true})}
+	cmd := command.ChangeSettingsCommand{TenantID: tenantID, ActorMembershipID: member, MayManage: true, Changes: patch(t, map[string]any{"credit.enabled": false})}
 	if _, err := h.Handle(t.Context(), cmd); err != nil {
 		t.Fatal(err)
 	}
-	cmd.Changes = patch(t, map[string]any{"credit.enabled": false}) // ExpectedVersion still 0
+	cmd.Changes = patch(t, map[string]any{"credit.enabled": true}) // ExpectedVersion still 0
 	_, err := h.Handle(t.Context(), cmd)
 	if !errors.Is(err, commercesettings.ErrVersionConflict) {
 		t.Fatalf("err = %v, want ErrVersionConflict", err)

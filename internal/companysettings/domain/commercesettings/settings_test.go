@@ -110,11 +110,11 @@ func TestChange_BumpsVersionRecordsKeysAndEmitsOneEvent(t *testing.T) {
 func TestChange_StaleExpectedVersionIsAConflictAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	s := fresh(t)
-	if _, err := s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": true}), Actor: actor, MayManage: true, Now: t0}); err != nil {
+	if _, err := s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": false}), Actor: actor, MayManage: true, Now: t0}); err != nil {
 		t.Fatal(err)
 	}
 	s.PullEvents()
-	_, err := s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": false}), Actor: actor, MayManage: true, Now: t0})
+	_, err := s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": true}), Actor: actor, MayManage: true, Now: t0})
 	var vc *commercesettings.VersionConflictError
 	if !errors.As(err, &vc) || vc.Current != 1 || vc.Expected != 0 {
 		t.Fatalf("err = %v, want a VersionConflictError{Current:1, Expected:0}", err)
@@ -122,7 +122,7 @@ func TestChange_StaleExpectedVersionIsAConflictAndChangesNothing(t *testing.T) {
 	if !errors.Is(err, commercesettings.ErrVersionConflict) {
 		t.Fatal("must match ErrVersionConflict")
 	}
-	if !s.Policy().Credit.Enabled || s.Version() != 1 || len(s.PullEvents()) != 0 {
+	if s.Policy().Credit.Enabled || s.Version() != 1 || len(s.PullEvents()) != 0 {
 		t.Fatal("a stale save must change nothing")
 	}
 }
@@ -184,11 +184,11 @@ func TestChange_ReasonIsBounded(t *testing.T) {
 	for i := range long {
 		long[i] = 'a'
 	}
-	_, err := s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": true}), Actor: actor, MayManage: true, Reason: string(long), Now: t0})
+	_, err := s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": false}), Actor: actor, MayManage: true, Reason: string(long), Now: t0})
 	if fe := commercepolicy.Fields(err); fe["reason"][0] != commercepolicy.CodeTooLong {
 		t.Fatalf("err = %v", err)
 	}
-	_, err = s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": true}), Actor: actor, MayManage: true, Reason: "bad\x00reason", Now: t0})
+	_, err = s.Change(commercesettings.ChangeInput{ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": false}), Actor: actor, MayManage: true, Reason: "bad\x00reason", Now: t0})
 	if fe := commercepolicy.Fields(err); fe["reason"][0] != commercepolicy.CodeInvalidCharacters {
 		t.Fatalf("err = %v", err)
 	}
@@ -322,7 +322,7 @@ func TestChange_NonTaxKeysNeedTheManagePermission(t *testing.T) {
 	s := fresh(t)
 	// Holds only the tax permission: a non-tax key is refused, and it names the key.
 	_, err := s.Change(commercesettings.ChangeInput{
-		ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": true}),
+		ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": false}),
 		Actor: actor, MayManageTax: true, MayManage: false, Now: t0,
 	})
 	var denied *commercesettings.ManageRequiredError
@@ -334,7 +334,7 @@ func TestChange_NonTaxKeysNeedTheManagePermission(t *testing.T) {
 	}
 	// Holds manage only: a tax key is refused, a non-tax key passes.
 	_, err = s.Change(commercesettings.ChangeInput{
-		ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": true}),
+		ExpectedVersion: 0, Changes: patch(t, map[string]any{"credit.enabled": false}),
 		Actor: actor, MayManage: true, Now: t0,
 	})
 	if err != nil {
