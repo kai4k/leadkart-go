@@ -535,6 +535,7 @@ type ListQuotationsPageRow struct {
 // revision history leaves the database (a one-element array: the history of a long-negotiated quotation is
 // never read here). Planned custom like ListOrdersPage: one asked status binds `state` (so the
 // (tenant, state, created) walk stays ordered), two or more bind `states`.
+// This and its twins: readers must use the custom-plan tx (gated under Custom plans only).
 func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]ListQuotationsPageRow, error) {
 	rows, err := q.db.Query(ctx, listQuotationsPage,
 		arg.TenantID,

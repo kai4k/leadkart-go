@@ -68,6 +68,9 @@ func (h BulkApproveHandler) Handle(ctx context.Context, cmd BulkApproveCommand) 
 			continue
 		}
 		seen[id] = true
+		if err := ctx.Err(); err != nil {
+			return BulkApproveResult{}, fmt.Errorf("orders bulk_approve: %w", err)
+		}
 		err := h.decide.Handle(ctx, DecideApprovalCommand{
 			TenantID: cmd.TenantID, RequestID: id, Action: ActionApprove, Reason: note, Caller: cmd.Caller,
 		})

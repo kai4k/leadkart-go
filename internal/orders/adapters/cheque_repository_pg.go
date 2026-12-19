@@ -566,6 +566,7 @@ func chequePageParams(tenantID tenant.ID, f query.ChequeFilter, cursor paginatio
 	case len(p.State) > 0: // one state walks the state index backwards
 		return db.ListChequesPageNewestParams(p), nil
 	}
+	// ListChequesByDateDesc has no state arm: reached only with no state asked (the case above takes the rest)
 	return db.ListChequesByDateDescParams{
 		TenantID: p.TenantID, CustomerLeadID: p.CustomerLeadID, DueBy: p.DueBy, DatedAfter: p.DatedAfter,
 		AmountMin: p.AmountMin, AmountMax: p.AmountMax, BankPrefix: p.BankPrefix, NumberPrefix: p.NumberPrefix,

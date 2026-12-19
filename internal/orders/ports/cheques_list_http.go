@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 )
 
 // maxBankQueryChars and chequeNumberDigits bound the `bank` and `number` prefixes.
@@ -76,7 +77,7 @@ func parseChequeList(w http.ResponseWriter, r *http.Request, log *slog.Logger, b
 	if refused(err) {
 		return p, false
 	}
-	p.bank = strings.ToLower(bank)
+	p.bank = cheque.DraweeKey(bank)
 	p.number, err = chequesSpec.PrefixQuery(q, "number", 1, chequeNumberDigits)
 	if refused(err) {
 		return p, false

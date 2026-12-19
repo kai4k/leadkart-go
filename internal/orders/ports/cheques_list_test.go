@@ -84,6 +84,11 @@ func TestParseChequeList_W3(t *testing.T) {
 	require.Equal(t, "hdfc", got.BankPrefix)
 	require.Equal(t, "0012", got.NumberPrefix)
 
+	// the bank prefix folds case and spacing as the stored drawee key does
+	code, body = call(base + "?bank=State%20%20%20Bank")
+	require.Equal(t, http.StatusOK, code, body.Error)
+	require.Equal(t, "state bank", got.BankPrefix)
+
 	// a view's own date range and the asked one intersect
 	code, _ = call(base + "?view=to_deposit&cheque_to=2027-12-31&cheque_from=2027-01-01")
 	require.Equal(t, http.StatusOK, code)

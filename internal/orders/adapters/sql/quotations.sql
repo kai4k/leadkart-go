@@ -53,6 +53,7 @@ WHERE id = $1;
 -- revision history leaves the database (a one-element array: the history of a long-negotiated quotation is
 -- never read here). Planned custom like ListOrdersPage: one asked status binds `state` (so the
 -- (tenant, state, created) walk stays ordered), two or more bind `states`.
+-- This and its twins: readers must use the custom-plan tx (gated under Custom plans only).
 SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,

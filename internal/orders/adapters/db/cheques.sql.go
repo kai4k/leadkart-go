@@ -494,7 +494,7 @@ type ListChequesByDateDescParams struct {
 	RowLimit       int32
 }
 
-// Newest first across every state.
+// Newest first across every state. No state arm: the adapter sends an asked state to ListChequesPageNewest.
 func (q *Queries) ListChequesByDateDesc(ctx context.Context, arg ListChequesByDateDescParams) ([]OrdersCheque, error) {
 	rows, err := q.db.Query(ctx, listChequesByDateDesc,
 		arg.TenantID,
@@ -661,6 +661,7 @@ type ListChequesPageParams struct {
 // The register's pages (ADR 0089), one statement per order, keyset from bounds bound by the adapter (the first page
 // binds the order's own end). due_by keeps cheques dated on or before it, dated_after those after it (a view's range
 // and the asked one intersected); the lead scope is bound as a uuid array.
+// Readers must use the custom-plan tx (pg.Transactor.JoinTxPgxTenantCustomPlans): gated under Custom plans only.
 // Oldest cheque date first.
 func (q *Queries) ListChequesPage(ctx context.Context, arg ListChequesPageParams) ([]OrdersCheque, error) {
 	rows, err := q.db.Query(ctx, listChequesPage,

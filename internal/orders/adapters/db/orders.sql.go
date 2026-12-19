@@ -951,7 +951,7 @@ type ListOrdersPageParams struct {
 // the reader plans them custom (pg.Transactor.JoinTxPgxTenantCustomPlans): a custom plan folds the neutral arms and
 // reads the filter's own index (the whole company, a placed range: idx_orders_orders_tenant_created, or
 // _tenant_amount for the amount sorts; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
-// EXPLAIN-gated per sort and filter shape.
+// EXPLAIN-gated per sort and filter shape, under Custom plans only: readers must use the custom-plan tx.
 func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) ([]OrdersOrder, error) {
 	rows, err := q.db.Query(ctx, listOrdersPage,
 		arg.TenantID,

@@ -59,6 +59,7 @@ WHERE  tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 -- The register's pages (ADR 0089), one statement per order, keyset from bounds bound by the adapter (the first page
 -- binds the order's own end). due_by keeps cheques dated on or before it, dated_after those after it (a view's range
 -- and the asked one intersected); the lead scope is bound as a uuid array.
+-- Readers must use the custom-plan tx (pg.Transactor.JoinTxPgxTenantCustomPlans): gated under Custom plans only.
 
 -- name: ListChequesPage :many
 -- Oldest cheque date first.
@@ -105,7 +106,7 @@ ORDER  BY cheque_date DESC, id DESC
 LIMIT  sqlc.arg('row_limit');
 
 -- name: ListChequesByDateDesc :many
--- Newest first across every state.
+-- Newest first across every state. No state arm: the adapter sends an asked state to ListChequesPageNewest.
 SELECT id, tenant_id, customer_lead_id, cheque_number, drawee_bank, drawee_key, drawee_ifsc, drawee_micr,
        drawer_name, amount_paise, cheque_date, received_on, state, presentations, deposited_on, cleared_on,
        bounced_on, returned_on, returned_reason, notes, created_by_membership_id, recorded_at, updated_at

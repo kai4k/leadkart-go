@@ -57,7 +57,7 @@ var receiptsSpec = &listquery.ListSpec{
 }
 
 // salesSorts are the sorts of the quotation and order lists: the placed instant (newest first by default) and the
-// document\x27s total, each both ways.
+// document's total, each both ways.
 var salesSorts = []listquery.SortOption{
 	{Sort: listquery.Sort{Key: "placed", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 	{Sort: listquery.Sort{Key: "placed", Dir: listquery.Asc}, Kind: pagination.ValueTime},
@@ -66,7 +66,7 @@ var salesSorts = []listquery.SortOption{
 }
 
 // quotationsSpec is GET /orders/quotations (ADR 0089): filtered by state, owner or team, amount, an open approval,
-// the customer\x27s name, the document number, one customer and the placed day.
+// the customer's name, the document number, one customer and the placed day.
 var quotationsSpec = &listquery.ListSpec{
 	Key:   pagination.ListOrdersQuotations,
 	Route: "GET /api/v1/orders/quotations",

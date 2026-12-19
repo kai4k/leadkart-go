@@ -205,7 +205,7 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
         FROM   orders.receivables r
         WHERE  r.tenant_id         = $1
         AND    r.outstanding_paise >= 1
-        AND    r.outstanding_paise <= 9223372036854775807 -- names the partial index of this sort
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
         AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
         AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
         AND    ($5::date IS NULL OR r.due_on >= $5::date)
@@ -341,7 +341,7 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
         FROM   orders.receivables r
         WHERE  r.tenant_id         = $1
         AND    r.outstanding_paise >= 1
-        AND    r.outstanding_paise <= 9223372036854775807 -- names the partial index of this sort
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
         AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
         AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
         AND    ($5::date IS NULL OR r.due_on >= $5::date)
@@ -477,7 +477,7 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
         FROM   orders.receivables r
         WHERE  r.tenant_id         = $1
         AND    r.outstanding_paise >= 1
-        AND    r.outstanding_paise <= 9223372036854775807 -- names the partial index of this sort
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
         AND    (NOT $2::boolean OR r.customer_lead_id = ANY($3::uuid[]))
         AND    ($4::uuid IS NULL OR r.customer_lead_id = $4::uuid)
         AND    ($5::date IS NULL OR r.due_on >= $5::date)
@@ -543,6 +543,7 @@ type ListReceivablesByOutstandingDescRow struct {
 
 // ListReceivablesPage sorted by the stored outstanding, largest first, through
 // idx_orders_receivables_tenant_outstanding; the first page binds the high sentinel.
+// This and the other sort statements: readers must use the custom-plan tx (gated under Custom plans only).
 func (q *Queries) ListReceivablesByOutstandingDesc(ctx context.Context, arg ListReceivablesByOutstandingDescParams) ([]ListReceivablesByOutstandingDescRow, error) {
 	rows, err := q.db.Query(ctx, listReceivablesByOutstandingDesc,
 		arg.TenantID,

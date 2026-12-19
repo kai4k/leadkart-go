@@ -55,6 +55,7 @@ ORDER  BY p.due_on, p.document_id;
 -- name: ListReceivablesByOutstandingDesc :many
 -- ListReceivablesPage sorted by the stored outstanding, largest first, through
 -- idx_orders_receivables_tenant_outstanding; the first page binds the high sentinel.
+-- This and the other sort statements: readers must use the custom-plan tx (gated under Custom plans only).
 SELECT p.document_kind, p.document_id, p.invoice_id, p.order_id, p.opening_receivable_id, p.customer_lead_id, p.invoice_number,
        p.issued_at, p.due_on, p.billed_paise, p.received_paise, p.credited_paise, p.written_off_paise, p.charges_paise,
        p.outstanding_paise, p.applied_in_paise, p.applied_out_paise, p.in_cheques_paise, p.last_reminded_at,
@@ -66,7 +67,7 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
         FROM   orders.receivables r
         WHERE  r.tenant_id         = sqlc.arg('tenant_id')
         AND    r.outstanding_paise >= 1
-        AND    r.outstanding_paise <= 9223372036854775807 -- names the partial index of this sort
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
         AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
         AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
         AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)
@@ -99,7 +100,7 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
         FROM   orders.receivables r
         WHERE  r.tenant_id         = sqlc.arg('tenant_id')
         AND    r.outstanding_paise >= 1
-        AND    r.outstanding_paise <= 9223372036854775807 -- names the partial index of this sort
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
         AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
         AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
         AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)
@@ -132,7 +133,7 @@ FROM   (SELECT r.tenant_id, r.document_kind, r.document_id, r.invoice_id, r.orde
         FROM   orders.receivables r
         WHERE  r.tenant_id         = sqlc.arg('tenant_id')
         AND    r.outstanding_paise >= 1
-        AND    r.outstanding_paise <= 9223372036854775807 -- names the partial index of this sort
+        AND    r.outstanding_paise <= 9223372036854775807 -- do not remove; TestReceivableSorts_ReadTheirIndex depends on it (names the partial index of this sort)
         AND    (NOT sqlc.arg('restrict_leads')::boolean OR r.customer_lead_id = ANY(sqlc.arg('lead_ids')::uuid[]))
         AND    (sqlc.narg('customer_lead_id')::uuid IS NULL OR r.customer_lead_id = sqlc.narg('customer_lead_id')::uuid)
         AND    (sqlc.narg('due_from')::date IS NULL OR r.due_on >= sqlc.narg('due_from')::date)

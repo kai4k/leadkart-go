@@ -154,7 +154,7 @@ CROSS  JOIN LATERAL (SELECT oo.id, oo.number_seq
 -- the reader plans them custom (pg.Transactor.JoinTxPgxTenantCustomPlans): a custom plan folds the neutral arms and
 -- reads the filter's own index (the whole company, a placed range: idx_orders_orders_tenant_created, or
 -- _tenant_amount for the amount sorts; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
--- EXPLAIN-gated per sort and filter shape.
+-- EXPLAIN-gated per sort and filter shape, under Custom plans only: readers must use the custom-plan tx.
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
        invoice_id, consignment_note_id,
