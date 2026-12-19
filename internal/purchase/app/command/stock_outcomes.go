@@ -74,6 +74,8 @@ func (h ConfirmReceiptHandler) Handle(ctx context.Context, cmd ConfirmReceiptCom
 
 // lockMaterialsOf takes the company's packing-material lock before the receipt's when the receipt has material lines
 // to move ([MaterialLocker]); its lines never change, so they are read unlocked.
+// The unlocked read only chooses whether to take the lock: the UpdateByID closure reads the receipt again FOR
+// UPDATE and is the authority on what happens to it.
 func (h ConfirmReceiptHandler) lockMaterialsOf(ctx context.Context, cmd ConfirmReceiptCommand) error {
 	g, err := h.receipts.GetByID(ctx, cmd.TenantID, cmd.ReceiptID)
 	if err != nil {
