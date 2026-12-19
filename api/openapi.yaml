@@ -5029,7 +5029,7 @@ paths:
         On the shared list grammar (ADR 0089): `sort` (default `expiry:asc`, soonest printed expiry first and the batches
         without one last; `quantity:desc`, most units on hand first; `received:desc`, newest batch first), then id; the
         answer's `sort` is the one applied and a `cursor` of one sort is refused for another (`invalid_cursor`). Filters,
-        all combining: `product_id`; `status` (ONE of `sellable`, `quarantined`, `expired`, `all`): `sellable` is a batch
+        all combining: `product_id`; `status` (ONE of `sellable`, `quarantined`, `expired`, `all`): `sellable` is a batch with a number and an MRP,
         inside the company's expiry cut-off, `expired` a batch whose printed month is over, `quarantined` one holding
         units set apart; `has_stock`; `expiring_within_days` (the last sellable day is on or before the business day plus that many days, as on `GET /inventory/products`; batches already past it are included);
         `expiry_from` / `expiry_to` (inclusive); `maker` and `q` (starts-with, any case) over the manufacturer's name and

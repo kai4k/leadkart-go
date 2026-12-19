@@ -68,8 +68,8 @@ func TestBatchRegister_FiltersAndSorts(t *testing.T) {
 	one := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	two := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	gone := rig.importedBatch(t, one, batch.ImportSpec{ExpiryDate: monthEnd(2026, time.January), ManufacturerName: "Acme Labs"}, 0) // printed expiry passed: takes no stock
-	soon := rig.importedBatch(t, one, batch.ImportSpec{ExpiryDate: monthEnd(2026, time.December), ManufacturerName: " acme labs "}, 10)
-	empty := rig.importedBatch(t, two, batch.ImportSpec{ExpiryDate: monthEnd(2028, time.June), ManufacturerName: "Beta"}, 0)
+	soon := rig.importedBatch(t, one, batch.ImportSpec{ExpiryDate: monthEnd(2026, time.December), ManufacturerName: " acme labs ", MRPPaise: new(int64(1000))}, 10)
+	empty := rig.importedBatch(t, two, batch.ImportSpec{ExpiryDate: monthEnd(2028, time.June), ManufacturerName: "Beta", MRPPaise: new(int64(1000))}, 0)
 	undated := rig.importedBatch(t, two, batch.ImportSpec{}, 7)
 
 	for name, tc := range map[string]struct {
@@ -118,4 +118,16 @@ func TestBatchRegister_PagesAcrossUndatedBatches(t *testing.T) {
 		}
 	}
 	require.True(t, slices.IsSorted(batchIDs(a, undatedA, b)), "the ties above read ids as minted in order")
+}
+
+func TestBatchRegister_ABatchWithoutAnMRPIsNotSellable(t *testing.T) {
+	rig := newStockRig(t)
+	one := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	december := monthEnd(2026, time.December)
+	priced := rig.importedBatch(t, one, batch.ImportSpec{ExpiryDate: december, MRPPaise: new(int64(1000))}, 5)
+	rig.importedBatch(t, one, batch.ImportSpec{ExpiryDate: december}, 5)
+
+	for _, sort := range []listquery.Sort{byExpiry, byQuantity, byReceived} {
+		require.Equal(t, batchIDs(priced), readRegister(t, rig, query.ListBatchRegisterQuery{Sort: sort, Status: query.RegisterStatusSellable}), "%s", sort)
+	}
 }

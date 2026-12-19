@@ -1688,6 +1688,8 @@ Every cursor the API issues now carries the list it came from and the company it
 ## 5bc. The batch register (branch `feat/w3-lists-5-bc`, 2026-12-19; W3 lists plan 5, L10a)
 
 - **New `GET /inventory/batches`** (key `inventory.batches`, gate `inventory.stock.read`): every batch of the company. Sorts `expiry:asc` (default, undated last), `quantity:desc`, `received:desc`; filters `product_id`, `status` (one of `sellable`, `quarantined`, `expired`, `all`), `has_stock`, `expiring_within_days`, `expiry_from` / `expiry_to`, `maker`, `q` (batch number, starts-with). Each row is the batch as `GET /inventory/batches/{batchId}` answers it, plus `product_name`. **Keep asking while `has_more` is true**: under a sparse filter a page may be short or empty.
+- `status=sellable` asks for a batch number and an MRP beside an expiry inside the cut-off.
+- `product_id` narrows the company-wide walk and has no index of its own: for a medicine with few batches in a large register, expect short or empty pages with `has_more` true. For one medicine's batches use `GET /inventory/products/{productId}/batches`.
 - **No `replaced` filter** yet.
 - **Cursors of `GET /inventory/products/{productId}/batches` issued before this release are refused** (`400 invalid_cursor`): reload the first page.
 

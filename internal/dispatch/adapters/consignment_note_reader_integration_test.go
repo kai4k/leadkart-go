@@ -122,6 +122,14 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 		bound.Leads = query.LeadFilter{Restricted: true, IDs: []string{leadA, leadB}}
 		require.Equal(t, tc.want, idsOf(list(bound, pagination.Cursor{}, 10)), name+", bound to leads")
 	}
+
+	// A docket stored with spaces around it is found by its number all the same.
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
+	_, err = owner.Exec(t.Context(), `UPDATE dispatch.consignment_notes SET docket_number = '  Pad-7 ' WHERE id = $1`, n2.ID().String())
+	require.NoError(t, err)
+	require.Equal(t, []string{n2.ID().String()}, idsOf(list(query.NoteListFilter{Docket: "pad-7"}, pagination.Cursor{}, 10)), "a padded docket")
 }
 
 // By dispatched (newest first) and by expected delivery (soonest first) a page runs on from the notes with the

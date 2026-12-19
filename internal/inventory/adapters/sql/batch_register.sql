@@ -4,18 +4,18 @@
 -- name: WalkBatchesByExpiryAsc :many
 -- The batch register (GET /inventory/batches) by expiry, soonest first: the dated batches, a walk of idx_inventory_batches_tenant_expiry, the expiry bounds in the seek.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_date)::date AS expiry_date, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
             AND (sqlc.arg(number_prefix)::text = ''
                  OR (s.batch_number_key >= sqlc.arg(number_prefix)::text AND s.batch_number_key < sqlc.arg(number_prefix)::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    (sqlc.narg(expiry_from)::date IS NULL OR expiry_date >= sqlc.narg(expiry_from)::date)
@@ -24,18 +24,18 @@ WITH RECURSIVE walk AS (
                  ORDER  BY expiry_date ASC, id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
             AND (sqlc.arg(number_prefix)::text = ''
                  OR (s.batch_number_key >= sqlc.arg(number_prefix)::text AND s.batch_number_key < sqlc.arg(number_prefix)::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    (sqlc.narg(expiry_from)::date IS NULL OR expiry_date >= sqlc.narg(expiry_from)::date)
@@ -46,7 +46,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -54,18 +54,18 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkBatchesByExpiryNullsAsc :many
 -- The batch register by expiry, the batches without one (after every dated batch): a walk of idx_inventory_batches_tenant_undated. An expiry bound leaves none, so the reader then skips it.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
             AND (sqlc.arg(number_prefix)::text = ''
                  OR (s.batch_number_key >= sqlc.arg(number_prefix)::text AND s.batch_number_key < sqlc.arg(number_prefix)::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    (sqlc.narg(expiry_from)::date IS NULL OR expiry_date >= sqlc.narg(expiry_from)::date)
@@ -74,18 +74,18 @@ WITH RECURSIVE walk AS (
                  ORDER  BY id ASC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
             AND (sqlc.arg(number_prefix)::text = ''
                  OR (s.batch_number_key >= sqlc.arg(number_prefix)::text AND s.batch_number_key < sqlc.arg(number_prefix)::text || chr(1114111)))), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    (sqlc.narg(expiry_from)::date IS NULL OR expiry_date >= sqlc.narg(expiry_from)::date)
@@ -96,7 +96,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -104,11 +104,11 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkBatchesByQuantityDesc :many
 -- The batch register by the stock on hand, most first: a walk of idx_inventory_batches_tenant_quantity; the expiry bounds are residual here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_num)::bigint AS quantity_on_hand, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
@@ -117,18 +117,18 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(expiry_from)::date IS NULL OR s.expiry_date >= sqlc.narg(expiry_from)::date)
             AND (sqlc.narg(expiry_to)::date IS NULL OR s.expiry_date <= sqlc.narg(expiry_to)::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
                  AND    (quantity_on_hand, id) < (c.quantity_on_hand, c.id)
                  ORDER  BY quantity_on_hand DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
@@ -137,7 +137,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(expiry_from)::date IS NULL OR s.expiry_date >= sqlc.narg(expiry_from)::date)
             AND (sqlc.narg(expiry_to)::date IS NULL OR s.expiry_date <= sqlc.narg(expiry_to)::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
                  AND    (quantity_on_hand, id) < (w.quantity_on_hand, w.id)
@@ -146,7 +146,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -154,11 +154,11 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkBatchesByReceivedDesc :many
 -- The batch register by when the batch was taken in, newest first: a walk of idx_inventory_batches_tenant_received; the expiry bounds are residual here.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_at)::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
@@ -167,18 +167,18 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(expiry_from)::date IS NULL OR s.expiry_date >= sqlc.narg(expiry_from)::date)
             AND (sqlc.narg(expiry_to)::date IS NULL OR s.expiry_date <= sqlc.narg(expiry_to)::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
                  AND    (created_at, id) < (c.created_at, c.id)
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.expiry_date, x.quantity_on_hand, x.created_at, x.product_id, x.quantity_quarantined, x.batch_number, x.batch_number_key, x.manufacturer_name, x.mrp_paise, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)
-            AND (sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)
+            AND (sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))
             AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)
             AND (NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)
             AND (sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))
@@ -187,7 +187,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(expiry_from)::date IS NULL OR s.expiry_date >= sqlc.narg(expiry_from)::date)
             AND (sqlc.narg(expiry_to)::date IS NULL OR s.expiry_date <= sqlc.narg(expiry_to)::date)), false)::boolean AS matched
              FROM (
-                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name
+                 SELECT id, expiry_date, quantity_on_hand, created_at, product_id, quantity_quarantined, batch_number, batch_number_key, manufacturer_name, mrp_paise
                  FROM   inventory.batches
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
                  AND    (created_at, id) < (w.created_at, w.id)
@@ -196,7 +196,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name,
+SELECT t.id, t.expiry_date, t.quantity_on_hand, t.created_at, t.product_id, t.quantity_quarantined, t.batch_number, t.batch_number_key, t.manufacturer_name, t.mrp_paise,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));

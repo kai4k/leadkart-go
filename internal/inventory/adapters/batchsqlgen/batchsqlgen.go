@@ -13,12 +13,12 @@ const (
 )
 
 // columns are what a step reads: the sort keys, the residuals' columns and the id (the first, the tiebreak).
-var columns = []string{"id", "expiry_date", "quantity_on_hand", "created_at", "product_id", "quantity_quarantined", "batch_number", "batch_number_key", "manufacturer_name"}
+var columns = []string{"id", "expiry_date", "quantity_on_hand", "created_at", "product_id", "quantity_quarantined", "batch_number", "batch_number_key", "manufacturer_name", "mrp_paise"}
 
 const (
 	productRes = "(sqlc.narg(product_id)::uuid IS NULL OR s.product_id = sqlc.narg(product_id)::uuid)"
 	// statusRes is what a status asks beyond its expiry bounds (which the caller folds into expiry_from and expiry_to).
-	statusRes = "(sqlc.arg(status)::text <> 'sellable' OR s.batch_number IS NOT NULL)\n" +
+	statusRes = "(sqlc.arg(status)::text <> 'sellable' OR (s.batch_number IS NOT NULL AND s.mrp_paise IS NOT NULL))\n" +
 		"            AND (sqlc.arg(status)::text <> 'quarantined' OR s.quantity_quarantined > 0)"
 	stockRes  = "(NOT sqlc.arg(has_stock)::boolean OR s.quantity_on_hand > 0)"
 	makerRes  = "(sqlc.arg(maker)::text = '' OR lower(btrim(s.manufacturer_name)) = lower(btrim(sqlc.arg(maker)::text)))"
