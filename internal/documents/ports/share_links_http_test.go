@@ -37,11 +37,11 @@ func (r routeRig) post(t *testing.T, path, body string) *httptest.ResponseRecord
 	return rec
 }
 
-// open reads a token through the public handler on a mux of its own; AddRoutes does not mount it.
+// open reads a token through the public handler on a mux of its own, without the signed-in rig.
 func (r routeRig) open(t *testing.T, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/v1/shared-documents/{token}",
+	mux.Handle("GET /api/v1/shared-documents/{shareTokenId}",
 		ports.SharedDocumentHandler(slog.New(slog.DiscardHandler), r.app, rigClock))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/shared-documents/"+token, nil))

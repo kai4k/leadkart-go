@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
@@ -68,9 +70,17 @@ type printFixture struct {
 	owner registeredTenant
 	down  *atomic.Bool
 	pool  *pgxpool.Pool
+	// Close stops the server once every request is done.
+	Close func()
 }
 
 func newPrintFixture(t *testing.T) printFixture {
+	t.Helper()
+	return newPrintFixtureObserved(t, silentLogger())
+}
+
+// newPrintFixtureObserved is newPrintFixture logging to log, its handler traced as opts say.
+func newPrintFixtureObserved(t *testing.T, log *slog.Logger, opts ...otelhttp.Option) printFixture {
 	t.Helper()
 	var down atomic.Bool
 	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -90,7 +100,7 @@ func newPrintFixture(t *testing.T) printFixture {
 	cfg.Identity.StaffMfa = config.StaffMfaOptional
 	wiring, err := wireIdentity(newHostDeps(pool, newTestHybridCache(t), nil, time.Now), cfg)
 	require.NoError(t, err)
-	mw, err := buildPublicChain(cfg, silentLogger(), idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now, nil)
+	mw, err := buildPublicChain(cfg, log, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now, nil)
 	require.NoError(t, err)
 	deps := depsOf(pool, time.Now)
 	documents := documentsapp.New(documentsapp.Deps{
@@ -111,14 +121,14 @@ func newPrintFixture(t *testing.T) printFixture {
 		Now:         time.Now,
 		Meter:       otel.GetMeterProvider().Meter("leadkart/api"),
 	})
-	srv := httptest.NewServer(mw(newServer(silentLogger(), wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, time.Now)),
+	srv := httptest.NewServer(servedHandler(otelhttp.NewHandler(mw(newServer(log, wiring.App, wirePlatform(depsOf(pool, time.Now)), wireInventory(depsOf(pool, nil)), wireCrm(depsOf(pool, time.Now)),
 		wireTasks(depsOf(pool, nil)), wireDispatch(depsOf(pool, nil)), wireOrders(depsOf(pool, nil)), wireNotifications(depsOf(pool, nil)), wireCompanySettings(depsOf(pool, nil)),
 		wiring.Issuer, wiring.StampValidator,
 		withAudit(audit.NewWriter(pool, silentLogger(), time.Now), silentLogger(), otel.GetMeterProvider(), time.Now),
-		withDocuments(documents))))
+		withDocuments(documents))), "leadkart-api", opts...)))
 	t.Cleanup(srv.Close)
 	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
-	return printFixture{e2eFixture: f, owner: f.registerAndLogin(t, "print-co"), down: &down, pool: pool}
+	return printFixture{e2eFixture: f, owner: f.registerAndLogin(t, "print-co"), down: &down, pool: pool, Close: srv.Close}
 }
 
 func TestE2E_Documents_RenderTestKind(t *testing.T) {

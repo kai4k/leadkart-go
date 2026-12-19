@@ -27,6 +27,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 )
 
@@ -110,6 +111,7 @@ func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	return httpmw.RouteRateLimits{
 		"POST /api/v1/tenants": perSecond(rl.TenantRegistration),
+		"GET " + documentsports.SharedDocumentsPath + "{shareTokenId}": perSecond(rl.SharedDocument),
 	}
 }
 

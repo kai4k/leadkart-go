@@ -291,7 +291,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	if err != nil {
 		return err
 	}
-	publicHandler := otelhttp.NewHandler(
+	publicHandler := servedHandler(otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps), wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), wiring.Issuer, wiring.StampValidator,
 			withAudit(auditWriter, logger, otel.GetMeterProvider(), time.Now), withRouteIndex(routes),
 			withStepUpWindow(staffMfaRequired(cfg), wiring.StampValidator.HoldsSecondFactor),
@@ -300,8 +300,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 			withImports(importing.Imports),
 			withDocuments(documents),
 			withBulkImports(wiring.BulkImport))),
-		"leadkart-api",
-	)
+		"leadkart-api"))
 	srv := &http.Server{
 		Addr:              cfg.Listen.API,
 		Handler:           publicHandler,

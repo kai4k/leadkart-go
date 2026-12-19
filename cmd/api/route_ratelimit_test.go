@@ -33,17 +33,19 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, silentLogger(), app.Application{}, noVerifier{}, noStamp{})
+	documentsports.AddRoutes(mux, silentLogger(), documentsapp.Application{}, noVerifier{}, noStamp{})
 	registered := func(key string) {
 		t.Helper()
 		method, path, _ := strings.Cut(key, " ")
+		path = strings.NewReplacer("{", "", "}", "").Replace(path)
 		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
 		if _, pattern := mux.Handler(req); pattern != key {
 			t.Errorf("limit key %q resolves to registered pattern %q", key, pattern)
 		}
 	}
 	limits := routeRateLimits(config.Defaults().RateLimit)
-	if len(limits) != 1 {
-		t.Fatalf("%d per-address route limits, want 1 (tenant registration)", len(limits))
+	if len(limits) != 2 {
+		t.Fatalf("%d per-address route limits, want 2 (tenant registration, shared documents)", len(limits))
 	}
 	for key, cfg := range limits {
 		if cfg.RatePerSecond <= 0 || cfg.Burst <= 0 {

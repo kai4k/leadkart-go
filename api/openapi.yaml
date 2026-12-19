@@ -13929,6 +13929,22 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/shared-documents/{shareTokenId}:
+    get:
+      tags: [documents]
+      summary: Open a shared document
+      description: |
+        Public: the share token is the credential. Answers the PDF the link was made for. An unknown,
+        expired or revoked link and a file that is gone all answer the same 404. Limited per client
+        address (30 a minute, bursts of 10). Never cached; the token is kept out of logs and traces.
+      security: []
+      parameters:
+        - { name: shareTokenId, in: path, required: true, schema: { type: string }, description: The share token }
+      responses:
+        '200': { description: The document, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '404': { description: shared_document_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /api/v1/documents/{kindId}/{sourceId}/share-links:
     post:
       tags: [documents]
@@ -14525,6 +14541,7 @@ components:
 
     CreatedShareLinkDto:
       type: object
+      description: A replayed create (same X-Command-Id) answers the id alone; the token is never stored.
       required: [id, token, path, expires_at]
       properties:
         id: { type: string, format: uuid }

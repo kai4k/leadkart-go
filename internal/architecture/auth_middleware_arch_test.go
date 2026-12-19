@@ -39,6 +39,8 @@ var publicRoutesAllowList = map[string]bool{
 	"POST /api/v1/auth/login/mfa":                        true,
 	"POST /api/v1/auth/login/mfa/enrolment":              true,
 	"POST /api/v1/auth/login/mfa/enrolment/confirmation": true,
+	// ADR 0091: a shared document; the unguessable expiring share token in the path is the credential.
+	"GET /api/v1/shared-documents/{shareTokenId}": true,
 }
 
 // ----------------------------------------------------------------------------

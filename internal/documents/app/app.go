@@ -29,6 +29,8 @@ type Application struct {
 	Kinds kind.Registry
 	// LeadTeam answers who reports to a member, for the team tier of a kind's lead scope.
 	LeadTeam TeamReader
+	// Now is the clock of the composition root, for what a port stamps.
+	Now func() time.Time
 }
 
 // Commands aggregates the command handlers.
@@ -93,6 +95,7 @@ func New(d Deps) Application {
 	})
 	return Application{
 		Kinds:    d.Kinds,
+		Now:      d.Now,
 		LeadTeam: d.LeadTeam,
 		Commands: Commands{
 			UploadFile:      command.NewUploadFileHandler(d.Files, d.Store, d.Now, newFileID),
