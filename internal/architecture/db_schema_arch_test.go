@@ -897,6 +897,7 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		// version is recorded in the append-only history. gst_rates carries
 		// created_by_membership_id directly and is NOT exempt.
 		"inventory.policy_replica":         "event-fed projection of the company policy (ADR 0070); no human author, the actor is in companysettings.policy_history",
+		"inventory.product_stock_facts":    "event-fed projection recomputed from inventory.batches by subscribers; no human author, the batch and movement writes carry the actor",
 		"orders.policy_replica":            "event-fed projection of the company policy (ADR 0070); no human author, the actor is in companysettings.policy_history",
 		"purchase.policy_replica":          "event-fed projection of the company policy (ADR 0070 D6, addendum G4); no human author, the actor is in companysettings.policy_history",
 		"companysettings.commerce_policy":  "versioned singleton per tenant (carries updated_by_membership_id; every version's actor is in policy_history)",

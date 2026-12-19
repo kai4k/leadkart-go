@@ -62,13 +62,13 @@ func (r *stockRig) product(t *testing.T, spec product.Spec) product.ID {
 
 // batch stores a batch expiring on expiry (a month end) holding onHand units, of
 // which reserved are held for orders and quarantined are set apart.
-func (r *stockRig) batch(t *testing.T, productID product.ID, expiry time.Time, onHand, reserved, quarantined int64) {
+func (r *stockRig) batch(t *testing.T, productID product.ID, expiry time.Time, onHand, reserved, quarantined int64) batch.ID {
 	t.Helper()
-	r.batchAt(t, productID, expiry, 25000, onHand, reserved, quarantined)
+	return r.batchAt(t, productID, expiry, 25000, onHand, reserved, quarantined)
 }
 
 // batchAt is [stockRig.batch] with a printed MRP.
-func (r *stockRig) batchAt(t *testing.T, productID product.ID, expiry time.Time, mrpPaise, onHand, reserved, quarantined int64) {
+func (r *stockRig) batchAt(t *testing.T, productID product.ID, expiry time.Time, mrpPaise, onHand, reserved, quarantined int64) batch.ID {
 	t.Helper()
 	b, err := batch.New(batch.ID(ids.NewV7().String()), productID, r.tid, r.actor, batch.Spec{
 		BatchNumber:      "LOT-" + ids.NewV7().String()[24:],
@@ -98,6 +98,7 @@ func (r *stockRig) batchAt(t *testing.T, productID product.ID, expiry time.Time,
 			return true, nil
 		}))
 	}
+	return b.ID()
 }
 
 func viewIDs(views []query.ProductView) []string {

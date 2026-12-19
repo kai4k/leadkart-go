@@ -887,6 +887,17 @@ type InventoryProduct struct {
 	PendingMakerKey  *string
 }
 
+// Projection of inventory.batches per product, recomputed by Inventory subscribers. stock_value_paise is at purchase price. Tenant-scoped, FORCE RLS.
+type InventoryProductStockFact struct {
+	TenantID        pgtype.UUID
+	ProductID       pgtype.UUID
+	OnHand          int64
+	NearestExpiry   pgtype.Date
+	StockValuePaise int64
+	QuarantinedQty  int64
+	UpdatedAt       pgtype.Timestamptz
+}
+
 // Append-only stock-movement ledger. Tenant-scoped, FORCE RLS. NO update/delete policies (Vernon IDDD append-only aggregate).
 type InventoryStockMovement struct {
 	ID                  pgtype.UUID

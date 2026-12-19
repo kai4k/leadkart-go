@@ -73,7 +73,7 @@ func NewMakerRelinkSubscriber(link makerLinker, log *slog.Logger) *MakerRelinkSu
 // checkEnvelope refuses a message whose envelope tenant is not its payload's.
 func checkEnvelope(ctx context.Context, what string, payloadTenant uuid.UUID) error {
 	if envelope, ok := tenancy.FromContext(ctx); !ok || envelope.String() != payloadTenant.String() {
-		return messaging.NonRetryable(fmt.Errorf("inventory maker relink %s: envelope tenant %q does not match payload tenant %s", what, envelope, payloadTenant))
+		return messaging.NonRetryable(fmt.Errorf("inventory %s: envelope tenant %q does not match payload tenant %s", what, envelope, payloadTenant))
 	}
 	return nil
 }

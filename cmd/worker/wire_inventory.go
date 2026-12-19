@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -81,6 +82,10 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		inventorycommand.NewLinkMakersHandler(inventoryadapters.NewProductRepository(pool, tx), inventoryadapters.NewBatchRepository(pool, tx),
 			bridges.SupplierFacts{Suppliers: purchasequery.NewSupplierFactsHandler(purchaseadapters.NewReader(pool, tx))}, deps.Now), logger)
 
+	// Inventory's own events -> each product's stock facts, which the medicines list sorts and filters on.
+	inventoryStockFactsSub := inventorysubscribers.NewStockFactsSubscriber(
+		inventorycommand.NewRecomputeStockFactsHandler(inventoryadapters.NewStockFacts(pool, tx)))
+
 	// Inventory expiry + reorder daily scans (BRD §6.5) — emit alert events
 	// for batches nearing expiry / products below reorder level.
 	inventoryAlertScan := inventoryadapters.NewAlertScanRepository(pool, tx)
@@ -94,8 +99,9 @@ func wireInventory(deps hostDeps, workers *river.Workers) (moduleWiring, *riverR
 		return moduleWiring{}, nil, fmt.Errorf("register inventory reorder scan worker: %w", err)
 	}
 	return moduleWiring{
-		handlers: append(inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub),
-			inventorysubscribers.MakerRelinkHandlers(inventoryMakerRelinkSub)...),
+		handlers: slices.Concat(inventorysubscribers.Handlers(inventoryReserveSub, inventoryReleaseSub, inventoryPolicyChangedSub, inventoryHeldReleasedSub, inventoryDispatchStartedSub, inventoryReceiptRecordedSub, inventoryNoteRecordedSub),
+			inventorysubscribers.MakerRelinkHandlers(inventoryMakerRelinkSub),
+			inventorysubscribers.StockFactsHandlers(inventoryStockFactsSub)),
 		// 00:30 at the market default offset, and at worker start; the ledger makes a re-run a no-op.
 		periodics: []*river.PeriodicJob{inventoryjobs.ExpiryPeriodicJob(), inventoryjobs.ReorderPeriodicJob()},
 	}, inventoryRescanEnqueuer, nil
