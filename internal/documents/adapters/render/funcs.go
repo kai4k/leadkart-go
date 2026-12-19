@@ -24,6 +24,7 @@ func funcs() template.FuncMap {
 		"month":     month,
 		"date":      date,
 		"stateName": stateName,
+		"inc":       func(i int) int { return i + 1 },
 	}
 }
 

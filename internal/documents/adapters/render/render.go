@@ -26,7 +26,12 @@ type sheetTemplate struct {
 }
 
 // documentTemplates lists the shipped document templates by name.
-var documentTemplates = map[string]sheetTemplate{}
+var documentTemplates = map[string]sheetTemplate{
+	"purchase-order":   {file: "purchase-order.gohtml"},
+	"debit-note":       {file: "debit-note.gohtml"},
+	"job-work-challan": {file: "job-work-challan.gohtml"},
+	"deposit-slip":     {file: "deposit-slip.gohtml"},
+}
 
 type parsed struct {
 	tmpl        *template.Template

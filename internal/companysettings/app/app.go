@@ -52,6 +52,7 @@ type Queries struct {
 
 	GetDocumentSettings query.GetDocumentSettingsHandler
 	// PrintSettings and CopyLabels answer the documents module.
-	PrintSettings query.PrintSettingsHandler
-	CopyLabels    query.CopyLabelsHandler
+	PrintSettings    query.PrintSettingsHandler
+	PrintBankAccount query.PrintBankAccountHandler
+	CopyLabels       query.CopyLabelsHandler
 }

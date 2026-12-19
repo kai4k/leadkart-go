@@ -151,3 +151,6 @@ func (s Sheet) Pictures() map[string][]byte {
 	}
 	return pictures
 }
+
+// SetLetterhead puts the issuing company on the sheet.
+func (s *Sheet) SetLetterhead(l Letterhead) { s.Letterhead = l }

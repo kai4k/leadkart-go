@@ -64,6 +64,7 @@ func wireCompanySettings(deps hostDeps) companysettingsapp.Application {
 
 			GetDocumentSettings: companysettingsquery.NewGetDocumentSettingsHandler(documentSettings, bankAccounts),
 			PrintSettings:       companysettingsquery.NewPrintSettingsHandler(documentSettings, bankAccounts),
+			PrintBankAccount:    companysettingsquery.NewPrintBankAccountHandler(bankAccounts),
 			CopyLabels:          companysettingsquery.NewCopyLabelsHandler(documentSettings),
 		},
 	}

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 )
 
 // ErrUnknown means no document of that kind exists.
@@ -43,4 +44,18 @@ func (r Registry) Entry(segment string) (Entry, error) {
 }
 
 // Registered is the kinds this build prints.
-func Registered() Registry { return Registry{} }
+func Registered() Registry {
+	purchase := permission.IdentityPermissions.Purchase
+	entries := []Entry{
+		{Slug: PurchaseOrder, Title: "Purchase order", ReadPermission: purchase.Orders.Read},
+		{Slug: DebitNote, Title: "Debit note", ReadPermission: purchase.Bills.Read, LabelsConfigurable: true},
+		{Slug: JobWorkChallan, Title: "Delivery challan for job work", ReadPermission: purchase.JobWork.Read, LabelsConfigurable: true},
+		{Slug: DepositSlip, Title: "Bank deposit slip", ReadPermission: permission.IdentityPermissions.Orders.Cheques.Reconcile},
+	}
+	registry := make(Registry, len(entries))
+	for _, e := range entries {
+		e.Template, e.TemplateVersion = string(e.Slug), 1
+		registry[e.Slug] = e
+	}
+	return registry
+}

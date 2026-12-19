@@ -31,3 +31,22 @@ func TestRegistry_EveryRegisteredEntryIsComplete(t *testing.T) {
 	assert.Empty(t, incomplete)
 	assert.False(t, kind.Entry{Slug: kind.Invoice, Title: "Invoice"}.Complete())
 }
+
+func TestRegistry_ThePurchaseDocumentsAndTheDepositSlip(t *testing.T) {
+	t.Parallel()
+	for slug, want := range map[kind.Slug]struct {
+		permission   string
+		configurable bool
+	}{
+		kind.PurchaseOrder:  {"purchase.orders.read", false},
+		kind.DebitNote:      {"purchase.bills.read", true},
+		kind.JobWorkChallan: {"purchase.jobwork.read", true},
+		kind.DepositSlip:    {"orders.cheques.reconcile", false},
+	} {
+		e, err := kind.Registered().Entry(string(slug))
+		require.NoError(t, err)
+		assert.Equal(t, want.permission, e.ReadPermission, slug)
+		assert.Equal(t, want.configurable, e.LabelsConfigurable, slug)
+		assert.Empty(t, e.LeadScope, slug)
+	}
+}

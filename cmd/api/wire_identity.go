@@ -421,6 +421,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 
 				CompanyGST:                  query.NewCompanyGSTHandler(tenants),
 				CompanyName:                 query.NewCompanyNameHandler(tenants),
+				CompanyProfile:              query.NewCompanyProfileHandler(tenants),
 				CompanyGaps:                 query.NewCompanyGapsHandler(tenants, licences, now),
 				CompanyLicences:             query.NewCompanyLicencesHandler(licences, now),
 				ValidLicences:               query.NewValidLicencesHandler(licences),

@@ -16,7 +16,17 @@ import (
 	documentsrender "github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	documentsquery "github.com/leadkart/leadkart-go/internal/documents/app/query"
+	"github.com/leadkart/leadkart-go/internal/documents/app/sources"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
+	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
+	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
+	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
+	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
+	ordersquery "github.com/leadkart/leadkart-go/internal/orders/app/query"
+	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
+	purchasequery "github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
 // wireObjectStore builds the documents' object store. In production it also checks the bucket keeps
@@ -67,11 +77,51 @@ func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp
 		Renderer:   renderer,
 		Pages:      kit,
 		Kinds:      kind.Registered(),
-		Loaders:    printdoc.Loaders{},
+		Loaders:    documentLoaders(deps, store),
 		Labels: bridges.CopyLabels{Labels: companysettingsquery.NewCopyLabelsHandler(
 			companysettingsadapters.NewDocumentSettingsRepository(deps.Pool, deps.Tx))},
 		LeadTeam: newProductionHierarchyReader(deps.Tx),
 		Now:      deps.Now,
 		Meter:    otel.GetMeterProvider().Meter("leadkart/api"),
 	}), nil
+}
+
+// documentLoaders binds each printed kind to its loader, which reads the record and the company's
+// letterhead from the owning modules through bridges.
+func documentLoaders(deps hostDeps, store documentsapp.ObjectStore) printdoc.Loaders {
+	pool, tx := deps.Pool, deps.Tx
+	bankAccounts := companysettingsadapters.NewBankAccountRepository(pool, tx)
+	letterheads := sources.NewLetterheads(bridges.DocumentLetterhead{
+		Company:  identityquery.NewCompanyProfileHandler(identityadapters.NewTenantRepository(pool, tx)),
+		Licences: identityquery.NewValidLicencesHandler(identityadapters.NewCompanyLicenceRepository(tx)),
+		Settings: companysettingsquery.NewPrintSettingsHandler(
+			companysettingsadapters.NewDocumentSettingsRepository(pool, tx), bankAccounts),
+	}, documentsquery.NewFileContentHandler(documentsadapters.NewFileRepository(tx), store))
+
+	base := purchaseadapters.NewReader(pool, tx)
+	purchases := bridges.DocumentPurchases{
+		Suppliers: purchasequery.NewGetSupplierHandler(
+			purchaseadapters.NewSupplierRepository(pool, tx), purchaseadapters.SupplierReader{Reader: base}),
+		Orders: purchasequery.NewGetOrderHandler(
+			purchaseadapters.NewPurchaseOrderRepository(pool, tx), purchaseadapters.OrderReader{Reader: base}, base),
+		Bills:      purchasequery.NewGetBillHandler(purchaseadapters.NewBillRepository(pool, tx), base),
+		DebitNotes: purchasequery.NewGetDebitNoteHandler(purchaseadapters.NewDebitNoteRepository(pool, tx), base),
+		Challans:   purchasequery.NewGetChallanHandler(purchaseadapters.NewJobWorkRepository(pool, tx), base),
+		Batches: inventoryquery.NewGetBatchHandler(inventoryadapters.NewBatchRepository(pool, tx),
+			inventoryadapters.NewPolicyReplicaRepository(pool, tx), deps.Now),
+	}
+	slips := ordersadapters.NewDepositSlipRepository(pool, tx)
+
+	return printdoc.Loaders{
+		kind.PurchaseOrder:  sources.PurchaseOrder{Orders: purchases, Letterheads: letterheads},
+		kind.DebitNote:      sources.DebitNote{Notes: purchases, Letterheads: letterheads},
+		kind.JobWorkChallan: sources.JobWorkChallan{Challans: purchases, Letterheads: letterheads},
+		kind.DepositSlip: sources.DepositSlip{
+			Slips: bridges.DocumentDepositSlips{
+				Slips:    ordersquery.NewGetDepositSlipHandler(slips, slips),
+				Accounts: companysettingsquery.NewPrintBankAccountHandler(bankAccounts),
+			},
+			Letterheads: letterheads,
+		},
+	}
 }

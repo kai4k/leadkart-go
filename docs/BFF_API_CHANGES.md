@@ -1817,6 +1817,20 @@ served yet**: do not build the public `/d/{token}` page against it.
 | both | A GSTIN fills an empty `state_code` and `pan_number`, and must agree with those the request sends. A patch that sends `state_code` `""` on a lead with a GSTIN gets the GSTIN's state back. An imported or manual customer's GSTIN therefore closes the `state_code` gap. | 422 `validation_failed`: `errors.state_code` `gstin_state_mismatch`; `errors.pan_number` `gstin_pan_mismatch`, `invalid`; `errors.email` `invalid` | Show the code on the field; send only the fields the person changed. |
 | `CrmLeadDto` | `email`, `pan_number` added (absent when empty; still also in `extra_profile`). | 200 | Regenerate types. |
 
+## 5bo. The first printed documents (branch `feat/w1-documents`)
+
+The document routes (printing and share links, above) now have four kinds; before this every kind answered 404.
+
+| `{kindId}` | `{sourceId}` | Permission | Not printed (409 `document_not_ready`) |
+|---|---|---|---|
+| `purchase-order` | the purchase order | `purchase.orders.read` | a draft. A cancelled order prints with a "Cancelled" band |
+| `debit-note` | the debit note | `purchase.bills.read` | until it is `issued` (pending or failed) |
+| `job-work-challan` | the job-work challan (Rule 55, three labelled copies) | `purchase.jobwork.read` | never |
+| `deposit-slip` | the deposit slip (bank account number in full) | `orders.cheques.reconcile` | never |
+
+Each is A4 portrait on the company's letterhead (profile, drug licences in force on the document's date, logo,
+signature and contacts from the document settings). Put Print and Share on the four detail screens.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

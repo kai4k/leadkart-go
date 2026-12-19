@@ -28,3 +28,6 @@ th, td { border: 0.5pt solid #666; padding: 2pt 3pt; text-align: left; vertical-
 .terms { font-size: 8pt; margin-bottom: 8pt; }
 .signature { break-inside: avoid; margin-left: auto; width: max-content; text-align: center; }
 .signature img { max-height: 45pt; max-width: 140pt; }
+.facts { margin-bottom: 8pt; }
+.band { border: 1.5pt solid #111; text-align: center; font-size: 16pt; font-weight: 700; text-transform: uppercase; margin-bottom: 8pt; }
+.signature .rule { border-top: 0.5pt solid #111; margin-top: 40pt; padding: 2pt 20pt 0; }

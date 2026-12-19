@@ -1,0 +1,31 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<h2>Delivery challan for job work</h2>
+<div class="facts">
+<div>Challan number: {{.Data.Meta.Number}}</div>
+<div>Date: {{date .Data.Meta.Date}}</div>
+<div>Place of supply: {{.Data.PlaceOfSupply}}</div>
+<div>Purpose: {{with .Data.Purpose}}Job work: {{.}}{{else}}Job work{{end}}</div>
+</div>
+<div class="parties">
+{{template "party" .Data.JobWorker}}
+</div>
+<table class="lines">
+<thead>
+<tr><th>#</th><th>Description</th><th>HSN</th><th>UQC</th><th class="num">Qty</th><th class="num">Taxable value</th><th class="num">GST rate</th></tr>
+</thead>
+<tbody>
+{{range $i, $l := .Data.Lines -}}
+<tr><td>{{inc $i}}</td><td>{{$l.Description}}</td><td>{{$l.HSN}}</td><td>{{$l.UQC}}</td><td class="num">{{$l.Quantity}}</td><td class="num">{{money $l.ValuePaise}}</td><td class="num">{{bps $l.GSTRateBps}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+<section class="totals">
+<table>
+<tr class="grand"><th>Total value</th><td class="num">{{money .Data.TotalPaise}}</td></tr>
+</table>
+<div class="words">{{words .Data.TotalPaise}}</div>
+</section>
+<section class="terms">Goods sent for job work under section 143 of the CGST Act; to be returned by {{date .Data.ReturnDueOn}}.</section>
+{{template "signature" .Data.Letterhead}}
+{{- end}}
