@@ -8104,6 +8104,39 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/approvals/bulk-approve:
+    post:
+      tags: [orders]
+      summary: Approve a selection of discount and write-off requests
+      description: |
+        Up to 50 `approval_ids` (a repeated id counts once), one optional `note`, kept as each approved request's
+        `decision_reason`. Each request goes through the single approve route's rules in its own transaction. A
+        refused one is skipped with a code: `not_pending` (already decided or withdrawn), `approval_not_found`
+        (outside the caller's chain), `not_decider` (self decision, not senior, over the caller's limit, no decide
+        permission for that kind, or an impersonation session), otherwise the code that route answers
+        (`write_off_outlived`, `exceeds_outstanding`, `receivable_opening`, ...). A fault answers 500; what was
+        approved before it stays approved, and a retry skips it as `not_pending`.
+        The answer is its own envelope, not a request; `approved` is a count.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkApproveRequest' }
+      responses:
+        '200':
+          description: How many were approved and what was skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkApproveResponse' }
+        '400': { description: "`invalid_body`, `invalid_selection` (no ids), `invalid_approval_id`, `too_many_approvals`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: "`permission_required`, `tenant_scope_not_supported`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "A `note` over 1000 bytes or holding U+0000; nothing is approved", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/approvals/{approvalId}:
     get:
       tags: [orders]
@@ -19446,6 +19479,28 @@ components:
         items:       { type: array, items: { $ref: '#/components/schemas/WriteOffDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+
+    BulkApproveRequest:
+      type: object
+      required: [approval_ids]
+      additionalProperties: false
+      properties:
+        approval_ids: { type: array, minItems: 1, maxItems: 50, items: { type: string, format: uuid } }
+        note:         { type: string, description: At most 1000 bytes. Kept on every request this call approves. }
+
+    BulkApproveResponse:
+      type: object
+      required: [approved, skipped]
+      properties:
+        approved: { type: integer }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [approval_id, code]
+            properties:
+              approval_id: { type: string, format: uuid }
+              code:        { type: string, description: '`not_pending`, `approval_not_found`, `not_decider`, or the code the single approve route answers.' }
 
     ApprovalDto:
       type: object

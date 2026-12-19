@@ -162,6 +162,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 	// an order confirmed past a credit hold names its overrider (Identity's member directory, RCV-M27)
 	overriders := ordersquery.WithMemberNames(bridges.NewMemberNames(tx))
 
+	decideApproval := orderscommand.NewDecideApprovalHandler(tx, customerAccounts, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID)
+
 	ordersApp := ordersapp.Application{
 		LeadTeam: team,
 		Leads:    leadAssignments,
@@ -173,7 +175,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			RequestDiscountApproval: orderscommand.NewRequestDiscountApprovalHandler(tx, quotations, approvals, policyReplica, now, newApprovalID),
 			PostWriteOff: orderscommand.NewPostWriteOffHandler(tx, customerAccounts, orders, writeOffs, approvals, balances, documentNumbers, policyReplica, now,
 				newWriteOffID, newApprovalID),
-			DecideApproval:              orderscommand.NewDecideApprovalHandler(tx, customerAccounts, approvals, team, policyReplica, orders, writeOffs, balances, documentNumbers, now, newWriteOffID),
+			DecideApproval:              decideApproval,
+			BulkApprove:                 orderscommand.NewBulkApproveHandler(decideApproval),
 			ConfirmOrder:                orderscommand.NewConfirmOrderHandler(tx, orders, quotations, payments, receipts, orderMoney, enqueuer, customerAccounts, customerAccounts, policyReplica, now, func() string { return ids.NewV7().String() }),
 			PackOrder:                   orderscommand.NewPackOrderHandler(tx, orders, enqueuer, stockGuard, now),
 			InvoiceOrder:                orderscommand.NewInvoiceOrderHandler(tx, orders, invoices, allocator, invoiceGuards, now, newInvoiceID),

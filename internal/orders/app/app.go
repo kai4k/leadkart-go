@@ -74,6 +74,8 @@ type Commands struct {
 	PostWriteOff command.PostWriteOffHandler
 	// DecideApproval approves, rejects or withdraws a discount or write-off request.
 	DecideApproval command.DecideApprovalHandler
+	// BulkApprove approves a selection of requests, one decision each.
+	BulkApprove command.BulkApproveHandler
 	// ChangeDueDate moves an invoice's current due date, with a reason and a history row.
 	ChangeDueDate command.ChangeDueDateHandler
 	// LogReminder records a reminder sent to a customer about an invoice.

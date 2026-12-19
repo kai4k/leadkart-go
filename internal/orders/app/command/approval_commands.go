@@ -323,7 +323,7 @@ type DecideApprovalCommand struct {
 	TenantID  tenant.ID
 	RequestID approval.ID
 	Action    DecideAction
-	Reason    string // required to reject
+	Reason    string // required to reject; an optional note on approve
 	Caller    Caller
 }
 
@@ -383,7 +383,7 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 			case ActionReject:
 				return true, r.Reject(d, cmd.Reason, now)
 			case ActionApprove:
-				err := h.approve(ctx, cmd.TenantID, r, d, now)
+				err := h.approve(ctx, cmd.TenantID, r, d, cmd.Reason, now)
 				// A write-off whose balance was settled while it waited outlived its reason: the
 				// decider (already checked) closes it instead of leaving it pending forever.
 				if r.Kind() == approval.KindWriteOff && errors.Is(err, writeoff.ErrExceedsOutstanding) {
@@ -404,9 +404,9 @@ func (h DecideApprovalHandler) Handle(ctx context.Context, cmd DecideApprovalCom
 	return nil
 }
 
-func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *approval.Request, d approval.Decider, now time.Time) error {
+func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *approval.Request, d approval.Decider, note string, now time.Time) error {
 	if r.Kind() == approval.KindDiscount {
-		return r.Approve(d, "", now)
+		return r.ApproveNoted(d, "", note, now)
 	}
 	if err := r.CheckDecidable(d); err != nil {
 		return err
@@ -424,7 +424,7 @@ func (h DecideApprovalHandler) approve(ctx context.Context, tid tenant.ID, r *ap
 	if err != nil {
 		return err
 	}
-	return r.Approve(d, w.ID().String(), now)
+	return r.ApproveNoted(d, w.ID().String(), note, now)
 }
 
 // facts reads the decide facts of the caller for r: the company's policy, and the reporting tree
