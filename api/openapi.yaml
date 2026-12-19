@@ -13597,22 +13597,12 @@ paths:
         Table 4 (goods sent to job workers, with the type of goods and the rate of each tax head) and table
         5A (goods received back, with the job worker's challan and date, the nature of the job work and the
         losses) for `from` to `to` (at most 366 days, at most 10,000 rows a table, else 422
-        `period_too_large`). JSON keeps paise and ISO dates. With `format=csv` and `table=4` or `table=5A`
-        one table is written per file in the offline tool's columns: rupees with two decimals, dd-mm-yyyy
-        dates, the state only for an unregistered job worker, every text cell neutralised against formula
-        injection. Tables 5B and 5C are out of scope. Filing stays outside LeadKart. Gate `purchase.jobwork.read`.
+        `period_too_large`). JSON keeps paise and ISO dates; a table is downloaded from
+        `/api/v1/purchase/job-work-returns/export` (`format` or `table` here is `400 invalid_filter`).
+        Tables 5B and 5C are out of scope. Filing stays outside LeadKart. Gate `purchase.jobwork.read`.
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
-        - name: format
-          in: query
-          required: false
-          schema: { type: string, enum: [json, csv], default: json }
-        - name: table
-          in: query
-          required: false
-          description: Required with format=csv
-          schema: { type: string, enum: ['4', '5A'] }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '200':
@@ -13620,13 +13610,44 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PurchaseItc04' }
-            text/csv:
-              schema: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`period_too_large`; `missing_field` (`missing{kind: company, field: gstin, action: purchasing}`: the tax heads need the company's GST state, read from its GSTIN; record it first)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/job-work-returns/export:
+    get:
+      tags: [purchase]
+      summary: Download one ITC-04 table as CSV
+      x-required-permissions: [purchase.jobwork.read, purchase.jobwork.export]
+      description: |
+        One table of the ITC-04 return of `from` to `to` (at most 366 days), one table per file, in the
+        offline tool's columns: rupees with two decimals, dd-mm-yyyy dates, the state only for an
+        unregistered job worker, every text cell neutralised against formula injection. Gates
+        `purchase.jobwork.read` and `purchase.jobwork.export`. The caller's own company only
+        (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation session
+        (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
+        One export at a time per member, two per company, four per process. A client that reads
+        nothing for 30 seconds is cut off. `HEAD` answers `405`.
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date } }
+        - { name: table, in: query, required: true, schema: { type: string, enum: ['4', '5A'] } }
+      responses:
+        '200':
+          description: The file, sent as an attachment
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { description: "`export_too_large` (with `max_rows`), `period_too_large` or `missing_field` (the company's GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { description: "`export_busy` (the member's, the company's or the process's export slots are taken, as `message` says; `Retry-After`) or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans/{challanId}:
     get:
@@ -14184,6 +14205,24 @@ components:
       required: true
       schema: { type: string, format: uuid }
   responses:
+    ReportRefused:
+      description: '`report_too_large` (with `max_rows`), `period_too_long` or `invalid_return_period`.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RowCapProblem' }
+    ExportTooLarge:
+      description: '`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX): more rows than one file takes. Refused before any byte.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RowCapProblem' }
+    ExportBusy:
+      description: '`export_busy`: one export at a time per member, two per company, four per process; `message` says which is taken. Try again after `Retry-After`.'
+      headers:
+        Retry-After:
+          schema: { type: integer, example: 5 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
     MutationCommittedNoBody:
       description: >-
         The write committed and the caller gets no body (ADR 0074): the caller may write the resource
@@ -14415,6 +14454,77 @@ components:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   schemas:
+    # ===== Reports and list export (ADR 0092) ==========================
+    ExportFormat:
+      type: string
+      description: The `format` of an export route. Each route says which it offers; a list offers `csv` and `xlsx`.
+      enum: [csv, xlsx, json]
+
+    Gstr1Section:
+      type: string
+      description: A section of GSTR-1.
+      enum: [summary, b2b, b2cl, b2cs, cdnr, cdnur, nil, hsn-b2b, hsn-b2c, docs]
+
+    ReportRef:
+      type: object
+      description: The record a report row is about.
+      required: [kind, id]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [order, bill, debit_note] }
+        id: { type: string, format: uuid }
+
+    ReportColumn:
+      type: object
+      required: [key, label, kind, total, priority]
+      additionalProperties: false
+      properties:
+        key: { type: string, description: 'The member of each row.' }
+        label: { type: string }
+        kind: { type: string, enum: [text, date, money, quantity, rate, flag], description: '`money` is integer paise, `rate` integer basis points, `date` a YYYY-MM-DD string, `flag` a boolean, `quantity` an integer, `text` a string.' }
+        total: { type: boolean, description: 'Whether `totals` sums it.' }
+        priority: { type: integer, minimum: 1, maximum: 3, description: 'A narrow table keeps 1 longest.' }
+
+    Report:
+      type: object
+      description: 'The report envelope v0: every row of the period in one answer (over 5,000 rows is 422 `report_too_large`).'
+      required: [key, title, period, generated_at, columns, rows, totals, row_count, has_more]
+      additionalProperties: false
+      properties:
+        key: { type: string }
+        title: { type: string }
+        period:
+          type: object
+          required: [from, to]
+          additionalProperties: false
+          properties:
+            from: { type: string, format: date }
+            to: { type: string, format: date }
+        generated_at: { type: string, format: date-time }
+        columns: { type: array, items: { $ref: '#/components/schemas/ReportColumn' } }
+        rows:
+          type: array
+          items:
+            type: object
+            description: One member per column key, typed by the column's kind, null when it has no value.
+            properties:
+              ref: { $ref: '#/components/schemas/ReportRef' }
+            additionalProperties: {}
+        totals:
+          type: object
+          description: The sum of each column whose `total` is true, keyed by column key.
+          additionalProperties: { type: integer, format: int64 }
+        row_count: { type: integer, minimum: 0 }
+        has_more: { type: boolean, description: 'Always false in v0.' }
+
+    RowCapProblem:
+      description: 'The 422 of a report or an export over its cap: the ErrorResponse problem with the cap.'
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            max_rows: { type: integer, description: 'Only on `report_too_large` and `export_too_large`.' }
+
     # ===== Errors ======================================================
     StatusCounts:
       type: object

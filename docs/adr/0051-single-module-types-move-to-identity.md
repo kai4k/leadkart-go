@@ -151,6 +151,7 @@ The conformance redesign (design §4.9, I1, I2) closes `internal/common`: every 
 - `settlement`: the oldest-first settlement rule and the apply-credit refusal vocabulary, co-used by Orders and Purchase (apply-credit spec 2026-12-14)
 - `authorship`: the house author pair's one shared rule (the session membership is never the author of an operator person's work), co-used by Orders and Purchase (AC3b review m7)
 - `listquery`: the list query grammar: sort (`key:dir` from a list's `ListSpec`), multi-value filters, date and amount ranges, flags, owners, prefix and phone search, and their RFC 9457 codes; stdlib and `pagination` only (amended 2026-12-17, ADR 0089 list sort and filter)
+- `reportperiod`: kernel leaf; report periods and caps (ADR 0092)
 
 **Kernel protocols** (a shared algorithm the kernel consumes through an interface it declares; Shared Kernel co-owned by the modules named, Vernon IDDD ch. 13):
 - `handover`: ADR 0077; identity, crm, tasks
@@ -173,6 +174,7 @@ The conformance redesign (design §4.9, I1, I2) closes `internal/common`: every 
 **Ports-only helpers** (importable only from `*/ports` and `cmd`; `TestArch_PortsOnlyHelpersImportedFromPorts`):
 - `completenesshttp`: completeness HTTP writers
 - `bulkimporthttp`: bulk-import HTTP plumbing (decode, answer, the retry handler, the per-company limiter)
+- `tablehttp`: ports-only; the column spec, report envelope and exporter (ADR 0092)
 
 **Moves** that this amendment records (each module's lane or Task X does its own): `hsncode` to `inventory/domain/product/hsn.go` (one consumer); `hierarchy/hierarchypg` to `identity/adapters/reporting_tree_pg.go` behind Identity's tree queries; and the interfaces that lived in `common` move to their consumers (`app/command` or `app/query`), satisfied structurally by the providers' adapters or by bridges over query handlers (`hierarchy.Reader`, `leadscope.TeamReader` / `LeadSource`, `leadcontact.ContactReader` / `Directory`, `orderref.NumberReader`, the eight `homefacts` interfaces, `completeness.Counter`, `ToFixCounter` and `CompanyGapReader`). The bulk-import contract splits into the kernel leaf `bulkimport` and the ports-only `bulkimporthttp`; the route table leaves `common` (each module's ports export its `BulkRoutes()`). The relaxation table of these lists is generated into `KNOWN_VIOLATIONS.md`.
 

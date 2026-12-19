@@ -27,6 +27,10 @@ func (s *statusCapture) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap lets http.ResponseController reach the connection: an export flushes its headers and moves
+// its write deadline.
+func (s *statusCapture) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 func (s *statusCapture) Write(b []byte) (int, error) {
 	if s.status == 0 {
 		// Implicit 200 — handler wrote body without calling WriteHeader.

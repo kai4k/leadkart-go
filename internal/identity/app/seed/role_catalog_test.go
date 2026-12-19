@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/app/seed"
@@ -146,6 +149,17 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		pu.Suppliers.Read, pu.Orders.Read, pu.Orders.Manage, pu.Receipts.Manage,
 		pu.Materials.Read, pu.Materials.Manage, pu.JobWork.Read, pu.JobWork.Manage,
 	}
+	// ADR 0092 grants; TestDefaultRoleCatalog_ReportAndExportGrants lists them per role.
+	salesReports := []string{p.Reports.Sales.View, p.Reports.Sales.Export, p.Crm.Leads.Export, p.Orders.Quotations.Export,
+		p.Orders.Orders.Export, p.Orders.Payments.Export}
+	salesView := []string{p.Reports.Sales.View}
+	purchaseReports := []string{p.Reports.Purchase.View, p.Reports.Purchase.Export}
+	gstReports := []string{p.Reports.GST.View, p.Reports.GST.Export}
+	accountsManagerReports := slices.Concat(gstReports, purchaseReports, []string{p.Reports.Sales.View, p.Reports.Sales.Export,
+		p.Orders.Orders.Export, p.Orders.Invoices.Export, p.Orders.Payments.Export, p.Inventory.Stock.Export,
+		pu.Suppliers.Export, pu.Bills.Export, pu.Payments.Export, pu.JobWork.Export})
+	purchaseManagerExports := slices.Concat(purchaseReports, []string{p.Inventory.Catalog.Export, p.Inventory.Stock.Export,
+		pu.Suppliers.Export, pu.Orders.Export, pu.Bills.Export, pu.Payments.Export, pu.Materials.Export, pu.JobWork.Export})
 	// PUR-I13: the godown picks the supplier of a receipt; accounts picks the product and batch of a return
 	purchaseGodown := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Receipts.Manage, pu.Materials.Read}
 	marketplaceRead := []string{p.Marketplace.Leads.Browse, p.Marketplace.Purchases.Read, p.Marketplace.Wallet.Read}
@@ -158,27 +172,28 @@ func TestDefaultRoleCatalog_OperationalRolesCarryInventoryGrants(t *testing.T) {
 		role.SystemRoles.Tenant.Administrator:       []string{p.Meta.TenantAdmin},
 		role.SystemRoles.Tenant.OfficeAdministrator: slices.Concat([]string{p.Meta.TenantAdmin}, invRead, tasksTeam, ordersRead),
 		role.SystemRoles.Tenant.SeniorManager: slices.Concat(tasksTeam, directory, approver, crmManager, invRead,
-			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead),
+			[]string{p.Dispatch.ConsignmentNotes.Read}, ordersRead, ordersTeamScope, targetsSet, discounts, purchaseView, marketplaceRead, salesReports),
 		role.SystemRoles.Tenant.OfficeExecutive: tasksMember,
-		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead),
-		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec),
+		role.SystemRoles.Tenant.SalesManager:    slices.Concat(tasksTeam, directory, approver, crmManager, invRead, ordersFull, ordersTeamScope, targetsSet, discounts, marketplaceRead, salesReports),
+		role.SystemRoles.Tenant.SalesExecutive:  slices.Concat(tasksMember, ordersExec, crmExec, salesView),
 		role.SystemRoles.Tenant.AccountsManager: slices.Concat(tasksTeam, directory, approver, accountsRead, []string{p.Orders.Orders.Manage},
 			[]string{p.Orders.WriteOffs.Manage, p.Orders.WriteOffs.Approve},
-			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}, purchaseAccounts, purchaseChecker),
+			[]string{p.Orders.Credit.Manage, p.Orders.Credit.Override, p.Orders.Cheques.Reconcile}, purchaseAccounts, purchaseChecker, accountsManagerReports),
 		role.SystemRoles.Tenant.AccountsExecutive: slices.Concat(tasksMember, accountsRead, []string{p.Orders.WriteOffs.Manage, p.Orders.Cheques.Reconcile},
-			purchaseAccounts),
+			purchaseAccounts, salesView, gstReports, purchaseReports),
 		// a catalogue manager must be able to read the catalogue (else its product writes answer 204)
 		role.SystemRoles.Tenant.PurchaseManager: slices.Concat(
 			[]string{p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Stock.Read, p.Inventory.Stock.Manage},
-			tasksTeam, directory, approver, purchaseFull),
+			tasksTeam, directory, approver, purchaseFull, purchaseManagerExports),
 		role.SystemRoles.Tenant.PurchaseExecutive: slices.Concat(tasksMember, invRead, purchaseExec),
 		role.SystemRoles.Tenant.DispatchManager: slices.Concat(tasksTeam, dispatchOps, directory, approver,
-			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown),
+			[]string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll, p.Inventory.Stock.Read}, purchaseGodown,
+			[]string{p.Orders.Orders.Export, p.Inventory.Stock.Export}),
 		// the dispatch team packs and ships every order of the company, and books goods in at the godown
 		role.SystemRoles.Tenant.DispatchExecutive: slices.Concat(tasksMember, dispatchOps, []string{p.Orders.Orders.Read, p.Orders.Orders.ReadAll}, purchaseGodown),
 		role.SystemRoles.Tenant.HrManager:         slices.Concat(tasksTeam, directory, approver, []string{p.Users.Update}),
 		role.SystemRoles.Tenant.HrExecutive:       slices.Concat(tasksMember, directory),
-		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts),
+		role.SystemRoles.Tenant.TeamLead:          slices.Concat(tasksTeam, directory, approver, crmLead, ordersExec, ordersTeamScope, targetsSet, discounts, salesView),
 	}
 	// Every tenant role additionally carries the self-service notification
 	// inbox bundle, and every non-owner role may request elevation. The
@@ -498,4 +513,103 @@ func TestDefaultRoleCatalog_ManagersBrowseAndRead(t *testing.T) {
 			t.Errorf("%s must not hold purchase by default", s.Name)
 		}
 	}
+}
+
+// heldBy names the default roles holding the permission.
+func heldBy(name string) []string {
+	var out []string
+	for _, s := range seed.DefaultRoleCatalog() {
+		if slices.Contains(s.Permissions, name) {
+			out = append(out, s.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// W1 registers spec: which default role reads and exports which report, and exports which list. The
+// Owner and the administrators hold every one through tenant.admin.
+func TestDefaultRoleCatalog_ReportAndExportGrants(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	r := role.SystemRoles.Tenant
+	salesViewers := []string{r.SeniorManager, r.SalesManager, r.TeamLead, r.SalesExecutive, r.AccountsManager, r.AccountsExecutive}
+	salesChain := []string{r.SeniorManager, r.SalesManager}
+	accounts := []string{r.AccountsManager}
+	accountsAndPurchase := []string{r.AccountsManager, r.PurchaseManager}
+	want := map[string][]string{
+		p.Reports.Sales.View:        salesViewers,
+		p.Reports.Sales.Export:      {r.SeniorManager, r.SalesManager, r.AccountsManager},
+		p.Reports.GST.View:          {r.AccountsManager, r.AccountsExecutive},
+		p.Reports.GST.Export:        {r.AccountsManager, r.AccountsExecutive},
+		p.Reports.Purchase.View:     {r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
+		p.Reports.Purchase.Export:   {r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
+		p.Crm.Leads.Export:          salesChain,
+		p.Orders.Quotations.Export:  salesChain,
+		p.Orders.Orders.Export:      {r.SeniorManager, r.SalesManager, r.AccountsManager, r.DispatchManager},
+		p.Orders.Payments.Export:    {r.SeniorManager, r.SalesManager, r.AccountsManager},
+		p.Orders.Invoices.Export:    accounts,
+		p.Inventory.Catalog.Export:  {r.PurchaseManager},
+		p.Inventory.Stock.Export:    {r.AccountsManager, r.PurchaseManager, r.DispatchManager},
+		p.Purchase.Suppliers.Export: accountsAndPurchase,
+		p.Purchase.Orders.Export:    {r.PurchaseManager},
+		p.Purchase.Bills.Export:     accountsAndPurchase,
+		p.Purchase.Payments.Export:  accountsAndPurchase,
+		p.Purchase.Materials.Export: {r.PurchaseManager},
+		p.Purchase.JobWork.Export:   accountsAndPurchase,
+	}
+	for name, roles := range want {
+		roles = slices.Clone(roles)
+		slices.Sort(roles)
+		if got := heldBy(name); !slices.Equal(got, roles) {
+			t.Errorf("%s held by %v, want %v", name, got, roles)
+		}
+	}
+}
+
+// GST returns name every customer of the company, so only the accounts roles read them, and each of
+// them already sees every order.
+func TestDefaultRoleCatalog_GSTReportsOnlyAccountsRoles(t *testing.T) {
+	t.Parallel()
+	p := permission.IdentityPermissions
+	r := role.SystemRoles.Tenant
+	for _, name := range []string{p.Reports.GST.View, p.Reports.GST.Export} {
+		got := heldBy(name)
+		if !slices.Equal(got, []string{r.AccountsExecutive, r.AccountsManager}) {
+			t.Errorf("%s held by %v, want the two accounts roles", name, got)
+		}
+		for _, holder := range got {
+			if !slices.Contains(heldBy(p.Orders.Orders.ReadAll), holder) {
+				t.Errorf("%s holds %s without %s", holder, name, p.Orders.Orders.ReadAll)
+			}
+		}
+	}
+}
+
+// An executive takes no list out of the company; reports of their own work they may export only
+// where the spec says (the accounts executive's GST and purchase returns).
+func TestDefaultRoleCatalog_NoExecutiveExportsAList(t *testing.T) {
+	t.Parallel()
+	for _, s := range seed.DefaultRoleCatalog() {
+		if s.HierarchyLevel != role.HierarchyLevelDefault {
+			continue
+		}
+		for _, n := range s.Permissions {
+			if strings.HasSuffix(n, ".export") && !strings.HasPrefix(n, "reports.") {
+				t.Errorf("%s holds %s", s.Name, n)
+			}
+		}
+	}
+}
+
+func TestDefaultRoleCatalog_PurchaseReportsAccountsAndPurchaseManager(t *testing.T) {
+	t.Parallel()
+	r := role.SystemRoles.Tenant
+	reports := permission.IdentityPermissions.Reports
+	require.ElementsMatch(t, []string{r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
+		heldBy(reports.Purchase.View))
+	require.ElementsMatch(t, []string{r.AccountsManager, r.AccountsExecutive, r.PurchaseManager},
+		heldBy(reports.Purchase.Export))
+	require.NotContains(t, heldBy(reports.GST.View), r.PurchaseManager)
+	require.NotContains(t, heldBy(reports.GST.Export), r.PurchaseManager)
 }

@@ -389,12 +389,12 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 	if sent, _ := itc["sent"].([]any); sent[0].(map[string]any)["igst_rate_bps"].(float64) != 1800 {
 		t.Fatalf("ITC-04 table 4 rates: %v", sent[0])
 	}
-	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv&table=4", r.tok, nil)
+	csv := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns/export"+q+"&table=4", r.tok, nil)
 	if csv.status != http.StatusOK || !strings.HasPrefix(csv.header.Get("Content-Type"), "text/csv") ||
 		!strings.HasPrefix(string(csv.body), "GSTIN of Job Worker,") || !strings.Contains(string(csv.body), "800.00") {
 		t.Fatalf("ITC-04 csv table 4: %d %q %s", csv.status, csv.header.Get("Content-Type"), csv.body)
 	}
-	if no := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns"+q+"&format=csv", r.tok, nil); no.status != http.StatusBadRequest {
+	if no := r.f.authedJSON(t, http.MethodGet, purchaseBase+"/job-work-returns/export"+q, r.tok, nil); no.status != http.StatusBadRequest {
 		t.Fatalf("a csv export without its table: %d", no.status)
 	}
 }

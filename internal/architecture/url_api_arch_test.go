@@ -363,6 +363,10 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"lead-credits":        true,
 		"permission-requests": true,
 		"sessions":            true,
+
+		// ADR 0092: "export" is the required last segment of a file
+		// download route, not a resource noun.
+		"export": true,
 	}
 
 	type violation struct {

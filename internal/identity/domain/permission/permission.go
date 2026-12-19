@@ -119,7 +119,7 @@ type rolesPermissions struct {
 //
 // Import lands the company's lead workbook (the leads kind) and its follow-up history (the lead_follow_ups
 // kind) through the workbook importer; admin tier only, like crm.customers.import.
-type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUnassigned, Import string }
+type crmLeadsPermissions struct{ Read, Assign, Manage, ReadTeam, ReadAll, ReadUnassigned, Import, Export string }
 
 // crmPermissions groups the CRM bounded context surface. Slice 1 only
 // ships the Leads namespace; CallLogs / Reminders / AssignmentHistory
@@ -165,12 +165,12 @@ type crmDistributionRulesPermissions struct{ Manage string }
 // (name, SKU, dosage form, pack size, HSN, gst_rate_bps, is_active,
 // soft-delete). Per BRD §6.5 + ADR 0061 (Inventory Slice 1).
 // Import (ADR 0081) lands products and batches from the workbook importer: admin tier only.
-type inventoryCatalogPermissions struct{ Read, Manage, Import string }
+type inventoryCatalogPermissions struct{ Read, Manage, Import, Export string }
 
 // inventoryStockPermissions cover Batch + StockMovement reads + writes.
 // Manage gates POST /v1/inventory/batches + POST .../movements; Read
 // gates GET .../batches + .../movements + .../products/{id}/batches.
-type inventoryStockPermissions struct{ Read, Manage string }
+type inventoryStockPermissions struct{ Read, Manage, Export string }
 
 // inventoryPermissions groups the Inventory bounded context surface —
 // paired Catalog (product master) + Stock (batches + movements) per
@@ -219,19 +219,19 @@ type dispatchPermissions struct {
 // type a line's sale rate instead of a discount off the list rate, where the
 // company allows it (pricing.rate_override; approvals design 2026-11-29); the
 // discount the rate makes still counts against the member's limit.
-type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll, OverrideRate string }
+type ordersQuotationsPermissions struct{ Read, Manage, ReadTeam, ReadAll, OverrideRate, Export string }
 
 // ordersOrdersPermissions cover the Order aggregate: Read = view; Manage =
 // drive the fulfillment lifecycle (token / confirm / pack / invoice / cancel).
 // ReadTeam / ReadAll widen which orders Read shows, as for quotations (ADR 0075).
-type ordersOrdersPermissions struct{ Read, Manage, ReadTeam, ReadAll string }
+type ordersOrdersPermissions struct{ Read, Manage, ReadTeam, ReadAll, Export string }
 
 // ordersPaymentsPermissions cover the Payment ledger: Read = view; Record =
 // record a receipt.
-type ordersPaymentsPermissions struct{ Read, Record string }
+type ordersPaymentsPermissions struct{ Read, Record, Export string }
 
 // ordersInvoicesPermissions cover the Invoice / CreditNote read surface.
-type ordersInvoicesPermissions struct{ Read string }
+type ordersInvoicesPermissions struct{ Read, Export string }
 
 // ordersTargetsPermissions cover sales targets: Manage = set the monthly targets of the
 // members strictly inside the caller's team scope (never one's own). Reading the targets
@@ -301,19 +301,19 @@ type purchasePermissions struct {
 
 // purchaseSuppliersPermissions: Read / Manage the supplier master; Import (ADR 0081) lands suppliers
 // from the workbook importer: admin tier only.
-type purchaseSuppliersPermissions struct{ Read, Manage, Import string }
+type purchaseSuppliersPermissions struct{ Read, Manage, Import, Export string }
 
 // purchaseReadManagePermissions is the Read / Manage pair most Purchase areas hold.
-type purchaseReadManagePermissions struct{ Read, Manage string }
+type purchaseReadManagePermissions struct{ Read, Manage, Export string }
 
 // purchaseReceiptsPermissions: Manage books goods in against an order, Direct books them without one.
 type purchaseReceiptsPermissions struct{ Manage, Direct string }
 
 // purchaseBillsPermissions: Read / Manage the bills, AcceptVariance release a held one (the checker).
-type purchaseBillsPermissions struct{ Read, Manage, AcceptVariance string }
+type purchaseBillsPermissions struct{ Read, Manage, AcceptVariance, Export string }
 
 // purchasePaymentsPermissions: Read lists payments and payables, Record pays a supplier.
-type purchasePaymentsPermissions struct{ Read, Record string }
+type purchasePaymentsPermissions struct{ Read, Record, Export string }
 
 // companySettingsPermissions cover the company commerce policy (ADR 0070):
 // Read = the policy, its history and the GST rate list; Manage = change the
@@ -327,6 +327,14 @@ type companySettingsPermissions struct{ Read, Manage, TaxManage string }
 // Administrator and the Office Administrator); LeadKart staff read it inside a company's scope through
 // the company-view platform permissions.
 type homeDataCompletenessPermissions struct{ View string }
+
+// reportsGroupPermissions: View reads a report family on screen, Export takes it out as a file. A
+// list's own Export (crm.leads.export, ...) takes out what its Read shows, in the list's scope. No
+// export name has a platform equivalent: a file leaves only the member's own company (ADR 0092).
+type reportsGroupPermissions struct{ View, Export string }
+
+// reportsPermissions are the report families. GST answers the whole company.
+type reportsPermissions struct{ Sales, GST, Purchase reportsGroupPermissions }
 
 // homePermissions groups the Home's own reads (the summary needs none: each widget carries its app's).
 type homePermissions struct {
@@ -401,6 +409,9 @@ var IdentityPermissions = struct {
 	// material and job work.
 	Purchase purchasePermissions
 
+	// Reports: who reads and who takes out each report family (ADR 0092).
+	Reports reportsPermissions
+
 	// The Home: what the company's data misses (workbook importer Task 12).
 	Home homePermissions
 }{
@@ -458,6 +469,7 @@ var IdentityPermissions = struct {
 
 			ReadUnassigned: "crm.leads.read_unassigned",
 			Import:         "crm.leads.import",
+			Export:         "crm.leads.export",
 		},
 		Customers:         crmCustomersPermissions{Import: "crm.customers.import"},
 		DistributionRules: crmDistributionRulesPermissions{Manage: "crm.distribution_rules.manage"},
@@ -478,10 +490,12 @@ var IdentityPermissions = struct {
 			Read:   "inventory.catalog.read",
 			Manage: "inventory.catalog.manage",
 			Import: "inventory.catalog.import",
+			Export: "inventory.catalog.export",
 		},
 		Stock: inventoryStockPermissions{
 			Read:   "inventory.stock.read",
 			Manage: "inventory.stock.manage",
+			Export: "inventory.stock.export",
 		},
 	},
 
@@ -510,19 +524,23 @@ var IdentityPermissions = struct {
 			ReadAll:  "orders.quotations.read_all",
 			// approvals design 2026-11-29: a typed rate, where the company allows it
 			OverrideRate: "orders.quotations.override_rate",
+			Export:       "orders.quotations.export",
 		},
 		Orders: ordersOrdersPermissions{
 			Read:     "orders.orders.read",
 			Manage:   "orders.orders.manage",
 			ReadTeam: "orders.orders.read_team",
 			ReadAll:  "orders.orders.read_all",
+			Export:   "orders.orders.export",
 		},
 		Payments: ordersPaymentsPermissions{
 			Read:   "orders.payments.read",
 			Record: "orders.payments.record",
+			Export: "orders.payments.export",
 		},
 		Invoices: ordersInvoicesPermissions{
-			Read: "orders.invoices.read",
+			Read:   "orders.invoices.read",
+			Export: "orders.invoices.export",
 		},
 		Targets: ordersTargetsPermissions{
 			Manage: "orders.targets.manage",
@@ -559,10 +577,12 @@ var IdentityPermissions = struct {
 			Read:   "purchase.suppliers.read",
 			Manage: "purchase.suppliers.manage",
 			Import: "purchase.suppliers.import",
+			Export: "purchase.suppliers.export",
 		},
 		Orders: purchaseReadManagePermissions{
 			Read:   "purchase.orders.read",
 			Manage: "purchase.orders.manage",
+			Export: "purchase.orders.export",
 		},
 		Receipts: purchaseReceiptsPermissions{
 			Manage: "purchase.receipts.manage",
@@ -572,19 +592,29 @@ var IdentityPermissions = struct {
 			Read:           "purchase.bills.read",
 			Manage:         "purchase.bills.manage",
 			AcceptVariance: "purchase.bills.accept_variance",
+			Export:         "purchase.bills.export",
 		},
 		Payments: purchasePaymentsPermissions{
 			Read:   "purchase.payments.read",
 			Record: "purchase.payments.record",
+			Export: "purchase.payments.export",
 		},
 		Materials: purchaseReadManagePermissions{
 			Read:   "purchase.materials.read",
 			Manage: "purchase.materials.manage",
+			Export: "purchase.materials.export",
 		},
 		JobWork: purchaseReadManagePermissions{
 			Read:   "purchase.jobwork.read",
 			Manage: "purchase.jobwork.manage",
+			Export: "purchase.jobwork.export",
 		},
+	},
+
+	Reports: reportsPermissions{
+		Sales:    reportsGroupPermissions{View: "reports.sales.view", Export: "reports.sales.export"},
+		GST:      reportsGroupPermissions{View: "reports.gst.view", Export: "reports.gst.export"},
+		Purchase: reportsGroupPermissions{View: "reports.purchase.view", Export: "reports.purchase.export"},
 	},
 
 	Home: homePermissions{DataCompleteness: homeDataCompletenessPermissions{View: "home.data_completeness.view"}},
@@ -607,7 +637,7 @@ func allNames() []string {
 		p.Roles.Assign, p.Roles.Revoke, p.Roles.Approve,
 
 		// CRM bounded context (ADR 0060).
-		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned, p.Crm.Leads.Import,
+		p.Crm.Leads.Read, p.Crm.Leads.Assign, p.Crm.Leads.Manage, p.Crm.Leads.ReadTeam, p.Crm.Leads.ReadAll, p.Crm.Leads.ReadUnassigned, p.Crm.Leads.Import, p.Crm.Leads.Export,
 		p.Crm.Customers.Import, p.Crm.DistributionRules.Manage,
 
 		// Platform bounded context (ADR 0059).
@@ -616,8 +646,8 @@ func allNames() []string {
 		p.PlatformLeadEntitlements.Manage, p.PlatformMarketplaceCatalogue.Manage,
 
 		// Inventory bounded context (ADR 0061).
-		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Catalog.Import,
-		p.Inventory.Stock.Read, p.Inventory.Stock.Manage,
+		p.Inventory.Catalog.Read, p.Inventory.Catalog.Manage, p.Inventory.Catalog.Import, p.Inventory.Catalog.Export,
+		p.Inventory.Stock.Read, p.Inventory.Stock.Manage, p.Inventory.Stock.Export,
 
 		// Tasks bounded context (BRD §6.8).
 		p.Tasks.WorkItems.Read, p.Tasks.WorkItems.ReadTeam, p.Tasks.WorkItems.ReadAll,
@@ -653,6 +683,13 @@ func allNames() []string {
 		p.Purchase.Payments.Read, p.Purchase.Payments.Record,
 		p.Purchase.Materials.Read, p.Purchase.Materials.Manage,
 		p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
+
+		// Reports and list export (ADR 0092).
+		p.Reports.Sales.View, p.Reports.Sales.Export, p.Reports.GST.View, p.Reports.GST.Export,
+		p.Reports.Purchase.View, p.Reports.Purchase.Export,
+		p.Orders.Quotations.Export, p.Orders.Orders.Export, p.Orders.Payments.Export, p.Orders.Invoices.Export,
+		p.Purchase.Suppliers.Export, p.Purchase.Orders.Export, p.Purchase.Bills.Export, p.Purchase.Payments.Export,
+		p.Purchase.Materials.Export, p.Purchase.JobWork.Export,
 
 		// The Home (workbook importer Task 12).
 		p.Home.DataCompleteness.View,

@@ -1,0 +1,6 @@
+// Fixture: a port that writes its own file.
+package ports
+
+import "net/http"
+
+func send(w http.ResponseWriter) { w.Header().Set("Content-Disposition", "attachment") }

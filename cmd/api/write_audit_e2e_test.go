@@ -66,6 +66,9 @@ type writeAuditRow struct {
 		Reason       string            `json:"reason"`
 		Targets      map[string]string `json:"targets"`
 		Stage        string            `json:"stage"`
+		Format       string            `json:"format"`
+		Rows         *int              `json:"rows"`
+		Params       map[string]string `json:"params"`
 	}
 }
 

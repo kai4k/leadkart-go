@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/cmd/internal/listregistry"
 	"github.com/leadkart/leadkart-go/internal/common/bulkimporthttp"
 	"github.com/leadkart/leadkart-go/internal/common/openapi"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -97,8 +98,10 @@ func newServer(
 	ordersports.AddRoutes(mux, log, ordersApp, verifier, validator)
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
+	// ADR 0092: one exporter per process, so its slots bound every file the API writes
+	exporter := tablehttp.NewExporter(log, tablehttp.DefaultLimits(), authn.ExportCaller, time.Now)
 	if cfg.purchase != nil {
-		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator)
+		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter)
 	}
 	if cfg.imports != nil {
 		importsports.AddRoutes(mux, log, *cfg.imports, verifier, validator)

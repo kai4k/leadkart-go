@@ -872,12 +872,21 @@ func NewItc04Handler(r JobWorkReader, company CompanyStateReader) Itc04Handler {
 	return Itc04Handler{r: r, company: company}
 }
 
+// Validate refuses a period one export does not take ([ErrInvalidFilter]). A port
+// calls it to refuse before it does anything costly.
+func (q Itc04Query) Validate() error {
+	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) || q.To.Sub(q.From) > MaxItc04Days*24*time.Hour {
+		return fmt.Errorf("%w: period", ErrInvalidFilter)
+	}
+	return nil
+}
+
 // Handle returns the sent and received tables, each table-4 row with its rates of tax by head (common/
 // gsttax between the job worker's state and the company's). ErrInvalidFilter for an empty, reversed or
 // over-long period; ErrTooManyRows when a table does not fit one export.
 func (h Itc04Handler) Handle(ctx context.Context, q Itc04Query) (Itc04, error) {
-	if q.From.IsZero() || q.To.IsZero() || q.To.Before(q.From) || q.To.Sub(q.From) > MaxItc04Days*24*time.Hour {
-		return Itc04{}, fmt.Errorf("%w: period", ErrInvalidFilter)
+	if err := q.Validate(); err != nil {
+		return Itc04{}, err
 	}
 	gst, err := h.company.CompanyGST(ctx, q.TenantID)
 	if err != nil {

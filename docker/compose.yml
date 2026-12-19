@@ -219,6 +219,9 @@ services:
     # Hardening per Docker security cheat sheet + CIS Docker §4:
     # distroless static base buys 90%, these flags close the rest.
     read_only: true
+    # A large XLSX export spills to TMPDIR (ADR 0092); four can run at once.
+    tmpfs:
+      - /tmp:size=256m,mode=1777
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

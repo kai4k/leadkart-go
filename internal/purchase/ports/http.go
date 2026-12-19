@@ -12,6 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -20,10 +21,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 )
 
-// server carries what every Purchase handler needs: the logger and the application facade.
+// server carries what every Purchase handler needs: the logger, the application facade and the writer of
+// downloaded files.
 type server struct {
-	log *slog.Logger
-	a   app.Application
+	log      *slog.Logger
+	a        app.Application
+	exporter *tablehttp.Exporter
 }
 
 // AddRoutes registers the Purchase HTTP handlers on mux per Mat Ryer 2024 canon, all under /api/v1/purchase/.
@@ -38,19 +41,24 @@ type server struct {
 //	            reversals and payment cancellations take .record
 //	opening payables: the fill of a bill's missing number takes purchase.suppliers.import
 //	materials   purchase.materials.read / .manage
-//	job work    purchase.jobwork.read / .manage
+//	job work    purchase.jobwork.read / .manage; the ITC-04 file takes .read and .export
 //	summary     any purchase read permission
 //	import      purchase.suppliers.import (POST /suppliers/bulk)
 //
 // There is no purchase-order approval (owner decision 2026-11-30): placing an order needs only .manage.
-func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
+func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier,
+	stampValidator authn.StampValidator, exporter *tablehttp.Exporter,
+) {
 	if verifier == nil || stampValidator == nil {
 		return
 	}
 	if a.Now == nil {
 		panic("purchase: Application.Now is required")
 	}
-	s := server{log: log, a: a}
+	if exporter == nil {
+		panic("purchase: an exporter is required")
+	}
+	s := server{log: log, a: a, exporter: exporter}
 	pu := permission.IdentityPermissions.Purchase
 
 	s.supplierRoutes(mux, verifier, stampValidator)
