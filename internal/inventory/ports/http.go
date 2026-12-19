@@ -98,6 +98,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockManage(handleFillBatch(log, a)))
 
 	// ----- Stock movements ---------------------------------------------------
+	mux.Handle("POST /api/v1/inventory/batches/{batchId}/corrections",
+		stockManage(handleCorrectBatch(log, a)))
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/movements",
 		stockManage(handleLogStockMovement(log, a)))
 	mux.Handle("GET /api/v1/inventory/movements",
@@ -969,6 +971,7 @@ func batchViewToDto(v query.BatchView) BatchDto {
 		Version:                    v.Version,
 		CreatedAt:                  v.CreatedAt,
 		UpdatedAt:                  v.UpdatedAt,
+		Committed:                  v.Committed,
 	}
 }
 

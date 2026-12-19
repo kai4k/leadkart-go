@@ -27,6 +27,8 @@ type Commands struct {
 	ReactivateProduct command.ReactivateProductHandler
 	AddBatch          command.AddBatchHandler
 	LogStockMovement  command.LogStockMovementHandler
+	// CorrectBatch changes printed details typed wrong on a batch not yet committed.
+	CorrectBatch command.CorrectBatchHandler
 	// FillBatch fills the printed fields an import left missing on a batch (fill-only).
 	FillBatch command.FillBatchHandler
 	// ImportProducts and ImportBatches land one chunk of a workbook import row by row (ADR 0081). Nil

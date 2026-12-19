@@ -13,7 +13,7 @@ import (
 
 const listRegisterBatchesByIDs = `-- name: ListRegisterBatchesByIDs :many
 
-SELECT b.id, b.product_id, b.tenant_id, b.batch_number, b.manufacture_date, b.expiry_date, b.manufacturer_name, b.manufacturing_licence_number, b.mrp_paise, b.purchase_price_paise, b.quantity_on_hand, b.version, b.created_at, b.updated_at, b.created_by_membership_id, b.quantity_reserved, b.quantity_quarantined, b.supplier_id, b.operator_person_id, b.import_id, b.source_key, b.pending_maker_key, b.opening_stock_pending, b.batch_number_key, p.name AS product_name
+SELECT b.id, b.product_id, b.tenant_id, b.batch_number, b.manufacture_date, b.expiry_date, b.manufacturer_name, b.manufacturing_licence_number, b.mrp_paise, b.purchase_price_paise, b.quantity_on_hand, b.version, b.created_at, b.updated_at, b.created_by_membership_id, b.quantity_reserved, b.quantity_quarantined, b.supplier_id, b.operator_person_id, b.import_id, b.source_key, b.pending_maker_key, b.opening_stock_pending, b.batch_number_key, b.committed_at, b.replaced_by_batch_id, b.rebatch_in_transit, p.name AS product_name
 FROM   inventory.batches b
 JOIN   inventory.products p ON p.id = b.product_id AND p.tenant_id = b.tenant_id
 WHERE  b.tenant_id = $1::uuid
@@ -66,6 +66,9 @@ func (q *Queries) ListRegisterBatchesByIDs(ctx context.Context, arg ListRegister
 			&i.InventoryBatch.PendingMakerKey,
 			&i.InventoryBatch.OpeningStockPending,
 			&i.InventoryBatch.BatchNumberKey,
+			&i.InventoryBatch.CommittedAt,
+			&i.InventoryBatch.ReplacedByBatchID,
+			&i.InventoryBatch.RebatchInTransit,
 			&i.ProductName,
 		); err != nil {
 			return nil, err

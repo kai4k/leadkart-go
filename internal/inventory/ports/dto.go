@@ -5,6 +5,7 @@
 package ports
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
@@ -222,6 +223,12 @@ type BatchDto struct {
 	Version           int64     `json:"version"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+	// Committed is true once the batch has been reserved, sold or returned to its maker: its printed
+	// details are then not corrected.
+	Committed bool `json:"committed"`
+	// ReplacedByBatchID and RebatchInTransit are for the re-batch of a committed batch; both are null.
+	ReplacedByBatchID *string         `json:"replaced_by_batch_id"`
+	RebatchInTransit  json.RawMessage `json:"rebatch_in_transit"`
 }
 
 // FillBatchRequest — PATCH /api/v1/inventory/batches/{batchId}: fills the printed fields an
@@ -404,6 +411,11 @@ const (
 	ErrCodeInvalidMissingFilter = "invalid_missing_filter"
 	ErrCodeInvalidSelection     = "invalid_selection"
 	ErrCodeTooManyProducts      = "too_many_products"
+	// ErrCodeBatchCommitted: the batch has been reserved, sold or returned to its maker.
+	ErrCodeBatchCommitted   = "batch_committed"
+	ErrCodeBatchNumberTaken = "batch_number_taken"
+	// ErrCodeNothingToCorrect: a correction that names no change.
+	ErrCodeNothingToCorrect = "nothing_to_correct"
 )
 
 // BatchRegisterRowDto is one batch in the company's register: the batch and the medicine it is of.
@@ -435,4 +447,18 @@ type BulkProductSkippedDto struct {
 type BulkProductsResponse struct {
 	Changed int                     `json:"changed"`
 	Skipped []BulkProductSkippedDto `json:"skipped"`
+}
+
+// CorrectBatchRequest — POST /api/v1/inventory/batches/{batchId}/corrections: changes printed details
+// typed wrong on a batch that is not committed. Omitted members are left alone; none can be cleared.
+type CorrectBatchRequest struct {
+	// Reason says why, up to 500 characters; required.
+	Reason      string  `json:"reason"`
+	BatchNumber *string `json:"batch_number,omitzero"`
+	// Expiry is the month printed on the label ("2027-03").
+	Expiry                     *string    `json:"expiry,omitzero"`
+	ManufactureDate            *time.Time `json:"manufacture_date,omitzero"`
+	MRPPaise                   *int64     `json:"mrp_paise,omitzero"`
+	ManufacturerName           *string    `json:"manufacturer_name,omitzero"`
+	ManufacturingLicenceNumber *string    `json:"manufacturing_licence_number,omitzero"`
 }

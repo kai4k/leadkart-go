@@ -382,6 +382,7 @@ func batchUpdateParams(b *batch.Batch, expectedVersion int64) (db.UpdateBatchWit
 		SupplierID:                 optionalUUID(b.SupplierID()),
 		PendingMakerKey:            pgconv.ZeroToNil(b.PendingMakerKey()),
 		OpeningStockPending:        pgconv.ZeroToNil(b.OpeningStockPending()),
+		CommittedAt:                pgconv.PgTimestamp(b.CommittedAt()),
 	}, nil
 }
 
@@ -426,6 +427,7 @@ func rowToBatch(row db.InventoryBatch) (*batch.Batch, error) {
 		Origin:                     originFromColumns(row.ImportID, row.SourceKey),
 		PendingMakerKey:            derefText(row.PendingMakerKey),
 		OpeningStockPending:        derefText(row.OpeningStockPending),
+		CommittedAt:                pgconv.TimeFromPg(row.CommittedAt),
 		QuantityOnHand:             row.QuantityOnHand,
 		QuantityReserved:           row.QuantityReserved,
 		QuantityQuarantined:        row.QuantityQuarantined,

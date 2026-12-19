@@ -72,6 +72,16 @@ func FromDomainEvent(d any) (Event, error) {
 			OccurredAtUTC: e.At.UTC(),
 		}, nil
 
+	case batch.CorrectedEvent:
+		return BatchCorrectedV1{
+			BatchID:               mustParseUUID(e.BatchID.String()),
+			ProductID:             mustParseUUID(e.ProductID.String()),
+			TenantIDClaim:         mustParseUUID(e.TenantID.String()),
+			ChangedFields:         append([]string(nil), e.ChangedFields...),
+			Reason:                e.Reason,
+			CorrectedByMembership: optionalMember(e.ActorID),
+			OccurredAtUTC:         e.At.UTC(),
+		}, nil
 	case batch.FilledEvent:
 		return BatchFilledV1{
 			BatchID:              mustParseUUID(e.BatchID.String()),

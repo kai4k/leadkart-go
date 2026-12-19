@@ -229,6 +229,9 @@ type Batch struct {
 	// openingStockPending is the opening stock an import could not take in (a fraction, never rounded), as
 	// the file had it: the gap [FieldOpeningStock] until any movement counts the stock in. "" otherwise.
 	openingStockPending string
+	// committedAt is when the batch was first reserved, sold or returned to its maker; zero until then.
+	// Set once, never cleared.
+	committedAt time.Time
 	// createdBy is the member who created the record (by hand or by import); operatorPersonID the
 	// LeadKart staff person who imported it inside operator scope (ADR 0080). Exactly one is set.
 	createdBy        membership.ID
@@ -584,6 +587,7 @@ func (b *Batch) ApplyMovement(movement MovementType, quantity int64, now, today 
 		}
 	}
 	b.openingStockPending = "" // the stock is counted now: an import's uncounted opening stock is no longer a gap
+	b.commitOn(movement, now)
 	b.version++
 	b.updatedAt = now.UTC()
 	return nil
@@ -740,6 +744,8 @@ type Snapshot struct {
 	PendingMakerKey string
 	// OpeningStockPending is the opening stock an import left uncounted; "" otherwise.
 	OpeningStockPending string
+	// CommittedAt is zero for a batch not yet reserved, sold or returned to its maker.
+	CommittedAt time.Time
 	// CreatedBy and OperatorPersonID are the author of an imported batch; both zero otherwise.
 	CreatedBy        membership.ID
 	OperatorPersonID uuid.UUID
@@ -768,6 +774,7 @@ func UnmarshalFromDB(s Snapshot) *Batch {
 		supplierID:                 s.SupplierID,
 		pendingMakerKey:            s.PendingMakerKey,
 		openingStockPending:        s.OpeningStockPending,
+		committedAt:                utcOrZero(s.CommittedAt),
 		createdBy:                  s.CreatedBy,
 		operatorPersonID:           s.OperatorPersonID,
 		origin:                     s.Origin,

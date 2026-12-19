@@ -31,7 +31,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
+       committed_at, replaced_by_batch_id, rebatch_in_transit
 FROM   inventory.batches
 WHERE  id = $1;
 
@@ -47,7 +48,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
+       committed_at, replaced_by_batch_id, rebatch_in_transit
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = sqlc.arg(batch_number)::text;
@@ -81,7 +83,8 @@ SET    quantity_on_hand = $2,
        mrp_paise        = sqlc.narg(mrp_paise),
        supplier_id      = sqlc.narg(supplier_id),
        pending_maker_key = sqlc.narg(pending_maker_key),
-       opening_stock_pending = sqlc.narg(opening_stock_pending)
+       opening_stock_pending = sqlc.narg(opening_stock_pending),
+       committed_at     = sqlc.narg(committed_at)
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 
@@ -160,7 +163,8 @@ SELECT t.id, t.product_id, t.tenant_id, t.batch_number,
        t.created_by_membership_id,
        t.quantity_reserved, t.quantity_quarantined,
        t.supplier_id, t.operator_person_id,
-       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending, t.batch_number_key
+       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending, t.batch_number_key,
+       t.committed_at, t.replaced_by_batch_id, t.rebatch_in_transit
 FROM   (SELECT k.id, k.expiry_date
         FROM   (SELECT id, NULL::date AS expiry_date FROM no_expiry
                 UNION ALL
@@ -192,7 +196,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
+       committed_at, replaced_by_batch_id, rebatch_in_transit
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -261,7 +266,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
+       committed_at, replaced_by_batch_id, rebatch_in_transit
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -342,7 +348,8 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key,
+       committed_at, replaced_by_batch_id, rebatch_in_transit
 FROM   inventory.batches
 WHERE  id = ANY(sqlc.arg(ids)::uuid[])
 ORDER  BY id
@@ -369,7 +376,8 @@ SET    quantity_on_hand             = u.quantity_on_hand,
        mrp_paise                    = NULLIF(u.mrp_paise, -1),
        supplier_id                  = u.supplier_id,
        pending_maker_key            = NULLIF(u.pending_maker_key, ''),
-       opening_stock_pending        = NULLIF(u.opening_stock_pending, '')
+       opening_stock_pending        = NULLIF(u.opening_stock_pending, ''),
+       committed_at                 = u.committed_at
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(quantities_on_hand)::bigint[]) AS quantity_on_hand,
                unnest(sqlc.arg(versions)::bigint[]) AS version,
@@ -385,7 +393,8 @@ FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(mrp_paise)::bigint[]) AS mrp_paise,
                unnest(sqlc.arg(supplier_ids)::uuid[]) AS supplier_id,
                unnest(sqlc.arg(pending_maker_keys)::text[]) AS pending_maker_key,
-               unnest(sqlc.arg(opening_stocks_pending)::text[]) AS opening_stock_pending) AS u
+               unnest(sqlc.arg(opening_stocks_pending)::text[]) AS opening_stock_pending,
+               unnest(sqlc.arg(committed_ats)::timestamptz[]) AS committed_at) AS u
 WHERE  b.id = u.id;
 
 -- name: ListBatchIDsByPendingMakerKeys :many

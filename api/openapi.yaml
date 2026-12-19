@@ -6160,6 +6160,37 @@ paths:
         '409': { description: '`concurrency_conflict`: the batch changed at the same moment; retry. `already_exists` (`errors{batch_number: [already_exists]}`): another batch of the product has that batch number.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '422': { description: '`field_already_set` (`errors{<member>: [field_already_set]}`) or `validation_failed` (rules on `FillBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
+  /api/v1/inventory/batches/{batchId}/corrections:
+    post:
+      tags: [inventory]
+      summary: Correct the printed details of a Batch not yet used
+      description: |
+        Requires `inventory.stock.manage`. Changes printed details typed wrong, with a reason, while the
+        batch has not been committed: its first reservation, sale or return to the maker commits it
+        (`committed` true) and it is then not corrected. Only the members sent change.
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/BatchId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectBatchRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The batch, as `GET /inventory/batches/{batchId}` returns it (ADR 0074)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchDto' }
+        '204': { $ref: '#/components/responses/MutationCommittedNoBody' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: '`batch_committed`: the batch has been reserved, sold or returned to its maker. `batch_number_taken` (`errors{batch_number: [batch_number_taken]}`): another batch of the product has that batch number. `concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`nothing_to_correct` (no member differs from the batch) or `validation_failed` (rules on `CorrectBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
   /api/v1/inventory/batches/{batchId}/movements:
     post:
       tags: [inventory]
@@ -18780,7 +18811,7 @@ components:
 
     BatchDto:
       type: object
-      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at]
+      required: [id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name, manufacturing_licence_number, mrp_paise, purchase_price_paise, supplier_id, source_key, opening_stock_pending, missing_fields, incomplete, quantity_on_hand, quantity_reserved, quantity_quarantined, quantity_available, quantity_unsellable, expiry_month, sellable, last_sellable_day, past_printed_expiry, version, created_at, updated_at, committed, replaced_by_batch_id, rebatch_in_transit]
       description: |
         A batch a workbook import created may be INCOMPLETE: the printed fields it had none of are null and `missing_fields` names them. A batch without its batch number or an expiry takes stock in but is never reserved, sold, invoiced or shipped (`sellable` false, its free units unsellable); one without an MRP is never reserved (the invoice prints it). `PATCH /inventory/batches/{batchId}` fills them once. One whose opening stock was a fraction landed with no stock, never rounded: `opening_stock` is its gap (only shown) and `opening_stock_pending` the value as imported, until any stock movement on it counts the stock in.
       properties:
@@ -18814,6 +18845,23 @@ components:
         version:                       { type: integer, format: int64, description: 'Optimistic-concurrency token (Vernon IDDD ch.10)' }
         created_at:                    { type: string, format: date-time }
         updated_at:                    { type: string, format: date-time }
+        committed:                     { type: boolean, description: 'True once the batch has been reserved, sold or returned to its maker: its printed details are then not corrected (`POST /inventory/batches/{batchId}/corrections` answers 409 `batch_committed`).' }
+        replaced_by_batch_id:          { type: [string, 'null'], format: uuid, description: 'The batch that replaced this one; null.' }
+        rebatch_in_transit:            { type: [object, 'null'], description: 'A move of this batch''s stock to another batch that has not finished; null.' }
+
+    CorrectBatchRequest:
+      type: object
+      required: [reason]
+      description: |
+        Omitted or null members stay as they are. Refusals: `errors.expiry` (`invalid_format`: not a `YYYY-MM` month), `errors.manufacture_date` (`in_future`).
+      properties:
+        reason:                        { type: string, minLength: 1, maxLength: 500, description: 'Why the details are changed; kept in the audit trail.' }
+        batch_number:                  { type: [string, 'null'], minLength: 1, maxLength: 100 }
+        expiry:                        { type: [string, 'null'], pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$', description: 'The month printed on the label.' }
+        manufacture_date:              { type: [string, 'null'], format: date-time }
+        mrp_paise:                     { type: [integer, 'null'], format: int64, minimum: 0 }
+        manufacturer_name:             { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        manufacturing_licence_number:  { type: [string, 'null'], minLength: 1, maxLength: 100 }
 
     AddBatchRequest:
       type: object

@@ -962,6 +962,12 @@ type InventoryBatch struct {
 	// The opening stock an import could not take in (a fraction, never rounded), as the file had it: the batch gap opening_stock. Cleared by the next stock movement on the batch. NULL otherwise.
 	OpeningStockPending *string
 	BatchNumberKey      *string
+	// When the batch was first reserved, sold or returned to its maker; its printed details are corrected only while NULL. Set once.
+	CommittedAt pgtype.Timestamptz
+	// The batch a re-batch replaced this one with. NULL otherwise.
+	ReplacedByBatchID pgtype.UUID
+	// A re-batch of this batch that has not finished. NULL otherwise.
+	RebatchInTransit []byte
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.

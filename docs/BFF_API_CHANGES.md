@@ -1936,6 +1936,16 @@ The document routes (printing and share links, above) now have four kinds; befor
 Each is A4 portrait on the company's letterhead (profile, drug licences in force on the document's date, logo,
 signature and contacts from the document settings). Put Print and Share on the four detail screens.
 
+## 5bp. Correct a batch's printed details before first use (branch `feat/w1-purchase-stock-inventory`)
+
+- **`POST /api/v1/inventory/batches/{batchId}/corrections`** (new; gate `inventory.stock.manage`; `X-Command-Id` replayed). Body `{reason, batch_number?, expiry?, manufacture_date?, mrp_paise?, manufacturer_name?, manufacturing_licence_number?}`; `reason` 1-500 characters; `expiry` is the printed month (`2027-03`). Omitted members stay. `200` the batch as its `GET`.
+  - `409 batch_committed`: the batch has been reserved, sold or returned to its maker.
+  - `409 batch_number_taken` with `errors: {batch_number: ["batch_number_taken"]}`.
+  - `422 nothing_to_correct`: no member differs from the batch.
+  - `422 validation_failed` (`errors.expiry: invalid_format`, `errors.manufacture_date: in_future`, or a bad value).
+- **`BatchDto`** (every batch read, the register rows included) gains `committed` (bool), `replaced_by_batch_id` and `rebatch_in_transit` (both null for now). Offer "Correct" only while `committed` is false.
+- Event `inventory.batch_corrected.v1` (additive).
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
