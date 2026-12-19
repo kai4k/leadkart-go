@@ -279,7 +279,7 @@ func debitNoteDto(v query.DebitNoteView, now time.Time) DebitNoteDto {
 	lines := make([]DebitNoteLineDto, 0, len(d.Lines()))
 	for _, l := range d.Lines() {
 		lines = append(lines, DebitNoteLineDto{LineNo: l.LineNo, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
-			BillLineNo: l.BillLineNo, Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise,
+			BillLineNo: l.BillLineNo, Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise,
 			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
 	cgst, sgst, igst := d.Heads()

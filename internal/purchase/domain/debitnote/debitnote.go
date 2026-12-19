@@ -78,13 +78,16 @@ type Line struct {
 	GSTRateBps  int    `json:"gst_rate_bps"`
 	Qty         int64  `json:"qty"`
 	RatePaise   int64  `json:"rate_paise"`
-	CGSTPaise   int64  `json:"cgst_paise"`
-	SGSTPaise   int64  `json:"sgst_paise"`
-	IGSTPaise   int64  `json:"igst_paise"`
+	// TaxablePaise is the line's value before GST: its share of the billed line's exact value, which the
+	// unit rate times the quantity only approximates.
+	TaxablePaise int64 `json:"taxable_paise"`
+	CGSTPaise    int64 `json:"cgst_paise"`
+	SGSTPaise    int64 `json:"sgst_paise"`
+	IGSTPaise    int64 `json:"igst_paise"`
 }
 
 // Taxable is the amount before GST.
-func (l Line) Taxable() int64 { return l.Qty * l.RatePaise }
+func (l Line) Taxable() int64 { return l.TaxablePaise }
 
 // Tax is the GST of the line, all heads.
 func (l Line) Tax() int64 { return l.CGSTPaise + l.SGSTPaise + l.IGSTPaise }
@@ -190,6 +193,13 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if l.RatePaise == 0 {
 			return nil, fmt.Errorf("%w: %s: a line debits a positive rate", ErrInvalid, pre)
 		}
+		// an unstated value is quantity times rate; a stated one is within a unit's rounding of it at most
+		if l.TaxablePaise == 0 {
+			l.TaxablePaise = l.Qty * l.RatePaise
+		}
+		if l.TaxablePaise < 0 || l.TaxablePaise > l.Qty*(l.RatePaise+1) {
+			return nil, fmt.Errorf("%w: %s: taxable value out of range", ErrInvalid, pre)
+		}
 		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
 			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
 		}
@@ -211,7 +221,7 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 			return nil, fmt.Errorf("%w: %s: a %s note has no stock lines", ErrInvalid, pre, reason)
 		}
 		out = append(out, Line{LineNo: i + 1, ProductID: l.ProductID, BatchID: l.BatchID, GRNID: l.GRNID, GRNLineNo: l.GRNLineNo,
-			BillLineNo: l.BillLineNo, Description: desc, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise,
+			BillLineNo: l.BillLineNo, Description: desc, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise,
 			CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise})
 	}
 	return out, nil

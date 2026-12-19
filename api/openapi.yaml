@@ -20846,7 +20846,7 @@ components:
     PurchaseDebitNoteLine:
       type: object
       description: A line as the server stamped it, with its tax by head.
-      required: [line_no, description, gst_rate_bps, qty, rate_paise, cgst_paise, sgst_paise, igst_paise]
+      required: [line_no, description, gst_rate_bps, qty, rate_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise]
       properties:
         line_no: { type: integer }
         product_id: { type: string, format: uuid }
@@ -20859,6 +20859,12 @@ components:
         gst_rate_bps: { type: integer, enum: [0, 500, 1800, 4000] }
         qty: { type: integer, format: int64, minimum: 1 }
         rate_paise: { type: integer, format: int64, minimum: 1 }
+        taxable_paise:
+          type: integer
+          format: int64
+          description: |
+            The line's value before GST. For units of a bill line it is their pro-rata share of that line's exact
+            taxable value, counted over the bill's live notes, so `qty * rate_paise` only approximates it.
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
@@ -20871,7 +20877,8 @@ components:
         given, must be the batch's, else 422 `item_mismatch`); its rate, HSN and GST come from that receipt
         line (the bill's rate when the note's bill billed it). A short or rate_difference line names
         `bill_line_no` of the note's bill (else 422 `bill_line_required`); a rate_difference line states
-        `rate_paise`, the difference per unit (at most the billed rate).
+        `rate_paise`, the difference per unit (at most the billed rate, and `qty * rate_paise` at most what is left
+        of the billed line's taxable value).
       required: [qty]
       properties:
         batch_id: { type: string, format: uuid }

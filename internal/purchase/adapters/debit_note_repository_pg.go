@@ -100,6 +100,39 @@ func (r *DebitNoteRepository) GetByID(ctx context.Context, tenantID tenant.ID, i
 	return out, err
 }
 
+// ListLiveOfBill returns the bill's notes that have not failed, oldest first.
+func (r *DebitNoteRepository) ListLiveOfBill(ctx context.Context, tenantID tenant.ID, supplierID, billID string) ([]*debitnote.DebitNote, error) {
+	var out []*debitnote.DebitNote
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		tid, err := parseID("tenant id", tenantID.String())
+		if err != nil {
+			return err
+		}
+		sup, err := parseID("supplier id", supplierID)
+		if err != nil {
+			return err
+		}
+		bid, err := parseID("bill id", billID)
+		if err != nil {
+			return err
+		}
+		rows, err := r.q.WithTx(tx).ListLiveDebitNotesOfBill(ctx, db.ListLiveDebitNotesOfBillParams{
+			TenantID: pgconv.PgUUID(tid), SupplierID: pgconv.PgUUID(sup), BillID: pgconv.PgUUID(bid)})
+		if err != nil {
+			return fmt.Errorf("debit note repo: list of bill: %w", err)
+		}
+		for _, row := range rows {
+			d, err := rowToDebitNote(row)
+			if err != nil {
+				return err
+			}
+			out = append(out, d)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // UpdateByID row-locks the note, runs mutator and persists what moved (the supplier's credit-note number, the
 // saga's status, the credit not yet applied) with its events. The row lock keeps a write of the note's reference or
 // status and a write of its money from losing each other's change; a change of its credit not yet applied is refused

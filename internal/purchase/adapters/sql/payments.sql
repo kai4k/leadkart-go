@@ -292,6 +292,16 @@ SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_
 FROM   purchase.debit_notes
 WHERE  id = $1;
 
+-- name: ListLiveDebitNotesOfBill :many
+-- The notes of a bill that have not failed (what already stands against its lines), read under the supplier's
+-- money lock; walks idx_purchase_dn_tenant_supplier_created, so it reads one supplier's notes.
+SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
+       taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,
+       status, failure_code, failure_batch_id, failed_at, requested_at, unapplied_paise
+FROM   purchase.debit_notes
+WHERE  tenant_id = $1 AND supplier_id = $2 AND bill_id = $3 AND status <> 'failed'
+ORDER  BY created_at, id;
+
 -- name: GetDebitNoteByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, bill_id, reason, supplier_credit_ref, lines,
        taxable_paise, cgst_paise, sgst_paise, igst_paise, amount_paise, version, created_at, created_by_membership_id,

@@ -626,20 +626,21 @@ type PaymentRequest struct {
 // DebitNoteLineDto is one debited item as the server stamped it: from the receipt line its batch came in
 // on (a goods return) or from the bill line it names (short, rate difference), with the tax by head.
 type DebitNoteLineDto struct {
-	LineNo      int    `json:"line_no"`
-	ProductID   string `json:"product_id,omitzero"`
-	BatchID     string `json:"batch_id,omitzero"`
-	GRNID       string `json:"grn_id,omitzero"`
-	GRNLineNo   int    `json:"grn_line_no,omitzero"`
-	BillLineNo  int    `json:"bill_line_no,omitzero"`
-	Description string `json:"description"`
-	HSN         string `json:"hsn"`
-	GSTRateBps  int    `json:"gst_rate_bps"`
-	Qty         int64  `json:"qty"`
-	RatePaise   int64  `json:"rate_paise"`
-	CGSTPaise   int64  `json:"cgst_paise"`
-	SGSTPaise   int64  `json:"sgst_paise"`
-	IGSTPaise   int64  `json:"igst_paise"`
+	LineNo       int    `json:"line_no"`
+	ProductID    string `json:"product_id,omitzero"`
+	BatchID      string `json:"batch_id,omitzero"`
+	GRNID        string `json:"grn_id,omitzero"`
+	GRNLineNo    int    `json:"grn_line_no,omitzero"`
+	BillLineNo   int    `json:"bill_line_no,omitzero"`
+	Description  string `json:"description"`
+	HSN          string `json:"hsn"`
+	GSTRateBps   int    `json:"gst_rate_bps"`
+	Qty          int64  `json:"qty"`
+	RatePaise    int64  `json:"rate_paise"`
+	TaxablePaise int64  `json:"taxable_paise"`
+	CGSTPaise    int64  `json:"cgst_paise"`
+	SGSTPaise    int64  `json:"sgst_paise"`
+	IGSTPaise    int64  `json:"igst_paise"`
 }
 
 // DebitNoteDto is the wire shape of a debit note.

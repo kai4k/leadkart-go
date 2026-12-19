@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -16,7 +15,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
-	"github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
 )
 
 // Refusals of a debit note's lines.
@@ -138,7 +136,13 @@ func (h IssueDebitNoteHandler) Handle(ctx context.Context, cmd IssueDebitNoteCom
 		if err != nil {
 			return err
 		}
-		if err := taxLines(lines, sup.Details(), companyState); err != nil {
+		var prior []*debitnote.DebitNote
+		if b != nil {
+			if prior, err = h.notes.ListLiveOfBill(ctx, cmd.TenantID, cmd.SupplierID, cmd.BillID); err != nil {
+				return fmt.Errorf("issue debit note: %w", err)
+			}
+		}
+		if err := valueLines(lines, cmd.Reason, b, prior, sup.Details(), companyState); err != nil {
 			return err
 		}
 		seq, err := h.numbers.Allocate(ctx, cmd.TenantID, cmd.Actor, docnumber.KindDebitNote)
@@ -243,26 +247,6 @@ func billLine(reason debitnote.Reason, l DebitNoteLine, b *bill.Bill) (debitnote
 	}
 	return debitnote.LineInput{ProductID: bl.ItemID, GRNID: bl.GRNID, GRNLineNo: bl.GRNLineNo, BillLineNo: l.BillLineNo,
 		Description: desc, HSN: bl.HSN, GSTRateBps: bl.GSTRateBps, Qty: l.Qty, RatePaise: rate}, nil
-}
-
-// taxLines works out each line's tax by head with common/gsttax between the supplier's and the company's
-// state; a supplier without a GSTIN charged none, so none is reversed.
-func taxLines(lines []debitnote.LineInput, d supplier.Details, companyState string) error {
-	if d.GSTIN == "" {
-		return nil
-	}
-	for i := range lines {
-		l := &lines[i]
-		if l.Qty < 0 || l.Qty > validate.MaxQty || l.RatePaise < 0 || l.RatePaise > validate.MaxRatePaise {
-			continue // the note refuses the line's bounds itself
-		}
-		s, err := gsttax.Compute(d.StateCode, companyState, l.Qty*l.RatePaise, l.GSTRateBps)
-		if err != nil {
-			return fmt.Errorf("%w: line %d: %w", debitnote.ErrInvalid, i+1, err)
-		}
-		l.CGSTPaise, l.SGSTPaise, l.IGSTPaise = s.CGST, s.SGST, s.IGST
-	}
-	return nil
 }
 
 func (h IssueDebitNoteHandler) lowerBill(ctx context.Context, cmd IssueDebitNoteCommand, amount int64) error {
