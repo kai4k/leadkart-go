@@ -46,7 +46,9 @@ type Queries struct {
 	GetBatch              query.GetBatchHandler
 	ListBatchesByProduct  query.ListBatchesByProductHandler
 	// ListBatchRegister is every batch of the company (the batch register).
-	ListBatchRegister      query.ListBatchRegisterHandler
+	ListBatchRegister query.ListBatchRegisterHandler
+	// ListMovementRegister is the stock movements of the whole company (the movement register).
+	ListMovementRegister   query.ListMovementRegisterHandler
 	ListBatchMovementsPage query.ListBatchMovementsPageHandler
 	// ListProductMovementsPage is the ledger of a whole product across its batches (C-5).
 	ListProductMovementsPage query.ListProductMovementsPageHandler

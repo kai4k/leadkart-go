@@ -12,7 +12,9 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its lists join as they adopt
 // the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{batchRegisterSpec} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{batchRegisterSpec, movementRegisterSpec}
+}
 
 // batchRegisterSpec is GET /inventory/batches: every batch of the company by expiry (soonest first by default, the
 // undated last), by stock on hand or by when it was received. Filters: one medicine, a status, stock in hand, an expiry
@@ -26,4 +28,16 @@ var batchRegisterSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "received", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 	},
 	Filters: []string{"product_id", "status", "has_stock", "expiring_within_days", "expiry_from", "expiry_to", "maker", "q"},
+}
+
+// movementRegisterSpec is GET /inventory/movements: the stock movements of the whole company, newest first by
+// default. Filters: the types, one medicine, one batch and a range of business days.
+var movementRegisterSpec = &listquery.ListSpec{
+	Key:   pagination.ListInventoryMovements,
+	Route: "GET /api/v1/inventory/movements",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: "occurred", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "occurred", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"type", "product_id", "batch_id", "occurred_from", "occurred_to"},
 }

@@ -312,6 +312,22 @@ type ProductMovementDto struct {
 	BatchNumber string `json:"batch_number"`
 }
 
+// MovementRegisterRowDto is a line of the company movement register: the movement with its batch number and
+// medicine name.
+type MovementRegisterRowDto struct {
+	MovementDto
+	BatchNumber string `json:"batch_number"`
+	ProductName string `json:"product_name"`
+}
+
+// ListMovementRegisterResponse — GET /api/v1/inventory/movements.
+type ListMovementRegisterResponse struct {
+	Items      []MovementRegisterRowDto `json:"items"`
+	HasMore    bool                     `json:"has_more"`
+	NextCursor string                   `json:"next_cursor,omitzero"`
+	Sort       string                   `json:"sort"`
+}
+
 // ListProductMovementsResponse — GET /api/v1/inventory/products/{productId}/movements.
 type ListProductMovementsResponse struct {
 	Items      []ProductMovementDto `json:"items"`

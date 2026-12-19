@@ -97,6 +97,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// ----- Stock movements ---------------------------------------------------
 	mux.Handle("POST /api/v1/inventory/batches/{batchId}/movements",
 		stockManage(handleLogStockMovement(log, a)))
+	mux.Handle("GET /api/v1/inventory/movements",
+		stockRead(handleListMovementRegister(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches/{batchId}/movements",
 		stockRead(handleListBatchMovements(log, a)))
 	mux.Handle("GET /api/v1/inventory/products/{productId}/movements",

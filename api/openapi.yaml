@@ -5009,6 +5009,44 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/inventory/movements:
+    get:
+      tags: [inventory]
+      summary: The stock movements of the whole company (the movement register)
+      description: |
+        On the shared list grammar (ADR 0089): `sort` (default `occurred:desc`, newest first; `occurred:asc`, oldest first),
+        then id; the answer's `sort` is the one applied and a `cursor` of one sort is refused for another (`invalid_cursor`).
+        Filters, all combining: `type` (repeat for several); `product_id`; `batch_id`; `occurred_from` / `occurred_to`
+        (the company's business days, both inclusive). The list is a walk of an index under the list scan budget (1,000
+        index rows a request): under a sparse filter a page may be short, even empty, with `has_more: true`; keep asking
+        while `has_more` is true. Gate `inventory.stock.read`.
+      x-list-key: inventory.movements
+      x-required-permissions: [inventory.stock.read]
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['occurred:desc', 'occurred:asc']
+            default: 'occurred:desc'
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [inbound, outbound, adjustment, reservation, release, quarantine, release_quarantine, write_off, return_to_maker] } } }
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: batch_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: occurred_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: occurred_to, in: query, required: false, schema: { type: string, format: date } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: A page of movements, content: { application/json: { schema: { $ref: '#/components/schemas/ListMovementRegisterResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/inventory/batches/bulk:
     post:
       tags: [inventory]
@@ -17176,6 +17214,24 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/BatchRegisterRowDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: 'The sort applied.' }
+
+    MovementRegisterRowDto:
+      description: 'A line of the company movement register: the movement plus its batch number and medicine name.'
+      allOf:
+        - { $ref: '#/components/schemas/ProductMovementDto' }
+        - type: object
+          required: [product_name]
+          properties:
+            product_name: { type: string }
+
+    ListMovementRegisterResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/MovementRegisterRowDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
         sort:        { type: string, description: 'The sort applied.' }

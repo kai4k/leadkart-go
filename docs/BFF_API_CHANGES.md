@@ -1691,6 +1691,10 @@ Every cursor the API issues now carries the list it came from and the company it
 - **No `replaced` filter** yet.
 - **Cursors of `GET /inventory/products/{productId}/batches` issued before this release are refused** (`400 invalid_cursor`): reload the first page.
 
+## 5bd. The movement register (branch `feat/w3-lists-5-bc`, 2026-12-19; W3 lists plan 5, L10b)
+
+- **New `GET /inventory/movements`** (key `inventory.movements`, gate `inventory.stock.read`): the stock movements of the whole company. Sorts `occurred:desc` (default), `occurred:asc`; filters `type` (repeatable), `product_id`, `batch_id`, `occurred_from` / `occurred_to` (business days, inclusive). Each row is the movement plus `batch_number` and `product_name`. **Keep asking while `has_more` is true**: under a sparse filter a page may be short or empty.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.
