@@ -249,13 +249,20 @@ func (s server) exportItc04(w http.ResponseWriter, r *http.Request) {
 		refused()
 		return
 	}
+	period := query.Itc04Query{TenantID: tid, From: from, To: to}
+	// before the slot: a period nobody can have is not answered "busy"
+	if err := period.Validate(); err != nil {
+		refused()
+		s.fail(w, r, err, "itc-04")
+		return
+	}
 	tablehttp.SendFile(s.exporter, w, r, tablehttp.File{
 		Name:        "itc-04-table-" + table + "-" + from.Format(time.DateOnly) + "-to-" + to.Format(time.DateOnly) + ".csv",
 		ContentType: "text/csv; charset=utf-8",
 		Format:      tablehttp.FormatCSV,
 		Fail:        func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "itc-04") },
 	}, func(ctx context.Context, _ int) (Itc04Dto, int, error) {
-		v, err := s.a.Queries.Itc04.Handle(ctx, query.Itc04Query{TenantID: tid, From: from, To: to})
+		v, err := s.a.Queries.Itc04.Handle(ctx, period)
 		if err != nil {
 			return Itc04Dto{}, 0, err
 		}

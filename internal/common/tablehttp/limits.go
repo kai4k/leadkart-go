@@ -28,8 +28,8 @@ func DefaultLimits() Limits {
 	return Limits{Slots: ExportSlots, TenantSlots: TenantExportSlots, MemberSlots: MemberExportSlots, Deadline: ExportDeadline, Stall: ExportStall}
 }
 
-// Caller names who asks: the company (empty on a platform-wide route) and the
-// member. ok is false when the request carries no identity.
+// Caller names who asks: the company the request reads (a platform caller's is
+// the platform tenant) and the member. ok is false when the request carries no identity.
 type Caller func(ctx context.Context) (tenantID tenancy.ID, memberID string, ok bool)
 
 // gate counts the running exports.
@@ -90,7 +90,8 @@ type paced struct {
 // set arms the socket deadline. A writer without deadlines still gets the file.
 func (p *paced) set(at time.Time) {
 	if err := p.rc.SetWriteDeadline(at); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		p.log.Error("export: write deadline", "err", err)
+		// send has warned once already; a client that left closes the connection
+		p.log.Debug("export: write deadline", "err", err)
 	}
 }
 

@@ -122,3 +122,33 @@ func TestItc04Params_KeepsThePeriodAndTheTable(t *testing.T) {
 		itc04Params(url.Values{"from": {"2026-10-01"}, "table": {"5b"}}), "a refused table is kept when it is a code")
 	require.Equal(t, map[string]string{"table": "set"}, itc04Params(url.Values{"table": {"Asha Rao"}}))
 }
+
+// A period the return refuses is refused before a slot is asked for, as the report route refuses it.
+func TestITC04_ExportRefusesABadPeriodWithoutASlot(t *testing.T) {
+	t.Parallel()
+	log := slog.New(slog.DiscardHandler)
+	busy := tablehttp.DefaultLimits()
+	h := held{reads: &atomic.Int32{}, entered: make(chan struct{}, 2), release: make(chan struct{})}
+	s := server{log: log, a: app.Application{Queries: app.Queries{Itc04: query.NewItc04Handler(h, gstCompany{})}},
+		exporter: tablehttp.NewExporter(log, busy, authn.ExportCaller, time.Now)}
+	tid := uuid.NewString()
+	ctx := tenancy.WithID(authn.WithClaims(t.Context(), &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid}), tenancy.ID(tid))
+	get := func(period string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		s.exportItc04(rec, httptest.NewRequestWithContext(ctx, http.MethodGet,
+			"/api/v1/purchase/job-work-returns/export?table=4&"+period, nil))
+		return rec
+	}
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- get("from=2026-10-01&to=2026-12-31") }()
+	<-h.entered
+
+	long, backwards := get("from=2025-01-01&to=2026-12-31"), get("from=2026-12-31&to=2026-10-01")
+	close(h.release)
+	<-first
+
+	for _, rec := range []*httptest.ResponseRecorder{long, backwards} {
+		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "invalid_filter")
+	}
+}

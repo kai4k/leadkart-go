@@ -2,8 +2,11 @@
 package tablehttp_test
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,4 +123,52 @@ func TestExporter_ASlowWalkIsNotAStalledClient(t *testing.T) {
 	body, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "late")
+}
+
+// The server's write timeout is set when the request is read: a refusal that comes after a long
+// prepare must still reach the client.
+func TestExporter_ARefusalAfterASlowPrepareReachesTheClient(t *testing.T) {
+	t.Parallel()
+	ex := exporter(1)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tablehttp.Run(ex, w, r, exportSpec(), func(context.Context, int) (int, error) {
+			time.Sleep(400 * time.Millisecond) // arch-test:wait-justified — a real prepare longer than the real server write timeout
+			return tablehttp.MaxExportRows + 1, nil
+		}, walkOf(), 330, discardNote)
+	}))
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+exportTarget, nil)
+	require.NoError(t, err)
+
+	res, err := srv.Client().Do(req)
+
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = res.Body.Close() })
+	assert.Equal(t, http.StatusUnprocessableEntity, res.StatusCode)
+}
+
+// closedConn answers as a response whose connection is already closed.
+type closedConn struct{ *httptest.ResponseRecorder }
+
+func (closedConn) SetWriteDeadline(time.Time) error {
+	return &net.OpError{Op: "set", Net: "tcp", Err: net.ErrClosed}
+}
+
+func (closedConn) Write([]byte) (int, error) { return 0, net.ErrClosed }
+
+func TestExporter_AGoneClientLogsNoDeadlineError(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	ex := tablehttp.NewExporter(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		tablehttp.DefaultLimits(), caller, time.Now)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, exportTarget, nil)
+
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		tablehttp.Run(ex, closedConn{httptest.NewRecorder()}, req, exportSpec(), count(0), walkOf(), 330, discardNote)
+	})
+
+	assert.Contains(t, logs.String(), "export: aborted")
+	assert.NotContains(t, logs.String(), "write deadline")
 }

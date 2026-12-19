@@ -47,8 +47,8 @@ func NoteExport(ctx context.Context, o tablehttp.Outcome) {
 	wa.export = &ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: o.Params, Aborted: o.Aborted}
 }
 
-// ExportCaller is the tablehttp.Caller of every export route: the tenant the request reads (empty on
-// a platform-wide one) and the member who asks, whose concurrent exports the exporter caps.
+// ExportCaller is the tablehttp.Caller of every export route: the tenant the request reads (the platform
+// tenant for a platform caller) and the member who asks, whose concurrent exports the exporter caps.
 func ExportCaller(ctx context.Context) (tenantID tenancy.ID, memberID string, ok bool) {
 	claims, ok := ClaimsFromContext(ctx)
 	if !ok {

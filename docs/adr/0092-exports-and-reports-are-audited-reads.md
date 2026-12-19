@@ -36,6 +36,7 @@ The web needs the registers and reports a business files and shares (decisions D
 
 - One audit row per export, success or not.
 - At most 4 exports run per process. A CSV costs a page of rows; an XLSX costs about 60 MiB of heap and a spill file of tens of MiB, so `TMPDIR` must be writable (a container with a read-only root mounts a `tmpfs` at `/tmp`).
+- **Accepted risk:** the company cap is half the process cap, so two companies can hold all four slots. A client that reads just over 32 KiB every 30 s is never stalled and keeps its slot for the full 5 minutes; meanwhile everyone else gets `429`. The remedy, if it happens, is a minimum throughput floor or a lower company cap.
 - The caps are per process: with more than one api replica, a member's and a company's limits are per replica.
 - A report of more than 5,000 rows is refused in v0; asynchronous export jobs are a follow-up.
 

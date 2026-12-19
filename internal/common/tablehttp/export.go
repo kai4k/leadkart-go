@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"time"
@@ -128,6 +129,11 @@ func (ex *Exporter) send(w http.ResponseWriter, r *http.Request, d download, not
 	end := time.Now().Add(ex.limits.Deadline)
 	ctx, cancel := context.WithDeadline(r.Context(), end)
 	defer cancel()
+	// now, not at the headers: a refusal after a long prepare is written past the
+	// server's write timeout too. A closed connection has nobody to tell.
+	if err := http.NewResponseController(w).SetWriteDeadline(end); err != nil && !errors.Is(err, net.ErrClosed) {
+		ex.log.WarnContext(ctx, "export: no write deadline, a stalled client holds its slot", "err", err)
+	}
 	write, refusal, err := d.prepare(ctx)
 	switch {
 	case err != nil:
@@ -147,9 +153,6 @@ func (ex *Exporter) send(w http.ResponseWriter, r *http.Request, d download, not
 
 func (ex *Exporter) stream(ctx context.Context, w http.ResponseWriter, r *http.Request, end time.Time, d download, write writeFunc, o Outcome, note Note) {
 	out := &paced{w: w, rc: http.NewResponseController(w), stall: ex.limits.Stall, end: end, log: ex.log}
-	if err := out.rc.SetWriteDeadline(end); err != nil {
-		ex.log.WarnContext(ctx, "export: no write deadline, a stalled client holds its slot", "err", err)
-	}
 	h := w.Header()
 	h.Set("Content-Type", d.contentType)
 	h.Set("Content-Disposition", `attachment; filename="`+d.name+`"`)
