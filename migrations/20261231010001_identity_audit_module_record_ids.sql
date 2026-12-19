@@ -25,6 +25,8 @@ CREATE FUNCTION common.audit_module(action text, payload jsonb) RETURNS text
                 WHEN 'email-change-requests' THEN 'identity'
                 WHEN 'sessions' THEN 'identity'
                 WHEN 'persons' THEN 'identity'
+                WHEN 'saved-views' THEN 'identity'
+                WHEN 'saved-view-defaults' THEN 'identity'
                 WHEN 'crm' THEN 'crm'
                 WHEN 'leads' THEN 'crm'
                 WHEN 'orders' THEN 'orders'
