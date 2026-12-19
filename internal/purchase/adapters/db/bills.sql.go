@@ -106,11 +106,16 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
        charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
-WHERE  id = $1
+WHERE  id = $1 AND tenant_id = $2
 `
 
-func (q *Queries) GetBillByID(ctx context.Context, id pgtype.UUID) (PurchaseBill, error) {
-	row := q.db.QueryRow(ctx, getBillByID, id)
+type GetBillByIDParams struct {
+	ID       pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+func (q *Queries) GetBillByID(ctx context.Context, arg GetBillByIDParams) (PurchaseBill, error) {
+	row := q.db.QueryRow(ctx, getBillByID, arg.ID, arg.TenantID)
 	var i PurchaseBill
 	err := row.Scan(
 		&i.ID,
@@ -163,12 +168,17 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
        charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
-WHERE  id = $1
+WHERE  id = $1 AND tenant_id = $2
 FOR UPDATE
 `
 
-func (q *Queries) GetBillByIDForUpdate(ctx context.Context, id pgtype.UUID) (PurchaseBill, error) {
-	row := q.db.QueryRow(ctx, getBillByIDForUpdate, id)
+type GetBillByIDForUpdateParams struct {
+	ID       pgtype.UUID
+	TenantID pgtype.UUID
+}
+
+func (q *Queries) GetBillByIDForUpdate(ctx context.Context, arg GetBillByIDForUpdateParams) (PurchaseBill, error) {
+	row := q.db.QueryRow(ctx, getBillByIDForUpdate, arg.ID, arg.TenantID)
 	var i PurchaseBill
 	err := row.Scan(
 		&i.ID,
@@ -1105,7 +1115,7 @@ const updateBillState = `-- name: UpdateBillState :exec
 UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
        variance_accepted_by_membership_id = $8, variance_accepted_at = $9, status = $10, cancel_reason = $11,
        cancelled_at = $12, cancelled_by_membership_id = $13
-WHERE id = $1
+WHERE id = $1 AND tenant_id = $14
 `
 
 type UpdateBillStateParams struct {
@@ -1122,6 +1132,7 @@ type UpdateBillStateParams struct {
 	CancelReason                   string
 	CancelledAt                    pgtype.Timestamptz
 	CancelledByMembershipID        pgtype.UUID
+	TenantID                       pgtype.UUID
 }
 
 // What moves after a bill is entered: the review flag (and who released it) and the settlement columns.
@@ -1140,6 +1151,7 @@ func (q *Queries) UpdateBillState(ctx context.Context, arg UpdateBillStateParams
 		arg.CancelReason,
 		arg.CancelledAt,
 		arg.CancelledByMembershipID,
+		arg.TenantID,
 	)
 	return err
 }

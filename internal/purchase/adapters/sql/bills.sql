@@ -23,7 +23,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
        charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
-WHERE  id = $1;
+WHERE  id = $1 AND tenant_id = $2;
 
 -- name: BillInvoiceExists :one
 -- Is the supplier's invoice already entered in the fiscal year? Served by the unique key
@@ -46,7 +46,7 @@ SELECT id, tenant_id, number_seq, supplier_id, invoice_no, invoice_key, fiscal_y
        status, cancel_reason, cancelled_at, cancelled_by_membership_id,
        charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise
 FROM   purchase.bills
-WHERE  id = $1
+WHERE  id = $1 AND tenant_id = $2
 FOR UPDATE;
 
 -- name: UpdateBillState :exec
@@ -54,7 +54,7 @@ FOR UPDATE;
 UPDATE purchase.bills SET review = $2, paid_paise = $3, debited_paise = $4, outstanding_paise = $5, version = $6, updated_at = $7,
        variance_accepted_by_membership_id = $8, variance_accepted_at = $9, status = $10, cancel_reason = $11,
        cancelled_at = $12, cancelled_by_membership_id = $13
-WHERE id = $1;
+WHERE id = $1 AND tenant_id = $14;
 
 -- name: ListBillsPage :many
 -- The bill list of the company, newest first, keyset on (created_at, id) DESC: the page walks

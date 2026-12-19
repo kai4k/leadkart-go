@@ -111,7 +111,11 @@ func (r *BillRepository) GetByID(ctx context.Context, tenantID tenant.ID, id bil
 		if err != nil {
 			return err
 		}
-		row, err := r.q.WithTx(tx).GetBillByID(ctx, pgconv.PgUUID(uid))
+		tid, err := parseID("tenant id", tenantID.String())
+		if err != nil {
+			return err
+		}
+		row, err := r.q.WithTx(tx).GetBillByID(ctx, db.GetBillByIDParams{ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid)})
 		if err != nil {
 			return billLookupErr(err)
 		}
@@ -148,10 +152,14 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 	if err != nil {
 		return err
 	}
+	tid, err := parseID("tenant id", tenantID.String())
+	if err != nil {
+		return err
+	}
 	var before billMoney
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*bill.Bill, error) {
-			row, lerr := r.q.WithTx(tx).GetBillByIDForUpdate(ctx, pgconv.PgUUID(uid))
+			row, lerr := r.q.WithTx(tx).GetBillByIDForUpdate(ctx, db.GetBillByIDForUpdateParams{ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid)})
 			if lerr != nil {
 				return nil, billLookupErr(lerr)
 			}
@@ -186,7 +194,7 @@ func (r *BillRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id 
 				cancelledBy = pgconv.PgUUID(parsed)
 			}
 			if perr := r.q.WithTx(tx).UpdateBillState(ctx, db.UpdateBillStateParams{
-				ID: pgconv.PgUUID(uid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
+				ID: pgconv.PgUUID(uid), TenantID: pgconv.PgUUID(tid), Review: string(b.Review()), PaidPaise: b.Paid(), DebitedPaise: b.Debited(),
 				OutstandingPaise: b.Outstanding(), Version: b.Version(), UpdatedAt: pgconv.PgRequiredTimestamp(b.UpdatedAt()),
 				VarianceAcceptedByMembershipID: acceptedBy, VarianceAcceptedAt: pgconv.PgTimestamp(b.VarianceAcceptedAt()),
 				Status: string(b.Status()), CancelReason: b.Cancellation().Reason,
