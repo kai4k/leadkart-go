@@ -122,10 +122,8 @@ func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
 				}}})
 		}
 		add("as it opens", nil)
-		if s.set["batch_id"] == nil && s.set["product_id"] == nil {
-			add("a later page", map[string]any{"cursor_at": later, "cursor_id": uuid.NewString()})
-			add("a range of days", map[string]any{"occurred_from": now.AddDate(0, 0, -9), "occurred_before": now.AddDate(0, 0, -2)})
-		}
+		add("a later page", map[string]any{"cursor_at": later, "cursor_id": uuid.NewString()})
+		add("a range of days", map[string]any{"occurred_from": now.AddDate(0, 0, -9), "occurred_before": now.AddDate(0, 0, -2)})
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
 			pgtest.SortGate(t, sharedPG.Pool(), rows)
 		})
