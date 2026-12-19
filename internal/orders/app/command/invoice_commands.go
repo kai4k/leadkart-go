@@ -96,6 +96,7 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 		return InvoiceOrderResult{}, errors.New("orders invoice_order: tenant id required")
 	}
 	// An order whose stock is not held is refused before any other module is asked; check repeats it under the lock.
+	// Pack already requires held stock, so this is defence in depth: a packed order without it is never billed.
 	current, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
 		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: %w", err)

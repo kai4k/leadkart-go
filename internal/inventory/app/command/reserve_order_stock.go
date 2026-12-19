@@ -352,6 +352,8 @@ func (h ReserveOrderStockHandler) plan(ctx context.Context, cmd ReserveOrderStoc
 }
 
 // apply reserves every planned allocation and records the held answer in ONE tenant tx — all-or-nothing.
+// Accepted exception to one aggregate, one lock per transaction: an order's batches are held together or not at all, so
+// several batch aggregates are locked here, always in batch-id order.
 func (h ReserveOrderStockHandler) apply(ctx context.Context, cmd ReserveOrderStockCommand, plan []allocation, now, today time.Time) error {
 	ref := cmd.OrderID
 	reason := truncateReason("order reservation: " + cmd.OrderID)

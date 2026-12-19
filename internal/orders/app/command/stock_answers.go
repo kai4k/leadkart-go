@@ -65,6 +65,10 @@ func NewStockReservedHandler(uow pg.TenantUnitOfWork, orders order.Repository, a
 
 // Handle marks the order's stock held and keeps the batches, both in one transaction. A stale answer or a redelivery
 // changes nothing.
+//
+// Accepted exception to one aggregate per transaction: order_batch_allocations is a projection of this answer, written
+// only when the order's request id takes it, so a stale answer cannot replace the current rows. The rows must never grow
+// behaviour of their own.
 func (h StockReservedHandler) Handle(ctx context.Context, cmd StockReservedCommand) error {
 	at := h.now()
 	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {

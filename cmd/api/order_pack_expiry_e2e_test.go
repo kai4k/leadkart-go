@@ -238,7 +238,12 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	for _, h := range handlers {
 		carried[h.HandlerName()] = true
 	}
-	if carried[inventorysubscribers.HandlerReserveStock] && carried[orderssubscribers.HandlerStockReserved] {
+	if carried[inventorysubscribers.HandlerReserveStock] {
+		// ensureStockHeld forges "held" on a stack that does not reserve: one that reserves must hear the answer too, or
+		// a mis-wired stack would pass by forging it
+		if !carried[orderssubscribers.HandlerStockReserved] {
+			t.Fatalf("the stack carries %s without %s", inventorysubscribers.HandlerReserveStock, orderssubscribers.HandlerStockReserved)
+		}
 		// a stack that reserves and hears the answer: ensureStockHeld waits for it on the pool
 		stockAnswerPools.Store(pool, true)
 		t.Cleanup(func() { stockAnswerPools.Delete(pool) })
