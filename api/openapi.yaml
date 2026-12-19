@@ -1873,7 +1873,7 @@ paths:
           description: "Keep the events of these modules (repeated). A write's module is its route's, an event's its action prefix."
           schema:
             type: array
-            items: { type: string, enum: [companysettings, crm, dispatch, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
+            items: { type: string, enum: [companysettings, crm, dispatch, documents, identity, imports, inventory, notifications, orders, platform, purchase, tasks] }
           style: form
           explode: true
         - name: record_id

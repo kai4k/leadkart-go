@@ -32,6 +32,8 @@ CREATE FUNCTION common.audit_module(action text, payload jsonb) RETURNS text
                 WHEN 'orders' THEN 'orders'
                 WHEN 'sales-targets' THEN 'orders'
                 WHEN 'dispatch' THEN 'dispatch'
+                WHEN 'documents' THEN 'documents'
+                WHEN 'files' THEN 'documents'
                 WHEN 'inventory' THEN 'inventory'
                 WHEN 'purchase' THEN 'purchase'
                 WHEN 'tasks' THEN 'tasks'
