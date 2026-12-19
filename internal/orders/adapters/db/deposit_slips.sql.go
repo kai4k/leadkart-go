@@ -214,6 +214,98 @@ func (q *Queries) ListDepositSlipCheques(ctx context.Context, arg ListDepositSli
 	return items, nil
 }
 
+const listDepositSlipsFilteredPage = `-- name: ListDepositSlipsFilteredPage :many
+SELECT s.id, s.number_seq, s.bank_account_id, s.bank_label, s.state, s.deposit_on, s.created_at, s.updated_at,
+       agg.cheque_count, agg.total_paise
+FROM   orders.deposit_slips s
+CROSS  JOIN LATERAL (
+         SELECT count(*)::int AS cheque_count, COALESCE(sum(c.amount_paise), 0)::bigint AS total_paise
+         FROM   orders.deposit_slip_cheques c
+         WHERE  c.tenant_id = s.tenant_id AND c.slip_id = s.id) agg
+WHERE  s.tenant_id = $1
+AND    ($2::uuid[] IS NULL OR s.bank_account_id = ANY ($2::uuid[]))
+AND    ($3::text[] IS NULL OR s.state = ANY ($3::text[]))
+AND    ($4::timestamptz IS NULL OR s.created_at >= $4::timestamptz)
+AND    ($5::timestamptz IS NULL OR s.created_at < $5::timestamptz)
+AND    ($6::bigint IS NULL OR s.number_seq = $6::bigint)
+AND    (NOT $7::boolean
+        OR (s.created_at, s.id) < ($8::timestamptz, $9::uuid))
+ORDER  BY s.created_at DESC, s.id DESC
+LIMIT  $10
+`
+
+type ListDepositSlipsFilteredPageParams struct {
+	TenantID        pgtype.UUID
+	BankAccountIds  []pgtype.UUID
+	States          []string
+	CreatedFrom     pgtype.Timestamptz
+	CreatedTo       pgtype.Timestamptz
+	NumberSeq       *int64
+	HasCursor       bool
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListDepositSlipsFilteredPageRow struct {
+	ID            pgtype.UUID
+	NumberSeq     int64
+	BankAccountID pgtype.UUID
+	BankLabel     string
+	State         string
+	DepositOn     pgtype.Date
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	ChequeCount   int32
+	TotalPaise    int64
+}
+
+// ListDepositSlipsPage with its filters (ADR 0089): each is off when NULL and only thins the walk of
+// idx_orders_deposit_slips_list (a company makes a few slips a day); a number is exact, through UNIQUE (tenant_id,
+// number_seq). The catch-all arms make a generic plan read the whole company and sort, so the reader plans it custom
+// (pg.Transactor.JoinTxPgxTenantCustomPlans).
+func (q *Queries) ListDepositSlipsFilteredPage(ctx context.Context, arg ListDepositSlipsFilteredPageParams) ([]ListDepositSlipsFilteredPageRow, error) {
+	rows, err := q.db.Query(ctx, listDepositSlipsFilteredPage,
+		arg.TenantID,
+		arg.BankAccountIds,
+		arg.States,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.NumberSeq,
+		arg.HasCursor,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDepositSlipsFilteredPageRow
+	for rows.Next() {
+		var i ListDepositSlipsFilteredPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.BankAccountID,
+			&i.BankLabel,
+			&i.State,
+			&i.DepositOn,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ChequeCount,
+			&i.TotalPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDepositSlipsPage = `-- name: ListDepositSlipsPage :many
 SELECT s.id, s.number_seq, s.bank_account_id, s.bank_label, s.state, s.deposit_on, s.created_at, s.updated_at,
        agg.cheque_count, agg.total_paise

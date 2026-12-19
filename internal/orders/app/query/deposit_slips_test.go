@@ -3,6 +3,7 @@ package query_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -16,10 +17,10 @@ import (
 
 type slipRows struct{ n int }
 
-func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ query.DepositSlipFilter, _ pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	out := make([]query.DepositSlipView, 0, min(s.n, limit))
 	for range min(s.n, limit) {
-		out = append(out, query.DepositSlipView{ID: uuid.NewString()})
+		out = append(out, query.DepositSlipView{ID: uuid.NewString(), CreatedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)})
 	}
 	return out, nil
 }
@@ -27,6 +28,9 @@ func (s slipRows) ListPage(_ context.Context, _ tenant.ID, _ pagination.Cursor, 
 func (slipRows) Cheques(context.Context, tenant.ID, depositslip.ID) ([]query.DepositSlipChequeView, error) {
 	return nil, nil
 }
+
+// noPolicy is never read: these pages ask for no date.
+type noPolicy struct{ query.PolicyReader }
 
 type noSlips struct{}
 
@@ -36,15 +40,15 @@ func (noSlips) GetByID(context.Context, tenant.ID, depositslip.ID) (*depositslip
 
 func TestListDepositSlipsPage_OneRowMoreMeansMore(t *testing.T) {
 	t.Parallel()
-	h := query.NewListDepositSlipsPageHandler(slipRows{n: 100})
+	h := query.NewListDepositSlipsPageHandler(slipRows{n: 100}, noPolicy{})
 
 	page, err := h.Handle(t.Context(), query.ListDepositSlipsPageQuery{TenantID: "t-1", PageSize: 2})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersDepositSlips, "t-1"))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersDepositSlips, "t-1"), "date:desc", pagination.ValueTime)
 
-	page, err = query.NewListDepositSlipsPageHandler(slipRows{n: 0}).Handle(t.Context(), query.ListDepositSlipsPageQuery{TenantID: "t-1"})
+	page, err = query.NewListDepositSlipsPageHandler(slipRows{n: 0}, noPolicy{}).Handle(t.Context(), query.ListDepositSlipsPageQuery{TenantID: "t-1"})
 	require.NoError(t, err)
 	require.NotNil(t, page.Items, "an empty page is an empty list, not null")
 	require.False(t, page.HasMore)

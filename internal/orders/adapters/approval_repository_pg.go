@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -194,7 +195,7 @@ func (r *ApprovalRepository) GetLatestForRevision(ctx context.Context, tid tenan
 	return out, err
 }
 
-// ListByFilter satisfies [approval.Repository]: one keyset page, newest first.
+// ListByFilter satisfies [approval.Repository]: one keyset page, in the filter's order.
 func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenant.ID, f approval.ListFilter) ([]*approval.Request, error) {
 	tp, err := pgconv.ParseUUID("tenant id", tid.String())
 	if err != nil {
@@ -205,21 +206,29 @@ func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenant.ID, f 
 		return nil, err
 	}
 	cursorAt, cursorID := pagination.FirstPageSortValue(), uuid.Max
-	if f.BeforeID != "" {
-		if cursorID, err = uuid.Parse(f.BeforeID.String()); err != nil {
+	if f.Ascending {
+		cursorAt, cursorID = time.Time{}, uuid.Nil
+	}
+	if f.CursorID != "" {
+		if cursorID, err = uuid.Parse(f.CursorID.String()); err != nil {
 			return nil, fmt.Errorf("orders repo: parse cursor id: %w", err)
 		}
-		cursorAt = f.BeforeCreatedAt
+		cursorAt = f.CursorCreatedAt
 	}
 	limit := int32(min(max(f.Limit, 1), math.MaxInt32)) //nolint:gosec // bounded above
 	var rows []db.OrdersApprovalRequest
 	err = r.run(ctx, tid, func(ctx context.Context, q *db.Queries, _ pgx.Tx) error {
 		var qerr error
 		if f.Mine {
-			rows, qerr = q.ListMyApprovalRequests(ctx, db.ListMyApprovalRequestsParams{
+			mine := db.ListMyApprovalRequestsParams{
 				TenantID: tp, Requester: caller, Kind: string(f.Kind),
 				CursorCreatedAt: pgconv.PgRequiredTimestamp(cursorAt), CursorID: pgconv.PgUUID(cursorID), Limit: limit,
-			})
+			}
+			if f.Ascending {
+				rows, qerr = q.ListMyApprovalRequestsAsc(ctx, db.ListMyApprovalRequestsAscParams(mine))
+			} else {
+				rows, qerr = q.ListMyApprovalRequests(ctx, mine)
+			}
 		} else {
 			requesters := make([]pgtype.UUID, 0, len(f.Requesters))
 			for _, m := range f.Requesters {
@@ -241,12 +250,17 @@ func (r *ApprovalRepository) ListByFilter(ctx context.Context, tid tenant.ID, f 
 					HasMax: f.MaxValue != nil, MaxValue: maxValue, Limit: limit,
 				})
 			} else {
-				rows, qerr = q.ListDecidableApprovalRequests(ctx, db.ListDecidableApprovalRequestsParams{
+				box := db.ListDecidableApprovalRequestsParams{
 					TenantID: tp, Kind: string(f.Kind), Caller: caller, CallerRank: callerRank,
 					Bounded: f.Requesters != nil, Requesters: requesters,
 					HasMax: f.MaxValue != nil, MaxValue: maxValue,
 					CursorCreatedAt: pgconv.PgRequiredTimestamp(cursorAt), CursorID: pgconv.PgUUID(cursorID), Limit: limit,
-				})
+				}
+				if f.Ascending {
+					rows, qerr = q.ListDecidableApprovalRequestsAsc(ctx, db.ListDecidableApprovalRequestsAscParams(box))
+				} else {
+					rows, qerr = q.ListDecidableApprovalRequests(ctx, box)
+				}
 			}
 		}
 		if qerr != nil {

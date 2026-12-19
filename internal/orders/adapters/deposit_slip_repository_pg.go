@@ -239,13 +239,22 @@ func (r *DepositSlipRepository) UpdateByID(ctx context.Context, tenantID tenant.
 	})
 }
 
-// ListPage returns slips newest first after the cursor, each with its cheque count and total.
-func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
+// ListPage returns the filtered slips newest first after the cursor, each with its cheque count and total.
+func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID, filter query.DepositSlipFilter, cursor pagination.Cursor, limit int) ([]query.DepositSlipView, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return nil, fmt.Errorf("deposit slip repo: parse tenant id: %w", err)
 	}
-	params := db.ListDepositSlipsPageParams{TenantID: pgconv.PgUUID(tid), RowLimit: int32(limit)} //nolint:gosec // a page size
+	params := db.ListDepositSlipsFilteredPageParams{TenantID: pgconv.PgUUID(tid), RowLimit: int32(limit), //nolint:gosec // a page size
+		States: filter.States, NumberSeq: filter.NumberSeq,
+		CreatedFrom: pgconv.PgTimestampPtr(filter.CreatedFrom), CreatedTo: pgconv.PgTimestampPtr(filter.CreatedTo)}
+	for _, raw := range filter.BankAccountIDs {
+		id, perr := uuid.Parse(raw)
+		if perr != nil {
+			return nil, fmt.Errorf("deposit slip repo: parse bank account id: %w", perr)
+		}
+		params.BankAccountIds = append(params.BankAccountIds, pgconv.PgUUID(id))
+	}
 	if cursor.ID != "" {
 		cid, perr := uuid.Parse(cursor.ID)
 		if perr != nil {
@@ -254,8 +263,15 @@ func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID
 		params.HasCursor, params.CursorCreatedAt, params.CursorID = true, pgconv.PgRequiredTimestamp(cursor.SortValue), pgconv.PgUUID(cid)
 	}
 	var out []query.DepositSlipView
-	err = r.runInTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListDepositSlipsPage(ctx, params)
+	// the filtered statement is planned custom; the plain page keeps the cached plan
+	run := r.runInTx
+	if !filter.Empty() {
+		run = func(ctx context.Context, tenantID tenant.ID, fn func(ctx context.Context, tx pgx.Tx) error) error {
+			return r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), fn)
+		}
+	}
+	err = run(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		rows, qerr := r.slipRows(ctx, tx, filter.Empty(), params)
 		if qerr != nil {
 			return fmt.Errorf("deposit slip repo: list: %w", qerr)
 		}
@@ -270,6 +286,24 @@ func (r *DepositSlipRepository) ListPage(ctx context.Context, tenantID tenant.ID
 		return nil
 	})
 	return out, err
+}
+
+// slipRows reads one page: the plain statement, or the filtered one when a filter is set.
+func (r *DepositSlipRepository) slipRows(ctx context.Context, tx pgx.Tx, plain bool, params db.ListDepositSlipsFilteredPageParams) ([]db.ListDepositSlipsFilteredPageRow, error) {
+	if !plain {
+		return r.q.WithTx(tx).ListDepositSlipsFilteredPage(ctx, params)
+	}
+	rows, err := r.q.WithTx(tx).ListDepositSlipsPage(ctx, db.ListDepositSlipsPageParams{
+		TenantID: params.TenantID, HasCursor: params.HasCursor, CursorCreatedAt: params.CursorCreatedAt, CursorID: params.CursorID, RowLimit: params.RowLimit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]db.ListDepositSlipsFilteredPageRow, len(rows))
+	for i, row := range rows {
+		out[i] = db.ListDepositSlipsFilteredPageRow(row)
+	}
+	return out, nil
 }
 
 // Cheques returns the cheques of one slip with what a printed slip shows of each.

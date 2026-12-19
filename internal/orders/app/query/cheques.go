@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -64,9 +65,12 @@ type ChequeFilter struct {
 	// RestrictToLeads limits the list to the customers in LeadIDs (possibly none).
 	RestrictToLeads bool
 	LeadIDs         []string
-	// Newest lists newest cheque date first (the history lists; State is set): the latest are on the
-	// first page.
-	Newest bool
+	// AmountMin and AmountMax are inclusive paise bounds; nil is off.
+	AmountMin, AmountMax *int64
+	// BankPrefix is a prefix of the drawee key (the lower-cased bank name), NumberPrefix of the cheque number.
+	BankPrefix, NumberPrefix string
+	// Sort orders the page; the zero value is cheque date ascending.
+	Sort listquery.Sort
 }
 
 // OrderRef is what an allocation's order is called: the order number and its invoice's printed number
@@ -78,7 +82,7 @@ type OrderRef struct {
 
 // ChequeReader is the read side of the register, declared with its consumer.
 type ChequeReader interface {
-	// ListCheques returns cheques by (cheque_date, id) after cursor, at most limit.
+	// ListCheques returns cheques in filter.Sort order after cursor, at most limit.
 	ListCheques(ctx context.Context, tenantID tenant.ID, filter ChequeFilter, cursor pagination.Cursor, limit int) ([]*cheque.Cheque, error)
 	// OrderRefs names the given orders in one read (an unknown id is absent).
 	OrderRefs(ctx context.Context, tenantID tenant.ID, orderIDs []string) (map[string]OrderRef, error)
@@ -128,9 +132,15 @@ type ListChequesPageQuery struct {
 	CustomerLeadID string
 	Customer       string // starts-with on the customer's contact name
 	Scope          leadscope.Scope
+	// Sort is zero for the view's default (history views newest first, else oldest first).
+	Sort listquery.Sort
+	// Dated narrows the cheque date, inclusive; it intersects with the view's own range.
+	Dated        listquery.DateRange
+	Amount       listquery.AmountRange
+	Bank, Number string
 }
 
-// ListChequesPageHandler returns a keyset page of cheques, oldest cheque date first.
+// ListChequesPageHandler returns a keyset page of cheques in the asked sort.
 type ListChequesPageHandler struct {
 	rows      ChequeReader
 	leads     LeadSource
@@ -160,6 +170,38 @@ func isHistoryView(view string) bool {
 		return true
 	}
 	return false
+}
+
+// ChequeSortDate and ChequeSortAmount are the sort keys of the register.
+const (
+	ChequeSortDate   = "cheque_date"
+	ChequeSortAmount = "amount"
+)
+
+// chequeSort is the sort a query reads under: the asked one, else the view's default.
+func chequeSort(s listquery.Sort, view string) listquery.Sort {
+	switch {
+	case s != (listquery.Sort{}):
+		return s
+	case isHistoryView(view):
+		return listquery.Sort{Key: ChequeSortDate, Dir: listquery.Desc}
+	}
+	return listquery.Sort{Key: ChequeSortDate, Dir: listquery.Asc}
+}
+
+// narrowDates intersects the view's (dueBy, datedAfter] range with the asked inclusive one.
+func narrowDates(dueBy, datedAfter *time.Time, asked listquery.DateRange) (by, after *time.Time) {
+	by, after = dueBy, datedAfter
+	if asked.To != nil && (by == nil || asked.To.Before(*by)) {
+		by = asked.To
+	}
+	if asked.From != nil {
+		before := asked.From.AddDate(0, 0, -1)
+		if after == nil || before.After(*after) {
+			after = &before
+		}
+	}
+	return by, after
 }
 
 // viewFilter maps a list name to its state and date range on the business day today.
@@ -205,10 +247,12 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 		return pagination.Page[ChequeView]{Items: []ChequeView{}}, nil
 	}
 	state, dueBy, datedAfter := viewFilter(q.View, today)
+	dueBy, datedAfter = narrowDates(dueBy, datedAfter, q.Dated)
+	sort := chequeSort(q.Sort, q.View)
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListCheques(ctx, q.TenantID, ChequeFilter{
 		State: state, CustomerLeadID: q.CustomerLeadID, DueBy: dueBy, DatedAfter: datedAfter, RestrictToLeads: restricted, LeadIDs: leadIDs,
-		Newest: isHistoryView(q.View),
+		AmountMin: q.Amount.Min, AmountMax: q.Amount.Max, BankPrefix: q.Bank, NumberPrefix: q.Number, Sort: sort,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
@@ -225,7 +269,14 @@ func (h ListChequesPageHandler) Handle(ctx context.Context, q ListChequesPageQue
 		return pagination.Page[ChequeView]{}, fmt.Errorf("orders list_cheques: %w", err)
 	}
 	page, err := pagination.BuildPage(views, size, pagination.BindTenant(pagination.ListOrdersCheques, q.TenantID), func(v ChequeView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.Cheque.ChequeDate(), ID: v.Cheque.ID().String()}
+		c := pagination.Cursor{Key: sort.String(), ID: v.Cheque.ID().String()}
+		if sort.Key == ChequeSortAmount {
+			paise := v.Cheque.AmountPaise()
+			c.Num = &paise
+		} else {
+			c.SortValue = v.Cheque.ChequeDate()
+		}
+		return c
 	})
 	if err != nil {
 		return pagination.Page[ChequeView]{}, err

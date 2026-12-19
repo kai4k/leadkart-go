@@ -118,8 +118,8 @@ func TestApprovals_EachBoxMintsItsOwnCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, page.NextCursor)
-	_, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersApprovalsToDecide, w.tid))
+	_, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListOrdersApprovalsToDecide, w.tid), "created:asc", pagination.ValueTime)
 	require.NoError(t, err)
-	_, err = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersApprovalsMine, w.tid))
+	_, err = pagination.DecodeFor(page.NextCursor, pagination.BindTenant(pagination.ListOrdersApprovalsMine, w.tid), "created:asc", pagination.ValueTime)
 	require.Error(t, err)
 }

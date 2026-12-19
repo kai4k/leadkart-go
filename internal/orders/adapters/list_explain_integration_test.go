@@ -114,10 +114,10 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 		        (ARRAY['confirmed','packed','invoiced','delivered','complete'])[g % 5 + 1],
 		        timestamptz '2026-01-01 00:00:00Z' + (g || ' minutes')::interval, gen_random_uuid(), g, gen_random_uuid(), '29', '29', false
 		 FROM generate_series(1, 116000) g`,
-		`INSERT INTO orders.quotations (id, tenant_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq)
+		`INSERT INTO orders.quotations (id, tenant_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq, grand_total_paise)
 		 SELECT gen_random_uuid(), md5('lp' || (g % 58))::uuid, ` + lead + `,
 		        (ARRAY['draft','approved','rejected'])[g % 3 + 1],
-		        timestamptz '2026-01-01 00:00:00Z' + (g || ' minutes')::interval, gen_random_uuid(), g
+		        timestamptz '2026-01-01 00:00:00Z' + (g || ' minutes')::interval, gen_random_uuid(), g, g
 		 FROM generate_series(1, 116000) g`,
 		`ANALYZE orders.orders`,
 		`ANALYZE orders.quotations`,
@@ -158,14 +158,20 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 		}{
 			{"the list as it opens", query.OrderListFilter{}, pagination.Cursor{}, "tenant_created", false},
 			{"a later page", query.OrderListFilter{}, later, "tenant_created", false},
-			{"one state", query.OrderListFilter{State: l.state}, pagination.Cursor{}, "tenant_state_created", false},
+			{"one state", query.OrderListFilter{Statuses: []string{l.state}}, pagination.Cursor{}, "tenant_state_created", false},
 			{"one customer", query.OrderListFilter{CustomerLeadID: big}, pagination.Cursor{}, "tenant_lead_created", true},
 			{"a placed range", query.OrderListFilter{PlacedFrom: &from, PlacedTo: &to}, pagination.Cursor{}, "tenant_created", false},
 			{"a rep's scope", query.OrderListFilter{RestrictToLeads: true, LeadIDs: scope}, pagination.Cursor{}, "tenant_lead_created", true},
 		}
 		for _, c := range cases {
 			t.Run(l.table+"/"+c.name, func(t *testing.T) { // arch-test:serial — shares one seeded tenant
-				params, err := adapters.ListPageParams(tid, c.filter, c.cursor, 51)
+				var params any
+				var err error
+				if l.table == "quotations" {
+					params, err = adapters.QuotationPageParams(tid, quotationFilterOf(c.filter), c.cursor, 51)
+				} else {
+					params, err = adapters.ListPageParams(tid, c.filter, c.cursor, 51)
+				}
 				if err != nil {
 					t.Fatalf("bind: %v", err)
 				}
@@ -174,6 +180,15 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 			})
 		}
 	}
+}
+
+// quotationFilterOf is the quotation list's filter of the same shape as an order list's.
+func quotationFilterOf(f query.OrderListFilter) query.QuotationListFilter {
+	out := query.QuotationListFilter{
+		Statuses: f.Statuses, CustomerLeadID: f.CustomerLeadID, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
+		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
+	}
+	return out
 }
 
 // listPlan is the plan a list reader runs: the shipped statement `name` of file, bound with the

@@ -3,6 +3,7 @@ package ports
 import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 )
 
 // ListSpecs are the orders module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -12,7 +13,31 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{receiptsSpec} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec}
+}
+
+// receivableSorts are the Due list's sorts; the first is the default.
+var receivableSorts = []listquery.SortOption{
+	{Sort: listquery.Sort{Key: query.ReceivableSortDue, Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	{Sort: listquery.Sort{Key: query.ReceivableSortOutstanding, Dir: listquery.Desc}, Kind: pagination.ValueNum},
+	{Sort: listquery.Sort{Key: query.ReceivableSortOutstanding, Dir: listquery.Asc}, Kind: pagination.ValueNum},
+	{Sort: listquery.Sort{Key: query.ReceivableSortIssued, Dir: listquery.Desc}, Kind: pagination.ValueTime},
+}
+
+// receivablesSpec is GET /orders/receivables, the Due list (ADR 0089): filtered by due status and ageing bucket, the
+// opening bills without a number, owner or team, issue date, outstanding, a cheque in hand, one customer, the
+// customer's name and the invoice number.
+var receivablesSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersReceivables,
+	Route: "GET /api/v1/orders/receivables",
+	Sorts: receivableSorts,
+	Filters: []string{
+		"status", "bucket", "missing", "owner", "team", "issued_from", "issued_to", "outstanding_min", "outstanding_max",
+		"cheque_in_hand", "customer", "number", "customer_lead_id",
+	},
+	PageKeys: []string{"owner", "team"},
+}
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its
 // amount, each both ways. The customer's name is no sort: it lives in CRM, so no index of Orders can serve it. Filters:
@@ -37,4 +62,96 @@ var receiptsSpec = &listquery.ListSpec{
 		"customer_lead_id": listquery.ID(),
 		"order_id":         listquery.ID(),
 	},
+}
+
+// salesSorts are the sorts of the quotation and order lists: the placed instant (newest first by default) and the
+// document's total, each both ways.
+var salesSorts = []listquery.SortOption{
+	{Sort: listquery.Sort{Key: "placed", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+	{Sort: listquery.Sort{Key: "placed", Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	{Sort: listquery.Sort{Key: query.SalesSortAmount, Dir: listquery.Desc}, Kind: pagination.ValueNum},
+	{Sort: listquery.Sort{Key: query.SalesSortAmount, Dir: listquery.Asc}, Kind: pagination.ValueNum},
+}
+
+// quotationsSpec is GET /orders/quotations (ADR 0089): filtered by state, owner or team, amount, an open approval,
+// the customer's name, the document number, one customer and the placed day.
+var quotationsSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersQuotations,
+	Route: "GET /api/v1/orders/quotations",
+	Sorts: salesSorts,
+	Filters: []string{
+		"status", "owner", "team", "amount_min", "amount_max", "needs_approval", "customer", "number",
+		"customer_lead_id", "placed_from", "placed_to",
+	},
+	PageKeys: []string{"owner", "team"},
+}
+
+// ordersSpec is GET /orders/orders (ADR 0089): the quotation list's sorts and member, amount, customer and number
+// filters, plus invoiced, dispatched and short stock.
+var ordersSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersOrders,
+	Route: "GET /api/v1/orders/orders",
+	Sorts: salesSorts,
+	Filters: []string{
+		"status", "owner", "team", "amount_min", "amount_max", "invoiced", "dispatched", "stock", "customer", "number",
+		"customer_lead_id", "placed_from", "placed_to",
+	},
+	PageKeys: []string{"owner", "team"},
+}
+
+var (
+	chequeDateAsc  = listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Asc}
+	chequeDateDesc = listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Desc}
+	chequeAmount   = listquery.Sort{Key: query.ChequeSortAmount, Dir: listquery.Desc}
+	// historySorts: the history views offer every sort, newest first by default.
+	historySorts = []string{chequeDateDesc.String(), chequeDateAsc.String(), chequeAmount.String()}
+)
+
+// chequesSpec is GET /orders/cheques (ADR 0089): filtered by view, cheque date, amount, bank and cheque number prefix,
+// one customer and the customer's name.
+var chequesSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersCheques,
+	Route: "GET /api/v1/orders/cheques",
+	Sorts: []listquery.SortOption{
+		{Sort: chequeDateAsc, Kind: pagination.ValueTime},
+		{Sort: chequeDateDesc, Kind: pagination.ValueTime},
+		{Sort: chequeAmount, Kind: pagination.ValueNum},
+	},
+	ViewSorts: map[string][]string{
+		query.ChequeViewBounced: historySorts, query.ChequeViewCleared: historySorts,
+		query.ChequeViewReturned: historySorts, query.ChequeViewSettled: historySorts,
+	},
+	Filters: []string{"cheque_from", "cheque_to", "amount_min", "amount_max", "bank", "number", "customer", "customer_lead_id"},
+}
+
+// depositSlipsSpec is GET /orders/deposit-slips (ADR 0089): filtered by bank account, state, the day the slip was made and
+// its number.
+var depositSlipsSpec = &listquery.ListSpec{
+	Key:     pagination.ListOrdersDepositSlips,
+	Route:   "GET /api/v1/orders/deposit-slips",
+	Sorts:   []listquery.SortOption{{Sort: query.DepositSlipSort, Kind: pagination.ValueTime}},
+	Filters: []string{"bank_account", "state", "date_from", "date_to", "number"},
+}
+
+// customersSpec is GET /orders/customer-accounts (ADR 0089): one order (oldest open due date first), filtered by hold,
+// over limit and overdue, the owner or team of the customer, and the customer's name, phone or GSTIN.
+var customersSpec = &listquery.ListSpec{
+	Key:      pagination.ListOrdersCustomerAccounts,
+	Route:    "GET /api/v1/orders/customer-accounts",
+	Sorts:    []listquery.SortOption{{Sort: query.CustomerAccountSort, Kind: pagination.ValueTime}},
+	Filters:  []string{"hold", "over_limit", "has_overdue", "owner", "team", "customer", "phone", "gstin"},
+	PageKeys: []string{"owner", "team"},
+}
+
+// approvalsSpec is GET /orders/approvals (ADR 0089), both boxes: oldest first by default, filtered by who asked and the
+// day they asked.
+var approvalsSpec = &listquery.ListSpec{
+	Key:   "orders.approvals",
+	Route: "GET /api/v1/orders/approvals",
+	Sorts: []listquery.SortOption{
+		{Sort: query.ApprovalSortOldest, Kind: pagination.ValueTime},
+		{Sort: query.ApprovalSortNewest, Kind: pagination.ValueTime},
+	},
+	Filters:  []string{"requester", "created_from", "created_to"},
+	PageKeys: []string{"requester"},
 }

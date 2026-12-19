@@ -17,6 +17,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -360,7 +361,7 @@ func TestCheque_HistoryListsAreNewestFirst(t *testing.T) {
 		require.NoError(t, handBack.Handle(ctx, command.ReturnChequeCommand{TenantID: tid, ChequeID: id, Reason: "paid by UPI"}))
 		ids = append(ids, id)
 	}
-	f := query.ChequeFilter{State: string(cheque.StateReturned), Newest: true}
+	f := query.ChequeFilter{State: string(cheque.StateReturned), Sort: listquery.Sort{Key: query.ChequeSortDate, Dir: listquery.Desc}}
 	first, err := cheques.ListCheques(ctx, tid, f, pagination.Cursor{}, 2)
 	require.NoError(t, err)
 	require.Len(t, first, 2)

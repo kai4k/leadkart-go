@@ -15,7 +15,7 @@ const getQuotationByID = `-- name: GetQuotationByID :one
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq, credit_terms_days
+       created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
 FROM   orders.quotations
 WHERE  id = $1
 `
@@ -38,6 +38,7 @@ func (q *Queries) GetQuotationByID(ctx context.Context, id pgtype.UUID) (OrdersQ
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
 		&i.CreditTermsDays,
+		&i.GrandTotalPaise,
 	)
 	return i, err
 }
@@ -46,7 +47,7 @@ const getQuotationByIDForUpdate = `-- name: GetQuotationByIDForUpdate :one
 SELECT id, tenant_id, customer_lead_id, state, revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq, credit_terms_days
+       created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
 FROM   orders.quotations
 WHERE  id = $1
 FOR UPDATE
@@ -72,6 +73,7 @@ func (q *Queries) GetQuotationByIDForUpdate(ctx context.Context, id pgtype.UUID)
 		&i.CreatedByMembershipID,
 		&i.NumberSeq,
 		&i.CreditTermsDays,
+		&i.GrandTotalPaise,
 	)
 	return i, err
 }
@@ -82,12 +84,12 @@ INSERT INTO orders.quotations (
     id, tenant_id, customer_lead_id, state, revisions,
     approved_at, approved_by_membership_id,
     rejected_at, rejected_by_membership_id, rejection_reason,
-    created_at, created_by_membership_id, number_seq, credit_terms_days
+    created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
     $8, $9, $10,
-    $11, $12, $13, $14
+    $11, $12, $13, $14, $15
 )
 `
 
@@ -106,6 +108,7 @@ type InsertQuotationParams struct {
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
 	CreditTermsDays        *int32
+	GrandTotalPaise        int64
 }
 
 // Orders module — Quotation queries (ADR 0063). Tenant scoping via RLS (the
@@ -126,35 +129,384 @@ func (q *Queries) InsertQuotation(ctx context.Context, arg InsertQuotationParams
 		arg.CreatedByMembershipID,
 		arg.NumberSeq,
 		arg.CreditTermsDays,
+		arg.GrandTotalPaise,
 	)
 	return err
+}
+
+const listQuotationsByAmountAsc = `-- name: ListQuotationsByAmountAsc :many
+SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
+       approved_at, approved_by_membership_id,
+       rejected_at, rejected_by_membership_id, rejection_reason,
+       created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
+FROM   orders.quotations q
+WHERE  q.tenant_id = $1
+AND    ($2::text = '' OR q.state = $2)
+AND    (cardinality($3::text[]) = 0 OR q.state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR q.customer_lead_id = $4)
+AND    (NOT $5::boolean OR q.customer_lead_id = ANY($6::uuid[]))
+AND    ($7::timestamptz IS NULL OR q.created_at >= $7)
+AND    ($8::timestamptz IS NULL OR q.created_at < $8)
+AND    ($9::bigint IS NULL OR q.grand_total_paise >= $9::bigint)
+AND    ($10::bigint IS NULL OR q.grand_total_paise <= $10::bigint)
+AND    ($11::bigint IS NULL OR q.number_seq = $11::bigint)
+AND    (NOT $12::boolean OR EXISTS (
+         SELECT 1 FROM orders.approval_requests a
+         WHERE  a.tenant_id = q.tenant_id AND a.quotation_id = q.id AND a.state = 'pending'))
+AND    (q.grand_total_paise, q.id) > ($13::bigint, $14::uuid)
+ORDER  BY q.grand_total_paise ASC, q.id ASC
+LIMIT  $15
+`
+
+type ListQuotationsByAmountAscParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	States         []string
+	CustomerLeadID pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	PlacedFrom     pgtype.Timestamptz
+	PlacedTo       pgtype.Timestamptz
+	AmountMin      *int64
+	AmountMax      *int64
+	NumberSeq      *int64
+	NeedsApproval  bool
+	CursorAmount   int64
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+type ListQuotationsByAmountAscRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	CustomerLeadID         pgtype.UUID
+	State                  string
+	Revisions              []byte
+	ApprovedAt             pgtype.Timestamptz
+	ApprovedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	RejectionReason        string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+	NumberSeq              int64
+	CreditTermsDays        *int32
+	GrandTotalPaise        int64
+}
+
+func (q *Queries) ListQuotationsByAmountAsc(ctx context.Context, arg ListQuotationsByAmountAscParams) ([]ListQuotationsByAmountAscRow, error) {
+	rows, err := q.db.Query(ctx, listQuotationsByAmountAsc,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.NumberSeq,
+		arg.NeedsApproval,
+		arg.CursorAmount,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQuotationsByAmountAscRow
+	for rows.Next() {
+		var i ListQuotationsByAmountAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.Revisions,
+			&i.ApprovedAt,
+			&i.ApprovedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+			&i.RejectionReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.CreditTermsDays,
+			&i.GrandTotalPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQuotationsByAmountDesc = `-- name: ListQuotationsByAmountDesc :many
+SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
+       approved_at, approved_by_membership_id,
+       rejected_at, rejected_by_membership_id, rejection_reason,
+       created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
+FROM   orders.quotations q
+WHERE  q.tenant_id = $1
+AND    ($2::text = '' OR q.state = $2)
+AND    (cardinality($3::text[]) = 0 OR q.state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR q.customer_lead_id = $4)
+AND    (NOT $5::boolean OR q.customer_lead_id = ANY($6::uuid[]))
+AND    ($7::timestamptz IS NULL OR q.created_at >= $7)
+AND    ($8::timestamptz IS NULL OR q.created_at < $8)
+AND    ($9::bigint IS NULL OR q.grand_total_paise >= $9::bigint)
+AND    ($10::bigint IS NULL OR q.grand_total_paise <= $10::bigint)
+AND    ($11::bigint IS NULL OR q.number_seq = $11::bigint)
+AND    (NOT $12::boolean OR EXISTS (
+         SELECT 1 FROM orders.approval_requests a
+         WHERE  a.tenant_id = q.tenant_id AND a.quotation_id = q.id AND a.state = 'pending'))
+AND    (q.grand_total_paise, q.id) < ($13::bigint, $14::uuid)
+ORDER  BY q.grand_total_paise DESC, q.id DESC
+LIMIT  $15
+`
+
+type ListQuotationsByAmountDescParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	States         []string
+	CustomerLeadID pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	PlacedFrom     pgtype.Timestamptz
+	PlacedTo       pgtype.Timestamptz
+	AmountMin      *int64
+	AmountMax      *int64
+	NumberSeq      *int64
+	NeedsApproval  bool
+	CursorAmount   int64
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+type ListQuotationsByAmountDescRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	CustomerLeadID         pgtype.UUID
+	State                  string
+	Revisions              []byte
+	ApprovedAt             pgtype.Timestamptz
+	ApprovedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	RejectionReason        string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+	NumberSeq              int64
+	CreditTermsDays        *int32
+	GrandTotalPaise        int64
+}
+
+func (q *Queries) ListQuotationsByAmountDesc(ctx context.Context, arg ListQuotationsByAmountDescParams) ([]ListQuotationsByAmountDescRow, error) {
+	rows, err := q.db.Query(ctx, listQuotationsByAmountDesc,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.NumberSeq,
+		arg.NeedsApproval,
+		arg.CursorAmount,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQuotationsByAmountDescRow
+	for rows.Next() {
+		var i ListQuotationsByAmountDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.Revisions,
+			&i.ApprovedAt,
+			&i.ApprovedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+			&i.RejectionReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.CreditTermsDays,
+			&i.GrandTotalPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQuotationsByPlacedAsc = `-- name: ListQuotationsByPlacedAsc :many
+SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
+       approved_at, approved_by_membership_id,
+       rejected_at, rejected_by_membership_id, rejection_reason,
+       created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
+FROM   orders.quotations q
+WHERE  q.tenant_id = $1
+AND    ($2::text = '' OR q.state = $2)
+AND    (cardinality($3::text[]) = 0 OR q.state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR q.customer_lead_id = $4)
+AND    (NOT $5::boolean OR q.customer_lead_id = ANY($6::uuid[]))
+AND    ($7::timestamptz IS NULL OR q.created_at >= $7)
+AND    ($8::timestamptz IS NULL OR q.created_at < $8)
+AND    ($9::bigint IS NULL OR q.grand_total_paise >= $9::bigint)
+AND    ($10::bigint IS NULL OR q.grand_total_paise <= $10::bigint)
+AND    ($11::bigint IS NULL OR q.number_seq = $11::bigint)
+AND    (NOT $12::boolean OR EXISTS (
+         SELECT 1 FROM orders.approval_requests a
+         WHERE  a.tenant_id = q.tenant_id AND a.quotation_id = q.id AND a.state = 'pending'))
+AND    (q.created_at, q.id) > ($13::timestamptz, $14::uuid)
+ORDER  BY q.created_at ASC, q.id ASC
+LIMIT  $15
+`
+
+type ListQuotationsByPlacedAscParams struct {
+	TenantID        pgtype.UUID
+	State           string
+	States          []string
+	CustomerLeadID  pgtype.UUID
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	PlacedFrom      pgtype.Timestamptz
+	PlacedTo        pgtype.Timestamptz
+	AmountMin       *int64
+	AmountMax       *int64
+	NumberSeq       *int64
+	NeedsApproval   bool
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+type ListQuotationsByPlacedAscRow struct {
+	ID                     pgtype.UUID
+	TenantID               pgtype.UUID
+	CustomerLeadID         pgtype.UUID
+	State                  string
+	Revisions              []byte
+	ApprovedAt             pgtype.Timestamptz
+	ApprovedByMembershipID pgtype.UUID
+	RejectedAt             pgtype.Timestamptz
+	RejectedByMembershipID pgtype.UUID
+	RejectionReason        string
+	CreatedAt              pgtype.Timestamptz
+	CreatedByMembershipID  pgtype.UUID
+	NumberSeq              int64
+	CreditTermsDays        *int32
+	GrandTotalPaise        int64
+}
+
+func (q *Queries) ListQuotationsByPlacedAsc(ctx context.Context, arg ListQuotationsByPlacedAscParams) ([]ListQuotationsByPlacedAscRow, error) {
+	rows, err := q.db.Query(ctx, listQuotationsByPlacedAsc,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.NumberSeq,
+		arg.NeedsApproval,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQuotationsByPlacedAscRow
+	for rows.Next() {
+		var i ListQuotationsByPlacedAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.Revisions,
+			&i.ApprovedAt,
+			&i.ApprovedByMembershipID,
+			&i.RejectedAt,
+			&i.RejectedByMembershipID,
+			&i.RejectionReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.CreditTermsDays,
+			&i.GrandTotalPaise,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listQuotationsPage = `-- name: ListQuotationsPage :many
 SELECT id, tenant_id, customer_lead_id, state, jsonb_build_array(revisions -> -1)::jsonb AS revisions,
        approved_at, approved_by_membership_id,
        rejected_at, rejected_by_membership_id, rejection_reason,
-       created_at, created_by_membership_id, number_seq, credit_terms_days
-FROM   orders.quotations
-WHERE  tenant_id = $1
-AND    ($2::text = '' OR state = $2)
-AND    ($3::uuid IS NULL OR customer_lead_id = $3)
-AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
-AND    ($6::timestamptz IS NULL OR created_at >= $6)
-AND    ($7::timestamptz IS NULL OR created_at < $7)
-AND    (created_at, id) < ($8::timestamptz, $9::uuid)
-ORDER  BY created_at DESC, id DESC
-LIMIT  $10
+       created_at, created_by_membership_id, number_seq, credit_terms_days, grand_total_paise
+FROM   orders.quotations q
+WHERE  q.tenant_id = $1
+AND    ($2::text = '' OR q.state = $2)
+AND    (cardinality($3::text[]) = 0 OR q.state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR q.customer_lead_id = $4)
+AND    (NOT $5::boolean OR q.customer_lead_id = ANY($6::uuid[]))
+AND    ($7::timestamptz IS NULL OR q.created_at >= $7)
+AND    ($8::timestamptz IS NULL OR q.created_at < $8)
+AND    ($9::bigint IS NULL OR q.grand_total_paise >= $9::bigint)
+AND    ($10::bigint IS NULL OR q.grand_total_paise <= $10::bigint)
+AND    ($11::bigint IS NULL OR q.number_seq = $11::bigint)
+AND    (NOT $12::boolean OR EXISTS (
+         SELECT 1 FROM orders.approval_requests a
+         WHERE  a.tenant_id = q.tenant_id AND a.quotation_id = q.id AND a.state = 'pending'))
+AND    (q.created_at, q.id) < ($13::timestamptz, $14::uuid)
+ORDER  BY q.created_at DESC, q.id DESC
+LIMIT  $15
 `
 
 type ListQuotationsPageParams struct {
 	TenantID        pgtype.UUID
 	State           string
+	States          []string
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
 	PlacedFrom      pgtype.Timestamptz
 	PlacedTo        pgtype.Timestamptz
+	AmountMin       *int64
+	AmountMax       *int64
+	NumberSeq       *int64
+	NeedsApproval   bool
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
@@ -175,22 +527,29 @@ type ListQuotationsPageRow struct {
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
 	CreditTermsDays        *int32
+	GrandTotalPaise        int64
 }
 
-// Read model for the quotation list. Keyset on (created_at, id) DESC per ADR
-// 0038; same filter semantics as ListOrdersPage. The list shows only the CURRENT
-// revision, so only the last element of the revision history leaves the database
-// (a one-element array: the history of a long-negotiated quotation is never read here).
-// Planned custom like ListOrdersPage, through the idx_orders_quotations_* indexes of the same shapes.
+// Read model for the quotation list, newest first (sort placed:desc); the other sorts are the twins below,
+// one statement each (ADR 0089). The list shows only the CURRENT revision, so only the last element of the
+// revision history leaves the database (a one-element array: the history of a long-negotiated quotation is
+// never read here). Planned custom like ListOrdersPage: one asked status binds `state` (so the
+// (tenant, state, created) walk stays ordered), two or more bind `states`.
+// This and its twins: readers must use the custom-plan tx (gated under Custom plans only).
 func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPageParams) ([]ListQuotationsPageRow, error) {
 	rows, err := q.db.Query(ctx, listQuotationsPage,
 		arg.TenantID,
 		arg.State,
+		arg.States,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
 		arg.PlacedFrom,
 		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.NumberSeq,
+		arg.NeedsApproval,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,
@@ -217,6 +576,7 @@ func (q *Queries) ListQuotationsPage(ctx context.Context, arg ListQuotationsPage
 			&i.CreatedByMembershipID,
 			&i.NumberSeq,
 			&i.CreditTermsDays,
+			&i.GrandTotalPaise,
 		); err != nil {
 			return nil, err
 		}
@@ -237,7 +597,8 @@ UPDATE orders.quotations SET
     rejected_at               = $6,
     rejected_by_membership_id = $7,
     rejection_reason          = $8,
-    credit_terms_days         = $9
+    credit_terms_days         = $9,
+    grand_total_paise         = $10
 WHERE id = $1
 `
 
@@ -251,6 +612,7 @@ type UpdateQuotationParams struct {
 	RejectedByMembershipID pgtype.UUID
 	RejectionReason        string
 	CreditTermsDays        *int32
+	GrandTotalPaise        int64
 }
 
 // Persists the mutable columns. Identity + creation facts never change.
@@ -265,6 +627,7 @@ func (q *Queries) UpdateQuotation(ctx context.Context, arg UpdateQuotationParams
 		arg.RejectedByMembershipID,
 		arg.RejectionReason,
 		arg.CreditTermsDays,
+		arg.GrandTotalPaise,
 	)
 	return err
 }

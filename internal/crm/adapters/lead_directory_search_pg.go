@@ -98,6 +98,28 @@ func (d *LeadDirectory) searchByDigitsAssignedTo(ctx context.Context, tenantID t
 	})
 }
 
+// SearchByGSTIN satisfies the consumers' lead-contact ports: the ids of the tenant's leads with exactly this GSTIN
+// (upper case). A blank one finds nothing.
+func (d *LeadDirectory) SearchByGSTIN(ctx context.Context, tenantID tenancy.ID, gstin string, limit int) ([]string, error) {
+	if gstin == "" {
+		return []string{}, nil
+	}
+	return d.searchIDs(ctx, tenantID, "gstin", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
+		return q.SearchLeadIDsByGSTIN(ctx, db.SearchLeadIDsByGSTINParams{TenantID: tid, Gstin: gstin, RowLimit: int32(limit)}) //nolint:gosec // the caller's cap, a few thousand at most
+	})
+}
+
+// SearchByGSTINAssignedTo is SearchByGSTIN inside a restricted lead scope.
+func (d *LeadDirectory) SearchByGSTINAssignedTo(ctx context.Context, tenantID tenancy.ID, gstin string, assignees []string, limit int) ([]string, error) {
+	members, err := memberUUIDs(assignees)
+	if err != nil || len(members) == 0 || gstin == "" {
+		return []string{}, err
+	}
+	return d.searchIDs(ctx, tenantID, "scoped gstin", func(ctx context.Context, q *db.Queries, tid pgtype.UUID) ([]pgtype.UUID, error) {
+		return q.SearchLeadIDsByGSTINAssignedTo(ctx, db.SearchLeadIDsByGSTINAssignedToParams{TenantID: tid, Assignees: members, Gstin: gstin, RowLimit: int32(limit)}) //nolint:gosec // as above
+	})
+}
+
 // poolEntry reports whether a lead scope names the unassigned pool, and the members without that entry.
 func poolEntry(scope []string) (members []string, pool bool) {
 	for _, s := range scope {

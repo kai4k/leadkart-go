@@ -2,6 +2,7 @@
 package approvaltest
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -104,7 +105,7 @@ func (f *FakeRepository) GetLatestForRevision(_ context.Context, tid tenant.ID, 
 	return nil, nil //nolint:nilnil // none is not an error
 }
 
-// ListByFilter applies the filter newest first (no keyset: the fake holds a handful of rows).
+// ListByFilter applies the filter in its order (requests are added oldest first).
 func (f *FakeRepository) ListByFilter(_ context.Context, tid tenant.ID, lf approval.ListFilter) ([]*approval.Request, error) {
 	var out []*approval.Request
 	for i := len(f.order) - 1; i >= 0; i-- {
@@ -129,11 +130,23 @@ func (f *FakeRepository) ListByFilter(_ context.Context, tid tenant.ID, lf appro
 		}
 		out = append(out, r)
 	}
-	if lf.OldestFirst {
+	if lf.OldestFirst || lf.Ascending {
 		slices.Reverse(out)
+	}
+	if lf.CursorID != "" {
+		out = slices.DeleteFunc(out, func(r *approval.Request) bool { return !pastCursor(r, lf) })
 	}
 	if lf.Limit > 0 && len(out) > lf.Limit {
 		out = out[:lf.Limit]
 	}
 	return out, nil
+}
+
+// pastCursor reports whether r comes after the keyset cursor in the filter's order.
+func pastCursor(r *approval.Request, lf approval.ListFilter) bool {
+	c := cmp.Or(r.CreatedAt().Compare(lf.CursorCreatedAt), cmp.Compare(r.ID(), lf.CursorID))
+	if lf.Ascending {
+		return c > 0
+	}
+	return c < 0
 }

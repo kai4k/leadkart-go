@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -65,12 +66,22 @@ type CustomerAccountRow struct {
 	SortDueOn time.Time
 }
 
+// CustomerAccountSort is the customers list's one order (ADR 0089): the oldest open due date first.
+var CustomerAccountSort = listquery.Sort{Key: "oldest_due", Dir: listquery.Asc}
+
 // CustomerAccountFilter narrows the list to a lead scope.
 type CustomerAccountFilter struct {
 	RestrictToLeads bool
 	LeadIDs         []string
 	// OverdueBefore is the first due date that is not overdue (today less the company's grace days).
 	OverdueBefore time.Time
+	// Hold is the account's hold (auto when it has none); "" is any.
+	Hold string
+	// OverLimit keeps the customers owing (net of credit) more than their limit, their own else DefaultLimitPaise.
+	OverLimit         bool
+	DefaultLimitPaise int64
+	// HasOverdue keeps the customers with a bill past due.
+	HasOverdue bool
 }
 
 // CustomerAccountLister reads the customers list (one row more than the page, for HasMore).
@@ -85,6 +96,12 @@ type ListCustomerAccountsQuery struct {
 	Cursor   pagination.Cursor
 	PageSize int
 	Scope    leadscope.Scope
+	// Search, Owners, Hold, OverLimit and HasOverdue are the list's filters ([CustomerAccountFilter]).
+	Search     CustomerSearch
+	Owners     listquery.OwnerQuery
+	Hold       string
+	OverLimit  bool
+	HasOverdue bool
 }
 
 // ListCustomerAccountsHandler reads one page of the customers list.
@@ -93,6 +110,7 @@ type ListCustomerAccountsHandler struct {
 	leads     LeadSource
 	customers customerNames
 	policy    PolicyReader
+	team      TeamReader
 	now       func() time.Time
 }
 
@@ -106,7 +124,7 @@ func NewListCustomerAccountsHandler(rows CustomerAccountLister, leads LeadSource
 	if st.policy == nil {
 		panic("query: NewListCustomerAccountsHandler needs WithPolicy")
 	}
-	return ListCustomerAccountsHandler{rows: rows, leads: leads, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
+	return ListCustomerAccountsHandler{rows: rows, leads: leads, customers: customerNames{st.customers}, policy: st.policy, team: st.team, now: st.now}
 }
 
 // Handle reads the page under the caller's lead scope (ADR 0075/0076): a restricted scope that sees no
@@ -119,7 +137,11 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: policy: %w", err)
 	}
-	leadIDs, restricted, err := leadIDsInScope(ctx, q.Scope, h.leads, tenancy.ID(q.TenantID))
+	maxMatches := MaxCustomerMatches
+	if q.Search.Phone != "" || q.Search.GSTIN != "" {
+		maxMatches = MaxContactMatches
+	}
+	leadIDs, restricted, err := h.customers.ownedSearch(ctx, q.TenantID, q.Search, maxMatches, q.Owners, q.Scope, h.team, h.leads)
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
@@ -132,6 +154,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 	size := pagination.ClampPageSize(q.PageSize)
 	rows, err := h.rows.ListAccounts(ctx, q.TenantID, CustomerAccountFilter{
 		RestrictToLeads: restricted, LeadIDs: leadIDs, OverdueBefore: cutoff,
+		Hold: q.Hold, OverLimit: q.OverLimit, DefaultLimitPaise: c.DefaultLimitPaise, HasOverdue: q.HasOverdue,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
@@ -151,7 +174,7 @@ func (h ListCustomerAccountsHandler) Handle(ctx context.Context, q ListCustomerA
 		return pagination.Page[CustomerAccountRow]{}, fmt.Errorf("orders list_customer_accounts: %w", err)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, q.TenantID), func(v CustomerAccountRow) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.SortDueOn, ID: v.CustomerLeadID}
+		return pagination.Cursor{Key: CustomerAccountSort.String(), SortValue: v.SortDueOn, ID: v.CustomerLeadID}
 	})
 	if err != nil {
 		return pagination.Page[CustomerAccountRow]{}, err

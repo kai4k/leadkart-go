@@ -20,8 +20,8 @@ type LeadSource interface {
 	AssigneeOf(ctx context.Context, tenantID tenancy.ID, leadID string) (assignee string, found bool, err error)
 }
 
-// LeadDirectory answers the two lead-contact questions the Orders lists ask (CRM's LeadDirectory
-// answers it): the contacts of a page of leads, and a name search that answers with lead ids.
+// LeadDirectory answers the lead-contact questions the Orders lists ask (CRM's LeadDirectory
+// answers it): the contacts of a page of leads, and the searches that answer with lead ids.
 type LeadDirectory interface {
 	// Contacts returns the contact of each lead id that exists in the tenant, keyed by the id. Ids that
 	// are unknown are absent from the map. One round trip whatever the number of ids.
@@ -37,6 +37,12 @@ type LeadDirectory interface {
 	// them. The scope is applied in the read itself, so a caller's cap counts only the leads they may
 	// see and a "too broad" answer says nothing about the rest of the company.
 	SearchByNameAssignedTo(ctx context.Context, tenantID tenancy.ID, query string, assignees []string, limit int) ([]string, error)
+	// SearchByPhone returns the ids of the leads whose 10-digit number STARTS with the digits typed; SearchByGSTIN
+	// those whose GSTIN is exactly gstin. The AssignedTo forms read inside a restricted lead scope, as above.
+	SearchByPhone(ctx context.Context, tenantID tenancy.ID, query string, limit int) ([]string, error)
+	SearchByPhoneAssignedTo(ctx context.Context, tenantID tenancy.ID, query string, assignees []string, limit int) ([]string, error)
+	SearchByGSTIN(ctx context.Context, tenantID tenancy.ID, gstin string, limit int) ([]string, error)
+	SearchByGSTINAssignedTo(ctx context.Context, tenantID tenancy.ID, gstin string, assignees []string, limit int) ([]string, error)
 }
 
 // TeamReader answers who is under a member in the reporting tree: the one read of Identity's

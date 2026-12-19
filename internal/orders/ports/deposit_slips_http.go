@@ -63,6 +63,8 @@ type ListDepositSlipsResponse struct {
 	Items      []DepositSlipDto `json:"items"`
 	HasMore    bool             `json:"has_more"`
 	NextCursor string           `json:"next_cursor,omitempty"`
+	// Sort is the sort the list applied (ADR 0089).
+	Sort string `json:"sort"`
 }
 
 // CreateDepositSlipRequest is the body of POST /orders/deposit-slips.
@@ -166,16 +168,17 @@ func handleListDepositSlips(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersDepositSlips, tid), func(string) bool { return true })
+		q, ok := parseDepositSlipList(w, r, log, pagination.BindTenant(pagination.ListOrdersDepositSlips, tid))
 		if !ok {
 			return
 		}
-		page, err := a.Queries.ListDepositSlips.Handle(r.Context(), query.ListDepositSlipsPageQuery{TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize})
+		q.TenantID = tid
+		page, err := a.Queries.ListDepositSlips.Handle(r.Context(), q)
 		if err != nil {
 			internal(w, log, r, "list deposit slips", err)
 			return
 		}
-		out := ListDepositSlipsResponse{Items: make([]DepositSlipDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListDepositSlipsResponse{Items: make([]DepositSlipDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: query.DepositSlipSort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, slipToDto(v))
 		}

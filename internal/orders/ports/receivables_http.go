@@ -67,13 +67,8 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 		if !ok {
 			return
 		}
-		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersReceivables, tid), func(s string) bool { return receivable.Status(s).IsValid() })
+		p, ok := parseReceivableList(w, r, log, pagination.BindTenant(receivablesSpec.Key, tid))
 		if !ok {
-			return
-		}
-		bucket := receivable.Bucket(strings.TrimSpace(r.URL.Query().Get("bucket")))
-		if bucket != "" && !bucket.IsValid() {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidBucketFilter, "bucket is not a known ageing bucket")
 			return
 		}
 		scope, err := orderScope(r.Context(), a)
@@ -81,11 +76,8 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list receivables: resolve scope", err)
 			return
 		}
-		page, err := a.Queries.ListReceivables.Handle(r.Context(), query.ListReceivablesPageQuery{
-			TenantID: tid, Cursor: p.cursor, PageSize: p.pageSize, Scope: scope,
-			Status: receivable.Status(p.state), Bucket: bucket, CustomerLeadID: p.customerLeadID, Customer: p.customer,
-			Missing: strings.TrimSpace(r.URL.Query().Get("missing")),
-		})
+		p.TenantID, p.Scope = tid, scope
+		page, err := a.Queries.ListReceivables.Handle(r.Context(), p)
 		if errors.Is(err, query.ErrInvalidMissingFilter) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidMissingFilter, "missing must be bill_number")
 			return
@@ -98,7 +90,7 @@ func handleListReceivables(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list receivables", err)
 			return
 		}
-		out := ListReceivablesResponse{Items: make([]ReceivableDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListReceivablesResponse{Items: make([]ReceivableDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, receivableToDto(v))
 		}

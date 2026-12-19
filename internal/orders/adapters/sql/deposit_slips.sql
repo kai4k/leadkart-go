@@ -50,6 +50,29 @@ AND    (NOT sqlc.arg('has_cursor')::boolean
 ORDER  BY s.created_at DESC, s.id DESC
 LIMIT  sqlc.arg('row_limit');
 
+-- name: ListDepositSlipsFilteredPage :many
+-- ListDepositSlipsPage with its filters (ADR 0089): each is off when NULL and only thins the walk of
+-- idx_orders_deposit_slips_list (a company makes a few slips a day); a number is exact, through UNIQUE (tenant_id,
+-- number_seq). The catch-all arms make a generic plan read the whole company and sort, so the reader plans it custom
+-- (pg.Transactor.JoinTxPgxTenantCustomPlans).
+SELECT s.id, s.number_seq, s.bank_account_id, s.bank_label, s.state, s.deposit_on, s.created_at, s.updated_at,
+       agg.cheque_count, agg.total_paise
+FROM   orders.deposit_slips s
+CROSS  JOIN LATERAL (
+         SELECT count(*)::int AS cheque_count, COALESCE(sum(c.amount_paise), 0)::bigint AS total_paise
+         FROM   orders.deposit_slip_cheques c
+         WHERE  c.tenant_id = s.tenant_id AND c.slip_id = s.id) agg
+WHERE  s.tenant_id = sqlc.arg('tenant_id')
+AND    (sqlc.narg('bank_account_ids')::uuid[] IS NULL OR s.bank_account_id = ANY (sqlc.narg('bank_account_ids')::uuid[]))
+AND    (sqlc.narg('states')::text[] IS NULL OR s.state = ANY (sqlc.narg('states')::text[]))
+AND    (sqlc.narg('created_from')::timestamptz IS NULL OR s.created_at >= sqlc.narg('created_from')::timestamptz)
+AND    (sqlc.narg('created_to')::timestamptz IS NULL OR s.created_at < sqlc.narg('created_to')::timestamptz)
+AND    (sqlc.narg('number_seq')::bigint IS NULL OR s.number_seq = sqlc.narg('number_seq')::bigint)
+AND    (NOT sqlc.arg('has_cursor')::boolean
+        OR (s.created_at, s.id) < (sqlc.arg('cursor_created_at')::timestamptz, sqlc.arg('cursor_id')::uuid))
+ORDER  BY s.created_at DESC, s.id DESC
+LIMIT  sqlc.arg('row_limit');
+
 -- name: InsertDepositSlipCheque :exec
 INSERT INTO orders.deposit_slip_cheques (tenant_id, slip_id, cheque_id, amount_paise, draft, created_by_membership_id)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('slip_id'), sqlc.arg('cheque_id'), sqlc.arg('amount_paise'), sqlc.arg('draft'), sqlc.arg('created_by'));

@@ -15,6 +15,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -78,6 +80,25 @@ const minDigits = 4
 // Format renders the display number of the seq-th document of kind: QT-0935, SO-12345.
 func Format(k Kind, seq int64) string {
 	return fmt.Sprintf("%s-%0*d", k.Prefix(), minDigits, seq)
+}
+
+// maxParsedDigits bounds the digits [Parse] reads, far past any counter a company reaches.
+const maxParsedDigits = 12
+
+// Parse reads a typed document number of kind: SO-1042, so-1042, 1042. ok is false when text is not that shape.
+func Parse(k Kind, text string) (seq int64, ok bool) {
+	s := strings.TrimSpace(text)
+	if p := k.Prefix(); p != "" && len(s) >= len(p) && strings.EqualFold(s[:len(p)], p) {
+		s = strings.TrimPrefix(s[len(p):], "-")
+	}
+	if s == "" || len(s) > maxParsedDigits || strings.TrimLeft(s, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // Allocator hands out the next number of a (company, kind) counter. The adapter increments the row

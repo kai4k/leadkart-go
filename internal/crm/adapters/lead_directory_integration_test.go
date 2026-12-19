@@ -196,6 +196,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	scoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameAssignedTo")
 	phone := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhone")
 	phoneScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhoneAssignedTo")
+	gstin := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByGSTIN")
+	gstinScoped := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByGSTINAssignedTo")
 	namePool := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByNameUnassigned")
 	phonePool := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "SearchLeadIDsByPhoneUnassigned")
 	// who holds leads (the sales targets' people): one probe per member of an index that starts
@@ -263,6 +265,8 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		{"phone search, exact", phone, phone.Args(t, []any{tenantID}, map[string]any{"digits": "9700001234", "row_limit": 2001}), []string{"idx_crm_leads_tenant_phone_key"}, nil},
 		{"phone search, prefix", phone, phone.Args(t, []any{tenantID}, map[string]any{"digits": "97000", "row_limit": 2001}), []string{"idx_crm_leads_tenant_phone_key"}, nil},
 		{"phone search, team scope", phoneScoped, phoneScoped.Args(t, nil, map[string]any{"tenant_id": tenantID, "assignees": team, "digits": "97000", "row_limit": 2001}), []string{"idx_crm_leads_tenant_assignee_phone_key"}, perMemberOn("idx_crm_leads_tenant_assignee_phone_key", true)},
+		{"gstin search", gstin, gstin.Args(t, nil, map[string]any{"tenant_id": tenantID, "gstin": "23ABCDE1234F1Z5", "row_limit": 501}), []string{"idx_crm_leads_tenant_gstin_key"}, nil},
+		{"gstin search, team scope", gstinScoped, gstinScoped.Args(t, nil, map[string]any{"tenant_id": tenantID, "assignees": team, "gstin": "23ABCDE1234F1Z5", "row_limit": 501}), []string{"idx_crm_leads_tenant_gstin_key"}, nil},
 		{"search, the pool", namePool, namePool.Args(t, nil, map[string]any{"tenant_id": tenantID, "name_prefix": "Pool A", "row_limit": 2001}), []string{"idx_crm_leads_pool_name_key_id"}, nil},
 		{"phone search, the pool", phonePool, phonePool.Args(t, nil, map[string]any{"tenant_id": tenantID, "digits": "96000", "row_limit": 2001}), []string{"idx_crm_leads_pool_phone_key"}, nil},
 		{"lead owners of a team", owners, owners.Args(t, nil, map[string]any{"tenant_id": tenantID, "member_ids": team}), byAssignee, nil},
@@ -330,6 +334,17 @@ func TestLeadDirectory_PhoneSearch(t *testing.T) {
 	scoped, err := dir.SearchByPhoneAssignedTo(tctx, tenancy.ID(tid), "98765", []string{rep}, 10)
 	require.NoError(t, err)
 	require.Equal(t, []string{mine.String()}, scoped, "inside the rep's scope only")
+
+	byGSTIN, err := dir.SearchByGSTIN(tctx, tenancy.ID(tid), "23ABCDE1234F1Z5", 10)
+	require.NoError(t, err)
+	require.Len(t, byGSTIN, 2, "mine and the other lead of the company, never the other company's")
+	require.NotContains(t, byGSTIN, foreign.String())
+	byGSTIN, err = dir.SearchByGSTINAssignedTo(tctx, tenancy.ID(tid), "23ABCDE1234F1Z5", []string{rep}, 10)
+	require.NoError(t, err)
+	require.Equal(t, []string{mine.String()}, byGSTIN, "inside the rep's scope only")
+	none, err := dir.SearchByGSTIN(tctx, tenancy.ID(tid), "", 10)
+	require.NoError(t, err)
+	require.Empty(t, none, "blank finds nothing")
 
 }
 

@@ -35,42 +35,51 @@ func parseApprovalID(w http.ResponseWriter, r *http.Request) (approval.ID, bool)
 	return approval.ID(id), true
 }
 
-// mapApproval answers a refusal of an approval write (err is never nil).
-func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
-	type answer struct {
-		status int
-		code   string
-	}
+type approvalAnswer struct {
+	status int
+	code   string
+}
+
+// approvalRefusalOf is the answer of a refused approval write, when err is one.
+func approvalRefusalOf(err error) (approvalAnswer, bool) {
 	for _, c := range []struct {
 		target error
-		answer answer
+		answer approvalAnswer
 	}{
-		{approval.ErrNotFound, answer{http.StatusNotFound, errCodeApprovalNotFound}},
-		{approval.ErrWithinLimit, answer{http.StatusConflict, errCodeWithinLimit}},
-		{approval.ErrAlreadyPending, answer{http.StatusConflict, errCodeApprovalPending}},
-		{approval.ErrAlreadyApproved, answer{http.StatusConflict, errCodeAlreadyApproved}},
-		{approval.ErrInvalidTransition, answer{http.StatusConflict, errCodeInvalidTransition}},
-		{approval.ErrSelfDecision, answer{http.StatusForbidden, errCodeSelfDecision}},
-		{approval.ErrNotSenior, answer{http.StatusForbidden, errCodeNotSenior}},
-		{approval.ErrNotAbove, answer{http.StatusNotFound, errCodeApprovalNotFound}},
-		{approval.ErrNotPermitted, answer{http.StatusForbidden, errCodeNotPermitted}},
-		{approval.ErrOverDeciderLimit, answer{http.StatusForbidden, errCodeOverDeciderLimit}},
-		{approval.ErrImpersonation, answer{http.StatusForbidden, errCodeImpersonationNoAct}},
-		{approval.ErrNotRequester, answer{http.StatusForbidden, errCodeNotRequester}},
-		{writeoff.ErrExceedsOutstanding, answer{http.StatusUnprocessableEntity, errCodeExceedsOutstanding}},
-		{writeoff.ErrTooMany, answer{http.StatusUnprocessableEntity, errCodeWriteOffLimitReached}},
-		{command.ErrInvoiceNotFound, answer{http.StatusConflict, errCodeNoInvoice}},
-		{receivable.ErrOpening, answer{http.StatusConflict, errCodeReceivableOpening}},
-		{command.ErrWriteOffOutlived, answer{http.StatusConflict, errCodeWriteOffOutlived}},
-		{quotation.ErrNotFound, answer{http.StatusNotFound, errCodeQuotationNotFound}},
-		{quotation.ErrInvalidTransition, answer{http.StatusConflict, errCodeInvalidTransition}},
-		{approval.ErrInvalid, answer{http.StatusUnprocessableEntity, errCodeApprovalInvalid}},
-		{writeoff.ErrInvalid, answer{http.StatusUnprocessableEntity, errCodeWriteOffInvalid}},
+		{approval.ErrNotFound, approvalAnswer{http.StatusNotFound, errCodeApprovalNotFound}},
+		{approval.ErrWithinLimit, approvalAnswer{http.StatusConflict, errCodeWithinLimit}},
+		{approval.ErrAlreadyPending, approvalAnswer{http.StatusConflict, errCodeApprovalPending}},
+		{approval.ErrAlreadyApproved, approvalAnswer{http.StatusConflict, errCodeAlreadyApproved}},
+		{approval.ErrInvalidTransition, approvalAnswer{http.StatusConflict, errCodeInvalidTransition}},
+		{approval.ErrSelfDecision, approvalAnswer{http.StatusForbidden, errCodeSelfDecision}},
+		{approval.ErrNotSenior, approvalAnswer{http.StatusForbidden, errCodeNotSenior}},
+		{approval.ErrNotAbove, approvalAnswer{http.StatusNotFound, errCodeApprovalNotFound}},
+		{approval.ErrNotPermitted, approvalAnswer{http.StatusForbidden, errCodeNotPermitted}},
+		{approval.ErrOverDeciderLimit, approvalAnswer{http.StatusForbidden, errCodeOverDeciderLimit}},
+		{approval.ErrImpersonation, approvalAnswer{http.StatusForbidden, errCodeImpersonationNoAct}},
+		{approval.ErrNotRequester, approvalAnswer{http.StatusForbidden, errCodeNotRequester}},
+		{writeoff.ErrExceedsOutstanding, approvalAnswer{http.StatusUnprocessableEntity, errCodeExceedsOutstanding}},
+		{writeoff.ErrTooMany, approvalAnswer{http.StatusUnprocessableEntity, errCodeWriteOffLimitReached}},
+		{command.ErrInvoiceNotFound, approvalAnswer{http.StatusConflict, errCodeNoInvoice}},
+		{receivable.ErrOpening, approvalAnswer{http.StatusConflict, errCodeReceivableOpening}},
+		{command.ErrWriteOffOutlived, approvalAnswer{http.StatusConflict, errCodeWriteOffOutlived}},
+		{quotation.ErrNotFound, approvalAnswer{http.StatusNotFound, errCodeQuotationNotFound}},
+		{quotation.ErrInvalidTransition, approvalAnswer{http.StatusConflict, errCodeInvalidTransition}},
+		{approval.ErrInvalid, approvalAnswer{http.StatusUnprocessableEntity, errCodeApprovalInvalid}},
+		{writeoff.ErrInvalid, approvalAnswer{http.StatusUnprocessableEntity, errCodeWriteOffInvalid}},
 	} {
 		if errors.Is(err, c.target) {
-			httpanswer.WriteProblem(w, c.answer.status, c.answer.code, err.Error())
-			return
+			return c.answer, true
 		}
+	}
+	return approvalAnswer{}, false
+}
+
+// mapApproval answers a refusal of an approval write (err is never nil).
+func mapApproval(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
+	if a, ok := approvalRefusalOf(err); ok {
+		httpanswer.WriteProblem(w, a.status, a.code, err.Error())
+		return
 	}
 	if errors.Is(err, textlimit.ErrInvalid) {
 		te, _ := textlimit.Of(err)
@@ -204,23 +213,17 @@ func handleListApprovals(log *slog.Logger, a app.Application) http.Handler {
 			}
 			kind = k
 		}
-		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(query.ApprovalsList(box), tid))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return
-		}
-		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		list, ok := parseApprovalList(w, r, log, pagination.BindTenant(query.ApprovalsList(box), tid))
 		if !ok {
 			return
 		}
-		page, err := a.Queries.ListApprovals.Handle(r.Context(), query.ListApprovalsQuery{
-			TenantID: tid, Caller: CallerOf(r), Box: box, Kind: kind, Cursor: cursor, PageSize: size,
-		})
+		list.TenantID, list.Caller, list.Box, list.Kind = tid, CallerOf(r), box, kind
+		page, err := a.Queries.ListApprovals.Handle(r.Context(), list)
 		if err != nil {
 			internal(w, log, r, "list approvals", err)
 			return
 		}
-		out := ListApprovalsResponse{Items: make([]ApprovalDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListApprovalsResponse{Items: make([]ApprovalDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: list.Sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, approvalToDto(v))
 		}

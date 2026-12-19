@@ -411,6 +411,15 @@ func (r *CustomerAccountRepository) ListAccounts(ctx context.Context, tenantID t
 		CursorDueOn: pgconv.PgDate(customersFirstDue), CursorID: pgconv.PgUUID(uuid.Nil),
 		RowLimit: int32(limit), //nolint:gosec // a clamped page size + 1 (at most 201)
 	}
+	if f.Hold != "" {
+		params.Hold = &f.Hold
+	}
+	if f.HasOverdue {
+		params.HasOverdue = &f.HasOverdue
+	}
+	if f.OverLimit {
+		params.OverLimit, params.DefaultLimitPaise = &f.OverLimit, &f.DefaultLimitPaise
+	}
 	if cursor.ID != "" {
 		params.CursorDueOn = pgconv.PgDate(cursor.SortValue)
 		if params.CursorID, err = parseUUID("cursor id", cursor.ID); err != nil {

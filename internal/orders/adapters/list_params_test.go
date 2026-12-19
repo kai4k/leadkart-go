@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -23,29 +24,30 @@ func TestListPageParams_BindEveryFilterField(t *testing.T) {
 	tid := tenant.ID(uuid.NewString())
 	// the handler resolves the customer name to lead ids: it reaches the statement as RestrictToLeads + LeadIDs
 	carriedByLeadIDs := map[string]bool{"Customer": true}
+	amount := listquery.Sort{Key: "amount", Dir: listquery.Asc}
 	t.Run("orders", func(t *testing.T) {
 		t.Parallel()
 		requireEveryFieldBinds(t, func(f query.OrderListFilter) (any, error) {
 			return adapters.ListPageParams(tid, f, pagination.Cursor{}, 51)
-		}, carriedByLeadIDs)
+		}, carriedByLeadIDs, amount)
 	})
 	t.Run("quotations", func(t *testing.T) {
 		t.Parallel()
 		requireEveryFieldBinds(t, func(f query.QuotationListFilter) (any, error) {
 			return adapters.QuotationPageParams(tid, f, pagination.Cursor{}, 51)
-		}, carriedByLeadIDs)
+		}, carriedByLeadIDs, amount)
 	})
 	t.Run("receivables", func(t *testing.T) {
 		t.Parallel()
 		requireEveryFieldBinds(t, func(f query.ReceivableFilter) (any, error) {
 			return adapters.ReceivablesPageParams(tid, f, pagination.Cursor{}, 51)
-		}, nil)
+		}, nil, listquery.Sort{Key: query.ReceivableSortOutstanding, Dir: listquery.Asc})
 	})
 }
 
 // requireEveryFieldBinds sets each field of the filter F in turn (the others at their zero value) and
-// requires the bound parameters to differ from those of the empty filter.
-func requireEveryFieldBinds[F any](t *testing.T, build func(F) (any, error), carried map[string]bool) {
+// requires the bound parameters to differ from those of the empty filter. sortSample is a sort the list offers.
+func requireEveryFieldBinds[F any](t *testing.T, build func(F) (any, error), carried map[string]bool, sortSample listquery.Sort) {
 	t.Helper()
 	var empty F
 	base, err := build(empty)
@@ -62,6 +64,10 @@ func requireEveryFieldBinds[F any](t *testing.T, build func(F) (any, error), car
 		var f F
 		v := reflect.ValueOf(&f).Elem().Field(i)
 		switch v.Interface().(type) {
+		case *int64:
+			v.Set(reflect.ValueOf(new(int64(7))))
+		case listquery.Sort:
+			v.Set(reflect.ValueOf(sortSample))
 		case string:
 			v.SetString(uuid.NewString())
 		case bool:

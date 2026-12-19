@@ -78,6 +78,7 @@ type ListCustomerAccountsResponse struct {
 	Items      []CustomerAccountRowDto `json:"items"`
 	HasMore    bool                    `json:"has_more"`
 	NextCursor string                  `json:"next_cursor"`
+	Sort       string                  `json:"sort"`
 }
 
 // SetCustomerAccountRequest is the body of PUT /orders/customer-accounts/{leadId}: the whole new
@@ -111,13 +112,7 @@ func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handle
 		if !ok {
 			return
 		}
-		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListOrdersCustomerAccounts, tid))
-		if err != nil {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCursor, "invalid cursor")
-			return
-		}
-		size, ok := httpanswer.PageSize(w, q.Get("page_size"))
+		list, ok := parseCustomerAccountList(w, r, log, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, tid))
 		if !ok {
 			return
 		}
@@ -126,12 +121,17 @@ func handleListCustomerAccounts(log *slog.Logger, a app.Application) http.Handle
 			internal(w, log, r, "list customer accounts: resolve scope", err)
 			return
 		}
-		page, err := a.Queries.ListCustomerAccounts.Handle(r.Context(), query.ListCustomerAccountsQuery{TenantID: tid, Cursor: cursor, PageSize: size, Scope: scope})
+		list.TenantID, list.Scope = tid, scope
+		page, err := a.Queries.ListCustomerAccounts.Handle(r.Context(), list)
 		if err != nil {
+			if errors.Is(err, query.ErrCustomerSearchTooBroad) {
+				httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "too many customers match: type more")
+				return
+			}
 			internal(w, log, r, "list customer accounts", err)
 			return
 		}
-		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListCustomerAccountsResponse{Items: make([]CustomerAccountRowDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: query.CustomerAccountSort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, CustomerAccountRowDto{
 				CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, OutstandingPaise: v.OutstandingPaise, CreditToApplyPaise: v.CreditToApplyPaise,

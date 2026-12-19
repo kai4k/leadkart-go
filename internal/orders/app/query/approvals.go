@@ -7,10 +7,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -29,6 +31,12 @@ var ErrApprovalNotFound = errors.New("orders query: approval request not found")
 type MemberNameReader interface {
 	MemberNames(ctx context.Context, tenantID tenancy.ID, membershipIDs []string) (map[string]string, error)
 }
+
+// The approval list's sorts (ADR 0089): the longest-waiting first is the default.
+var (
+	ApprovalSortOldest = listquery.Sort{Key: "created", Dir: listquery.Asc}
+	ApprovalSortNewest = listquery.Sort{Key: "created", Dir: listquery.Desc}
+)
 
 // Boxes of the approvals list.
 const (
@@ -163,9 +171,15 @@ type ListApprovalsQuery struct {
 	Kind     approval.Kind
 	Cursor   pagination.Cursor
 	PageSize int
+	// Sort is [ApprovalSortOldest] (the zero value too) or [ApprovalSortNewest].
+	Sort listquery.Sort
+	// Requesters keeps only the requests these members made; nil = whoever the box shows.
+	Requesters []string
+	// Created is the asked-on filter in business days.
+	Created PlacedDays
 }
 
-// List returns one keyset page, newest first. A to_decide box of a kind the caller may decide
+// List returns one keyset page in the asked order. A to_decide box of a kind the caller may decide
 // nothing of is an empty page. The caller's own box needs no walk of the reporting tree: every row
 // is their own request.
 func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (pagination.Page[ApprovalView], error) {
@@ -188,20 +202,75 @@ func (h ApprovalReads) list(ctx context.Context, q ListApprovalsQuery) (paginati
 			return pagination.Page[ApprovalView]{Items: []ApprovalView{}}, nil
 		}
 	}
+	if !narrowRequesters(&f, q.Requesters) {
+		return pagination.Page[ApprovalView]{Items: []ApprovalView{}}, nil
+	}
+	from, to, err := placedRange(ctx, h.policyRd, q.TenantID, q.Created)
+	if err != nil {
+		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
+	}
+	sort := q.Sort
+	if sort != ApprovalSortNewest {
+		sort = ApprovalSortOldest
+	}
+	f.Ascending = sort == ApprovalSortOldest
 	size := pagination.ClampPageSize(q.PageSize)
 	f.Limit = size + 1
-	f.BeforeCreatedAt, f.BeforeID = q.Cursor.SortValue, approval.ID(q.Cursor.ID)
+	f.CursorCreatedAt, f.CursorID = q.Cursor.SortValue, approval.ID(q.Cursor.ID)
+	startAtDays(&f, from, to)
 	rows, err := h.approvals.ListByFilter(ctx, q.TenantID, f)
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
 	}
+	rows = endAtDays(rows, f.Ascending, from, to)
 	views, err := h.views(ctx, q.TenantID, facts, rows)
 	if err != nil {
 		return pagination.Page[ApprovalView]{}, fmt.Errorf("orders list_approvals: %w", err)
 	}
 	return pagination.BuildPage(views, size, pagination.BindTenant(ApprovalsList(q.Box), q.TenantID), func(v ApprovalView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+		return pagination.Cursor{Key: sort.String(), SortValue: v.CreatedAt, ID: v.ID}
 	})
+}
+
+// narrowRequesters applies the requester filter to the box: the caller's own box holds only their requests, the decide
+// box narrows its subtree bound. False = nothing can match.
+func narrowRequesters(f *approval.ListFilter, asked []string) bool {
+	if len(asked) == 0 {
+		return true
+	}
+	if f.Mine {
+		return slices.Contains(asked, f.Caller.String())
+	}
+	bounded := f.Requesters != nil
+	keep := []membership.ID{}
+	for _, raw := range asked {
+		if id := membership.ID(raw); !bounded || slices.Contains(f.Requesters, id) {
+			keep = append(keep, id)
+		}
+	}
+	f.Requesters = keep
+	return len(keep) > 0
+}
+
+// startAtDays moves the keyset to the near end of the asked days, so the index seek starts there.
+func startAtDays(f *approval.ListFilter, from, to *time.Time) {
+	first := f.CursorID == ""
+	switch {
+	case f.Ascending && from != nil && (first || f.CursorCreatedAt.Before(*from)):
+		f.CursorCreatedAt, f.CursorID = *from, approval.ID(uuid.Nil.String())
+	case !f.Ascending && to != nil && (first || !f.CursorCreatedAt.Before(*to)):
+		f.CursorCreatedAt, f.CursorID = *to, approval.ID(uuid.Nil.String())
+	}
+}
+
+// endAtDays cuts the page at the far end of the asked days: the rows are in created order, so every later one is out too.
+func endAtDays(rows []*approval.Request, ascending bool, from, to *time.Time) []*approval.Request {
+	for i, r := range rows {
+		if (ascending && to != nil && !r.CreatedAt().Before(*to)) || (!ascending && from != nil && r.CreatedAt().Before(*from)) {
+			return rows[:i]
+		}
+	}
+	return rows
 }
 
 // GetApprovalQuery selects one request.

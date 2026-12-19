@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,6 +15,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -64,24 +66,8 @@ func parseListParams(w http.ResponseWriter, r *http.Request, bind pagination.Bin
 		}
 		p.state = s
 	}
-	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
-		id, ok := authn.CanonicalID(raw)
-		if !ok {
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
-			return p, false
-		}
-		p.customerLeadID = id
-	}
-	if raw := strings.TrimSpace(q.Get("customer")); raw != "" {
-		switch n := utf8.RuneCountInString(raw); {
-		case n < minCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
-			return p, false
-		case n > maxCustomerQueryChars:
-			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
-			return p, false
-		}
-		p.customer = raw
+	if p.customerLeadID, p.customer, ok = parseCustomerFilters(w, q); !ok {
+		return p, false
 	}
 	if raw := strings.TrimSpace(q.Get("placed_from")); raw != "" {
 		d, perr := time.Parse(dateLayout, raw)
@@ -113,13 +99,12 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersOrders, effTenant), func(s string) bool { return order.State(s).IsValid() })
+		p, ok := parseSalesList(w, r, log, ordersSpec, documentnumber.KindSalesOrder, pagination.BindTenant(ordersSpec.Key, effTenant), func(s string) bool { return order.State(s).IsValid() })
 		if !ok {
 			return
 		}
-		stock := r.URL.Query().Get("stock")
-		if stock != "" && stock != string(order.StockShort) {
-			httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidFilter, map[string][]string{"stock": {"not_allowed"}})
+		filter, ok := parseOrderFlags(w, r, log)
+		if !ok {
 			return
 		}
 		scope, err := orderScope(r.Context(), a)
@@ -127,13 +112,16 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list orders: resolve scope", err)
 			return
 		}
+		filter.Statuses, filter.Sort, filter.CustomerLeadID, filter.Customer = p.statuses, p.sort, p.customerLeadID, p.customer
+		filter.AmountMin, filter.AmountMax, filter.NumberSeq = p.amount.Min, p.amount.Max, p.numberSeq
 		page, err := a.Queries.ListOrdersPage.Handle(r.Context(), query.ListOrdersPageQuery{
 			TenantID: tenant.ID(effTenant),
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter:   query.OrderListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer, StockShort: stock != ""},
-			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
+			Filter:   filter,
+			Owners:   p.owners,
+			Placed:   query.PlacedDays{From: p.placed.From, To: p.placed.To},
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
@@ -143,12 +131,35 @@ func handleListOrders(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list orders", err)
 			return
 		}
-		out := ListOrdersResponse{Items: make([]OrderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListOrdersResponse{Items: make([]OrderDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, orderToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// parseOrderFlags reads the order list's own parameters (stock, invoiced, dispatched) into its filter.
+func parseOrderFlags(w http.ResponseWriter, r *http.Request, log *slog.Logger) (query.OrderListFilter, bool) {
+	var f query.OrderListFilter
+	q := r.URL.Query()
+	stock := q.Get("stock")
+	if stock != "" && stock != string(order.StockShort) {
+		httpanswer.WriteFieldErrors(w, http.StatusBadRequest, errCodeInvalidFilter, map[string][]string{"stock": {"not_allowed"}})
+		return f, false
+	}
+	f.StockShort = stock != ""
+	for key, into := range map[string]*bool{"invoiced": &f.Invoiced, "dispatched": &f.Dispatched} {
+		on, err := ordersSpec.Flag(q, key)
+		if err != nil {
+			if !httpanswer.ListQueryProblem(w, err) {
+				internal(w, log, r, "list orders: "+key, err)
+			}
+			return f, false
+		}
+		*into = on
+	}
+	return f, true
 }
 
 func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
@@ -158,8 +169,15 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersQuotations, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
+		p, ok := parseSalesList(w, r, log, quotationsSpec, documentnumber.KindQuotation, pagination.BindTenant(quotationsSpec.Key, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
 		if !ok {
+			return
+		}
+		needsApproval, err := quotationsSpec.Flag(r.URL.Query(), "needs_approval")
+		if err != nil {
+			if !httpanswer.ListQueryProblem(w, err) {
+				internal(w, log, r, "list quotations: needs_approval", err)
+			}
 			return
 		}
 		scope, err := quotationScope(r.Context(), a)
@@ -172,8 +190,12 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter:   query.QuotationListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
-			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
+			Filter: query.QuotationListFilter{
+				Statuses: p.statuses, Sort: p.sort, CustomerLeadID: p.customerLeadID, Customer: p.customer,
+				AmountMin: p.amount.Min, AmountMax: p.amount.Max, NumberSeq: p.numberSeq, NeedsApproval: needsApproval,
+			},
+			Placed: query.PlacedDays{From: p.placed.From, To: p.placed.To},
+			Owners: p.owners,
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
@@ -183,10 +205,37 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list quotations", err)
 			return
 		}
-		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, quotationToDto(v))
 		}
 		httpanswer.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// parseCustomerFilters reads `customer_lead_id` (a canonical id) and `customer` (a name, 3 to 100 characters).
+func parseCustomerFilters(w http.ResponseWriter, q url.Values) (leadID, customer string, ok bool) {
+	if raw := strings.TrimSpace(q.Get("customer_lead_id")); raw != "" {
+		if leadID, ok = authn.CanonicalID(raw); !ok {
+			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidCustomerLead, "customer_lead_id must be a UUID")
+			return "", "", false
+		}
+	}
+	customer, ok = parseCustomerName(w, q)
+	return leadID, customer, ok
+}
+
+// parseCustomerName reads the `customer` name search; "" when none is typed.
+func parseCustomerName(w http.ResponseWriter, q url.Values) (string, bool) {
+	raw := strings.TrimSpace(q.Get("customer"))
+	switch n := utf8.RuneCountInString(raw); {
+	case n == 0:
+	case n < minCustomerQueryChars:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooShort, "customer must be at least 3 characters")
+		return "", false
+	case n > maxCustomerQueryChars:
+		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooLong, "customer must be at most 100 characters")
+		return "", false
+	}
+	return raw, true
 }

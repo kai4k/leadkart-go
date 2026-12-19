@@ -43,7 +43,7 @@ func TestListChequesPage_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
 	page, err := h.Handle(t.Context(), query.ListChequesPageQuery{TenantID: recTenant, Scope: leadscope.All(), PageSize: 1})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCheques, recTenant))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCheques, recTenant), "cheque_date:asc", pagination.ValueTime)
 }
 
 func TestListReceivablesPage_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
@@ -53,17 +53,17 @@ func TestListReceivablesPage_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T)
 	page, err := h.Handle(t.Context(), query.ListReceivablesPageQuery{TenantID: recTenant, Scope: leadscope.All(), PageSize: 1})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersReceivables, recTenant))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersReceivables, recTenant), "due:asc", pagination.ValueTime)
 }
 
 func TestListCustomerAccounts_TheCursorItIssuesOpensUnderItsOwnList(t *testing.T) {
 	t.Parallel()
-	rows := &accountsListFake{rows: []query.CustomerAccountRow{{CustomerLeadID: uuid.NewString(), OutstandingPaise: 500}, {CustomerLeadID: uuid.NewString(), OutstandingPaise: 400}}}
+	rows := &accountsListFake{rows: []query.CustomerAccountRow{{CustomerLeadID: uuid.NewString(), OutstandingPaise: 500, SortDueOn: receiptsClock}, {CustomerLeadID: uuid.NewString(), OutstandingPaise: 400, SortDueOn: receiptsClock}}}
 	h := query.NewListCustomerAccountsHandler(rows, &leadsFake{}, query.WithPolicy(fixedPolicy{offset: 330}))
 	page, err := h.Handle(t.Context(), query.ListCustomerAccountsQuery{TenantID: scopeTenant, PageSize: 1, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.True(t, page.HasMore)
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, scopeTenant))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersCustomerAccounts, scopeTenant), "oldest_due:asc", pagination.ValueTime)
 }
 
 type twoWriteOffs struct{ order *order.Order }
