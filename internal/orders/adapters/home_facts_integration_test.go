@@ -46,7 +46,9 @@ func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.
 	ref := storedToken(t, tid, o.ID())
 	require.NoError(t, repo.UpdateByID(tenancy.WithID(t.Context(), tenancy.ID(tid.String())), tid, o.ID(), func(loaded *order.Order) (bool, error) {
 		token := func(by membership.ID, at time.Time) error { return loaded.RecordToken(ref, by, at) }
-		confirm := func(by membership.ID, at time.Time) error { return loaded.Confirm(by, at, uuid.NewString()) }
+		confirm := func(by membership.ID, at time.Time) error {
+			return loaded.Confirm(order.ConfirmInput{Actor: by, Now: at, ReservationRequestID: uuid.NewString()})
+		}
 		for _, step := range []func(membership.ID, time.Time) error{token, confirm, loaded.MarkPacked} {
 			if err := step(actor, at); err != nil {
 				return false, err

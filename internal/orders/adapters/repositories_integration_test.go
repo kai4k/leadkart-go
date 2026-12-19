@@ -330,3 +330,30 @@ func TestPaymentRepository_RefusesAPaymentForAnUnknownOrder(t *testing.T) {
 	_, err = repo.GetByID(ctx, tid, p.ID())
 	require.ErrorIs(t, err, payment.ErrNotFound)
 }
+
+// The advance judged at confirm and its waiver survive the store, and an unconfirmed order carries none.
+func TestOrderRepository_RoundTripsTheAdvance(t *testing.T) {
+	repo := adapters.NewOrderRepository(ordersPool(t), pg.NewTransactor(ordersPool(t)))
+	tid := tenant.ID(uuid.NewString())
+	actor := membership.ID(uuid.NewString())
+	o := newApprovedOrder(t, repo, tid, actor)
+
+	got, err := repo.GetByID(t.Context(), tid, o.ID())
+	require.NoError(t, err)
+	require.Nil(t, got.AdvanceRequiredPaise())
+	require.False(t, got.AdvanceWaived())
+
+	err = repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
+		if oerr := ord.RecordCreditOverride(actor, "trusted stockist", nowUTC()); oerr != nil {
+			return false, oerr
+		}
+		return true, ord.Confirm(order.ConfirmInput{Actor: actor, Now: nowUTC(), ReservationRequestID: uuid.NewString(), AdvanceRequiredPaise: 25000, Waive: true})
+	})
+	require.NoError(t, err)
+
+	got, err = repo.GetByID(t.Context(), tid, o.ID())
+	require.NoError(t, err)
+	require.NotNil(t, got.AdvanceRequiredPaise())
+	require.Equal(t, int64(25000), *got.AdvanceRequiredPaise())
+	require.True(t, got.AdvanceWaived())
+}

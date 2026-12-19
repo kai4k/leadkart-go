@@ -38,7 +38,9 @@ func invoicedOrderIn(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, o.ID(), func(ord *order.Order) (bool, error) {
 		for _, step := range []func() error{
 			func() error { return ord.RecordToken(ref, actor, nowUTC()) },
-			func() error { return ord.Confirm(actor, nowUTC(), uuid.NewString()) },
+			func() error {
+				return ord.Confirm(order.ConfirmInput{Actor: actor, Now: nowUTC(), ReservationRequestID: uuid.NewString()})
+			},
 			func() error { return ord.MarkPacked(actor, nowUTC()) },
 			func() error { return ord.AttachInvoice(uuid.NewString(), actor, nowUTC()) },
 		} {

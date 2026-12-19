@@ -141,7 +141,7 @@ func (b moneyBooks) tokenPaid(o *order.Order) error {
 	return o.RecordToken(storedToken(b.t, b.tid, o.ID()), b.actor, nowUTC())
 }
 func (b moneyBooks) confirmed(o *order.Order) error {
-	return o.Confirm(b.actor, nowUTC(), uuid.NewString())
+	return o.Confirm(order.ConfirmInput{Actor: b.actor, Now: nowUTC(), ReservationRequestID: uuid.NewString()})
 }
 func (b moneyBooks) packed(o *order.Order) error { return o.MarkPacked(b.actor, nowUTC()) }
 

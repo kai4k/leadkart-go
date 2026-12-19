@@ -41,7 +41,7 @@ func invoicedOrder(t *testing.T, repo *ordertest.FakeRepository, tid tenant.ID, 
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: uuid.NewString()}, actor, now()))
-	require.NoError(t, o.Confirm(actor, now(), uuid.NewString()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: now(), ReservationRequestID: uuid.NewString()}))
 	require.NoError(t, o.MarkPacked(actor, now()))
 	require.NoError(t, o.AttachInvoice("inv-1", actor, now()))
 	o.PullEvents()

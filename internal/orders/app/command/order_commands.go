@@ -109,6 +109,10 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 			if pending, _ := o.StockReleasePending(); pending != "" {
 				return false, fmt.Errorf("confirm: %w", order.ErrStockReleasePending)
 			}
+			// A confirm straight from quotation approved (a credit sale) is not offered yet: it still needs the token.
+			if o.State() == order.StateQuotationApproved {
+				return false, fmt.Errorf("confirm: %w", order.ErrInvalidTransition)
+			}
 			if o.State() == order.StateTokenPaid {
 				warnings, err := h.creditGate(ctx, cmd, o, now)
 				if err != nil {
@@ -116,7 +120,7 @@ func (h ConfirmOrderHandler) Handle(ctx context.Context, cmd ConfirmOrderCommand
 				}
 				result.CreditWarnings = warnings
 			}
-			if err := o.Confirm(cmd.ConfirmedByMembership, now, h.newRequestID()); err != nil {
+			if err := o.Confirm(order.ConfirmInput{Actor: cmd.ConfirmedByMembership, Now: now, ReservationRequestID: h.newRequestID()}); err != nil {
 				return false, fmt.Errorf("confirm: %w", err)
 			}
 			var err error

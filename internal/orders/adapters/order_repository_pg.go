@@ -289,6 +289,8 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		StockReleaseReservationRequestID:   pgUUIDFromStringOrNull(ask.ReservationRequestID),
 		StockReleaseReopenedAt:             pgconv.PgTimestampPtr(askAt),
 		StockReleaseReopenedByMembershipID: pgUUIDFromStringOrNull(ask.By.String()),
+		AdvanceRequiredPaise:               o.AdvanceRequiredPaise(),
+		AdvanceWaived:                      o.AdvanceWaived(),
 	}, nil
 }
 
@@ -396,6 +398,8 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		CreditOverrideReason:  strFromPtr(row.CreditOverrideReason),
 		CreditOverrideAt:      pgconv.TimePtrFromPg(row.CreditOverrideAt),
 		TokenRef:              tokenRefFromPg(row.TokenReceiptID, row.TokenPaymentID),
+		AdvanceRequiredPaise:  row.AdvanceRequiredPaise,
+		AdvanceWaived:         row.AdvanceWaived,
 
 		ReservationRequestID:    stringFromPgUUID(row.ReservationRequestID),
 		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),

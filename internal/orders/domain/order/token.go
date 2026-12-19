@@ -133,6 +133,7 @@ func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor m
 	o.reservationRequestID = ""
 	o.confirmedAt, o.packedAt = nil, nil
 	o.creditTermsDays = nil
+	o.advanceRequiredPaise, o.advanceWaived = nil, false
 	o.creditOverrideBy, o.creditOverrideReason, o.creditOverrideAt = "", "", nil
 	o.recordEvent(ReopenedEvent{
 		OrderID: o.id, TenantID: o.tenantID, PriorState: prior, ReservationRequestID: reserved, ReleaseRequestID: releaseRequestID,

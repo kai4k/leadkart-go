@@ -152,7 +152,7 @@ func TestOrder_ClearToken(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(ref, actor, at))
 	require.False(t, o.ClearToken(ref), "token_paid keeps its token: the person's choice moves it")
-	require.NoError(t, o.Confirm(actor, at, ids.NewV7().String()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}))
 	require.NoError(t, o.MarkPacked(actor, at))
 	require.NoError(t, o.AttachInvoice(ids.NewV7().String(), actor, at))
 	_ = o.PullEvents()

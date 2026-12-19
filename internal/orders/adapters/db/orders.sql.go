@@ -25,7 +25,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  id = $1
 `
@@ -85,6 +86,8 @@ func (q *Queries) GetOrderByID(ctx context.Context, id pgtype.UUID) (OrdersOrder
 		&i.StockReleaseReservationRequestID,
 		&i.StockReleaseReopenedAt,
 		&i.StockReleaseReopenedByMembershipID,
+		&i.AdvanceRequiredPaise,
+		&i.AdvanceWaived,
 	)
 	return i, err
 }
@@ -103,7 +106,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE
@@ -168,6 +172,8 @@ func (q *Queries) GetOrderByIDForUpdate(ctx context.Context, id pgtype.UUID) (Or
 		&i.StockReleaseReservationRequestID,
 		&i.StockReleaseReopenedAt,
 		&i.StockReleaseReopenedByMembershipID,
+		&i.AdvanceRequiredPaise,
+		&i.AdvanceWaived,
 	)
 	return i, err
 }
@@ -186,7 +192,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    id = ANY($2::uuid[])
@@ -260,6 +267,8 @@ func (q *Queries) GetOrdersByIDs(ctx context.Context, arg GetOrdersByIDsParams) 
 			&i.StockReleaseReservationRequestID,
 			&i.StockReleaseReopenedAt,
 			&i.StockReleaseReopenedByMembershipID,
+			&i.AdvanceRequiredPaise,
+			&i.AdvanceWaived,
 		); err != nil {
 			return nil, err
 		}
@@ -422,7 +431,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
@@ -528,6 +538,8 @@ func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) 
 			&i.StockReleaseReservationRequestID,
 			&i.StockReleaseReopenedAt,
 			&i.StockReleaseReopenedByMembershipID,
+			&i.AdvanceRequiredPaise,
+			&i.AdvanceWaived,
 		); err != nil {
 			return nil, err
 		}
@@ -606,7 +618,9 @@ UPDATE orders.orders SET
     stock_release_prior_state                 = $30,
     stock_release_reservation_request_id      = $31,
     stock_release_reopened_at                 = $32,
-    stock_release_reopened_by_membership_id   = $33
+    stock_release_reopened_by_membership_id   = $33,
+    advance_required_paise                    = $34,
+    advance_waived                            = $35
 WHERE id = $1
 `
 
@@ -644,6 +658,8 @@ type UpdateOrderParams struct {
 	StockReleaseReservationRequestID   pgtype.UUID
 	StockReleaseReopenedAt             pgtype.Timestamptz
 	StockReleaseReopenedByMembershipID pgtype.UUID
+	AdvanceRequiredPaise               *int64
+	AdvanceWaived                      bool
 }
 
 // Persists the mutable lifecycle columns. Confirmed items + money totals +
@@ -683,6 +699,8 @@ func (q *Queries) UpdateOrder(ctx context.Context, arg UpdateOrderParams) error 
 		arg.StockReleaseReservationRequestID,
 		arg.StockReleaseReopenedAt,
 		arg.StockReleaseReopenedByMembershipID,
+		arg.AdvanceRequiredPaise,
+		arg.AdvanceWaived,
 	)
 	return err
 }

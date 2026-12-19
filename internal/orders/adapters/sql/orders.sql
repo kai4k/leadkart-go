@@ -33,7 +33,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  id = $1;
 
@@ -52,7 +53,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    id = ANY(sqlc.arg('ids')::uuid[])
@@ -76,7 +78,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  id = $1
 FOR NO KEY UPDATE;
@@ -116,7 +119,9 @@ UPDATE orders.orders SET
     stock_release_prior_state                 = $30,
     stock_release_reservation_request_id      = $31,
     stock_release_reopened_at                 = $32,
-    stock_release_reopened_by_membership_id   = $33
+    stock_release_reopened_by_membership_id   = $33,
+    advance_required_paise                    = $34,
+    advance_waived                            = $35
 WHERE id = $1;
 
 -- name: ListOrderNumbersByIDs :many
@@ -157,7 +162,8 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
        cancelled_by_operator_person_id, cancel_requested_at,
        stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
-       stock_release_reopened_by_membership_id
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived
 FROM   orders.orders
 WHERE  tenant_id = sqlc.arg('tenant_id')
 AND    (sqlc.arg('state')::text = '' OR state = sqlc.arg('state'))
