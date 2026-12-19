@@ -2011,6 +2011,29 @@ A member saves how a list looks and opens it again. Views are `private` or `team
 | `POST /api/v1/saved-views/{viewId}/archivals` | | `204` (creator or company admin; repeating succeeds) |
 | `PUT /api/v1/saved-view-defaults` | `{list_key, view_id}` (`view_id: null` clears) | `200`, the list as the GET answers it |
 
-`payload`: `{v: 1, layout: "list"|"register", sort?: "key:asc|desc", url?: {name: string|string[]}, page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB, no other keys. `sort` must be one the list offers (drop a stale one before saving). `url` takes only the filters the list's operation declares, minus typed text (`q`, `search`, `phone`, `name`, `gstin`, `email`, `docket`, `customer`, `maker`) and minus the member keys, which belong in `page`; other web URL parameters (`view`, `role`, cursors) are refused, and the two web-only lists store no `url`. `page` takes only the member keys the list declares, as lower-case UUIDs. `columns` are at most 64 unique column ids matching `^[A-Za-z][A-Za-z0-9_.-]{0,59}$`. Anything else is `422 invalid_payload`. Keys may come back in another order.
+`payload`: `{v: 1, layout: "list"|"register", sort?: "key:asc|desc", url?: {name: string|string[]}, page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB, no other keys. `sort` must be one the list offers (drop a stale one before saving). `url` takes only the keys and value kinds in the table below; other keys (typed text such as `q`, `search`, `phone`, `name`; free facets such as `city` or `category`; `record_id`; the member keys, which belong in `page`; `view`, `role`, cursors) are refused, as is a value not of its key's kind. The two web-only lists store no `url`. Each array element is checked; a comma-joined string is not split. `page` takes only the member keys the list declares, as lower-case UUIDs. `columns` are at most 64 unique column ids matching `^[A-Za-z][A-Za-z0-9_.-]{0,59}$`. Anything else is `422 invalid_payload`. Keys may come back in another order.
+
+Kinds: enum = the operation's own values; date = `YYYY-MM-DD`; instant = RFC 3339; bool = `"true"`/`"false"`; int = digits, no sign or leading zero, within range; id = lower-case record UUID. All values are JSON strings.
+
+| list | storable `url` keys |
+| --- | --- |
+| `crm.leads` | enum `stage`, `temperature`, `source`, `business_type`, `medicine_system`, `follow_up`, `state` (current GST state code); int `pincode` (100000–999999); date `created_from/to`, `converted_from/to`, `last_contacted_from/to`, `not_contacted_since`; bool `has_phone`, `has_gst`, `has_drug_licence` |
+| `crm.follow_ups` | enum `due`, `type`; date `due_from/to` |
+| `orders.receipts` | enum `status`, `method`; date `received_from/to`; id `customer_lead_id`, `order_id` |
+| `inventory.products` | enum `status`, `missing`; bool `low_stock`, `out_of_stock`, `quarantined`, `own_brand`; id `schedule`, `gst_rate`; digits `hsn` (1–8); int `expiring_within_days` (0–36500) |
+| `inventory.batches` | id `product_id`; enum `status`; bool `has_stock`; int `expiring_within_days` (0–36500); date `expiry_from/to` |
+| `inventory.movements` | enum `type`; id `product_id`, `batch_id`; date `occurred_from/to` |
+| `dispatch.consignment_notes` | enum `status`; date `created_from/to`, `dispatched_from/to` |
+| `purchase.supplier_payments` | enum `status`, `method`; date `paid_from/to`; id `supplier_id` |
+| `identity.permission_requests` | date `created_from/to` |
+| `identity.activity` | instant `from`, `to`; enum `module` |
+| `tasks.work_items` | enum `state`, `type`, `priority`; id `lead_id`, `batch_id`; bool `open`; instant `due_before/after`; date `due_from/to` |
+| `platform.catalogue_leads` | enum `listing_state`, `availability`, `tier`, `verified_via`; bool `gst_verified`; date `verified_from/to` |
+| `platform.unverified_contacts` | enum `state`; bool `callback_due`; date `created_from/to` |
+| `platform.lead_entitlements` | enum `mode`; bool `ended` |
+| `platform.marketplace_leads` | int `pincode_prefix` (100–999), `price_min/max` (0–999999999), `slots_min` (1–1000); enum `business_type`, `medicine_system`, `order_value`, `buy_timeline`, `tier`, `verified_within_days`; bool `has_drug_licence`, `has_gst`, `gst_verified`, `exclusive` |
+| `platform.marketplace_purchases` | enum `state`, `pricing_mode`, `tier`; date `purchased_from/to` |
+| `platform.lead_wallet_entries` | enum `kind`; date `at_from/to` |
+| other lists | none |
 
 Errors: `422 unknown_list | invalid_name | invalid_visibility | invalid_payload | payload_too_large | too_many_views`, `409 view_name_taken` (POST and PATCH: one live name per person per list, whatever the case; archiving frees it), `404 view_not_found`, `400 invalid_view_id`, `403 forbidden` for a write with no membership. No permission gates these routes. `X-Tenant-Id` is ignored: a member (or operator) always sees and writes their own views in their own company, whatever scope is entered.

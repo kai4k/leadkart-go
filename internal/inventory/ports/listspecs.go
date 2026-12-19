@@ -32,6 +32,18 @@ var productListSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "stock_value", Dir: listquery.Desc}, Kind: pagination.ValueNum},
 	},
 	Filters: []string{"status", "search", "category", "dosage_form", "manufacturer", "schedule", "gst_rate", "hsn", "low_stock", "out_of_stock", "quarantined", "expiring_within_days", "own_brand", "missing"},
+	URLValues: map[string]listquery.Param{
+		"status":               listquery.Enum("active", "inactive", "all"),
+		"low_stock":            listquery.Bool(),
+		"out_of_stock":         listquery.Bool(),
+		"quarantined":          listquery.Bool(),
+		"own_brand":            listquery.Bool(),
+		"schedule":             listquery.ID(),
+		"gst_rate":             listquery.ID(),
+		"hsn":                  listquery.Digits(8),
+		"expiring_within_days": listquery.Number(0, 36_500),
+		"missing":              listquery.Enum("dosage_form", "pack_size", "hsn_code", "gst_rate", "drug_schedule", "batch.batch_number", "batch.expiry_date", "batch.mrp", "batch.purchase_price", "batch.manufacturer_name", "batch.manufacturing_licence_number", "batch.opening_stock"),
+	},
 }
 
 // batchRegisterSpec is GET /inventory/batches: every batch of the company by expiry (soonest first by default, the
@@ -46,6 +58,14 @@ var batchRegisterSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "received", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 	},
 	Filters: []string{"product_id", "status", "has_stock", "expiring_within_days", "expiry_from", "expiry_to", "maker", "q"},
+	URLValues: map[string]listquery.Param{
+		"product_id":           listquery.ID(),
+		"status":               listquery.Enum("sellable", "quarantined", "expired", "all"),
+		"has_stock":            listquery.Bool(),
+		"expiring_within_days": listquery.Number(0, 36_500),
+		"expiry_from":          listquery.Date(),
+		"expiry_to":            listquery.Date(),
+	},
 }
 
 // movementRegisterSpec is GET /inventory/movements: the stock movements of the whole company, newest first by
@@ -58,4 +78,11 @@ var movementRegisterSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "occurred", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 	},
 	Filters: []string{"type", "product_id", "batch_id", "occurred_from", "occurred_to"},
+	URLValues: map[string]listquery.Param{
+		"type":          listquery.Enum("inbound", "outbound", "adjustment", "reservation", "release", "quarantine", "release_quarantine", "write_off", "return_to_maker"),
+		"product_id":    listquery.ID(),
+		"batch_id":      listquery.ID(),
+		"occurred_from": listquery.Date(),
+		"occurred_to":   listquery.Date(),
+	},
 }

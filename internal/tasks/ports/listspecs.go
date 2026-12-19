@@ -26,4 +26,16 @@ var workItemsSpec = &listquery.ListSpec{
 	},
 	Filters:  []string{"state", "type", "priority", "assignee", "team", "lead_id", "open", "batch_id", "due_before", "due_after", "due_from", "due_to"},
 	PageKeys: []string{"assignee", "team"},
+	URLValues: map[string]listquery.Param{
+		"state":      listquery.Enum("pending", "in_progress", "completed", "overdue", "cancelled"),
+		"type":       listquery.Enum("manual", "follow_up", "custom"),
+		"priority":   listquery.Enum("low", "medium", "high", "urgent"),
+		"lead_id":    listquery.ID(),
+		"batch_id":   listquery.ID(),
+		"open":       listquery.Bool(),
+		"due_before": listquery.Instant(),
+		"due_after":  listquery.Instant(),
+		"due_from":   listquery.Date(),
+		"due_to":     listquery.Date(),
+	},
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -30,7 +31,11 @@ func (f fakeManagerChain) Ancestors(context.Context, tenancy.ID, string) ([]hier
 func savedViewCommands(views *savedviewtest.FakeRepository, defaults *savedviewtest.FakeDefaultRepository) command.SavedViewCommands {
 	lists := func() (savedview.Lists, error) {
 		return savedview.Lists{"identity.permission_requests": {
-			URLKeys: []string{"created_from", "created_to"}, PageKeys: []string{"requester"}, Sorts: []string{"created:asc", "created:desc"},
+			URL: map[string]savedview.ValueAccepter{
+				"created_from": listquery.Date(), "created_to": listquery.Date(),
+				"status": listquery.Enum("open", "closed"), "exclusive": listquery.Bool(),
+				"expiring_within_days": listquery.Number(0, 36500), "supplier_id": listquery.ID(),
+			}, PageKeys: []string{"requester"}, Sorts: []string{"created:asc", "created:desc"},
 		}}, nil
 	}
 	return command.NewSavedViewCommands(fakeUoW{}, views, views, defaults, fakeManagerChain(nil), lists,
@@ -57,6 +62,7 @@ func TestSavedViews_PageHoldsOnlyDeclaredMemberKeys(t *testing.T) {
 	t.Parallel()
 	ok := []string{
 		`{"v":1,"layout":"list","page":{"requester":"` + savedViewMember + `"}}`,
+		`{"v":1,"layout":"list","url":{"status":["open","closed"],"exclusive":"true","expiring_within_days":"30","supplier_id":"` + savedViewMember + `"}}`,
 		`{"v":1,"layout":"register","sort":"created:desc","url":{"created_from":["2026-01-01","2026-02-01"]},"page":{"requester":["` + savedViewMember + `"]},"columns":["name","created_at"]}`,
 	}
 	for _, raw := range ok {
@@ -79,7 +85,17 @@ func TestSavedViews_PageHoldsOnlyDeclaredMemberKeys(t *testing.T) {
 		`{"v":1,"layout":"list","page":{"requester":["` + savedViewMember + `","Ravi"]}}`,
 		`{"v":1,"layout":"list","page":{"requester":"0190A000-0000-7000-8000-0000000000A1"}}`,
 		`{"v":1,"layout":"list","page":{"requester":null}}`,
-		`{"v":1,"layout":"list","url":{"status":"open"}}`,
+		`{"v":1,"layout":"list","url":{"status":"reopened"}}`,
+		`{"v":1,"layout":"list","url":{"status":"call Ravi on 9876543210"}}`,
+		`{"v":1,"layout":"list","url":{"status":["open","9876543210"]}}`,
+		`{"v":1,"layout":"list","url":{"created_from":"9876543210"}}`,
+		`{"v":1,"layout":"list","url":{"created_from":"2026-13-01"}}`,
+		`{"v":1,"layout":"list","url":{"exclusive":"yes"}}`,
+		`{"v":1,"layout":"list","url":{"expiring_within_days":"9876543210"}}`,
+		`{"v":1,"layout":"list","url":{"expiring_within_days":"030"}}`,
+		`{"v":1,"layout":"list","url":{"supplier_id":"Ravi Kumar"}}`,
+		`{"v":1,"layout":"list","url":{"record_id":"` + savedViewMember + `"}}`,
+		`{"v":1,"layout":"list","url":{"city":"9876543210"}}`,
 		`{"v":1,"layout":"list","url":{"phone":"9876543210"}}`,
 		`{"v":1,"layout":"list","url":{"requester":"` + savedViewMember + `"}}`,
 		`{"v":1,"layout":"list","sort":"name:asc"}`,

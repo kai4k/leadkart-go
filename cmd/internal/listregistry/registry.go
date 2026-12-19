@@ -61,13 +61,13 @@ var webOnly = []*listquery.ListSpec{
 }
 
 // textFilters are the query keys that take typed text or personal data, whichever list reads
-// them: a saved view never stores one.
+// them: no spec may declare a url value kind for one.
 var textFilters = []string{"q", "search", "phone", "name", "gstin", "email", "docket", "customer", "maker"}
 
 // ViewKeys is what a saved view may store for one list.
 type ViewKeys struct {
-	// URL are the list's filters that are neither text nor member ids.
-	URL []string
+	// URL are the spec's url values: the filters stored as URL parameters, each with its kind.
+	URL map[string]listquery.Param
 	// Page are the spec's page keys.
 	Page []string
 	// Sorts are the offered sorts ("key:dir").
@@ -163,12 +163,7 @@ func all(mods []module, web []*listquery.ListSpec) []*listquery.ListSpec {
 func viewKeys(mods []module, web []*listquery.ListSpec) map[string]ViewKeys {
 	out := map[string]ViewKeys{}
 	for _, s := range all(mods, web) {
-		k := ViewKeys{Page: slices.Clone(s.PageKeys)}
-		for _, f := range s.Filters {
-			if !slices.Contains(textFilters, f) && !slices.Contains(s.PageKeys, f) {
-				k.URL = append(k.URL, f)
-			}
-		}
+		k := ViewKeys{URL: maps.Clone(s.URLValues), Page: slices.Clone(s.PageKeys)}
 		for _, o := range s.Sorts {
 			k.Sorts = append(k.Sorts, o.Sort.String())
 		}
@@ -209,7 +204,8 @@ func problems(mods []module, web []*listquery.ListSpec) []string {
 }
 
 // specProblems is one well-formed spec's problems: a module's key outside its namespace (its own or
-// reports), a page key not snake_case, listed twice or not one of the spec's own filters, a sort offered twice, a routed module list with no
+// reports), a page key not snake_case, listed twice or not one of the spec's own filters, a url key that is not a
+// filter, is page state or typed text, or has no kind, a sort offered twice, a routed module list with no
 // sort, and a view that offers no sort or a sort the list does not offer. owner is "" for a web-only list.
 func specProblems(owner string, s *listquery.ListSpec) []string {
 	var out []string
@@ -226,6 +222,7 @@ func specProblems(owner string, s *listquery.ListSpec) []string {
 			out = append(out, fmt.Sprintf("%s: page key %q is not one of the list's filters %v", s.Key, k, s.Filters))
 		}
 	}
+	out = append(out, urlKeyProblems(s)...)
 	values := sortValues(s)
 	for i, v := range values {
 		if slices.Contains(values[:i], v) {
@@ -243,6 +240,22 @@ func specProblems(owner string, s *listquery.ListSpec) []string {
 			if !slices.Contains(values, v) {
 				out = append(out, fmt.Sprintf("%s: view %q offers %s, which the list does not", s.Key, view, v))
 			}
+		}
+	}
+	return out
+}
+
+// urlKeyProblems is s's url keys that are not filters, are page state or typed text, or have no kind.
+func urlKeyProblems(s *listquery.ListSpec) []string {
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(s.URLValues)) {
+		switch {
+		case !slices.Contains(s.Filters, k):
+			out = append(out, fmt.Sprintf("%s: url key %q is not one of the list's filters %v", s.Key, k, s.Filters))
+		case slices.Contains(s.PageKeys, k), slices.Contains(textFilters, k):
+			out = append(out, fmt.Sprintf("%s: url key %q is page state or typed text", s.Key, k))
+		case !s.URLValues[k].IsDeclared():
+			out = append(out, fmt.Sprintf("%s: url key %q has no value kind", s.Key, k))
 		}
 	}
 	return out

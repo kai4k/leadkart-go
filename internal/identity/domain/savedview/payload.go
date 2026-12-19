@@ -15,14 +15,19 @@ type Lists map[string]List
 
 // List is what a saved view of one list may hold.
 type List struct {
-	// URLKeys are the list's filters a view stores as URL parameters: never typed text, personal
-	// data or a member id.
-	URLKeys []string
+	// URL are the list's filters a view stores as URL parameters, each with the kind its values
+	// must be: never typed text, personal data or a member id.
+	URL map[string]ValueAccepter
 	// PageKeys are the filters the web keeps out of the URL because they name a person or a
 	// company; "page" holds them, as ids only.
 	PageKeys []string
 	// Sorts are the offered sorts ("key:dir").
 	Sorts []string
+}
+
+// ValueAccepter is the kind of one URL parameter's values.
+type ValueAccepter interface {
+	Accepts(value string) bool
 }
 
 // Payload is a view's filters, sort, layout and columns as the caller decoded them. Page values
@@ -32,7 +37,7 @@ type Payload struct {
 	Version int
 	Layout  string
 	Sort    string
-	URL     []string // the keys of "url"
+	URL     map[string][]string
 	Page    map[string][]string
 	Columns []string
 	JSON    []byte
@@ -46,8 +51,11 @@ func (p Payload) validate(list List) error {
 		(p.Sort != "" && !slices.Contains(list.Sorts, p.Sort)) || !validColumns(p.Columns) {
 		return ErrInvalidPayload
 	}
-	if slices.ContainsFunc(p.URL, func(key string) bool { return !slices.Contains(list.URLKeys, key) }) {
-		return ErrInvalidPayload
+	for key, values := range p.URL {
+		kind, ok := list.URL[key]
+		if !ok || slices.ContainsFunc(values, func(v string) bool { return !kind.Accepts(v) }) {
+			return ErrInvalidPayload
+		}
 	}
 	for key, values := range p.Page {
 		if !slices.Contains(list.PageKeys, key) || slices.ContainsFunc(values, notCanonicalID) {

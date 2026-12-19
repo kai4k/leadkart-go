@@ -32,6 +32,10 @@ var permissionRequestsSpec = &listquery.ListSpec{
 	ViewSorts: map[string][]string{permReqRequesterView: {"created:desc"}},
 	Filters:   []string{permReqRequesterFilter, "created_from", "created_to"},
 	PageKeys:  []string{permReqRequesterFilter},
+	URLValues: map[string]listquery.Param{
+		"created_from": listquery.Date(),
+		"created_to":   listquery.Date(),
+	},
 }
 
 const (
@@ -45,4 +49,9 @@ var activitySpec = &listquery.ListSpec{
 	Sorts:    []listquery.SortOption{{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime}},
 	Filters:  []string{"actor", "from", "to", activityModuleFilter, activityRecordFilter},
 	PageKeys: []string{"actor"},
+	URLValues: map[string]listquery.Param{
+		"from":               listquery.Instant(),
+		"to":                 listquery.Instant(),
+		activityModuleFilter: listquery.Enum("companysettings", "crm", "dispatch", "identity", "imports", "inventory", "notifications", "orders", "platform", "purchase", "tasks"),
+	},
 }

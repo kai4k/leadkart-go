@@ -492,7 +492,11 @@ func savedViewLists() (savedview.Lists, error) {
 	}
 	lists := make(savedview.Lists, len(keys))
 	for key, k := range keys {
-		lists[key] = savedview.List{URLKeys: k.URL, PageKeys: k.Page, Sorts: k.Sorts}
+		url := make(map[string]savedview.ValueAccepter, len(k.URL))
+		for name, kind := range k.URL {
+			url[name] = kind
+		}
+		lists[key] = savedview.List{URL: url, PageKeys: k.Page, Sorts: k.Sorts}
 	}
 	return lists, nil
 }

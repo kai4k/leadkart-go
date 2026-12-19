@@ -33,6 +33,10 @@ type ListSpec struct {
 	// "seller", "reports_to", ...): each snake_case and one of the list's own Filters, holding membership
 	// ids only, never a typed text or phone. Saved views validate a stored page payload against them.
 	PageKeys []string
+	// URLValues are the filters a saved view may store as URL parameters, each with the kind its
+	// values must be. A filter absent here is never stored: typed text, personal data, a free
+	// facet and a person or record list that may hold a person stay out.
+	URLValues map[string]Param
 
 	// self and sum are the seal ([Seal]): the spec's own address and its content's fingerprint, taken
 	// when it was sealed. A copy carries another's address; a change, another fingerprint.

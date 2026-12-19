@@ -29,4 +29,11 @@ var paymentsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "amount", Dir: listquery.Asc}, Kind: pagination.ValueNum},
 	},
 	Filters: []string{"status", "method", "paid_from", "paid_to", "supplier_id", "q"},
+	URLValues: map[string]listquery.Param{
+		"status":      listquery.Enum("cancelled", "applied", "unapplied", "partly_applied"),
+		"method":      listquery.Enum("neft", "rtgs", "upi", "cheque", "cash"),
+		"paid_from":   listquery.Date(),
+		"paid_to":     listquery.Date(),
+		"supplier_id": listquery.ID(),
+	},
 }
