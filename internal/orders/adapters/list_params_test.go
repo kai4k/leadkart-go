@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
@@ -62,6 +63,10 @@ func requireEveryFieldBinds[F any](t *testing.T, build func(F) (any, error), car
 		var f F
 		v := reflect.ValueOf(&f).Elem().Field(i)
 		switch v.Interface().(type) {
+		case *int64:
+			v.Set(reflect.ValueOf(new(int64(7))))
+		case listquery.Sort:
+			v.Set(reflect.ValueOf(listquery.Sort{Key: "amount", Dir: listquery.Asc}))
 		case string:
 			v.SetString(uuid.NewString())
 		case bool:

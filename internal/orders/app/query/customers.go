@@ -28,6 +28,7 @@ type settings struct {
 	policy    PolicyReader
 	members   MemberNameReader
 	gate      GateFactsReader
+	team      TeamReader
 }
 
 // WithMemberNames wires the member directory an order's credit override names its overrider from

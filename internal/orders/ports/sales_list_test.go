@@ -1,0 +1,85 @@
+package ports
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/orders/app"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+)
+
+// capturingQuotations records the filter the quotation list was read with.
+type capturingQuotations struct{ got *query.QuotationListFilter }
+
+func (c capturingQuotations) ListQuotations(_ context.Context, _ tenant.ID, f query.QuotationListFilter, _ pagination.Cursor, _ int) ([]query.QuotationView, error) {
+	*c.got = f
+	return nil, nil
+}
+
+type listAnswer struct {
+	Error string `json:"error"`
+	Sort  string `json:"sort"`
+}
+
+func listCall(t *testing.T, a app.Application, tid tenant.ID, target string) (int, listAnswer) {
+	t.Helper()
+	q := permission.IdentityPermissions.Orders.Quotations
+	rec := routedAs(t, a, tid, []string{q.Read, q.ReadAll}, http.MethodGet, target, "")
+	var body listAnswer
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+	return rec.Code, body
+}
+
+// The quotation list reads the shared list grammar (ADR 0089): a closed set of sorts, repeated statuses, an amount range,
+// the needs-approval flag and the document number.
+func TestParseQuotationList_W3(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	var got query.QuotationListFilter
+	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
+		Queries: app.Queries{ListQuotationsPage: query.NewListQuotationsPageHandler(capturingQuotations{&got}, unusedLeadSource{})}}
+	const base = "/api/v1/orders/quotations"
+
+	code, body := listCall(t, a, tid, base)
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "placed:desc", body.Sort)
+	require.Equal(t, listquery.Sort{Key: "placed", Dir: listquery.Desc}, got.Sort)
+
+	code, body = listCall(t, a, tid, base+"?sort=amount:asc&status=draft&status=approved&amount_min=100&amount_max=200&needs_approval=true&number=QT-0042")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "amount:asc", body.Sort)
+	require.Equal(t, listquery.Sort{Key: "amount", Dir: listquery.Asc}, got.Sort)
+	require.Equal(t, []string{"draft", "approved"}, got.Statuses)
+	require.EqualValues(t, 100, *got.AmountMin)
+	require.EqualValues(t, 200, *got.AmountMax)
+	require.True(t, got.NeedsApproval)
+	require.EqualValues(t, 42, *got.NumberSeq)
+
+	for query, want := range map[string]string{
+		"sort=bogus":                   "invalid_sort",
+		"status=draft&status=shipped":  "invalid_status_filter",
+		"amount_min=-1":                "invalid_amount_min",
+		"amount_min=2&amount_max=1":    "invalid_amount_range",
+		"needs_approval=yes":           "invalid_filter",
+		"number=abc":                   "invalid_filter",
+		"owner=none":                   "invalid_filter",
+		"owner=abc":                    "invalid_filter",
+		"placed_from=2026-13-01":       "invalid_placed_from",
+		"customer=ab":                  "customer_query_too_short",
+		"cursor=nonsense":              "invalid_cursor",
+		"customer_lead_id=not-an-uuid": "invalid_customer_lead_id",
+	} {
+		code, body = listCall(t, a, tid, base+"?"+query)
+		require.Equal(t, http.StatusBadRequest, code, query)
+		require.Equal(t, want, body.Error, query)
+	}
+}

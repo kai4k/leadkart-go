@@ -225,7 +225,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			GetOrder: ordersquery.NewGetOrderHandler(orders, leadAssignments, customers, overriders, ordersquery.WithClock(now),
 				ordersquery.WithGateFacts(ordersadapters.NewGateFacts(pool, tx))),
 			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, overriders, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
-			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),
 			GetInvoiceByOrder:        ordersquery.NewGetInvoiceByOrderHandler(orders, invoices, leadAssignments),
 			ListPaymentsByOrder:      ordersquery.NewListPaymentsByOrderHandler(orders, payments, leadAssignments),

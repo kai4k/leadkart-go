@@ -12,6 +12,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -40,7 +41,17 @@ type OrderListFilter struct {
 
 // QuotationListFilter narrows the quotation list; same semantics as [OrderListFilter].
 type QuotationListFilter struct {
-	State           string
+	// Statuses are the states asked for (none = every state).
+	Statuses []string
+	// Sort is the list's order (the zero value = newest placed first).
+	Sort listquery.Sort
+	// AmountMin / AmountMax bound the current total in paise, both inclusive; nil = unbounded.
+	AmountMin *int64
+	AmountMax *int64
+	// NeedsApproval limits the list to quotations with an open approval request.
+	NeedsApproval bool
+	// NumberSeq is the document number asked for (QT-0042 is 42); nil = every number.
+	NumberSeq       *int64
 	CustomerLeadID  string
 	Customer        string
 	PlacedFrom      *time.Time
@@ -255,8 +266,10 @@ type ListQuotationsPageQuery struct {
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   QuotationListFilter
-	Placed   PlacedDays // as [ListOrdersPageQuery.Placed]
-	Scope    leadscope.Scope
+	// Owners is the owner and team filter, narrowed by Scope.
+	Owners listquery.OwnerQuery
+	Placed PlacedDays // as [ListOrdersPageQuery.Placed]
+	Scope  leadscope.Scope
 }
 
 // ListQuotationsPageHandler returns a keyset-paginated page of quotations.
@@ -266,6 +279,7 @@ type ListQuotationsPageHandler struct {
 	measure    scopedListLog
 	customers  customerNames
 	policy     PolicyReader
+	team       TeamReader
 }
 
 // NewListQuotationsPageHandler wires the handler.
@@ -277,7 +291,7 @@ func NewListQuotationsPageHandler(quotations QuotationReader, leads LeadSource, 
 		panic("query: NewListQuotationsPageHandler leads required")
 	}
 	st := newSettings(opts)
-	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy}
+	return ListQuotationsPageHandler{quotations: quotations, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, team: st.team}
 }
 
 // Handle mirrors [ListOrdersPageHandler.Handle].
@@ -290,7 +304,7 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads, MaxCustomerMatches)
+	leadIDs, restricted, err := h.customers.ownedLeads(ctx, q.TenantID, q.Filter.Customer, q.Owners, q.Scope, h.team, h.leads)
 	if err != nil {
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
@@ -309,7 +323,7 @@ func (h ListQuotationsPageHandler) Handle(ctx context.Context, q ListQuotationsP
 		return pagination.Page[QuotationView]{}, fmt.Errorf("orders list_quotations: %w", err)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersQuotations, q.TenantID), func(v QuotationView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+		return salesCursor(q.Filter.Sort, v.ID, v.CreatedAt, v.GrandTotalPaise)
 	})
 	if err != nil {
 		return pagination.Page[QuotationView]{}, err

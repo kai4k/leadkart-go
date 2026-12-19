@@ -425,6 +425,8 @@ type ListQuotationsResponse struct {
 	Items      []QuotationDto `json:"items"`
 	HasMore    bool           `json:"has_more"`
 	NextCursor string         `json:"next_cursor,omitempty"`
+	// Sort is the order the items are in, "key:dir".
+	Sort string `json:"sort"`
 }
 
 // PackOrderRequest is the body for POST /orders/{id}/pack.

@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 	"github.com/leadkart/leadkart-go/internal/orders/app"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/quotation"
 )
@@ -158,8 +159,15 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			httpanswer.WriteProblem(w, http.StatusUnauthorized, errCodeUnauthenticated, "")
 			return
 		}
-		p, ok := parseListParams(w, r, pagination.BindTenant(pagination.ListOrdersQuotations, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
+		p, ok := parseSalesList(w, r, log, quotationsSpec, documentnumber.KindQuotation, pagination.BindTenant(quotationsSpec.Key, effTenant), func(s string) bool { return quotation.State(s).IsValid() })
 		if !ok {
+			return
+		}
+		needsApproval, err := quotationsSpec.Flag(r.URL.Query(), "needs_approval")
+		if err != nil {
+			if !httpanswer.ListQueryProblem(w, err) {
+				internal(w, log, r, "list quotations: needs_approval", err)
+			}
 			return
 		}
 		scope, err := quotationScope(r.Context(), a)
@@ -172,8 +180,12 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			Cursor:   p.cursor,
 			PageSize: p.pageSize,
 			Scope:    scope,
-			Filter:   query.QuotationListFilter{State: p.state, CustomerLeadID: p.customerLeadID, Customer: p.customer},
-			Placed:   query.PlacedDays{From: p.placedFrom, To: p.placedTo},
+			Filter: query.QuotationListFilter{
+				Statuses: p.statuses, Sort: p.sort, CustomerLeadID: p.customerLeadID, Customer: p.customer,
+				AmountMin: p.amount.Min, AmountMax: p.amount.Max, NumberSeq: p.numberSeq, NeedsApproval: needsApproval,
+			},
+			Placed: query.PlacedDays{From: p.placed.From, To: p.placed.To},
+			Owners: p.owners,
 		})
 		if errors.Is(err, query.ErrCustomerSearchTooBroad) {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeCustomerQueryTooBroad, "that name matches too many customers: type more of it")
@@ -183,7 +195,7 @@ func handleListQuotations(log *slog.Logger, a app.Application) http.Handler {
 			internal(w, log, r, "list quotations", err)
 			return
 		}
-		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor}
+		out := ListQuotationsResponse{Items: make([]QuotationDto, 0, len(page.Items)), HasMore: page.HasMore, NextCursor: page.NextCursor, Sort: p.sort.String()}
 		for _, v := range page.Items {
 			out.Items = append(out.Items, quotationToDto(v))
 		}

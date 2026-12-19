@@ -1517,6 +1517,7 @@ type OrdersQuotation struct {
 	CreatedByMembershipID  pgtype.UUID
 	NumberSeq              int64
 	CreditTermsDays        *int32
+	GrandTotalPaise        int64
 }
 
 // Customer money received (RCT-0001), with or without bills. on_account_paise is what is not yet set against a bill, refunded_paise what was paid back; an earmark keeps it for an order (its token: pending, held, applied or released with a reason). order_transfer: money moved from another order. Cancelled whole, never edited or deleted.

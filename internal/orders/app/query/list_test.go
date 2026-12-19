@@ -155,11 +155,11 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 		{ID: uuid.NewString(), CreatedAt: base}, {ID: uuid.NewString(), CreatedAt: base.Add(-time.Hour)},
 	}}
 	page, err := query.NewListQuotationsPageHandler(r, noLeads).Handle(t.Context(), query.ListQuotationsPageQuery{
-		TenantID: "t1", PageSize: 1, Filter: query.QuotationListFilter{State: "draft"}, Scope: leadscope.All(),
+		TenantID: "t1", PageSize: 1, Filter: query.QuotationListFilter{Statuses: []string{"draft"}}, Scope: leadscope.All(),
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, r.gotLim)
-	require.Equal(t, "draft", r.gotF.State)
+	require.Equal(t, []string{"draft"}, r.gotF.Statuses)
 	require.Len(t, page.Items, 1)
 	require.True(t, page.HasMore)
 	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersQuotations, "t1"))

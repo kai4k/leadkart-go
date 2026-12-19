@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
@@ -43,19 +44,70 @@ func listLead(lead string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(id), nil
 }
 
-// quotationPageParams binds the quotation list read: the order list's binding without the order-only fields.
-func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) (db.ListQuotationsPageParams, error) {
-	p, err := listPageParams(tenantID, query.OrderListFilter{
-		State: f.State, CustomerLeadID: f.CustomerLeadID, Customer: f.Customer, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
-		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
-	}, cursor, limit)
-	if err != nil {
-		return db.ListQuotationsPageParams{}, err
+// salesKeyset maps a cursor to the keyset bounds of a sales list's statement under sort (the zero Sort = newest placed
+// first): the first page binds the bounds before every row of its direction, never a NULL catch-all.
+func salesKeyset(sort listquery.Sort, c pagination.Cursor) (at time.Time, num int64, id uuid.UUID, err error) {
+	desc := sort.Dir != listquery.Asc
+	if c.ID == "" {
+		id = uuid.Max
+		if !desc {
+			id = uuid.Nil
+		}
+		return pagination.FirstPageTime(desc), pagination.FirstPageNum(desc), id, nil
 	}
-	return db.ListQuotationsPageParams{
-		TenantID: p.TenantID, State: p.State, CustomerLeadID: p.CustomerLeadID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds,
-		PlacedFrom: p.PlacedFrom, PlacedTo: p.PlacedTo, CursorCreatedAt: p.CursorCreatedAt, CursorID: p.CursorID, RowLimit: p.RowLimit,
-	}, nil
+	if id, err = uuid.Parse(c.ID); err != nil {
+		return at, num, id, fmt.Errorf("orders list: parse cursor id: %w", err)
+	}
+	if c.Num != nil {
+		num = *c.Num
+	}
+	return c.SortValue, num, id, nil
+}
+
+// quotationPageParams binds the quotation list read: the params of the statement of the filter's sort, one of
+// db.ListQuotationsPageParams (placed:desc), ListQuotationsByPlacedAscParams, ListQuotationsByAmountDescParams and
+// ListQuotationsByAmountAscParams. Customer is not bound (see [listPageParams]).
+func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) (any, error) {
+	p, err := listPageParams(tenantID, query.OrderListFilter{
+		CustomerLeadID: f.CustomerLeadID, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
+		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
+	}, pagination.Cursor{}, limit)
+	if err != nil {
+		return nil, err
+	}
+	at, num, id, err := salesKeyset(f.Sort, cursor)
+	if err != nil {
+		return nil, err
+	}
+	// one asked state binds `state`, so the (tenant, state, created) walk stays ordered; two or more bind the array
+	state, states := "", []string{}
+	if len(f.Statuses) == 1 {
+		state = f.Statuses[0]
+	} else if len(f.Statuses) > 1 {
+		states = f.Statuses
+	}
+	if f.Sort.Key == query.SalesSortAmount {
+		bound := db.ListQuotationsByAmountDescParams{
+			TenantID: p.TenantID, State: state, States: states, CustomerLeadID: p.CustomerLeadID,
+			RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, PlacedFrom: p.PlacedFrom, PlacedTo: p.PlacedTo,
+			AmountMin: f.AmountMin, AmountMax: f.AmountMax, NumberSeq: f.NumberSeq, NeedsApproval: f.NeedsApproval,
+			CursorAmount: num, CursorID: pgconv.PgUUID(id), RowLimit: p.RowLimit,
+		}
+		if f.Sort.Dir == listquery.Asc {
+			return db.ListQuotationsByAmountAscParams(bound), nil
+		}
+		return bound, nil
+	}
+	bound := db.ListQuotationsPageParams{
+		TenantID: p.TenantID, State: state, States: states, CustomerLeadID: p.CustomerLeadID,
+		RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, PlacedFrom: p.PlacedFrom, PlacedTo: p.PlacedTo,
+		AmountMin: f.AmountMin, AmountMax: f.AmountMax, NumberSeq: f.NumberSeq, NeedsApproval: f.NeedsApproval,
+		CursorCreatedAt: pgconv.PgRequiredTimestamp(at), CursorID: pgconv.PgUUID(id), RowLimit: p.RowLimit,
+	}
+	if f.Sort.Dir == listquery.Asc {
+		return db.ListQuotationsByPlacedAscParams(bound), nil
+	}
+	return bound, nil
 }
 
 // listPageParams binds a list read: every filter field, the keyset cursor and the page size. The quotation
@@ -158,13 +210,13 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 	}
 	out := []query.QuotationView{}
 	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, params)
+		rows, qerr := quotationRows(ctx, r.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders list: query quotations: %w", qerr)
 		}
 		for _, row := range rows {
 			// only the current revision left the database (see the statement); the view shows no other
-			agg, herr := quotationRowToAggregate(db.OrdersQuotation(row))
+			agg, herr := quotationRowToAggregate(row)
 			if herr != nil {
 				return herr
 			}
@@ -178,6 +230,33 @@ func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// quotationRows runs the statement params belong to (see [quotationPageParams]).
+func quotationRows(ctx context.Context, q *db.Queries, params any) ([]db.OrdersQuotation, error) {
+	switch p := params.(type) {
+	case db.ListQuotationsPageParams:
+		return quotationModels(q.ListQuotationsPage(ctx, p))
+	case db.ListQuotationsByPlacedAscParams:
+		return quotationModels(q.ListQuotationsByPlacedAsc(ctx, p))
+	case db.ListQuotationsByAmountDescParams:
+		return quotationModels(q.ListQuotationsByAmountDesc(ctx, p))
+	case db.ListQuotationsByAmountAscParams:
+		return quotationModels(q.ListQuotationsByAmountAsc(ctx, p))
+	}
+	return nil, fmt.Errorf("orders list: no quotation statement for %T", params)
+}
+
+// quotationModels turns a list statement's rows, which select every column of the table, into the table's model.
+func quotationModels[R db.ListQuotationsPageRow | db.ListQuotationsByPlacedAscRow | db.ListQuotationsByAmountDescRow | db.ListQuotationsByAmountAscRow](rows []R, err error) ([]db.OrdersQuotation, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]db.OrdersQuotation, len(rows))
+	for i, row := range rows {
+		out[i] = db.OrdersQuotation(row)
 	}
 	return out, nil
 }
