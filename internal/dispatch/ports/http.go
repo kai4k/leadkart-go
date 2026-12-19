@@ -31,6 +31,7 @@ import (
 //	POST /api/v1/dispatch/consignment-notes                    create slot (manual)
 //	GET  /api/v1/dispatch/consignment-notes?order_id={uuid}    by-order lookup
 //	GET  /api/v1/dispatch/consignment-notes/{consignmentNoteId} single read
+//	POST /api/v1/dispatch/consignment-notes/dispatches         dispatch up to 100 notes
 //	POST /api/v1/dispatch/consignment-notes/{id}/dispatch      pending | dispatch_failed → dispatching
 //	POST /api/v1/dispatch/consignment-notes/{id}/in-transit    dispatched → in_transit
 //	POST /api/v1/dispatch/consignment-notes/{id}/delivered     → delivered (terminal)
@@ -50,6 +51,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/dispatch/consignment-notes", manage(handleCreate(log, a)))
 	mux.Handle("GET /api/v1/dispatch/consignment-notes", read(handleGetByOrder(log, a)))
 	mux.Handle("GET /api/v1/dispatch/consignment-notes/{consignmentNoteId}", read(handleGet(log, a)))
+	mux.Handle("POST /api/v1/dispatch/consignment-notes/dispatches", manage(handleBulkDispatch(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch", manage(handleRequestDispatch(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/in-transit", manage(handleMarkInTransit(log, a)))
 	mux.Handle("POST /api/v1/dispatch/consignment-notes/{consignmentNoteId}/delivered", manage(handleMarkDelivered(log, a)))

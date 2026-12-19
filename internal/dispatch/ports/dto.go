@@ -98,3 +98,27 @@ type MarkDispatchedRequest struct {
 type MarkFailedRequest struct {
 	Reason string `json:"reason"`
 }
+
+// BulkDispatchRequest is the body of POST /consignment-notes/dispatches: up to 100 notes, each with the
+// docket its carrier gave it.
+type BulkDispatchRequest struct {
+	ConsignmentNotes []BulkDispatchNoteRequest `json:"consignment_notes"`
+}
+
+// BulkDispatchNoteRequest is one note of a bulk dispatch.
+type BulkDispatchNoteRequest struct {
+	ConsignmentNoteID string `json:"consignment_note_id"`
+	DocketNumber      string `json:"docket_number"`
+}
+
+// BulkDispatchSkippedDto is a note a bulk dispatch left as it was.
+type BulkDispatchSkippedDto struct {
+	ConsignmentNoteID string `json:"consignment_note_id"`
+	Code              string `json:"code"`
+}
+
+// BulkDispatchResponse is how many dispatches were accepted and the notes skipped with why.
+type BulkDispatchResponse struct {
+	Dispatched int                      `json:"dispatched"`
+	Skipped    []BulkDispatchSkippedDto `json:"skipped"`
+}

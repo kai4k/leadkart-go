@@ -1,0 +1,110 @@
+package command_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
+	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/dispatch/app/command"
+	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
+	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote/consignmentnotetest"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+)
+
+func addPending(t *testing.T, repo *consignmentnotetest.FakeRepository, tID tenant.ID, actor membership.ID) consignmentnote.ID {
+	t.Helper()
+	cn, err := consignmentnote.New(consignmentnote.NewInput{
+		ID:                    consignmentnote.ID(ids.NewV7().String()),
+		TenantID:              tID,
+		OrderID:               consignmentnote.OrderID(ids.NewV7().String()),
+		CustomerLeadID:        consignmentnote.LeadID(ids.NewV7().String()),
+		CarrierName:           "BlueDart",
+		BoxCount:              1,
+		WeightGrams:           500,
+		CreatedByMembershipID: actor,
+		Now:                   fixedNow(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, repo.Add(t.Context(), cn))
+	return cn.ID()
+}
+
+func newBulkHandler(repo consignmentnote.Repository, address command.CustomerAddressReader) command.BulkDispatchHandler {
+	return command.NewBulkDispatchHandler(newRequestHandler(repo, address, fixedNow))
+}
+
+func TestBulkDispatch_SkipsNotPacked(t *testing.T) {
+	t.Parallel()
+	repo := consignmentnotetest.NewFakeRepository()
+	tID, first, actor := seedPending(t, repo)
+	failed := addPending(t, repo, tID, actor)
+	last := addPending(t, repo, tID, actor)
+	require.NoError(t, command.NewMarkFailedHandler(repo, fixedNow).Handle(t.Context(), command.MarkFailedCommand{
+		TenantID: tID, ConsignmentNoteID: failed, Reason: "cancelled by the customer", TransitionedByMembership: actor,
+	}))
+	unknown := consignmentnote.ID(ids.NewV7().String())
+	repo.DrainedEvents = nil
+
+	got, err := newBulkHandler(repo, &fakeAddress{facts: addressed}).Handle(t.Context(), command.BulkDispatchCommand{
+		TenantID: tID, RequestedBy: actor,
+		Notes: []command.BulkDispatchNote{
+			{ConsignmentNoteID: first, DocketNumber: "BDX-1"},
+			{ConsignmentNoteID: failed, DocketNumber: "BDX-2"},
+			{ConsignmentNoteID: unknown, DocketNumber: "BDX-3"},
+			{ConsignmentNoteID: last, DocketNumber: " "},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, 1, got.Dispatched)
+	require.Len(t, got.Skipped, 3)
+	require.Equal(t, failed, got.Skipped[0].ID)
+	require.ErrorIs(t, got.Skipped[0].Reason, consignmentnote.ErrInvalidTransition)
+	require.Equal(t, unknown, got.Skipped[1].ID)
+	require.ErrorIs(t, got.Skipped[1].Reason, consignmentnote.ErrNotFound)
+	require.Equal(t, last, got.Skipped[2].ID)
+	require.ErrorIs(t, got.Skipped[2].Reason, consignmentnote.ErrInvalid)
+	requireStatus(t, repo, tID, first, consignmentnote.StatusDispatching)
+	requireStatus(t, repo, tID, last, consignmentnote.StatusPending)
+	require.Len(t, requestedEvents(repo), 1, "each dispatched note asks once, a skipped one not at all")
+}
+
+func TestBulkDispatch_SkipsACustomerWithoutAnAddress(t *testing.T) {
+	t.Parallel()
+	repo := consignmentnotetest.NewFakeRepository()
+	tID, cnID, actor := seedPending(t, repo)
+
+	got, err := newBulkHandler(repo, &fakeAddress{facts: command.AddressFacts{Name: "City Medicos"}}).Handle(t.Context(),
+		command.BulkDispatchCommand{TenantID: tID, RequestedBy: actor, Notes: []command.BulkDispatchNote{{ConsignmentNoteID: cnID, DocketNumber: "BDX-1"}}})
+
+	require.NoError(t, err)
+	require.Zero(t, got.Dispatched)
+	require.Len(t, got.Skipped, 1)
+	var missing *completeness.MissingError
+	require.ErrorAs(t, got.Skipped[0].Reason, &missing)
+}
+
+func TestBulkDispatch_AnUnexpectedFailureStopsTheCall(t *testing.T) {
+	t.Parallel()
+	repo := consignmentnotetest.NewFakeRepository()
+	tID, cnID, actor := seedPending(t, repo)
+	boom := errors.New("crm is down")
+
+	got, err := newBulkHandler(repo, &fakeAddress{err: boom}).Handle(t.Context(),
+		command.BulkDispatchCommand{TenantID: tID, RequestedBy: actor, Notes: []command.BulkDispatchNote{{ConsignmentNoteID: cnID, DocketNumber: "BDX-1"}}})
+
+	require.ErrorIs(t, err, boom)
+	require.Zero(t, got.Dispatched)
+}
+
+func TestBulkDispatch_RefusesMoreThanAHundred(t *testing.T) {
+	t.Parallel()
+	repo := consignmentnotetest.NewFakeRepository()
+	_, err := newBulkHandler(repo, &fakeAddress{}).Handle(t.Context(),
+		command.BulkDispatchCommand{Notes: make([]command.BulkDispatchNote, command.MaxBulkDispatch+1)})
+	require.ErrorIs(t, err, consignmentnote.ErrInvalid)
+}

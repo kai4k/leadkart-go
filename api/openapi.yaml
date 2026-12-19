@@ -6987,6 +6987,42 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/dispatch/consignment-notes/dispatches:
+    post:
+      tags: [dispatch]
+      summary: Dispatch the selected notes, each on its own docket
+      description: |
+        Up to 100 notes, counted after de-duplication. Each goes through the same rule as
+        `POST /dispatch/consignment-notes/{consignmentNoteId}/dispatch`, in its own transaction, and
+        starts its own saga: `dispatched` counts the requests accepted, not goods already gone. A note the
+        single call would refuse is skipped with that call's code (`consignment_note_not_found`,
+        `invalid_status_transition`, `dispatch_in_progress`, `missing_field`,
+        `docket_number_too_long`, `docket_number_invalid_characters`, `invalid_body` for another docket on a
+        note already dispatched). Retried with the same `X-Command-Id` it replays the stored answer. Gate
+        `dispatch.consignment_notes.manage`.
+
+        Answers: 400 `invalid_body`, `invalid_selection` (no notes, or one note with two dockets),
+        `invalid_consignment_note_id`, `docket_number_required`, `too_many_consignment_notes`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BulkDispatchRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: How many were accepted and which were skipped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BulkDispatchResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/dispatch/consignment-notes/{consignmentNoteId}/dispatch:
     post:
       tags: [dispatch]
@@ -17562,6 +17598,36 @@ components:
       properties:
         consignment_note_id: { type: string, format: uuid }
         already_existed:     { type: boolean }
+
+    BulkDispatchRequest:
+      type: object
+      required: [consignment_notes]
+      additionalProperties: false
+      properties:
+        consignment_notes:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [consignment_note_id, docket_number]
+            additionalProperties: false
+            properties:
+              consignment_note_id: { type: string, format: uuid }
+              docket_number: { type: string, minLength: 1 }
+
+    BulkDispatchResponse:
+      type: object
+      required: [dispatched, skipped]
+      properties:
+        dispatched: { type: integer, minimum: 0 }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [consignment_note_id, code]
+            properties:
+              consignment_note_id: { type: string, format: uuid }
+              code: { type: string }
 
     MarkDispatchedRequest:
       type: object

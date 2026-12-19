@@ -5,6 +5,8 @@ const (
 	errCodeInvalidBody             = "invalid_body"
 	errCodeInvalidConsignmentID    = "invalid_consignment_note_id"
 	errCodeInvalidOrderID          = "invalid_order_id"
+	errCodeInvalidSelection        = "invalid_selection"
+	errCodeTooManyConsignmentNotes = "too_many_consignment_notes"
 	errCodeInvalidCursor           = "invalid_cursor"
 	errCodeInvalidStatusFilter     = "invalid_status_filter"
 	errCodeInvalidFilter           = "invalid_filter"

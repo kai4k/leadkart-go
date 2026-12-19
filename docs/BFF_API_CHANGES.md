@@ -1711,6 +1711,13 @@ Every cursor the API issues now carries the list it came from and the company it
 - **`GET /dispatch/consignment-notes`** takes `sort=dispatched:desc` (newest dispatch first) and `sort=expected_delivery:asc` (soonest expected first) besides `created:desc`. Under both, the notes without that date come last.
 - A cursor belongs to its sort and filters: send the same ones with it.
 - **Keep asking while `has_more` is true**: under a filter (a `status` included) a page may be short or empty.
+### 5bh. Bulk mark dispatched (W3 lists 5)
+
+- **`POST /dispatch/consignment-notes/dispatches`** body `{"consignment_notes": [{"consignment_note_id", "docket_number"}]}`, 1 to 100 notes. Each note needs its own docket; there is no shared `carrier` or `dispatched_at` (the carrier is set on the note, the time is the saga's).
+- Answers `200 {"dispatched": n, "skipped": [{"consignment_note_id", "code"}]}`. `dispatched` counts requests accepted: the notes read `dispatching` until the saga settles them.
+- Skip codes are the single call's (`consignment_note_not_found`, `invalid_status_transition`, `dispatch_in_progress`, `missing_field`, ...). For `missing_field` the single call names the customer and the field.
+- 400: `invalid_selection`, `too_many_consignment_notes`, `docket_number_required`, `invalid_consignment_note_id`, `invalid_body`. Send `X-Command-Id` to retry safely.
+
 
 ## 5. Not decided yet (do not build around these)
 
