@@ -400,6 +400,8 @@ const (
 	// ErrCodeInvalidMissingFilter is a ?missing= value that names no gap (a product field or
 	// batch.<field>).
 	ErrCodeInvalidMissingFilter = "invalid_missing_filter"
+	ErrCodeInvalidSelection     = "invalid_selection"
+	ErrCodeTooManyProducts      = "too_many_products"
 )
 
 // BatchRegisterRowDto is one batch in the company's register: the batch and the medicine it is of.
@@ -414,4 +416,21 @@ type ListBatchRegisterResponse struct {
 	HasMore    bool                  `json:"has_more"`
 	NextCursor string                `json:"next_cursor,omitzero"`
 	Sort       string                `json:"sort"`
+}
+
+// BulkProductsRequest is the body of the two bulk medicine calls: up to 200 product ids.
+type BulkProductsRequest struct {
+	ProductIDs []string `json:"product_ids"`
+}
+
+// BulkProductSkippedDto is a medicine one bulk call did not change.
+type BulkProductSkippedDto struct {
+	ProductID string `json:"product_id"`
+	Code      string `json:"code"`
+}
+
+// BulkProductsResponse is how many medicines changed and the ones skipped with why (product_not_found, unchanged).
+type BulkProductsResponse struct {
+	Changed int                     `json:"changed"`
+	Skipped []BulkProductSkippedDto `json:"skipped"`
 }

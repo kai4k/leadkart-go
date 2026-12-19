@@ -39,19 +39,27 @@ func NewDeactivateProductHandler(products product.Repository, now func() time.Ti
 
 // Handle runs the transition on the product aggregate: product.ErrNotFound for a missing product.
 func (h DeactivateProductHandler) Handle(ctx context.Context, cmd ChangeProductStatusCommand) error {
+	_, err := h.change(ctx, cmd)
+	return err
+}
+
+// change is Handle, also reporting whether the product moved: the bulk handler counts it.
+func (h DeactivateProductHandler) change(ctx context.Context, cmd ChangeProductStatusCommand) (changed bool, err error) {
 	if cmd.TenantID.IsZero() {
-		return errors.New("deactivate_product: tenant id required")
+		return false, errors.New("deactivate_product: tenant id required")
 	}
 	now := h.now()
 	if err := h.products.UpdateByID(ctx, cmd.TenantID, cmd.ProductID, func(p *product.Product) (bool, error) {
+		wasActive := p.IsActive()
 		if err := p.Deactivate(cmd.ActorMembershipID, now); err != nil {
 			return false, err
 		}
-		return true, nil
+		changed = p.IsActive() != wasActive
+		return changed, nil
 	}); err != nil {
-		return fmt.Errorf("deactivate product: %w", err)
+		return false, fmt.Errorf("deactivate product: %w", err)
 	}
-	return nil
+	return changed, nil
 }
 
 // ReactivateProductHandler makes an inactive product active again. Idempotent.
@@ -70,17 +78,25 @@ func NewReactivateProductHandler(products product.Repository, now func() time.Ti
 
 // Handle runs the transition on the product aggregate: product.ErrNotFound for a missing product.
 func (h ReactivateProductHandler) Handle(ctx context.Context, cmd ChangeProductStatusCommand) error {
+	_, err := h.change(ctx, cmd)
+	return err
+}
+
+// change is Handle, also reporting whether the product moved: the bulk handler counts it.
+func (h ReactivateProductHandler) change(ctx context.Context, cmd ChangeProductStatusCommand) (changed bool, err error) {
 	if cmd.TenantID.IsZero() {
-		return errors.New("reactivate_product: tenant id required")
+		return false, errors.New("reactivate_product: tenant id required")
 	}
 	now := h.now()
 	if err := h.products.UpdateByID(ctx, cmd.TenantID, cmd.ProductID, func(p *product.Product) (bool, error) {
+		wasActive := p.IsActive()
 		if err := p.Activate(cmd.ActorMembershipID, now); err != nil {
 			return false, err
 		}
-		return true, nil
+		changed = p.IsActive() != wasActive
+		return changed, nil
 	}); err != nil {
-		return fmt.Errorf("reactivate product: %w", err)
+		return false, fmt.Errorf("reactivate product: %w", err)
 	}
-	return nil
+	return changed, nil
 }

@@ -23,6 +23,7 @@ type Commands struct {
 	CreateProduct     command.CreateProductHandler
 	UpdateProduct     command.UpdateProductHandler
 	DeactivateProduct command.DeactivateProductHandler
+	BulkProductState  command.BulkProductStateHandler
 	ReactivateProduct command.ReactivateProductHandler
 	AddBatch          command.AddBatchHandler
 	LogStockMovement  command.LogStockMovementHandler

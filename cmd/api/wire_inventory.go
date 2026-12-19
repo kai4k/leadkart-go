@@ -54,9 +54,12 @@ func wireInventory(deps hostDeps) inventoryapp.Application {
 			UpdateProduct:     inventorycommand.NewUpdateProductHandler(products, policyReplica, time.Now),
 			DeactivateProduct: inventorycommand.NewDeactivateProductHandler(products, time.Now),
 			ReactivateProduct: inventorycommand.NewReactivateProductHandler(products, time.Now),
-			AddBatch:          inventorycommand.NewAddBatchHandler(tx, products, batches, movements, policyReplica, time.Now, newBatchID, newMovementID),
-			LogStockMovement:  inventorycommand.NewLogStockMovementHandler(tx, batches, movements, policyReplica, time.Now, newMovementID),
-			FillBatch:         inventorycommand.NewFillBatchHandler(batches, policyReplica, time.Now),
+			BulkProductState: inventorycommand.NewBulkProductStateHandler(
+				inventorycommand.NewDeactivateProductHandler(products, time.Now),
+				inventorycommand.NewReactivateProductHandler(products, time.Now)),
+			AddBatch:         inventorycommand.NewAddBatchHandler(tx, products, batches, movements, policyReplica, time.Now, newBatchID, newMovementID),
+			LogStockMovement: inventorycommand.NewLogStockMovementHandler(tx, batches, movements, policyReplica, time.Now, newMovementID),
+			FillBatch:        inventorycommand.NewFillBatchHandler(batches, policyReplica, time.Now),
 		},
 		Queries: inventoryapp.Queries{
 			GetProduct:               inventoryquery.NewGetProductHandler(productReader, policyReplica, time.Now),

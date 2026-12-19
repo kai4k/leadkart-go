@@ -1695,6 +1695,10 @@ Every cursor the API issues now carries the list it came from and the company it
 
 - **New `GET /inventory/movements`** (key `inventory.movements`, gate `inventory.stock.read`): the stock movements of the whole company. Sorts `occurred:desc` (default), `occurred:asc`; filters `type` (repeatable), `product_id`, `batch_id`, `occurred_from` / `occurred_to` (business days, inclusive). Each row is the movement plus `batch_number` and `product_name`. **Keep asking while `has_more` is true**: under a sparse filter a page may be short or empty.
 
+## 5be. Deactivate or reactivate selected medicines (branch `feat/w3-lists-5-bc`, 2026-12-19; W3 lists plan 5, B6)
+
+`POST /api/v1/inventory/products/deactivations` and `/reactivations`, body `{ "product_ids": [] }` (1 to 200), gate `inventory.catalog.manage`, answer `{ "changed": 2, "skipped": [{ "product_id": "…", "code": "unchanged" | "product_not_found" }] }`. 400 `invalid_selection`, `invalid_id`, `too_many_products`. Send `X-Command-Id`: a retry replays the answer. A 500 may have changed some of them; sending the call again is safe.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

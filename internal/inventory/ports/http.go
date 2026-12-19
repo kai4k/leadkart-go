@@ -77,6 +77,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		catalogManage(handleChangeProductStatus(log, a, false)))
 	mux.Handle("POST /api/v1/inventory/products/{productId}/reactivate",
 		catalogManage(handleChangeProductStatus(log, a, true)))
+	mux.Handle("POST /api/v1/inventory/products/deactivations",
+		catalogManage(handleBulkProductState(log, a, false)))
+	mux.Handle("POST /api/v1/inventory/products/reactivations",
+		catalogManage(handleBulkProductState(log, a, true)))
 	mux.Handle("GET /api/v1/inventory/product-categories",
 		catalogRead(handleListProductCategories(log, a)))
 
