@@ -14,7 +14,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec}
 }
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its
@@ -92,4 +92,13 @@ var chequesSpec = &listquery.ListSpec{
 		query.ChequeViewReturned: historySorts, query.ChequeViewSettled: historySorts,
 	},
 	Filters: []string{"cheque_from", "cheque_to", "amount_min", "amount_max", "bank", "number", "customer", "customer_lead_id"},
+}
+
+// depositSlipsSpec is GET /orders/deposit-slips (ADR 0089): filtered by bank account, state, the day the slip was made and
+// its number.
+var depositSlipsSpec = &listquery.ListSpec{
+	Key:     pagination.ListOrdersDepositSlips,
+	Route:   "GET /api/v1/orders/deposit-slips",
+	Sorts:   []listquery.SortOption{{Sort: query.DepositSlipSort, Kind: pagination.ValueTime}},
+	Filters: []string{"bank_account", "state", "date_from", "date_to", "number"},
 }

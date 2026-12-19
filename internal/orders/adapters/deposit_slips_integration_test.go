@@ -9,6 +9,7 @@ package adapters_test
 
 import (
 	"context"
+	"crypto/md5"
 	"fmt"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/depositslip"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/documentnumber"
@@ -122,7 +124,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	require.Equal(t, depositslip.StateDraft, still.State())
 
 	// the list: newest first, with count and total, keyset
-	page, err := slips.ListPage(ctx, tid, pagination.Cursor{}, 10)
+	page, err := slips.ListPage(ctx, tid, query.DepositSlipFilter{}, pagination.Cursor{}, 10)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
 	require.Equal(t, mixed.String(), page[0].ID)
@@ -133,9 +135,10 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 	require.Len(t, cheq, 2)
 }
 
-// The slip list walks idx_orders_deposit_slips_list in order with no sort and a primary-key probe per
-// row for its count, under a custom and a generic plan, with realistic statistics (5 companies, 20,000 slips each).
-func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+// seedSlipLists seeds 5 companies of 20,000 slips each and analyses them; account is the SQL giving a slip's
+// bank account id. It returns one of the five.
+func seedSlipLists(t *testing.T, account string) uuid.UUID {
+	t.Helper()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
@@ -152,7 +155,7 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slips (id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on, created_by_membership_id, created_at, updated_at)
-		SELECT md5('ds-s' || g)::uuid, md5('ds' || (g % 5))::uuid, g, gen_random_uuid(), 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
+		SELECT md5('ds-s' || g)::uuid, md5('ds' || (g % 5))::uuid, g, `+account+`, 'HDFC', 'draft', NULL, gen_random_uuid(), now() - (g || ' minutes')::interval, now()
 		FROM generate_series(1, 100000) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slip_cheques (tenant_id, slip_id, cheque_id, amount_paise, draft, created_by_membership_id)
@@ -163,23 +166,64 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	pgtest.SeedTail(t, owner, cheques, "orders.deposit_slip_cheques") // and analysed
 	var tid uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('ds1')::uuid`).Scan(&tid))
+	return tid
+}
+
+// The slip list walks idx_orders_deposit_slips_list in order with no sort and a primary-key probe per
+// row for its count, under a custom and a generic plan, with realistic statistics (5 companies, 20,000 slips each).
+func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	// every slip its own account
+	tid := seedSlipLists(t, "gen_random_uuid()")
 
 	st := pgtest.ShippedStatement(t, "sql/deposit_slips.sql", "ListDepositSlipsPage")
 	args := st.Args(t, nil, map[string]any{
 		"tenant_id": tid.String(), "has_cursor": true, "cursor_created_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "cursor_id": uuid.NewString(), "row_limit": 51,
 	})
-	for mode, plan := range map[string]func(pgx.Tx) (string, error){
-		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
-		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
+	requireSlipWalk(t, "unfiltered", tid, st, true, args)
+}
+
+// The filtered slip page (ADR 0089) walks the same index, every filter only thinning the walk, for a company
+// that banks with three accounts. The reader plans it custom.
+func TestDepositSlipList_FiltersWalkItsIndex(t *testing.T) {
+	tid := seedSlipLists(t, "md5('ds-a' || (g % 5) || '-' || (g / 5 % 3))::uuid")
+	st := pgtest.ShippedStatement(t, "sql/deposit_slips.sql", "ListDepositSlipsFilteredPage")
+	var account uuid.UUID
+	sum := md5.Sum([]byte("ds-a1-0"))
+	copy(account[:], sum[:])
+	for shape, filter := range map[string]struct {
+		name  string
+		value any
+	}{
+		"state":      {"states", []string{"draft"}},
+		"account":    {"bank_account_ids", []string{account.String()}},
+		"made after": {"created_from", time.Now().Add(-1000 * time.Hour).UTC().Format(time.RFC3339)},
 	} {
+		requireSlipWalk(t, shape, tid, st, false, st.Args(t, nil, map[string]any{
+			"tenant_id": tid.String(), "has_cursor": false, "cursor_created_at": nil, "cursor_id": nil, "row_limit": 51, filter.name: filter.value,
+		}))
+	}
+}
+
+// requireSlipWalk fails unless the custom plan of the page, and the generic one when asked, read the list index
+// in order.
+func requireSlipWalk(t *testing.T, shape string, tid uuid.UUID, st pgtest.Statement, generic bool, args []any) {
+	t.Helper()
+	ctx := t.Context()
+	plans := map[string]func(pgx.Tx) (string, error){
+		"custom": func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
+	}
+	if generic {
+		plans["generic"] = func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) }
+	}
+	for mode, plan := range plans {
 		dbtx, err := ordersPool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, dbtx, tid.String())
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))
 		require.NoError(t, err)
-		require.Contains(t, pgtest.IndexNames(got), "idx_orders_deposit_slips_list", "%s plan reads another index:\n%s", mode, got)
-		require.NotContains(t, got, `"Node Type": "Sort"`, "%s plan sorts instead of walking the index in order:\n%s", mode, got)
-		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s plan scans a table:\n%s", mode, got)
+		require.Contains(t, pgtest.IndexNames(got), "idx_orders_deposit_slips_list", "%s %s plan reads another index:\n%s", shape, mode, got)
+		require.NotContains(t, got, `"Node Type": "Sort"`, "%s %s plan sorts instead of walking the index in order:\n%s", shape, mode, got)
+		require.NotContains(t, got, `"Node Type": "Seq Scan"`, "%s %s plan scans a table:\n%s", shape, mode, got)
 	}
 }

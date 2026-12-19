@@ -8552,18 +8552,39 @@ paths:
         Bank deposit slips, newest first, with their cheque count and total (keyset). Slips are accounts'
         own documents (they list cheques of every customer), so every slip route is gated by
         `orders.cheques.reconcile` and none is narrowed by a lead scope.
+
+        `sort` (ADR 0089): `date:desc` only, the instant the slip was made; the answer names it. A cursor
+        belongs to its sort. Filters (all optional): `bank_account` (repeatable, any of), `state`
+        (repeatable: `draft`, `deposited`), `date_from` and `date_to` (calendar days of the company's
+        business day on which the slip was made, `YYYY-MM-DD`, inclusive; 400 `invalid_date_from`,
+        `invalid_date_to`, `invalid_date_range`), `number` (the slip's number, `DS-0007`; anything else
+        is 400 `invalid_filter`).
+      x-list-key: orders.deposit_slips
       x-required-permissions: [orders.cheques.reconcile]
       parameters:
         - { $ref: '#/components/parameters/PageSize' }
         - { $ref: '#/components/parameters/Cursor' }
         - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['date:desc']
+            default: 'date:desc'
+        - { name: bank_account, in: query, required: false, schema: { type: array, items: { type: string, format: uuid } } }
+        - { name: state, in: query, required: false, schema: { type: array, items: { type: string, enum: [draft, deposited] } } }
+        - { name: date_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: date_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: number, in: query, required: false, schema: { type: string, maxLength: 20 } }
       responses:
         '200':
           description: A page of slips
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListDepositSlipsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -20887,11 +20908,12 @@ components:
 
     ListDepositSlipsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/DepositSlipDto' } }
         has_more: { type: boolean }
         next_cursor: { type: string }
+        sort: { type: string, description: 'The sort the list applied (ADR 0089).' }
 
     CreateDepositSlipRequest:
       type: object
