@@ -3,7 +3,8 @@
 -- 1. The expiry order is two segments, so two partial indexes of (tenant_id, key, id): dated by expiry, undated by id. They replace
 --    idx_batches_tenant_expiry (tenant_id, expiry_date), which has no tiebreak.
 -- 2. One index each for the stock-on-hand and received orders.
--- 3. batch_number_key is the batch number as the prefix search compares it. The search is a residual of the walk (no index of its own).
+-- 3. The sellable expiry order, which the medicines list by nearest expiry walks.
+-- 4. batch_number_key is the batch number as the prefix search compares it. The search is a residual of the walk (no index of its own).
 -- +goose Up
 -- +goose StatementBegin
 SET LOCAL lock_timeout = '5s';
@@ -15,6 +16,8 @@ CREATE INDEX idx_inventory_batches_tenant_expiry ON inventory.batches (tenant_id
 CREATE INDEX idx_inventory_batches_tenant_undated ON inventory.batches (tenant_id, id) WHERE expiry_date IS NULL;
 CREATE INDEX idx_inventory_batches_tenant_quantity ON inventory.batches (tenant_id, quantity_on_hand, id);
 CREATE INDEX idx_inventory_batches_tenant_received ON inventory.batches (tenant_id, created_at, id);
+CREATE INDEX idx_inventory_batches_tenant_sellable_expiry ON inventory.batches (tenant_id, expiry_date, product_id)
+    WHERE mrp_paise IS NOT NULL AND batch_number IS NOT NULL AND quantity_on_hand - quantity_quarantined > 0;
 DROP INDEX IF EXISTS inventory.idx_batches_tenant_expiry;
 
 -- +goose StatementEnd
@@ -24,6 +27,7 @@ DROP INDEX IF EXISTS inventory.idx_batches_tenant_expiry;
 SET LOCAL lock_timeout = '5s';
 
 CREATE INDEX idx_batches_tenant_expiry ON inventory.batches (tenant_id, expiry_date ASC);
+DROP INDEX IF EXISTS inventory.idx_inventory_batches_tenant_sellable_expiry;
 DROP INDEX IF EXISTS inventory.idx_inventory_batches_tenant_received;
 DROP INDEX IF EXISTS inventory.idx_inventory_batches_tenant_quantity;
 DROP INDEX IF EXISTS inventory.idx_inventory_batches_tenant_undated;

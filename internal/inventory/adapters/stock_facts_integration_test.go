@@ -29,7 +29,6 @@ import (
 // factsRow is a product's stored facts.
 type factsRow struct {
 	onHand, value, quarantined int64
-	nearestExpiry              *time.Time
 }
 
 func newStockFacts(t *testing.T) *adapters.StockFacts {
@@ -45,8 +44,8 @@ func (r *stockRig) facts(t *testing.T, id product.ID) (factsRow, bool) {
 	defer func() { _ = utx.Rollback(t.Context()) }()
 	rlstest.SetSessionTenant(t, t.Context(), utx, r.tid.String())
 	var f factsRow
-	err = utx.QueryRow(t.Context(), `SELECT on_hand, stock_value_paise, quarantined_qty, nearest_expiry FROM inventory.product_stock_facts WHERE product_id = $1`, id.String()).
-		Scan(&f.onHand, &f.value, &f.quarantined, &f.nearestExpiry)
+	err = utx.QueryRow(t.Context(), `SELECT on_hand, stock_value_paise, quarantined_qty FROM inventory.product_stock_facts WHERE product_id = $1`, id.String()).
+		Scan(&f.onHand, &f.value, &f.quarantined)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return factsRow{}, false
 	}
@@ -64,7 +63,7 @@ func TestStockFacts_RecomputeIsIdempotent(t *testing.T) {
 	t.Parallel()
 	rig := newStockRig(t)
 	p := rig.product(t, product.Spec{DosageForm: "Tablet"})
-	rig.batch(t, p, monthEnd(2027, time.March), 10, 0, 10) // all set apart: not the nearest expiry, no value
+	rig.batch(t, p, monthEnd(2027, time.March), 10, 0, 10) // all set apart: no value
 	rig.batch(t, p, monthEnd(2027, time.June), 40, 15, 5)  // 35 units not set apart at 180.00
 	rig.batch(t, p, monthEnd(2028, time.June), 3, 0, 0)
 
@@ -73,20 +72,18 @@ func TestStockFacts_RecomputeIsIdempotent(t *testing.T) {
 		rig.recompute(t, p, p)
 		got, ok := rig.facts(t, p)
 		require.True(t, ok)
-		require.NotNil(t, got.nearestExpiry)
-		require.Equal(t, monthEnd(2027, time.June), got.nearestExpiry.UTC())
-		got.nearestExpiry = nil
 		require.Equal(t, want, got)
 	}
 }
 
-// A product with no batch gets a row of zeroes from its registration or import; another company's ids
-// write nothing.
+// A product with no batch has a row of zeroes, and the import event recomputes its own company's ids only:
+// another company's row is left as it was.
 func TestStockFacts_ImportedProductsGetARow(t *testing.T) {
 	t.Parallel()
 	rig, other := newStockRig(t), newStockRig(t)
 	p := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	theirs := other.product(t, product.Spec{DosageForm: "Tablet"})
+	other.batch(t, theirs, monthEnd(2027, time.June), 5, 0, 0) // a recompute of it would no longer read zero
 	sub := subscribers.NewStockFactsSubscriber(command.NewRecomputeStockFactsHandler(newStockFacts(t)))
 
 	require.NoError(t, sub.HandleProductsImported(rig.ctx, &inventoryevents.ProductsImportedV1{
@@ -97,8 +94,9 @@ func TestStockFacts_ImportedProductsGetARow(t *testing.T) {
 	got, ok := rig.facts(t, p)
 	require.True(t, ok)
 	require.Equal(t, factsRow{}, got)
-	_, ok = other.facts(t, theirs)
-	require.False(t, ok)
+	got, ok = other.facts(t, theirs)
+	require.True(t, ok)
+	require.Equal(t, factsRow{}, got)
 }
 
 // An imported batch event names batches only: their products are recomputed.

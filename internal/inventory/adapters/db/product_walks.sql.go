@@ -295,23 +295,27 @@ WITH RECURSIVE walk AS (
                                             WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                                             ELSE false
                                         END)
-                 END), false)::boolean AS matched
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= $15::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT b.tenant_id, b.product_id AS id, 0::bigint AS on_hand, b.expiry_date AS nearest_expiry, 0::bigint AS stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
-                     FROM   inventory.product_stock_facts f
+                     FROM   inventory.batches b
                      CROSS  JOIN LATERAL (
                                 SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
                                        pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
                                 FROM   inventory.products pr
-                                WHERE  pr.tenant_id = f.tenant_id AND pr.id = f.product_id
+                                WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
                                 LIMIT  1
                             ) p
+                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
-                 WHERE  tenant_id = $21::uuid AND nearest_expiry IS NOT NULL
+                 WHERE  tenant_id = $21::uuid AND nearest_expiry >= $15::date
                  AND    (nearest_expiry, id) > (c.nearest_expiry, c.id)
                  ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x
@@ -361,23 +365,27 @@ WITH RECURSIVE walk AS (
                                             WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                                             ELSE false
                                         END)
-                 END), false)::boolean AS matched
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= $15::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT b.tenant_id, b.product_id AS id, 0::bigint AS on_hand, b.expiry_date AS nearest_expiry, 0::bigint AS stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
-                     FROM   inventory.product_stock_facts f
+                     FROM   inventory.batches b
                      CROSS  JOIN LATERAL (
                                 SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
                                        pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
                                 FROM   inventory.products pr
-                                WHERE  pr.tenant_id = f.tenant_id AND pr.id = f.product_id
+                                WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
                                 LIMIT  1
                             ) p
+                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
                  ) j
-                 WHERE  tenant_id = $21::uuid AND nearest_expiry IS NOT NULL
+                 WHERE  tenant_id = $21::uuid AND nearest_expiry >= $15::date
                  AND    (nearest_expiry, id) > (w.nearest_expiry, w.id)
                  ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x
@@ -441,7 +449,7 @@ type WalkProductsByNearestExpiryAscRow struct {
 	N                   int32
 }
 
-// The medicines by nearest expiry, soonest first: those with a date, a walk of idx_inventory_product_stock_facts_tenant_nearest_expiry.
+// The medicines by nearest expiry, soonest first: those with a sellable batch, a walk of idx_inventory_batches_tenant_sellable_expiry.
 func (q *Queries) WalkProductsByNearestExpiryAsc(ctx context.Context, arg WalkProductsByNearestExpiryAscParams) ([]WalkProductsByNearestExpiryAscRow, error) {
 	rows, err := q.db.Query(ctx, walkProductsByNearestExpiryAsc,
 		arg.ScanBudget,
@@ -556,11 +564,14 @@ WITH RECURSIVE walk AS (
                                             WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                                             ELSE false
                                         END)
-                 END), false)::boolean AS matched
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= $14::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -572,7 +583,7 @@ WITH RECURSIVE walk AS (
                                 LIMIT  1
                             ) p
                  ) j
-                 WHERE  tenant_id = $20::uuid AND nearest_expiry IS NULL
+                 WHERE  tenant_id = $20::uuid
                  AND    (id) > (c.id)
                  ORDER  BY id ASC
                  LIMIT  1) s) x
@@ -622,11 +633,14 @@ WITH RECURSIVE walk AS (
                                             WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                                             ELSE false
                                         END)
-                 END), false)::boolean AS matched
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= $14::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -638,7 +652,7 @@ WITH RECURSIVE walk AS (
                                 LIMIT  1
                             ) p
                  ) j
-                 WHERE  tenant_id = $20::uuid AND nearest_expiry IS NULL
+                 WHERE  tenant_id = $20::uuid
                  AND    (id) > (w.id)
                  ORDER  BY id ASC
                  LIMIT  1) s) x
@@ -701,7 +715,7 @@ type WalkProductsByNearestExpiryNullsAscRow struct {
 	N                   int32
 }
 
-// The medicines by nearest expiry, those without one (after every dated medicine): a walk of idx_inventory_product_stock_facts_tenant_no_expiry.
+// The medicines by nearest expiry, those without a sellable batch (after every dated medicine): a walk of the stock facts by medicine.
 func (q *Queries) WalkProductsByNearestExpiryNullsAsc(ctx context.Context, arg WalkProductsByNearestExpiryNullsAscParams) ([]WalkProductsByNearestExpiryNullsAscRow, error) {
 	rows, err := q.db.Query(ctx, walkProductsByNearestExpiryNullsAsc,
 		arg.ScanBudget,
@@ -819,7 +833,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -885,7 +899,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -1080,7 +1094,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -1146,7 +1160,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -1341,7 +1355,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -1407,7 +1421,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f

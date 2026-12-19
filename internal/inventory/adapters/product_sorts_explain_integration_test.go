@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -24,8 +25,9 @@ import (
 
 // Each name and stock order of the medicines list (ADR 0089) is a walk of its own ordered index: the keyset is in
 // the Index Cond and there is no Sort. The name walk reads one row per step, so it is held to its page and its scan
-// budget; a walk of the facts also probes its medicine each step. The gated company holds 8,000 medicines (one in
-// ten with no expiry ahead), beside four of 3,000 and a tail of 5,000 companies of one medicine each.
+// budget; a walk of the facts or of the batches also probes its medicine each step by its key, never by a scan or a
+// hash of the medicines. The gated company holds 8,000 medicines (one in
+// ten with no sellable batch), beside four of 3,000 and a tail of 5,000 companies of one medicine each.
 func TestProductSorts_UseTheirIndexes(t *testing.T) {
 	const seed = "psw"
 	ctx := t.Context()
@@ -44,14 +46,14 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 		   SELECT md5($1::text || 'p' || g)::uuid, md5($1::text || CASE WHEN g < 8000 THEN 0 ELSE 1 + g % 4 END)::uuid, 'SKU-' || g,
 		          'Product ' || md5(g::text), 'Tablet', '10x10', '3004', 500, now(), now(), gen_random_uuid()
 		   FROM generate_series(0, 19999) g`,
-		`INSERT INTO inventory.product_stock_facts (tenant_id, product_id, on_hand, nearest_expiry, stock_value_paise, quarantined_qty, updated_at)
+		`INSERT INTO inventory.product_stock_facts (tenant_id, product_id, on_hand, stock_value_paise, quarantined_qty, updated_at)
 		   SELECT md5($1::text || CASE WHEN g < 8000 THEN 0 ELSE 1 + g % 4 END)::uuid, md5($1::text || 'p' || g)::uuid, (g * 37) % 400,
-		          CASE WHEN g % 10 = 3 THEN NULL ELSE DATE '2027-01-01' + (g * 7) % 900 END, ((g * 41) % 1000) * 100, 0, now()
+		          ((g * 41) % 1000) * 100, 0, now()
 		   FROM generate_series(0, 19999) g`,
 		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
 		        manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
 		   SELECT md5($1::text || 'b' || g)::uuid, md5($1::text || 'p' || g)::uuid, md5($1::text || CASE WHEN g < 8000 THEN 0 ELSE 1 + g % 4 END)::uuid,
-		          'LOT-' || g, DATE '2026-01-01', DATE '2027-12-31', 'Acme', 'ML-1', 1000, 500, (g * 37) % 400, now(), now(), gen_random_uuid()
+		          'LOT-' || g, DATE '2026-01-01', (date_trunc('month', DATE '2027-01-01' + (g * 7) % 900) + INTERVAL '1 month - 1 day')::date, 'Acme', 'ML-1', CASE WHEN g % 10 = 3 THEN NULL ELSE 1000 END, 500, (g * 37) % 400, now(), now(), gen_random_uuid()
 		   FROM generate_series(0, 19999) g`,
 		`ANALYZE inventory.products`,
 		`ANALYZE inventory.batches`,
@@ -85,9 +87,9 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 			map[string]any{"cursor_num": pagination.FirstPageNum(false)}, map[string]any{"cursor_num": 200, "cursor_id": uuid.NewString()}},
 		{"stock_value:desc", "WalkProductsByStockValueDesc", "idx_inventory_product_stock_facts_tenant_stock_value", "ROW(stock_value_paise, product_id) <", true, false,
 			map[string]any{"cursor_num": pagination.FirstPageNum(true)}, map[string]any{"cursor_num": 50000, "cursor_id": uuid.NewString()}},
-		{"nearest_expiry:asc", "WalkProductsByNearestExpiryAsc", "idx_inventory_product_stock_facts_tenant_nearest_expiry", "ROW(nearest_expiry, product_id) >", false, false,
+		{"nearest_expiry:asc", "WalkProductsByNearestExpiryAsc", "idx_inventory_batches_tenant_sellable_expiry", "ROW(expiry_date, product_id) >", false, false,
 			map[string]any{"cursor_date": day.AddDate(-100, 0, 0)}, map[string]any{"cursor_date": later, "cursor_id": uuid.NewString()}},
-		{"nearest_expiry:asc without", "WalkProductsByNearestExpiryNullsAsc", "idx_inventory_product_stock_facts_tenant_no_expiry", "product_id >", false, false,
+		{"nearest_expiry:asc without", "WalkProductsByNearestExpiryNullsAsc", "product_stock_facts_pkey", "product_id >", false, false,
 			map[string]any{}, map[string]any{"cursor_id": "80000000-0000-0000-0000-000000000000"}},
 	} {
 		var rows []pgtest.SortGateRow
@@ -109,6 +111,10 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 				WantIndexCond: map[string]string{s.index: s.keyset}, MinMatched: 1}
 			if !s.products {
 				r.WantIndexes = append(r.WantIndexes, "uq_products_id_tenant") // the step's medicine
+				r.PlanChecks = []func(testing.TB, pgtest.PlanMode, string){probesByKey}
+				if strings.Contains(s.statement, "NearestExpiry") {
+					r.WantIndexes = append(r.WantIndexes, "idx_batches_product") // the step's other batches
+				}
 			}
 			if s.products {
 				r.ScanBudget, r.StepsColumn, r.PageReads = pagination.ScanBudget, "scanned", 51
@@ -136,4 +142,11 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 			Named: map[string]any{"tenant_id": tid, "ids": ids, "min_sellable": day}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"uq_batches_product_number", "uq_products_id_tenant"}}})
 	})
+}
+
+// probesByKey fails a plan that reads a table whole or hashes it: every step of these walks is a key lookup.
+func probesByKey(t testing.TB, mode pgtest.PlanMode, plan string) {
+	t.Helper()
+	assert.NotContains(t, plan, "Seq Scan", "%s plan", mode)
+	assert.NotContains(t, plan, "Hash Join", "%s plan", mode)
 }

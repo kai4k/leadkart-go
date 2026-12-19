@@ -172,7 +172,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -238,7 +238,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -314,7 +314,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -380,7 +380,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -456,7 +456,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -522,7 +522,7 @@ WITH RECURSIVE walk AS (
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -546,150 +546,8 @@ SELECT t.id, t.on_hand, t.nearest_expiry, t.stock_value_paise, t.tenant_id, t.sk
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
 
--- name: WalkProductsByNearestExpiryAsc :many
--- The medicines by nearest expiry, soonest first: those with a date, a walk of idx_inventory_product_stock_facts_tenant_nearest_expiry.
-WITH RECURSIVE walk AS (
-    SELECT x.id, x.on_hand, x.nearest_expiry, x.stock_value_paise, x.tenant_id, x.sku, x.name, x.product_category, x.dosage_form, x.manufacturer, x.drug_schedule_class_id, x.gst_rate_id, x.gst_rate_bps, x.hsn_code, x.pack_size, x.own_brand, x.reorder_level, x.is_active, x.matched, 1 AS n, x.matched::int AS m
-    FROM   (SELECT sqlc.arg(cursor_date)::date AS nearest_expiry, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
-    CROSS  JOIN LATERAL (
-             SELECT s.*, COALESCE((((sqlc.arg(include_active)::boolean AND s.is_active) OR (sqlc.arg(include_inactive)::boolean AND NOT s.is_active))
-            AND (sqlc.arg(search)::text = '' OR (lower(s.sku) || ' ' || lower(s.name)) ILIKE '%' || lower(sqlc.arg(search)::text) || '%')
-            AND (sqlc.narg(categories)::text[] IS NULL OR lower(s.product_category) = ANY(sqlc.narg(categories)::text[]))
-            AND (sqlc.narg(dosage_forms)::text[] IS NULL OR lower(s.dosage_form) = ANY(sqlc.narg(dosage_forms)::text[]))
-            AND (sqlc.narg(manufacturers)::text[] IS NULL OR lower(s.manufacturer) = ANY(sqlc.narg(manufacturers)::text[]))
-            AND (sqlc.narg(schedule_ids)::uuid[] IS NULL OR s.drug_schedule_class_id = ANY(sqlc.narg(schedule_ids)::uuid[]))
-            AND (sqlc.narg(gst_rate_ids)::uuid[] IS NULL OR s.gst_rate_id = ANY(sqlc.narg(gst_rate_ids)::uuid[]))
-            AND (sqlc.arg(hsn_prefix)::text = '' OR s.hsn_code LIKE sqlc.arg(hsn_prefix)::text || '%')
-            AND (NOT sqlc.arg(own_brand)::boolean OR s.own_brand IS TRUE)
-            AND (NOT sqlc.arg(out_of_stock)::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
-                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
-            AND (NOT sqlc.arg(low_stock)::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
-                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
-            AND (NOT sqlc.arg(expiring_filter)::boolean
-                 OR EXISTS (SELECT 1 FROM inventory.batches eb
-                            WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
-                              AND eb.expiry_date >= sqlc.arg(min_sellable)::date AND eb.expiry_date <= sqlc.arg(expiring_upper)::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
-            AND (NOT sqlc.arg(quarantined)::boolean
-                 OR EXISTS (SELECT 1 FROM inventory.batches qb
-                            WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
-            AND CASE sqlc.arg(missing)::text
-                     WHEN ''              THEN true
-                     WHEN 'dosage_form'   THEN s.dosage_form IS NULL
-                     WHEN 'pack_size'     THEN s.pack_size IS NULL
-                     WHEN 'hsn_code'      THEN s.hsn_code IS NULL
-                     WHEN 'gst_rate'      THEN s.gst_rate_bps IS NULL
-                     WHEN 'drug_schedule' THEN s.drug_schedule_class_id IS NULL
-                     ELSE EXISTS (SELECT 1 FROM inventory.batches mb
-                                  WHERE mb.tenant_id = s.tenant_id AND mb.product_id = s.id
-                                    AND CASE sqlc.arg(missing)::text
-                                            WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
-                                            WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
-                                            WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
-                                            WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
-                                            WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
-                                            WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
-                                            WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
-                                            ELSE false
-                                        END)
-                 END), false)::boolean AS matched
-             FROM (
-                 SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
-                 FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
-                            p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
-                            p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
-                     FROM   inventory.product_stock_facts f
-                     CROSS  JOIN LATERAL (
-                                SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
-                                       pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
-                                FROM   inventory.products pr
-                                WHERE  pr.tenant_id = f.tenant_id AND pr.id = f.product_id
-                                LIMIT  1
-                            ) p
-                 ) j
-                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry IS NOT NULL
-                 AND    (nearest_expiry, id) > (c.nearest_expiry, c.id)
-                 ORDER  BY nearest_expiry ASC, id ASC
-                 LIMIT  1) s) x
-    UNION ALL
-    SELECT x.id, x.on_hand, x.nearest_expiry, x.stock_value_paise, x.tenant_id, x.sku, x.name, x.product_category, x.dosage_form, x.manufacturer, x.drug_schedule_class_id, x.gst_rate_id, x.gst_rate_bps, x.hsn_code, x.pack_size, x.own_brand, x.reorder_level, x.is_active, x.matched, w.n + 1, w.m + x.matched::int
-    FROM   walk w
-    CROSS  JOIN LATERAL (
-             SELECT s.*, COALESCE((((sqlc.arg(include_active)::boolean AND s.is_active) OR (sqlc.arg(include_inactive)::boolean AND NOT s.is_active))
-            AND (sqlc.arg(search)::text = '' OR (lower(s.sku) || ' ' || lower(s.name)) ILIKE '%' || lower(sqlc.arg(search)::text) || '%')
-            AND (sqlc.narg(categories)::text[] IS NULL OR lower(s.product_category) = ANY(sqlc.narg(categories)::text[]))
-            AND (sqlc.narg(dosage_forms)::text[] IS NULL OR lower(s.dosage_form) = ANY(sqlc.narg(dosage_forms)::text[]))
-            AND (sqlc.narg(manufacturers)::text[] IS NULL OR lower(s.manufacturer) = ANY(sqlc.narg(manufacturers)::text[]))
-            AND (sqlc.narg(schedule_ids)::uuid[] IS NULL OR s.drug_schedule_class_id = ANY(sqlc.narg(schedule_ids)::uuid[]))
-            AND (sqlc.narg(gst_rate_ids)::uuid[] IS NULL OR s.gst_rate_id = ANY(sqlc.narg(gst_rate_ids)::uuid[]))
-            AND (sqlc.arg(hsn_prefix)::text = '' OR s.hsn_code LIKE sqlc.arg(hsn_prefix)::text || '%')
-            AND (NOT sqlc.arg(own_brand)::boolean OR s.own_brand IS TRUE)
-            AND (NOT sqlc.arg(out_of_stock)::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
-                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
-            AND (NOT sqlc.arg(low_stock)::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
-                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
-                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
-            AND (NOT sqlc.arg(expiring_filter)::boolean
-                 OR EXISTS (SELECT 1 FROM inventory.batches eb
-                            WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
-                              AND eb.expiry_date >= sqlc.arg(min_sellable)::date AND eb.expiry_date <= sqlc.arg(expiring_upper)::date
-                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
-            AND (NOT sqlc.arg(quarantined)::boolean
-                 OR EXISTS (SELECT 1 FROM inventory.batches qb
-                            WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
-            AND CASE sqlc.arg(missing)::text
-                     WHEN ''              THEN true
-                     WHEN 'dosage_form'   THEN s.dosage_form IS NULL
-                     WHEN 'pack_size'     THEN s.pack_size IS NULL
-                     WHEN 'hsn_code'      THEN s.hsn_code IS NULL
-                     WHEN 'gst_rate'      THEN s.gst_rate_bps IS NULL
-                     WHEN 'drug_schedule' THEN s.drug_schedule_class_id IS NULL
-                     ELSE EXISTS (SELECT 1 FROM inventory.batches mb
-                                  WHERE mb.tenant_id = s.tenant_id AND mb.product_id = s.id
-                                    AND CASE sqlc.arg(missing)::text
-                                            WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
-                                            WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
-                                            WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
-                                            WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
-                                            WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
-                                            WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
-                                            WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
-                                            ELSE false
-                                        END)
-                 END), false)::boolean AS matched
-             FROM (
-                 SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
-                 FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
-                            p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
-                            p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
-                     FROM   inventory.product_stock_facts f
-                     CROSS  JOIN LATERAL (
-                                SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
-                                       pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
-                                FROM   inventory.products pr
-                                WHERE  pr.tenant_id = f.tenant_id AND pr.id = f.product_id
-                                LIMIT  1
-                            ) p
-                 ) j
-                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry IS NOT NULL
-                 AND    (nearest_expiry, id) > (w.nearest_expiry, w.id)
-                 ORDER  BY nearest_expiry ASC, id ASC
-                 LIMIT  1) s) x
-    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
-    AND    w.m < sqlc.arg(page_size)::int
-)
-SELECT t.id, t.on_hand, t.nearest_expiry, t.stock_value_paise, t.tenant_id, t.sku, t.name, t.product_category, t.dosage_form, t.manufacturer, t.drug_schedule_class_id, t.gst_rate_id, t.gst_rate_bps, t.hsn_code, t.pack_size, t.own_brand, t.reorder_level, t.is_active,
-       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
-WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
-
 -- name: WalkProductsByNearestExpiryNullsAsc :many
--- The medicines by nearest expiry, those without one (after every dated medicine): a walk of idx_inventory_product_stock_facts_tenant_no_expiry.
+-- The medicines by nearest expiry, those without a sellable batch (after every dated medicine): a walk of the stock facts by medicine.
 WITH RECURSIVE walk AS (
     SELECT x.id, x.on_hand, x.nearest_expiry, x.stock_value_paise, x.tenant_id, x.sku, x.name, x.product_category, x.dosage_form, x.manufacturer, x.drug_schedule_class_id, x.gst_rate_id, x.gst_rate_bps, x.hsn_code, x.pack_size, x.own_brand, x.reorder_level, x.is_active, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
@@ -736,11 +594,14 @@ WITH RECURSIVE walk AS (
                                             WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                                             ELSE false
                                         END)
-                 END), false)::boolean AS matched
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= sqlc.arg(min_sellable)::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -752,7 +613,7 @@ WITH RECURSIVE walk AS (
                                 LIMIT  1
                             ) p
                  ) j
-                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry IS NULL
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
                  AND    (id) > (c.id)
                  ORDER  BY id ASC
                  LIMIT  1) s) x
@@ -802,11 +663,14 @@ WITH RECURSIVE walk AS (
                                             WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
                                             ELSE false
                                         END)
-                 END), false)::boolean AS matched
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= sqlc.arg(min_sellable)::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0)), false)::boolean AS matched
              FROM (
                  SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
                  FROM   (
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -818,9 +682,159 @@ WITH RECURSIVE walk AS (
                                 LIMIT  1
                             ) p
                  ) j
-                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry IS NULL
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
                  AND    (id) > (w.id)
                  ORDER  BY id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.on_hand, t.nearest_expiry, t.stock_value_paise, t.tenant_id, t.sku, t.name, t.product_category, t.dosage_form, t.manufacturer, t.drug_schedule_class_id, t.gst_rate_id, t.gst_rate_bps, t.hsn_code, t.pack_size, t.own_brand, t.reorder_level, t.is_active,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkProductsByNearestExpiryAsc :many
+-- The medicines by nearest expiry, soonest first: those with a sellable batch, a walk of idx_inventory_batches_tenant_sellable_expiry.
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.on_hand, x.nearest_expiry, x.stock_value_paise, x.tenant_id, x.sku, x.name, x.product_category, x.dosage_form, x.manufacturer, x.drug_schedule_class_id, x.gst_rate_id, x.gst_rate_bps, x.hsn_code, x.pack_size, x.own_brand, x.reorder_level, x.is_active, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_date)::date AS nearest_expiry, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE((((sqlc.arg(include_active)::boolean AND s.is_active) OR (sqlc.arg(include_inactive)::boolean AND NOT s.is_active))
+            AND (sqlc.arg(search)::text = '' OR (lower(s.sku) || ' ' || lower(s.name)) ILIKE '%' || lower(sqlc.arg(search)::text) || '%')
+            AND (sqlc.narg(categories)::text[] IS NULL OR lower(s.product_category) = ANY(sqlc.narg(categories)::text[]))
+            AND (sqlc.narg(dosage_forms)::text[] IS NULL OR lower(s.dosage_form) = ANY(sqlc.narg(dosage_forms)::text[]))
+            AND (sqlc.narg(manufacturers)::text[] IS NULL OR lower(s.manufacturer) = ANY(sqlc.narg(manufacturers)::text[]))
+            AND (sqlc.narg(schedule_ids)::uuid[] IS NULL OR s.drug_schedule_class_id = ANY(sqlc.narg(schedule_ids)::uuid[]))
+            AND (sqlc.narg(gst_rate_ids)::uuid[] IS NULL OR s.gst_rate_id = ANY(sqlc.narg(gst_rate_ids)::uuid[]))
+            AND (sqlc.arg(hsn_prefix)::text = '' OR s.hsn_code LIKE sqlc.arg(hsn_prefix)::text || '%')
+            AND (NOT sqlc.arg(own_brand)::boolean OR s.own_brand IS TRUE)
+            AND (NOT sqlc.arg(out_of_stock)::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
+                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
+                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+            AND (NOT sqlc.arg(low_stock)::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
+                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
+                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+            AND (NOT sqlc.arg(expiring_filter)::boolean
+                 OR EXISTS (SELECT 1 FROM inventory.batches eb
+                            WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
+                              AND eb.expiry_date >= sqlc.arg(min_sellable)::date AND eb.expiry_date <= sqlc.arg(expiring_upper)::date
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+            AND (NOT sqlc.arg(quarantined)::boolean
+                 OR EXISTS (SELECT 1 FROM inventory.batches qb
+                            WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
+            AND CASE sqlc.arg(missing)::text
+                     WHEN ''              THEN true
+                     WHEN 'dosage_form'   THEN s.dosage_form IS NULL
+                     WHEN 'pack_size'     THEN s.pack_size IS NULL
+                     WHEN 'hsn_code'      THEN s.hsn_code IS NULL
+                     WHEN 'gst_rate'      THEN s.gst_rate_bps IS NULL
+                     WHEN 'drug_schedule' THEN s.drug_schedule_class_id IS NULL
+                     ELSE EXISTS (SELECT 1 FROM inventory.batches mb
+                                  WHERE mb.tenant_id = s.tenant_id AND mb.product_id = s.id
+                                    AND CASE sqlc.arg(missing)::text
+                                            WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
+                                            WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
+                                            WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
+                                            WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
+                                            WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
+                                            WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
+                                            WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
+                                            ELSE false
+                                        END)
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= sqlc.arg(min_sellable)::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
+             FROM (
+                 SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
+                 FROM   (
+                     SELECT b.tenant_id, b.product_id AS id, 0::bigint AS on_hand, b.expiry_date AS nearest_expiry, 0::bigint AS stock_value_paise,
+                            p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
+                            p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
+                     FROM   inventory.batches b
+                     CROSS  JOIN LATERAL (
+                                SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
+                                       pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
+                                FROM   inventory.products pr
+                                WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
+                                LIMIT  1
+                            ) p
+                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
+                 ) j
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry >= sqlc.arg(min_sellable)::date
+                 AND    (nearest_expiry, id) > (c.nearest_expiry, c.id)
+                 ORDER  BY nearest_expiry ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.on_hand, x.nearest_expiry, x.stock_value_paise, x.tenant_id, x.sku, x.name, x.product_category, x.dosage_form, x.manufacturer, x.drug_schedule_class_id, x.gst_rate_id, x.gst_rate_bps, x.hsn_code, x.pack_size, x.own_brand, x.reorder_level, x.is_active, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE((((sqlc.arg(include_active)::boolean AND s.is_active) OR (sqlc.arg(include_inactive)::boolean AND NOT s.is_active))
+            AND (sqlc.arg(search)::text = '' OR (lower(s.sku) || ' ' || lower(s.name)) ILIKE '%' || lower(sqlc.arg(search)::text) || '%')
+            AND (sqlc.narg(categories)::text[] IS NULL OR lower(s.product_category) = ANY(sqlc.narg(categories)::text[]))
+            AND (sqlc.narg(dosage_forms)::text[] IS NULL OR lower(s.dosage_form) = ANY(sqlc.narg(dosage_forms)::text[]))
+            AND (sqlc.narg(manufacturers)::text[] IS NULL OR lower(s.manufacturer) = ANY(sqlc.narg(manufacturers)::text[]))
+            AND (sqlc.narg(schedule_ids)::uuid[] IS NULL OR s.drug_schedule_class_id = ANY(sqlc.narg(schedule_ids)::uuid[]))
+            AND (sqlc.narg(gst_rate_ids)::uuid[] IS NULL OR s.gst_rate_id = ANY(sqlc.narg(gst_rate_ids)::uuid[]))
+            AND (sqlc.arg(hsn_prefix)::text = '' OR s.hsn_code LIKE sqlc.arg(hsn_prefix)::text || '%')
+            AND (NOT sqlc.arg(own_brand)::boolean OR s.own_brand IS TRUE)
+            AND (NOT sqlc.arg(out_of_stock)::boolean OR COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
+                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
+                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) = 0)
+            AND (NOT sqlc.arg(low_stock)::boolean OR (s.reorder_level > 0 AND COALESCE((SELECT SUM(b.quantity_on_hand - b.quantity_quarantined) FROM inventory.batches b
+                                  WHERE b.tenant_id = s.tenant_id AND b.product_id = s.id
+                                    AND b.expiry_date >= sqlc.arg(min_sellable)::date AND b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL), 0) < s.reorder_level))
+            AND (NOT sqlc.arg(expiring_filter)::boolean
+                 OR EXISTS (SELECT 1 FROM inventory.batches eb
+                            WHERE eb.tenant_id = s.tenant_id AND eb.product_id = s.id
+                              AND eb.expiry_date >= sqlc.arg(min_sellable)::date AND eb.expiry_date <= sqlc.arg(expiring_upper)::date
+                              AND eb.mrp_paise IS NOT NULL AND eb.batch_number IS NOT NULL AND eb.quantity_on_hand - eb.quantity_quarantined > 0))
+            AND (NOT sqlc.arg(quarantined)::boolean
+                 OR EXISTS (SELECT 1 FROM inventory.batches qb
+                            WHERE qb.tenant_id = s.tenant_id AND qb.product_id = s.id AND qb.quantity_quarantined > 0))
+            AND CASE sqlc.arg(missing)::text
+                     WHEN ''              THEN true
+                     WHEN 'dosage_form'   THEN s.dosage_form IS NULL
+                     WHEN 'pack_size'     THEN s.pack_size IS NULL
+                     WHEN 'hsn_code'      THEN s.hsn_code IS NULL
+                     WHEN 'gst_rate'      THEN s.gst_rate_bps IS NULL
+                     WHEN 'drug_schedule' THEN s.drug_schedule_class_id IS NULL
+                     ELSE EXISTS (SELECT 1 FROM inventory.batches mb
+                                  WHERE mb.tenant_id = s.tenant_id AND mb.product_id = s.id
+                                    AND CASE sqlc.arg(missing)::text
+                                            WHEN 'batch.batch_number'                 THEN mb.batch_number IS NULL
+                                            WHEN 'batch.expiry_date'                  THEN mb.expiry_date IS NULL
+                                            WHEN 'batch.mrp'                          THEN mb.mrp_paise IS NULL
+                                            WHEN 'batch.purchase_price'               THEN mb.purchase_price_paise IS NULL
+                                            WHEN 'batch.manufacturer_name'            THEN mb.manufacturer_name IS NULL
+                                            WHEN 'batch.manufacturing_licence_number' THEN mb.manufacturing_licence_number IS NULL
+                                            WHEN 'batch.opening_stock'                THEN mb.opening_stock_pending IS NOT NULL
+                                            ELSE false
+                                        END)
+                 END
+            AND NOT EXISTS (SELECT 1 FROM inventory.batches fb
+                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id
+                              AND fb.expiry_date >= sqlc.arg(min_sellable)::date AND fb.mrp_paise IS NOT NULL AND fb.batch_number IS NOT NULL AND fb.quantity_on_hand - fb.quantity_quarantined > 0 AND fb.expiry_date < s.nearest_expiry)), false)::boolean AS matched
+             FROM (
+                 SELECT id, on_hand, nearest_expiry, stock_value_paise, tenant_id, sku, name, product_category, dosage_form, manufacturer, drug_schedule_class_id, gst_rate_id, gst_rate_bps, hsn_code, pack_size, own_brand, reorder_level, is_active
+                 FROM   (
+                     SELECT b.tenant_id, b.product_id AS id, 0::bigint AS on_hand, b.expiry_date AS nearest_expiry, 0::bigint AS stock_value_paise,
+                            p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
+                            p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
+                     FROM   inventory.batches b
+                     CROSS  JOIN LATERAL (
+                                SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
+                                       pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
+                                FROM   inventory.products pr
+                                WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
+                                LIMIT  1
+                            ) p
+                     WHERE  b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0
+                 ) j
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND nearest_expiry >= sqlc.arg(min_sellable)::date
+                 AND    (nearest_expiry, id) > (w.nearest_expiry, w.id)
+                 ORDER  BY nearest_expiry ASC, id ASC
                  LIMIT  1) s) x
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int

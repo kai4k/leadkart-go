@@ -893,7 +893,6 @@ type InventoryProductStockFact struct {
 	TenantID        pgtype.UUID
 	ProductID       pgtype.UUID
 	OnHand          int64
-	NearestExpiry   pgtype.Date
 	StockValuePaise int64
 	QuarantinedQty  int64
 	UpdatedAt       pgtype.Timestamptz

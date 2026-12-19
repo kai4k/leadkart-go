@@ -1723,7 +1723,7 @@ Every cursor the API issues now carries the list it came from and the company it
 
 - **`GET /inventory/products` is on the shared list grammar** (key `inventory.products`). The answer now carries `sort`; a refused filter, sort or cursor answers the shared list refusals (`400 invalid_filter`, `invalid_cursor`, ...).
 - **Filters.** `dosage_form`, `manufacturer` and `category` may now be repeated (at most 25 each). New: `schedule` and `gst_rate` (ids of the company lists, repeatable), `hsn` (1 to 8 leading digits), `out_of_stock`, `own_brand`.
-- **Sorts.** `created:desc` (default), `name:asc`, `on_hand:desc`, `on_hand:asc`, `nearest_expiry:asc` (medicines with nothing to expire last), `stock_value:desc`. A cursor of one sort is refused for another. **Keep asking while `has_more` is true**: under these sorts and a sparse filter a page may be short or empty.
+- **Sorts.** `created:desc` (default), `name:asc`, `on_hand:desc`, `on_hand:asc`, `nearest_expiry:asc` (by the expiry the row shows, `earliest_expiry`: the soonest batch with an MRP, a number, stock not set apart and an expiry in date; medicines without one last), `stock_value:desc`. A cursor of one sort is refused for another. **Keep asking while `has_more` is true**: under these sorts and a sparse filter a page may be short or empty.
 - **Stock orders lag.** They read a projection of the batches that the worker recomputes from stock events, so a medicine moves in the order a moment after the change. The figures on each row are live. Refetching right after a stock write may show the old position.
 
 ## 5. Not decided yet (do not build around these)

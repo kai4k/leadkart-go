@@ -1,12 +1,15 @@
 // Package productsqlgen renders the walk statements of the medicines list's stock and name sorts
 // (sql/product_walks.sql) from the shared walk template (internal/common/listsqlgen): each sort is a recursive
 // LIMIT 1 seek of its own ordered index, a step per index entry, under the list scan budget. The name order walks
-// the medicines; the stock orders walk inventory.product_stock_facts and read each step's medicine by its key.
-// The nearest-expiry order has two segments (the medicines with a date, then those without). Every filter of the
-// list is a residual. Newest first is not here: it stays ListProductStockPage.
+// the medicines; the on hand and stock value orders walk inventory.product_stock_facts and read each step's
+// medicine by its key. The nearest expiry is the one the row shows, the soonest SELLABLE batch with stock, and what
+// is sellable moves with the day, so it is not stored: the order has two segments, a walk of the sellable-shaped
+// batches from the day's bound (a medicine matches at its first), then the medicines with no sellable batch.
+// Every filter of the list is a residual. Newest first is not here: it stays ListProductStockPage.
 package productsqlgen
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/listsqlgen"
@@ -27,7 +30,7 @@ var filterColumns = []string{
 // factsTable is a medicine's stock facts beside its filter columns: one index entry of the facts, then the
 // medicine by its key.
 const factsTable = `(
-                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, f.nearest_expiry, f.stock_value_paise,
+                     SELECT f.tenant_id, f.product_id AS id, f.on_hand, NULL::date AS nearest_expiry, f.stock_value_paise,
                             p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
                             p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
                      FROM   inventory.product_stock_facts f
@@ -38,6 +41,30 @@ const factsTable = `(
                                 WHERE  pr.tenant_id = f.tenant_id AND pr.id = f.product_id
                                 LIMIT  1
                             ) p
+                 ) j`
+
+// sellableBatch is a batch of the alias in alias that can be sold once its expiry is in date: it is printed and has
+// stock that is not set apart (ListProductStockPage's earliest_expiry). It is the predicate of
+// idx_inventory_batches_tenant_sellable_expiry, so it is written in that form.
+func sellableBatch(alias string) string {
+	return strings.ReplaceAll(`b.mrp_paise IS NOT NULL AND b.batch_number IS NOT NULL AND b.quantity_on_hand - b.quantity_quarantined > 0`, "b.", alias+".")
+}
+
+// expiryTable is a sellable-shaped batch beside its medicine's filter columns: one index entry of the batches, then
+// the medicine by its key. It has the columns of factsTable, so every walk answers the same row.
+var expiryTable = `(
+                     SELECT b.tenant_id, b.product_id AS id, 0::bigint AS on_hand, b.expiry_date AS nearest_expiry, 0::bigint AS stock_value_paise,
+                            p.sku, p.name, p.product_category, p.dosage_form, p.manufacturer, p.drug_schedule_class_id,
+                            p.gst_rate_id, p.gst_rate_bps, p.hsn_code, p.pack_size, p.own_brand, p.reorder_level, p.is_active
+                     FROM   inventory.batches b
+                     CROSS  JOIN LATERAL (
+                                SELECT pr.sku, pr.name, pr.product_category, pr.dosage_form, pr.manufacturer, pr.drug_schedule_class_id,
+                                       pr.gst_rate_id, pr.gst_rate_bps, pr.hsn_code, pr.pack_size, pr.own_brand, pr.reorder_level, pr.is_active
+                                FROM   inventory.products pr
+                                WHERE  pr.tenant_id = b.tenant_id AND pr.id = b.product_id
+                                LIMIT  1
+                            ) p
+                     WHERE  ` + sellableBatch("b") + `
                  ) j`
 
 // sellable is the medicine's units that can be sold (ListProductStockPage's stock_sellable).
@@ -91,7 +118,8 @@ var residuals = []string{
 // seek is the company's index of the walk.
 const seek = `tenant_id = sqlc.arg(walk_tenant)::uuid`
 
-// sets are the two walk sets: the medicines themselves for the name, the stock facts for the rest.
+// sets are the three walk sets: the medicines themselves for the name, the stock facts for on hand, stock value and
+// the medicines with no sellable batch, the batches for the expiry.
 func sets() ([]listsqlgen.WalkSet, error) {
 	name := listsqlgen.WalkSet{
 		Table:   "inventory.products",
@@ -105,14 +133,25 @@ func sets() ([]listsqlgen.WalkSet, error) {
 		st.Seek, st.Residuals = seek, residuals
 		return st
 	}
-	dated, undated, err := listsqlgen.NullSegments(facts(listsqlgen.WalkStatement{
-		Name: "WalkProductsByNearestExpiryAsc", Doc: "The medicines by nearest expiry, soonest first: those with a date, a walk of idx_inventory_product_stock_facts_tenant_nearest_expiry.",
-		Key: "nearest_expiry", KeyParam: "sqlc.arg(cursor_date)::date",
-	}), "nearest_expiry", "WalkProductsByNearestExpiryNullsAsc")
-	if err != nil {
-		return nil, err
+	// noEarlier keeps a medicine to the one step at its first sellable expiry; noSellable is the second segment's.
+	sellableFrom := "SELECT 1 FROM inventory.batches fb\n                            WHERE fb.tenant_id = s.tenant_id AND fb.product_id = s.id\n                              AND fb.expiry_date >= sqlc.arg(min_sellable)::date AND " + sellableBatch("fb")
+	noEarlier := "NOT EXISTS (" + sellableFrom + " AND fb.expiry_date < s.nearest_expiry)"
+	noSellable := "NOT EXISTS (" + sellableFrom + ")"
+	undated := facts(listsqlgen.WalkStatement{
+		Name: "WalkProductsByNearestExpiryNullsAsc", IDOnly: true,
+		Doc: "The medicines by nearest expiry, those without a sellable batch (after every dated medicine): a walk of the stock facts by medicine.",
+	})
+	undated.Residuals = slices.Concat(residuals, []string{noSellable})
+	expiry := listsqlgen.WalkSet{
+		Table:   expiryTable,
+		Columns: append([]string{"id", "on_hand", "nearest_expiry", "stock_value_paise"}, filterColumns...),
+		Statements: []listsqlgen.WalkStatement{{
+			Name: "WalkProductsByNearestExpiryAsc", Doc: "The medicines by nearest expiry, soonest first: those with a sellable batch, a walk of idx_inventory_batches_tenant_sellable_expiry.",
+			Key: "nearest_expiry", KeyParam: "sqlc.arg(cursor_date)::date",
+			Seek:      seek + " AND nearest_expiry >= sqlc.arg(min_sellable)::date",
+			Residuals: slices.Concat(residuals, []string{noEarlier}),
+		}},
 	}
-	undated.Doc = "The medicines by nearest expiry, those without one (after every dated medicine): a walk of idx_inventory_product_stock_facts_tenant_no_expiry."
 	stock := listsqlgen.WalkSet{
 		Table:   factsTable,
 		Columns: append([]string{"id", "on_hand", "nearest_expiry", "stock_value_paise"}, filterColumns...),
@@ -129,10 +168,10 @@ func sets() ([]listsqlgen.WalkSet, error) {
 				Name: "WalkProductsByStockValueDesc", Doc: "The medicines by stock value at purchase price, highest first: a walk of idx_inventory_product_stock_facts_tenant_stock_value.",
 				Key: "stock_value_paise", KeyParam: "sqlc.arg(cursor_num)::bigint", Desc: true,
 			}),
-			dated, undated,
+			undated,
 		},
 	}
-	return []listsqlgen.WalkSet{name, stock}, nil
+	return []listsqlgen.WalkSet{name, stock, expiry}, nil
 }
 
 // Render answers the walk statements, as the SQL file holds them between its markers.

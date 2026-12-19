@@ -2,10 +2,10 @@
 --
 -- A projection of inventory.batches, one row per product, recomputed from the live batches by
 -- Inventory's own subscribers on every event that can change them. The medicines list reads it so that
--- sorting by stock, expiry or value walks an index instead of adding up a company's batches.
+-- sorting by stock or value walks an index instead of adding up a company's batches. The nearest expiry
+-- is not here: what is sellable moves with the day, so that order walks the batches.
 --
 --   on_hand            units held, reserved and set apart included
---   nearest_expiry     earliest expiry date among batches with units not set apart; NULL when none
 --   stock_value_paise  units not set apart at each batch's PURCHASE price (not MRP); an unpriced batch adds 0
 --   quarantined_qty    units set apart
 --
@@ -18,7 +18,6 @@ CREATE TABLE inventory.product_stock_facts (
     tenant_id         uuid        NOT NULL,
     product_id        uuid        NOT NULL,
     on_hand           bigint      NOT NULL,
-    nearest_expiry    date,
     stock_value_paise bigint      NOT NULL,
     quarantined_qty   bigint      NOT NULL,
     updated_at        timestamptz NOT NULL DEFAULT now(),
@@ -27,10 +26,6 @@ CREATE TABLE inventory.product_stock_facts (
 
 CREATE INDEX idx_inventory_product_stock_facts_tenant_on_hand
     ON inventory.product_stock_facts (tenant_id, on_hand, product_id);
-CREATE INDEX idx_inventory_product_stock_facts_tenant_nearest_expiry
-    ON inventory.product_stock_facts (tenant_id, nearest_expiry, product_id) WHERE nearest_expiry IS NOT NULL;
-CREATE INDEX idx_inventory_product_stock_facts_tenant_no_expiry
-    ON inventory.product_stock_facts (tenant_id, product_id) WHERE nearest_expiry IS NULL;
 CREATE INDEX idx_inventory_product_stock_facts_tenant_stock_value
     ON inventory.product_stock_facts (tenant_id, stock_value_paise, product_id);
 

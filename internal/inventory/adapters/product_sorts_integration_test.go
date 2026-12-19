@@ -21,6 +21,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/query"
+	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
@@ -98,5 +99,82 @@ func TestListProductsSorted_OrderAndPagesAgree(t *testing.T) {
 		}
 		require.Equal(t, []string{}, walk(tc.sort, query.ProductListFilter{Status: lifecycle.FilterInactive}, 2), "%s: none inactive", tc.sort)
 		require.ElementsMatch(t, []string{cs, es}, walk(tc.sort, query.ProductListFilter{OutOfStock: true}, 1), "%s: out of stock", tc.sort)
+	}
+}
+
+// A medicine is in every stock order from the moment it is stored, whichever way it was stored: its facts row is
+// written with it, not by a later event.
+func TestListProductsSorted_ANewMedicineIsInEveryOrder(t *testing.T) {
+	t.Parallel()
+	rig := newStockRig(t)
+	pool := repoFixture(t)
+	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
+
+	single := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	imported := rig.importedProduct(t, product.ImportSpec{Active: true})
+	require.NoError(t, rig.products.AddMany(rig.ctx, rig.tid, []*product.Product{imported}))
+
+	for _, sort := range []listquery.Sort{
+		{Key: "on_hand", Dir: listquery.Asc}, {Key: "on_hand", Dir: listquery.Desc},
+		{Key: "stock_value", Dir: listquery.Desc}, {Key: "nearest_expiry", Dir: listquery.Asc},
+	} {
+		scan, lerr := reader.ListProductsSorted(rig.ctx, rig.tid, query.ProductListFilter{}, windowAt(fixedNow, 1), sort, pagination.Cursor{}, 10)
+		require.NoError(t, lerr)
+		got := []string{}
+		for _, r := range scan.Rows {
+			got = append(got, r.View.ID)
+		}
+		require.ElementsMatch(t, []string{single.String(), imported.ID().String()}, got, "%s", sort)
+	}
+}
+
+// The nearest expiry order is by the expiry the row shows: the soonest SELLABLE batch with stock (in date, with an
+// MRP and a batch number). An expired or unpriced batch neither places a medicine nor hides its later stock.
+func TestListProductsSorted_NearestExpiryIsTheExpiryShown(t *testing.T) {
+	t.Parallel()
+	rig := newStockRig(t)
+	pool := repoFixture(t)
+	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
+	w := windowAt(fixedNow, 1) // business day 2026-05-24
+
+	lapsedThenLate := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, lapsedThenLate, monthEnd(2026, time.January), 4, 0, 0)
+	rig.batch(t, lapsedThenLate, monthEnd(2028, time.March), 4, 0, 0)
+	soon := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, soon, monthEnd(2027, time.January), 4, 0, 0)
+	rig.batch(t, soon, monthEnd(2027, time.September), 4, 0, 0)
+	unpricedThenMid := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.importedBatch(t, unpricedThenMid, batch.ImportSpec{ExpiryDate: monthEnd(2026, time.August)}, 4)
+	rig.batch(t, unpricedThenMid, monthEnd(2027, time.June), 4, 0, 0)
+	allLapsed := rig.product(t, product.Spec{DosageForm: "Tablet"})
+	rig.batch(t, allLapsed, monthEnd(2025, time.December), 4, 0, 0)
+	rig.recompute(t, lapsedThenLate, soon, unpricedThenMid, allLapsed)
+
+	sort := listquery.Sort{Key: "nearest_expiry", Dir: listquery.Asc}
+	want := []string{
+		soon.String() + " 2027-01-31", unpricedThenMid.String() + " 2027-06-30",
+		lapsedThenLate.String() + " 2028-03-31", allLapsed.String() + " -",
+	}
+	for _, size := range []int{1, 2, 50} {
+		got, cursor := []string{}, pagination.Cursor{}
+		for range 10 {
+			scan, lerr := reader.ListProductsSorted(rig.ctx, rig.tid, query.ProductListFilter{}, w, sort, cursor, size+1)
+			require.NoError(t, lerr)
+			rows := scan.Rows[:min(size, len(scan.Rows))]
+			for _, r := range rows {
+				shown := "-"
+				if r.View.EarliestExpiry != nil {
+					shown = r.View.EarliestExpiry.Format(time.DateOnly)
+				}
+				got = append(got, r.View.ID+" "+shown)
+			}
+			if len(scan.Rows) <= size {
+				break
+			}
+			cursor = rows[len(rows)-1].Key.Cursor(sort)
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("pages of %d (-want +got):\n%s", size, diff)
+		}
 	}
 }

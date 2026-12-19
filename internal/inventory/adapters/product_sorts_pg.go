@@ -136,7 +136,7 @@ func walkProducts(ctx context.Context, q *db.Queries, sort listquery.Sort, c pag
 		rest := a
 		if !c.Null {
 			valued = func(budget, page int32) ([]pagination.WalkRow[query.ProductKey], error) {
-				rows, err := walkProductsByExpiry(ctx, q, a, budget, page)
+				rows, err := walkProductsByExpiry(ctx, q, walkPast(a), budget, page)
 				return factsWalkRows(converted(rows, func(x db.WalkProductsByNearestExpiryAscRow) db.WalkProductsByOnHandDescRow {
 					return db.WalkProductsByOnHandDescRow(x)
 				})), err
@@ -145,7 +145,7 @@ func walkProducts(ctx context.Context, q *db.Queries, sort listquery.Sort, c pag
 		}
 		if !a.filter.ExpiringFilter {
 			unvalued = func(budget, page int32) ([]pagination.WalkRow[query.ProductKey], error) {
-				rows, err := walkProductsWithoutExpiry(ctx, q, rest, budget, page)
+				rows, err := walkProductsWithoutExpiry(ctx, q, walkPast(rest), budget, page)
 				return factsWalkRows(converted(rows, func(x db.WalkProductsByNearestExpiryNullsAscRow) db.WalkProductsByOnHandDescRow {
 					return db.WalkProductsByOnHandDescRow(x)
 				})), err
@@ -155,6 +155,13 @@ func walkProducts(ctx context.Context, q *db.Queries, sort listquery.Sort, c pag
 	default:
 		return nil, nil, fmt.Errorf("product reader: no statement for the sort %q", sort)
 	}
+}
+
+// walkPast is a for a walk whose statement turns medicines away with no filter on, so that the steps are limited by
+// the scan budget and not by the page.
+func walkPast(a productWalkArgs) productWalkArgs {
+	a.residual = true
+	return a
 }
 
 // converted is rows as another row type of the same shape.

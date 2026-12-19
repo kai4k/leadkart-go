@@ -51,6 +51,17 @@ func (r *ProductRepository) addOnTx(ctx context.Context, tx pgx.Tx, p *product.P
 	if err := insertProductRow(ctx, q, p); err != nil {
 		return err
 	}
+	ids, err := pgconv.ParseUUIDs("product id", []string{p.ID().String()})
+	if err != nil {
+		return fmt.Errorf("product repo: %w", err)
+	}
+	tid, err := pgconv.ParseUUID("tenant id", p.TenantID().String())
+	if err != nil {
+		return fmt.Errorf("product repo: %w", err)
+	}
+	if err := writeFirstStockFacts(ctx, q, tid, ids); err != nil {
+		return err
+	}
 	return drainProductEvents(ctx, tx, p)
 }
 
@@ -465,6 +476,9 @@ func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps 
 			}
 			return fmt.Errorf("product repo: insert many: %w", err)
 		}
+		if err := writeFirstStockFacts(ctx, r.q.WithTx(tx), tid, rows.Ids); err != nil {
+			return err
+		}
 		mapped, err := mapDomainEvents(events)
 		if err != nil {
 			return fmt.Errorf("product repo: map events: %w", err)
@@ -475,6 +489,15 @@ func (r *ProductRepository) AddMany(ctx context.Context, tenantID tenant.ID, ps 
 		return run(ctx, tx)
 	}
 	return r.tx.WithinTxPgxTenant(ctx, tenantID.String(), run)
+}
+
+// writeFirstStockFacts writes the new medicines' stock facts, zeroes, in the transaction that inserts them, so that
+// none is ever missing from the orders that walk the facts. Stock movements keep them up to date through the outbox.
+func writeFirstStockFacts(ctx context.Context, q *db.Queries, tenantID pgtype.UUID, ids []pgtype.UUID) error {
+	if err := q.RecomputeProductStockFacts(ctx, db.RecomputeProductStockFactsParams{TenantID: tenantID, ProductIds: ids}); err != nil {
+		return fmt.Errorf("product repo: stock facts: %w", err)
+	}
+	return nil
 }
 
 // insertProductsParams is the column arrays of [ProductRepository.AddMany], one element per
