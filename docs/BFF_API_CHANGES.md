@@ -218,6 +218,7 @@ A confirmed order is now packed and invoiced only once Inventory holds its stock
 - Every order (single read, write answers, list rows) carries `stock_state`: `none | awaiting | held | short`.
 - The single read and the write answers also add `stock`: `{state, requested_at?, shortfalls: [{product_id, sku, description, requested_quantity, available_quantity}], gap?: {batch_id, batch_number, field}, stalled}`. The list never carries it.
 - `GET /api/v1/orders/orders?stock=short` lists only short orders; any other value is 400 `invalid_filter` with `errors.stock: ["not_allowed"]`.
+- A reservation Inventory has not answered reads `stock.stalled: true` and is in the stalled-steps registry; `POST .../stock-reservations` asks again for it too (200, still `awaiting`; the wait restarts).
 
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
