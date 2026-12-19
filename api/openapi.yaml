@@ -5856,8 +5856,7 @@ paths:
       summary: Correct a Product's HSN code, pack size or dosage form
       description: |
         Requires `inventory.catalog.manage`. Changes an identity field typed wrong, with a reason. Only the
-        members sent change; `PATCH` only fills these fields. Documents already issued keep the values
-        they were issued with.
+        members sent change; `PATCH` only fills these fields.
       parameters:
         - $ref: '#/components/parameters/XCommandId'
         - { $ref: '#/components/parameters/ProductId' }
