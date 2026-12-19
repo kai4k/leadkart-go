@@ -23,7 +23,7 @@ import (
 )
 
 // The movement register (ADR 0089) reads each seek and direction as a walk of an ordered (occurred_at, id) index under the
-// list scan budget, never a Sort. The gated company holds 15,000 movements of 500 medicines and 1,500 batches (one in a
+// list scan budget, never a Sort. The gated company holds a catalogue of 5,000 medicines, 15,000 movements of 500 of them and 1,500 batches (one in a
 // hundred a write-off), beside four companies of 3,750 and a tail of 5,000 companies of one movement each.
 func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
 	const seed = "mvr"
@@ -42,6 +42,12 @@ func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
 		   SELECT md5($1::text || 'p' || c || '-' || g)::uuid, md5($1::text || c)::uuid, 'SKU-' || c || '-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
 		          now(), now(), gen_random_uuid()
 		   FROM generate_series(0, 4) c CROSS JOIN generate_series(0, 499) g`,
+		// the gated company's catalogue is far larger than a page: at 500 medicines, hashing them all costs about what a
+		// page's primary key probes do, and the by-id plan would follow whatever statistics the shared tables were left with
+		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, created_at, updated_at, created_by_membership_id)
+		   SELECT md5($1::text || 'p0-' || g)::uuid, md5($1::text || 0)::uuid, 'SKU-0-' || g, 'Product ' || g, 'Tablet', '10x10', '3004', 500,
+		          now(), now(), gen_random_uuid()
+		   FROM generate_series(500, 4999) g`,
 		`INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacturer_name, manufacturing_licence_number,
 		        mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
 		   SELECT md5($1::text || 'b' || c || '-' || g)::uuid, md5($1::text || 'p' || c || '-' || (g % 500))::uuid, md5($1::text || c)::uuid,
