@@ -6,9 +6,15 @@ import (
 	"context"
 	"fmt"
 
+	"go.opentelemetry.io/otel"
+
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
+	documentsrender "github.com/leadkart/leadkart-go/internal/documents/adapters/render"
 	documentsapp "github.com/leadkart/leadkart-go/internal/documents/app"
+	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 )
 
 // wireObjectStore builds the documents' object store. In production it also checks the bucket keeps
@@ -30,7 +36,37 @@ func wireObjectStore(ctx context.Context, cfg config.AppConfig) (documentsapp.Ob
 	return store, nil
 }
 
-// wireDocuments composes the documents module over store.
-func wireDocuments(deps hostDeps, store documentsapp.ObjectStore) documentsapp.Application {
-	return documentsapp.New(documentsadapters.NewFileRepository(deps.Tx), store, deps.Now)
+// wireAPIDocuments composes the module over the configured object store.
+func wireAPIDocuments(ctx context.Context, cfg config.AppConfig, deps hostDeps) (documentsapp.Application, error) {
+	store, err := wireObjectStore(ctx, cfg)
+	if err != nil {
+		return documentsapp.Application{}, err
+	}
+	return wireDocuments(cfg.Documents, deps, store)
+}
+
+// wireDocuments composes the documents module over store. No kind has a loader yet, so nothing reads
+// the company's copy labels either.
+func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp.ObjectStore) (documentsapp.Application, error) {
+	kit, err := documentsrender.New()
+	if err != nil {
+		return documentsapp.Application{}, fmt.Errorf("document templates: %w", err)
+	}
+	var renderer documentsapp.PDFRenderer = documentsadapters.UnconfiguredRenderer{}
+	if cfg.GotenbergURL != "" {
+		renderer = documentsadapters.NewGotenberg(cfg.GotenbergURL, cfg.RenderTimeout, documentsadapters.NewRendererClient())
+	}
+	return documentsapp.New(documentsapp.Deps{
+		Files:      documentsadapters.NewFileRepository(deps.Tx),
+		Renditions: documentsadapters.NewRenditionRepository(deps.Tx),
+		Store:      store,
+		Renderer:   renderer,
+		Pages:      kit,
+		Kinds:      kind.Registered(),
+		Loaders:    printdoc.Loaders{},
+		Labels:     bridges.NoCopyLabels{},
+		LeadTeam:   newProductionHierarchyReader(deps.Tx),
+		Now:        deps.Now,
+		Meter:      otel.GetMeterProvider().Meter("leadkart/api"),
+	}), nil
 }

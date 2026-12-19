@@ -28,4 +28,8 @@ const (
 	ErrCodeFileNotFound     = "file_not_found"
 	ErrCodeFileTooLarge     = "file_too_large"
 	ErrCodeInternalError    = "internal_error"
+
+	ErrCodeDocumentNotFound    = "document_not_found"
+	ErrCodeDocumentNotReady    = "document_not_ready"
+	ErrCodeRendererUnavailable = "renderer_unavailable"
 )

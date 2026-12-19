@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -136,4 +137,17 @@ func TestKit_UnknownTemplate(t *testing.T) {
 	t.Parallel()
 	_, err := sampleKit(t).Render("nothing", sampleData(), "")
 	assert.ErrorContains(t, err, `no template "nothing"`)
+}
+
+func TestKit_HasTheTemplateOfEveryRegisteredKind(t *testing.T) {
+	t.Parallel()
+	kit, err := New()
+	require.NoError(t, err)
+	var missing []kind.Slug
+	for slug, e := range kind.Registered() {
+		if _, ok := kit.pages[e.Template]; !ok {
+			missing = append(missing, slug)
+		}
+	}
+	assert.Empty(t, missing)
 }

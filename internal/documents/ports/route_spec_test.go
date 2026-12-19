@@ -27,9 +27,12 @@ import (
 const filesCodeRoutesPath = "http.go"
 const filesSpecPath = "../../../api/openapi.yaml"
 
-// filesOwnedPrefix is the URL namespace THIS module owns. Per
-// the files sub-tree.
-const filesOwnedPrefix = "/api/v1/files"
+// documentsOwnedPrefixes are the URL namespaces THIS module owns.
+var documentsOwnedPrefixes = []string{"/api/v1/files", "/api/v1/documents"}
+
+func owned(path string) bool {
+	return slices.ContainsFunc(documentsOwnedPrefixes, func(p string) bool { return strings.HasPrefix(path, p) })
+}
 
 type filesRouteKey struct {
 	method string
@@ -82,8 +85,8 @@ func TestArch_RouteHasSpecOperation(t *testing.T) {
 		return
 	}
 	t.Logf("OpenAPI ↔ documents code-route drift detected (per ADR 0050).")
-	t.Logf("Total: %d code routes, %d spec operations under %s",
-		len(codeSet), len(specSet), filesOwnedPrefix)
+	t.Logf("Total: %d code routes, %d spec operations under %v",
+		len(codeSet), len(specSet), documentsOwnedPrefixes)
 	for _, r := range codeOrphans {
 		t.Errorf("  CODE→ %s — add to api/openapi.yaml or remove the mux.Handle", r)
 	}
@@ -117,7 +120,7 @@ func extractCodeRoutes(path string) ([]filesRouteKey, error) {
 		if !found {
 			return true
 		}
-		if !strings.HasPrefix(p, filesOwnedPrefix) {
+		if !owned(p) {
 			return true
 		}
 		out = append(out, filesRouteKey{method: method, path: p})
@@ -147,7 +150,7 @@ func extractSpecRoutes(path string) ([]filesRouteKey, error) {
 	}
 	var out []filesRouteKey
 	for specPath, ops := range spec.Paths {
-		if !strings.HasPrefix(specPath, filesOwnedPrefix) {
+		if !owned(specPath) {
 			continue
 		}
 		for verb := range ops {

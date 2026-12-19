@@ -30,13 +30,15 @@ type ObjectStore interface {
 	CheckRetention(ctx context.Context, minYears int) error
 }
 
-// ErrRendererUnavailable means the renderer could not be reached, took too long or failed on its side.
-var ErrRendererUnavailable = errors.New("documents: the renderer is unavailable")
-
 // PDFRenderer prints rendered pages.
 type PDFRenderer interface {
 	// Convert prints one page as a PDF (ErrRendererUnavailable).
 	Convert(ctx context.Context, p printdoc.Page) ([]byte, error)
 	// Merge joins PDFs in the given order (ErrRendererUnavailable).
 	Merge(ctx context.Context, pdfs [][]byte) ([]byte, error)
+}
+
+// PageLayouter lays one labelled copy of a document out as a page to print.
+type PageLayouter interface {
+	Render(name string, data printdoc.Picturer, copyLabel string) (printdoc.Page, error)
 }

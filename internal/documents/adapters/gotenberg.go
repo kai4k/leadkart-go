@@ -105,7 +105,7 @@ func (g *Gotenberg) post(ctx context.Context, path string, fields map[string]str
 	case err != nil:
 		return nil, transportError(ctx, err)
 	case resp.StatusCode >= http.StatusInternalServerError:
-		return nil, fmt.Errorf("gotenberg: status %d: %w", resp.StatusCode, app.ErrRendererUnavailable)
+		return nil, fmt.Errorf("gotenberg: status %d: %w", resp.StatusCode, printdoc.ErrRendererUnavailable)
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("gotenberg: status %d: %.200s", resp.StatusCode, out)
 	case len(out) > maxPDFBytes:
@@ -119,7 +119,7 @@ func transportError(caller context.Context, err error) error {
 	if caller.Err() != nil {
 		return fmt.Errorf("gotenberg: %w", err)
 	}
-	return fmt.Errorf("gotenberg: %w: %w", app.ErrRendererUnavailable, err)
+	return fmt.Errorf("gotenberg: %w: %w", printdoc.ErrRendererUnavailable, err)
 }
 
 func multipartBody(fields map[string]string, files []formFile) (io.Reader, string, error) {
@@ -143,4 +143,18 @@ func multipartBody(fields map[string]string, files []formFile) (io.Reader, strin
 		return nil, "", fmt.Errorf("close: %w", err)
 	}
 	return &buf, form.FormDataContentType(), nil
+}
+
+// UnconfiguredRenderer is the renderer of a development run with none configured: every call fails as
+// unavailable.
+type UnconfiguredRenderer struct{}
+
+// Convert fails: there is no renderer.
+func (UnconfiguredRenderer) Convert(context.Context, printdoc.Page) ([]byte, error) {
+	return nil, printdoc.ErrRendererUnavailable
+}
+
+// Merge fails: there is no renderer.
+func (UnconfiguredRenderer) Merge(context.Context, [][]byte) ([]byte, error) {
+	return nil, printdoc.ErrRendererUnavailable
 }

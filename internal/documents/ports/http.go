@@ -26,4 +26,10 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("POST /api/v1/files", upload(handleUploadFile(log, a)))
 	mux.Handle("GET /api/v1/files/{fileId}", read(handleGetFile(log, a)))
 	mux.Handle("GET /api/v1/files/{fileId}/contents", read(handleGetFileContent(log, a)))
+
+	// Each kind is read under its own permission, which the handler holds; the gate admits the holders of any.
+	printer := authn.RequireAnyPermission(verifier, stampValidator, p.Orders.Invoices.Read, p.Orders.Payments.Read,
+		p.Orders.Cheques.Reconcile, p.Dispatch.ConsignmentNotes.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read,
+		p.Purchase.JobWork.Read)
+	mux.Handle("GET /api/v1/documents/{kindId}/{sourceId}", printer(handleGetDocument(log, a)))
 }

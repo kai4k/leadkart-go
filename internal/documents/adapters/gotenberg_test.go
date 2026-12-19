@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/documents/adapters"
-	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 )
 
@@ -65,12 +64,12 @@ func TestGotenberg_SendsA4AndMapsFailures(t *testing.T) {
 	assert.Equal(t, []string{"index.html", "header.html", "footer.html", "a4.css", "logo.png"}, sent.files)
 
 	_, err = stubRenderer(t, http.StatusServiceUnavailable, got).Convert(t.Context(), page)
-	require.ErrorIs(t, err, app.ErrRendererUnavailable)
+	require.ErrorIs(t, err, printdoc.ErrRendererUnavailable)
 	<-got
 
 	_, err = stubRenderer(t, http.StatusBadRequest, got).Convert(t.Context(), page)
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, app.ErrRendererUnavailable)
+	assert.NotErrorIs(t, err, printdoc.ErrRendererUnavailable)
 	<-got
 }
 
@@ -81,7 +80,7 @@ func TestGotenberg_TimeoutIsUnavailable(t *testing.T) {
 	t.Cleanup(func() { close(release); srv.Close() })
 
 	_, err := adapters.NewGotenberg(srv.URL, 20*time.Millisecond, srv.Client()).Merge(t.Context(), [][]byte{[]byte("a")})
-	require.ErrorIs(t, err, app.ErrRendererUnavailable)
+	require.ErrorIs(t, err, printdoc.ErrRendererUnavailable)
 }
 
 func TestGotenberg_LandscapeSwapsThePaper(t *testing.T) {
@@ -102,4 +101,13 @@ func TestGotenberg_MergeNamesFilesInOrder(t *testing.T) {
 	sent := <-got
 	assert.Equal(t, "/forms/pdfengines/merge", sent.path)
 	assert.Equal(t, []string{"001.pdf", "002.pdf"}, sent.files)
+}
+
+func TestUnconfiguredRenderer_IsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	_, err := adapters.UnconfiguredRenderer{}.Convert(t.Context(), printdoc.Page{})
+	require.ErrorIs(t, err, printdoc.ErrRendererUnavailable)
+	_, err = adapters.UnconfiguredRenderer{}.Merge(t.Context(), nil)
+	require.ErrorIs(t, err, printdoc.ErrRendererUnavailable)
 }

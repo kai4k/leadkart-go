@@ -1780,6 +1780,13 @@ OpenAPI is the contract; this is what the web must do:
 | `POST /api/v1/files` | New. `multipart/form-data` with `purpose` (`letterhead_logo`, `signature`) and `file` (PNG or JPEG, at most 1 MB, 4096 px a side). Stored as a PNG copy. Needs `company_settings.manage`. | 201 `{id}`; 413 `file_too_large`; 422 `validation_failed` (`errors.file`: `required`, `unsupported_type`, `too_many_pixels`, `invalid`; `errors.purpose`: `invalid`) | Upload through the proxy as `FormData` (`api.postForm`). Allow 1 MB plus 64 KB of envelope on this one route. Retry with the same bytes (the same multipart boundary) when reusing an `X-Command-Id`. |
 | `GET /api/v1/files/{fileId}` and `/contents` (the plan wrote `/content`; the URL gate asks for a plural segment) | New. Metadata, and the PNG itself. Needs `company_settings.read` or `.manage`. | 200; 404 `file_not_found` | Show the PNG through the BFF route `/open/files/{id}/content`: an `<img>` cannot send the proxy's context header. |
 
+**Printing documents** (`GET /api/v1/documents/{kindId}/{sourceId}?variant=print|share&disposition=inline|attachment`).
+Print and Download are links to the BFF's session-guarded `/open/documents/{kind}/{id}?variant=…&ctx=…` route,
+which calls this route with `goFetch` (the proxy refuses a link: it has no context header); Download =
+`variant=share&disposition=attachment`; on 503 `renderer_unavailable` (`Retry-After: 5`) the BFF shows
+"The document service is busy. Try again in a moment." Other refusals: 404 `document_not_found`, 409
+`document_not_ready`, 403 `forbidden`. The response is `application/pdf`, `Cache-Control: private, no-store`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

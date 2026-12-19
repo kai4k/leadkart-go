@@ -195,12 +195,6 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
-	// ADR 0091: production does not start on a bucket that would not keep the documents.
-	objectStore, err := wireObjectStore(ctx, cfg)
-	if err != nil {
-		return err
-	}
-
 	// Redis client is the single broker for the HybridCache L2 layer
 	// (SecurityStamp + future per-resource facades) AND will host the
 	// JWT blacklist + impersonation session store + idempotency inbox
@@ -287,6 +281,11 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// ADR 0087: the audit trail over the live route table; the writes the chain refuses before routing
 	// are audited too (decision 5), over the same writer.
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &routeIndex{}
+	// ADR 0091: production does not start on a bucket that would not keep the documents.
+	documents, err := wireAPIDocuments(ctx, cfg, deps)
+	if err != nil {
+		return err
+	}
 	mwChain, err := buildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
 		newRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {
@@ -299,7 +298,7 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
 			withImports(importing.Imports),
-			withDocuments(wireDocuments(deps, objectStore)),
+			withDocuments(documents),
 			withBulkImports(wiring.BulkImport))),
 		"leadkart-api",
 	)
