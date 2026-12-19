@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 )
 
 // Errors of the object store.
@@ -13,7 +14,7 @@ var (
 	// ErrObjectExists: the key already holds an object; an object is never overwritten.
 	ErrObjectExists = errors.New("documents: object already exists")
 	// ErrObjectNotFound: the key holds no object.
-	ErrObjectNotFound = errors.New("documents: object not found")
+	ErrObjectNotFound = query.ErrObjectNotFound
 	// ErrRetentionNotConfigured: the bucket does not keep its objects for long enough.
 	ErrRetentionNotConfigured = errors.New("documents: the bucket has no compliance-mode Object Lock retention of the required length")
 )

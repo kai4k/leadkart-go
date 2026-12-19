@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -25,7 +26,19 @@ var linkedAt = time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
 type blobs map[string]string
 
 func (b blobs) Get(_ context.Context, key string) (io.ReadCloser, int64, error) {
-	return io.NopCloser(strings.NewReader(b[key])), int64(len(b[key])), nil
+	body, ok := b[key]
+	if !ok {
+		return nil, 0, query.ErrObjectNotFound
+	}
+	return io.NopCloser(strings.NewReader(body)), int64(len(body)), nil
+}
+
+type brokenStore struct{}
+
+var errStoreDown = errors.New("store down")
+
+func (brokenStore) Get(context.Context, string) (io.ReadCloser, int64, error) {
+	return nil, 0, errStoreDown
 }
 
 type names map[string]string
@@ -143,4 +156,27 @@ func TestShareLinks_OutOfScope(t *testing.T) {
 
 	_, err := h.Handle(t.Context(), query.ShareLinksQuery{TenantID: "t1", Kind: kind.Invoice, SourceID: "s1"})
 	require.ErrorIs(t, err, printdoc.ErrSourceNotFound)
+}
+
+func TestSharedDocument_AFileThatIsGoneLooksUnknown(t *testing.T) {
+	t.Parallel()
+	r, link, token := newShareRig(t)
+	clear(r.store)
+
+	_, _, err := r.open(t, token, linkedAt)
+	require.ErrorIs(t, err, query.ErrSharedDocumentNotFound)
+	require.ErrorIs(t, err, query.ErrObjectNotFound, "so the port can report it")
+	assert.Contains(t, err.Error(), link.ID().String())
+	assert.NotContains(t, err.Error(), token)
+}
+
+func TestSharedDocument_AStoreFaultIsNotANotFound(t *testing.T) {
+	t.Parallel()
+	r, link, token := newShareRig(t)
+	h := query.NewSharedDocumentHandler(r.links, r.renditions, brokenStore{})
+
+	_, err := h.Handle(t.Context(), query.SharedDocumentQuery{Token: token, Now: linkedAt})
+	require.ErrorIs(t, err, errStoreDown)
+	require.NotErrorIs(t, err, query.ErrSharedDocumentNotFound)
+	assert.Contains(t, err.Error(), link.ID().String())
 }

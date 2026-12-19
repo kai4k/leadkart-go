@@ -17,6 +17,9 @@ import (
 // expired and revoked are not told apart.
 var ErrSharedDocumentNotFound = errors.New("documents: shared document not found")
 
+// ErrObjectNotFound: the key holds no object (the store port's answer).
+var ErrObjectNotFound = errors.New("documents: object not found")
+
 // SharedDocumentQuery asks for what a token opens at Now.
 type SharedDocumentQuery struct {
 	Token string
@@ -70,11 +73,20 @@ func (h SharedDocumentHandler) Handle(ctx context.Context, q SharedDocumentQuery
 	}
 	r, err := h.renditions.GetByID(ctx, link.TenantID(), link.RenditionID())
 	if err != nil {
-		return none, fmt.Errorf("shared document: %w", err)
+		return none, linkFailure(link, err)
 	}
 	body, _, err := h.store.Get(ctx, r.ObjectKey())
 	if err != nil {
-		return none, fmt.Errorf("shared document: %w", err)
+		return none, linkFailure(link, err)
 	}
 	return SharedDocumentView{Body: body, Number: r.Number(), Kind: string(link.Kind()), Size: r.SizeBytes()}, nil
+}
+
+// linkFailure names the link, never the token. A file that is gone is for good, so it also reads as
+// ErrSharedDocumentNotFound; anything else is a fault.
+func linkFailure(link *sharelink.ShareLink, err error) error {
+	if errors.Is(err, rendition.ErrNotFound) || errors.Is(err, ErrObjectNotFound) {
+		return fmt.Errorf("shared document: link %s: %w: %w", link.ID(), ErrSharedDocumentNotFound, err)
+	}
+	return fmt.Errorf("shared document: link %s: %w", link.ID(), err)
 }
