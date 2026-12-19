@@ -622,25 +622,28 @@ func prodConfig() config.AppConfig {
 	return c
 }
 
-// Spec call 8: production runs every staff member on two steps; optional is the dev stack's and the
-// Go e2e harness's only.
-func TestConfig_ProductionRefusesOptionalStaffMfa(t *testing.T) {
+// Owner decision 2026-12-20 (ADR 0088): staging and production sign in with email and password only,
+// so optional is the default and valid everywhere; required stays an opt-in.
+func TestConfig_StaffMfaModes(t *testing.T) {
 	t.Parallel()
-	if err := config.Validate(prodConfig()); err != nil {
-		t.Fatalf("a valid production config: %v", err)
+	if got := config.Defaults().Identity.StaffMfa; got != config.StaffMfaOptional {
+		t.Fatalf("default staff MFA %q, want %q", got, config.StaffMfaOptional)
 	}
-	c := prodConfig()
-	c.Identity.StaffMfa = "optional"
-	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
-		t.Fatalf("production with optional staff MFA: %v, want a StaffMfa refusal", err)
+	for _, env := range []string{config.EnvStaging, config.EnvProduction} {
+		for _, mode := range []string{config.StaffMfaOptional, config.StaffMfaRequired} {
+			c := prodConfig()
+			c.Env, c.Identity.StaffMfa = env, mode
+			if err := config.Validate(c); err != nil {
+				t.Errorf("%s with staff MFA %q: %v", env, mode, err)
+			}
+		}
 	}
-	c.Env = "development"
-	if err := config.Validate(c); err != nil {
-		t.Fatalf("development with optional staff MFA: %v", err)
-	}
-	c.Identity.StaffMfa = "sometimes"
-	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
-		t.Fatalf("an unknown mode: %v, want a StaffMfa refusal", err)
+	for _, mode := range []string{"", "sometimes", "Optional"} {
+		c := prodConfig()
+		c.Identity.StaffMfa = mode
+		if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
+			t.Errorf("staff MFA %q: %v, want a StaffMfa refusal", mode, err)
+		}
 	}
 }
 
@@ -721,11 +724,6 @@ func TestConfig_StagingTakesEveryProductionGate(t *testing.T) {
 		return c
 	}
 	c := staging()
-	c.Identity.StaffMfa = config.StaffMfaOptional
-	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "StaffMfa") {
-		t.Errorf("staging with optional staff MFA: %v, want a StaffMfa refusal", err)
-	}
-	c = staging()
 	c.Identity.MfaKeys = ""
 	if err := config.Validate(c); !errors.Is(err, config.ErrMissingMfaKeys) {
 		t.Errorf("staging without MFA keys: %v, want ErrMissingMfaKeys", err)

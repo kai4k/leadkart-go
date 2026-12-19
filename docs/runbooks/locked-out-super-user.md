@@ -3,7 +3,8 @@
 A LeadKart staff member who lost the phone is reset by a colleague (`POST /platform/persons/{id}/mfa-resets`; a
 staff member's factor by a super user only, never one's own). A **sole** super user has no such colleague. With a
 recovery code they need nobody: the code signs them in. Without one, an operator with access to the server runs
-`cmd/mfa-reset` (ADR 0088).
+`cmd/mfa-reset` (ADR 0088). Under the default `staff_mfa = optional` the reset person then signs in with email and
+password alone and is offered no new authenticator; setting one up below applies to `required`.
 
 ## Prevent it
 

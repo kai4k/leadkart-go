@@ -93,9 +93,9 @@ type IdentityConfig struct {
 	// `openssl rand -base64 32`.
 	MfaKeys string `koanf:"mfa_keys" secret:"strong"`
 
-	// StaffMfa is "required" (every staff member signs in with a second factor, enrolling at sign-in if
-	// they have none) or "optional" (only the enrolled are asked; the dev stack and the Go e2e harness).
-	// Production refuses optional.
+	// StaffMfa is "optional" (the default in every environment, owner 2026-12-20: email and password; only
+	// the enrolled are asked for a code) or "required" (opt-in: every staff member signs in with a second
+	// factor, enrolling at sign-in if they have none).
 	StaffMfa string `koanf:"staff_mfa"`
 }
 
@@ -472,7 +472,7 @@ func Defaults() AppConfig {
 			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 			SharedDocument:     RouteLimit{PerMinute: 30, Burst: 10},
 		},
-		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour, StaffMfa: StaffMfaRequired},
+		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour, StaffMfa: StaffMfaOptional},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
 		// headroom on top of it, which is why production sets GOMEMLIMIT, see
 		// docker/compose.prod.yml); at ~30-50 ms an operation that is ~300-500
