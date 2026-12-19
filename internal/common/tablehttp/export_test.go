@@ -18,6 +18,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 const exportTarget = "/api/v1/crm/leads/export?format=csv"
@@ -39,9 +40,33 @@ func exportSpec() tablehttp.Export[row] {
 	}
 }
 
-func exporter(slots int) *tablehttp.Exporter {
-	return tablehttp.NewExporter(slog.New(slog.DiscardHandler), slots, time.Minute,
+type who struct {
+	tenant tenancy.ID
+	member string
+}
+
+type whoKey struct{}
+
+func as(ctx context.Context, tenant tenancy.ID, member string) context.Context {
+	return context.WithValue(ctx, whoKey{}, who{tenant, member})
+}
+
+// caller reads who [as] named, else one default member.
+func caller(ctx context.Context) (tenancy.ID, string, bool) {
+	if w, ok := ctx.Value(whoKey{}).(who); ok {
+		return w.tenant, w.member, w.member != ""
+	}
+	return "t1", "m1", true
+}
+
+func exporterWith(limits tablehttp.Limits) *tablehttp.Exporter {
+	return tablehttp.NewExporter(slog.New(slog.DiscardHandler), limits, caller,
 		func() time.Time { return time.Date(2026, 11, 30, 19, 0, 0, 0, time.UTC) })
+}
+
+// exporter has slots exports at once, all of them open to one member.
+func exporter(slots int) *tablehttp.Exporter {
+	return exporterWith(tablehttp.Limits{Slots: slots, TenantSlots: slots, MemberSlots: slots, Deadline: time.Minute, Stall: time.Minute})
 }
 
 func count(n int) tablehttp.Probe {
@@ -290,4 +315,27 @@ func TestRun_ExtendsTheWriteDeadline(t *testing.T) {
 	body, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), "late")
+}
+
+// Rows added between the probe and the walk must not be dropped from a file that ends cleanly.
+func TestRun_AListThatGrewPastTheCapAbortsTheFile(t *testing.T) {
+	t.Parallel()
+	for format, rowCap := range map[string]int{"csv": tablehttp.MaxExportRows, "xlsx": tablehttp.MaxXLSXRows} {
+		var n notes
+		grown := func(_ context.Context, yield func(row) bool) error {
+			for range rowCap + 1 {
+				if !yield(row{}) {
+					break
+				}
+			}
+			return nil
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x/export?format="+format, nil)
+		assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+			tablehttp.Run(exporter(1), httptest.NewRecorder(), req, exportSpec(), count(rowCap), grown, 330, n.note)
+		}, format)
+		require.Len(t, n, 1, format)
+		assert.True(t, n[0].Aborted, format)
+		assert.Equal(t, rowCap, n[0].Rows, format)
+	}
 }

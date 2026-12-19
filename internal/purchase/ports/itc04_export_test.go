@@ -2,10 +2,13 @@ package ports
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,7 +42,7 @@ func TestITC04_CSVIsServedOnlyOnTheExportRoute(t *testing.T) {
 	t.Parallel()
 	s := server{log: slog.New(slog.DiscardHandler),
 		a:        app.Application{Queries: app.Queries{Itc04: query.NewItc04Handler(itc04Rows{}, gstCompany{})}},
-		exporter: tablehttp.NewExporter(slog.New(slog.DiscardHandler), 1, time.Minute, time.Now)}
+		exporter: tablehttp.NewExporter(slog.New(slog.DiscardHandler), tablehttp.DefaultLimits(), authn.ExportCaller, time.Now)}
 	get := func(h http.HandlerFunc, target string) *httptest.ResponseRecorder {
 		tid := uuid.NewString()
 		ctx := tenancy.WithID(authn.WithClaims(t.Context(), &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid}), tenancy.ID(tid))
@@ -66,4 +69,56 @@ func TestITC04_CSVIsServedOnlyOnTheExportRoute(t *testing.T) {
 	for _, bad := range []string{period, period + "&table=5B", "from=2026-10-01&table=4"} {
 		require.GreaterOrEqual(t, get(s.exportItc04, export+"?"+bad).Code, http.StatusBadRequest, bad)
 	}
+}
+
+// held is an Itc04 reader that waits until release closes and counts how often it was read.
+type held struct {
+	query.JobWorkReader
+	reads            *atomic.Int32
+	entered, release chan struct{}
+}
+
+func (h held) Itc04(ctx context.Context, _ tenant.ID, from, to time.Time, _ int) (query.Itc04, error) {
+	h.reads.Add(1)
+	if _, ok := ctx.Deadline(); !ok {
+		return query.Itc04{}, errors.New("read outside the export deadline")
+	}
+	h.entered <- struct{}{}
+	<-h.release
+	return query.Itc04{From: from, To: to}, nil
+}
+
+func TestITC04_ExportReadsOnlyInsideAnExportSlot(t *testing.T) {
+	t.Parallel()
+	h := held{reads: &atomic.Int32{}, entered: make(chan struct{}, 2), release: make(chan struct{})}
+	log := slog.New(slog.DiscardHandler)
+	s := server{log: log, a: app.Application{Queries: app.Queries{Itc04: query.NewItc04Handler(h, gstCompany{})}},
+		exporter: tablehttp.NewExporter(log, tablehttp.DefaultLimits(), authn.ExportCaller, time.Now)}
+	tid := uuid.NewString()
+	ctx := tenancy.WithID(authn.WithClaims(t.Context(), &jwt.Claims{MembershipID: uuid.NewString(), TenantID: tid}), tenancy.ID(tid))
+	get := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		s.exportItc04(rec, httptest.NewRequestWithContext(ctx, http.MethodGet,
+			"/api/v1/purchase/job-work-returns/export?from=2026-10-01&to=2026-12-31&table=4", nil))
+		return rec
+	}
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- get() }()
+	<-h.entered
+
+	busy := get()
+	close(h.release)
+
+	require.Equal(t, http.StatusTooManyRequests, busy.Code, busy.Body.String())
+	require.Equal(t, http.StatusOK, (<-first).Code)
+	require.Equal(t, int32(1), h.reads.Load(), "a refused export reads nothing")
+}
+
+func TestItc04Params_KeepsThePeriodAndTheTable(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, map[string]string{"from": "2026-10-01", "to": "2026-12-31", "table": "5A"},
+		itc04Params(url.Values{"from": {"2026-10-01"}, "to": {"2026-12-31"}, "table": {"5A"}}))
+	require.Equal(t, map[string]string{"from": "2026-10-01", "table": "5b"},
+		itc04Params(url.Values{"from": {"2026-10-01"}, "table": {"5b"}}), "a refused table is kept when it is a code")
+	require.Equal(t, map[string]string{"table": "set"}, itc04Params(url.Values{"table": {"Asha Rao"}}))
 }

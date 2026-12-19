@@ -29,6 +29,11 @@ const CodeExportAborted = "export_aborted"
 // retryAfterSeconds is when a busy export is worth asking for again.
 const retryAfterSeconds = "5"
 
+const (
+	codeMethodNotAllowed = "method_not_allowed"
+	codeUnauthenticated  = "unauthenticated"
+)
+
 // Probe counts what an export would hold, reading no further than limit.
 type Probe func(ctx context.Context, limit int) (int, error)
 
@@ -45,6 +50,9 @@ type Outcome struct {
 }
 
 // Walk yields a list's rows in its order until they end or yield answers false.
+// An implementation reads one page of [ExportPageSize], closes the rows, then
+// yields them: yield waits on the client, so no database connection, cursor or
+// transaction is held across it.
 type Walk[T any] func(ctx context.Context, yield func(T) bool) error // arch-test:bare-any-generic — T is a list's row DTO; it is only handed to the columns.
 
 // Export describes the file of a list.
@@ -59,67 +67,96 @@ type Export[T any] struct { // arch-test:bare-any-generic — T is a list's row 
 	Totals bool
 }
 
-// download is one file: how it is named and typed, and what writes it.
+// writeFunc writes the file and answers the rows it wrote, on failure too.
+type writeFunc func(ctx context.Context, w io.Writer, flush func() error) (int, error)
+
+// download is one file: how it is named and typed, and what prepares it.
 type download struct {
 	format      Format
 	name        string
 	contentType string
 	params      map[string]string
-	// write writes the file and answers the rows it wrote, on failure too.
-	write func(ctx context.Context, w io.Writer, flush func()) (int, error)
+	// prepare runs inside the slot, under the deadline and before the headers: it
+	// counts or loads the rows and refuses what the format cannot hold.
+	prepare func(ctx context.Context) (writeFunc, *Refusal, error)
+	// fail answers an error of prepare; nil is a 500.
+	fail func(w http.ResponseWriter, r *http.Request, err error)
 }
 
-// send answers d: a slot, the count probe, the deadline, the headers, then the
-// bytes. Every refusal comes before the headers; a failure after them aborts the
-// connection, so a cut file never looks whole.
-func (ex *Exporter) send(w http.ResponseWriter, r *http.Request, d download, probe Probe, note Note) {
+// tooLarge refuses more rows than a file of the format holds.
+func tooLarge(f Format, hint string) *Refusal {
+	rowCap := maxRows(f)
+	message := fmt.Sprintf("the file would hold more than %d rows; narrow the filters", rowCap)
+	if f == FormatXLSX {
+		message = fmt.Sprintf("an XLSX file holds at most %d rows; %s", rowCap, hint)
+	}
+	return &Refusal{Status: http.StatusUnprocessableEntity, Code: CodeExportTooLarge, MaxRows: rowCap, Message: message}
+}
+
+// send answers d: a slot, the deadline, what prepare reads, the headers, then
+// the bytes. Every refusal comes before the headers; a failure after them aborts
+// the connection, so a cut file never looks whole.
+func (ex *Exporter) send(w http.ResponseWriter, r *http.Request, d download, note Note) {
 	o := Outcome{Format: d.format, Params: d.params}
-	refuse := func(ref *Refusal) {
+	refused := func() {
 		o.Refused = true
 		note(r.Context(), o)
+	}
+	refuse := func(ref *Refusal) {
+		refused()
 		ref.Write(w)
 	}
-	if !ex.slots.TryAcquire(1) {
+	// a HEAD would read and build the whole file only to drop it
+	if r.Method == http.MethodHead {
+		w.Header().Set("Allow", http.MethodGet)
+		refuse(&Refusal{Status: http.StatusMethodNotAllowed, Code: codeMethodNotAllowed, Message: "a file is read with GET"})
+		return
+	}
+	tenantID, memberID, ok := ex.caller(r.Context())
+	if !ok {
+		refuse(&Refusal{Status: http.StatusUnauthorized, Code: codeUnauthenticated, Message: "sign in to download"})
+		return
+	}
+	leave, full := ex.gate.enter(ex.limits, tenantID, memberID)
+	if leave == nil {
 		w.Header().Set("Retry-After", retryAfterSeconds)
-		refuse(&Refusal{Status: http.StatusTooManyRequests, Code: CodeExportBusy, Message: "too many exports are running, try again shortly"})
+		refuse(&Refusal{Status: http.StatusTooManyRequests, Code: CodeExportBusy, Message: full})
 		return
 	}
-	defer ex.slots.Release(1)
-	ctx, cancel := context.WithTimeout(r.Context(), ex.deadline)
+	defer leave()
+	// one instant for the context and the socket
+	end := time.Now().Add(ex.limits.Deadline)
+	ctx, cancel := context.WithDeadline(r.Context(), end)
 	defer cancel()
-	n, err := probe(ctx, MaxExportRows+1)
-	if err != nil {
-		ex.log.ErrorContext(ctx, "export: count probe", "err", err, "path", r.URL.Path)
-		o.Refused = true
-		note(r.Context(), o)
+	write, refusal, err := d.prepare(ctx)
+	switch {
+	case err != nil:
+		refused()
+		if d.fail != nil {
+			d.fail(w, r, err)
+			return
+		}
+		ex.log.ErrorContext(ctx, "export: prepare", "err", err, "path", r.URL.Path)
 		httpanswer.WriteProblem(w, http.StatusInternalServerError, "internal_error", "internal server error")
-		return
+	case refusal != nil:
+		refuse(refusal)
+	default:
+		ex.stream(ctx, w, r, end, d, write, o, note)
 	}
-	if n > MaxExportRows {
-		refuse(&Refusal{
-			Status: http.StatusUnprocessableEntity, Code: CodeExportTooLarge, MaxRows: MaxExportRows,
-			Message: fmt.Sprintf("the file would hold more than %d rows; narrow the filters", MaxExportRows),
-		})
-		return
-	}
-	ex.stream(ctx, w, r, d, o, note)
 }
 
-func (ex *Exporter) stream(ctx context.Context, w http.ResponseWriter, r *http.Request, d download, o Outcome, note Note) {
-	rc := http.NewResponseController(w)
-	// The socket deadline is wall-clock time, never the injected business clock.
-	// A writer without deadlines (a test recorder) still gets the file.
-	if err := rc.SetWriteDeadline(time.Now().Add(ex.deadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		ex.log.ErrorContext(ctx, "export: write deadline", "err", err)
+func (ex *Exporter) stream(ctx context.Context, w http.ResponseWriter, r *http.Request, end time.Time, d download, write writeFunc, o Outcome, note Note) {
+	out := &paced{w: w, rc: http.NewResponseController(w), stall: ex.limits.Stall, end: end, log: ex.log}
+	if err := out.rc.SetWriteDeadline(end); err != nil {
+		ex.log.WarnContext(ctx, "export: no write deadline, a stalled client holds its slot", "err", err)
 	}
 	h := w.Header()
 	h.Set("Content-Type", d.contentType)
 	h.Set("Content-Disposition", `attachment; filename="`+d.name+`"`)
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	// A failed flush is a gone client: the next write reports it.
-	flush := func() { _ = rc.Flush() }
-	flush()
+	// a gone client fails the next write too
+	_ = out.flush()
 
 	var err error
 	done := false
@@ -137,8 +174,19 @@ func (ex *Exporter) stream(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		panic(http.ErrAbortHandler)
 	}()
-	o.Rows, err = d.write(ctx, w, flush)
+	o.Rows, err = write(ctx, out, out.flush)
 	done = true
+}
+
+// errExportGrew cuts a file whose list outgrew its cap while it was walked.
+var errExportGrew = errors.New("tablehttp: the list grew past the row cap during the export")
+
+// maxRows is the row cap of a format.
+func maxRows(f Format) int {
+	if f == FormatXLSX {
+		return MaxXLSXRows
+	}
+	return MaxExportRows
 }
 
 // Run answers the export of a list as CSV or XLSX, a page at a time.
@@ -155,12 +203,15 @@ func Run[T any](ex *Exporter, w http.ResponseWriter, r *http.Request, spec Expor
 	for i, c := range spec.Columns {
 		meta[i] = c.ColumnMeta
 	}
-	// rows walks at most MaxExportRows into add and counts what add took.
+	rowCap := maxRows(format)
+	// rows walks at most rowCap into add and counts what add took.
 	rows := func(ctx context.Context, add func([]Cell) error) (int, error) {
 		n := 0
 		var addErr error
 		err := walk(ctx, func(row T) bool {
-			if n == MaxExportRows {
+			if n == rowCap {
+				// the list grew after the probe: a file that ends here would look whole
+				addErr = errExportGrew
 				return false
 			}
 			cells := make([]Cell, len(spec.Columns))
@@ -175,28 +226,43 @@ func Run[T any](ex *Exporter, w http.ResponseWriter, r *http.Request, spec Expor
 		})
 		return n, errors.Join(addErr, err)
 	}
-	d := download{format: format, params: params, name: ex.fileName(spec.Stem, format, offsetMinutes), contentType: contentTypes[format]}
+	var write writeFunc
 	if format == FormatXLSX {
-		d.write = func(ctx context.Context, w io.Writer, _ func()) (int, error) {
+		write = func(ctx context.Context, w io.Writer, flush func() error) (int, error) {
 			n := 0
 			err := writeBook(w, []sheet{{name: spec.Sheet, columns: meta, totals: spec.Totals, rows: func(add func([]Cell) error) (err error) {
 				n, err = rows(ctx, add)
 				return err
 			}}})
-			return n, err
+			if err != nil {
+				return n, err
+			}
+			return n, flush()
 		}
 	} else {
-		d.write = func(ctx context.Context, w io.Writer, flush func()) (int, error) {
+		write = func(ctx context.Context, w io.Writer, flush func() error) (int, error) {
 			return writeCSV(w, flush, meta, func(add func([]Cell) error) (int, error) { return rows(ctx, add) })
 		}
 	}
-	ex.send(w, r, d, probe, note)
+	ex.send(w, r, download{
+		format: format, params: params, name: ex.fileName(spec.Stem, format, offsetMinutes), contentType: contentTypes[format],
+		prepare: func(ctx context.Context) (writeFunc, *Refusal, error) {
+			n, err := probe(ctx, rowCap+1)
+			switch {
+			case err != nil:
+				return nil, nil, fmt.Errorf("tablehttp: count probe: %w", err)
+			case n > rowCap:
+				return nil, tooLarge(format, "download CSV or narrow the filters"), nil
+			}
+			return write, nil, nil
+		},
+	}, note)
 }
 
 // utf8BOM makes Excel read a CSV as UTF-8.
 const utf8BOM = "\uFEFF"
 
-func writeCSV(w io.Writer, flush func(), columns []ColumnMeta, rows func(add func([]Cell) error) (int, error)) (int, error) {
+func writeCSV(w io.Writer, flush func() error, columns []ColumnMeta, rows func(add func([]Cell) error) (int, error)) (int, error) {
 	if _, err := io.WriteString(w, utf8BOM); err != nil {
 		return 0, fmt.Errorf("tablehttp: write csv: %w", err)
 	}
@@ -224,8 +290,7 @@ func writeCSV(w io.Writer, flush func(), columns []ColumnMeta, rows func(add fun
 		}
 		if written++; written%ExportPageSize == 0 {
 			out.Flush()
-			flush()
-			return out.Error()
+			return errors.Join(out.Error(), flush())
 		}
 		return nil
 	})
@@ -233,7 +298,9 @@ func writeCSV(w io.Writer, flush func(), columns []ColumnMeta, rows func(add fun
 	if err := errors.Join(err, out.Error()); err != nil {
 		return n, fmt.Errorf("tablehttp: write csv: %w", err)
 	}
-	flush()
+	if err := flush(); err != nil {
+		return n, fmt.Errorf("tablehttp: write csv: %w", err)
+	}
 	return n, nil
 }
 

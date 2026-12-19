@@ -1,11 +1,13 @@
 package authn
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
 
 	"github.com/leadkart/leadkart-go/internal/common/tablehttp"
+	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 )
 
 // exportSuffix ends every route that answers a file (ADR 0092).
@@ -43,6 +45,20 @@ func NoteExport(ctx context.Context, o tablehttp.Outcome) {
 		return
 	}
 	wa.export = &ExportRecord{Format: string(o.Format), Rows: o.Rows, Params: o.Params, Aborted: o.Aborted}
+}
+
+// ExportCaller is the tablehttp.Caller of every export route: the tenant the request reads (empty on
+// a platform-wide one) and the member who asks, whose concurrent exports the exporter caps.
+func ExportCaller(ctx context.Context) (tenantID tenancy.ID, memberID string, ok bool) {
+	claims, ok := ClaimsFromContext(ctx)
+	if !ok {
+		return "", "", false
+	}
+	memberID = cmp.Or(claims.MembershipID, claims.Subject)
+	if id, found := EffectiveTenantID(ctx); found {
+		tenantID = tenancy.ID(id)
+	}
+	return tenantID, memberID, memberID != ""
 }
 
 // askedExport is what is known of an export the handler never ran: the format its query names, kept

@@ -99,7 +99,7 @@ func newServer(
 	notificationsports.AddRoutes(mux, log, notificationsApp, verifier, validator)
 	companysettingsports.AddRoutes(mux, log, companySettingsApp, verifier, validator)
 	// ADR 0092: one exporter per process, so its slots bound every file the API writes
-	exporter := tablehttp.NewExporter(log, tablehttp.ExportSlots, tablehttp.ExportDeadline, time.Now)
+	exporter := tablehttp.NewExporter(log, tablehttp.DefaultLimits(), authn.ExportCaller, time.Now)
 	if cfg.purchase != nil {
 		purchaseports.AddRoutes(mux, log, *cfg.purchase, verifier, validator, exporter)
 	}

@@ -32,6 +32,7 @@ var itc04Table5AHeader = []string{"GSTIN of Job Worker", "State (if Job Worker u
 // writeItc04CSV writes one ITC-04 table as the offline tool reads it: values in rupees with two
 // decimals, dates as dd-mm-yyyy, the state only for an unregistered job worker, and every text cell
 // neutralised against formula injection (common/csvsafe). It answers the data rows written.
+// Unlike a list export it deliberately starts with no byte-order mark: the portal's offline tool reads it.
 func writeItc04CSV(w io.Writer, d Itc04Dto, table string) (int, error) {
 	cw := csv.NewWriter(w)
 	header, rows := itc04Table(d, table)
@@ -45,7 +46,7 @@ func writeItc04CSV(w io.Writer, d Itc04Dto, table string) (int, error) {
 	}
 	cw.Flush()
 	if err := cw.Error(); err != nil {
-		return 0, fmt.Errorf("itc-04 flush: %w", err)
+		return len(rows), fmt.Errorf("itc-04 flush: %w", err)
 	}
 	return len(rows), nil
 }

@@ -13320,6 +13320,8 @@ paths:
         `purchase.jobwork.read` and `purchase.jobwork.export`. The caller's own company only
         (`403 tenant_scope_not_supported` inside an operator scope), never an impersonation session
         (`403 impersonation_not_allowed`). Every call leaves one `api.export` audit row (ADR 0092).
+        One export at a time per member, two per company, four per process. A client that reads
+        nothing for 30 seconds is cut off. `HEAD` answers `405`.
       parameters:
         - { name: from, in: query, required: true, schema: { type: string, format: date } }
         - { name: to, in: query, required: true, schema: { type: string, format: date } }
@@ -13337,7 +13339,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: "`export_too_large` (with `max_rows`), `period_too_large` or `missing_field` (the company's GSTIN)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '429': { description: "`export_busy` (every export slot is taken; `Retry-After`) or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { description: "`export_busy` (the member's, the company's or the process's export slots are taken, as `message` says; `Retry-After`) or the rate limit", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/job-work-challans/{challanId}:
     get:
@@ -13901,12 +13903,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/RowCapProblem' }
     ExportTooLarge:
-      description: '`export_too_large` (with `max_rows`, 100,000): more rows than one file takes. Refused before any byte.'
+      description: '`export_too_large` (with `max_rows`: 100,000 for CSV, 50,000 for XLSX): more rows than one file takes. Refused before any byte.'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/RowCapProblem' }
     ExportBusy:
-      description: '`export_busy`: every export slot is taken; try again after `Retry-After`.'
+      description: '`export_busy`: one export at a time per member, two per company, four per process; `message` says which is taken. Try again after `Retry-After`.'
       headers:
         Retry-After:
           schema: { type: integer, example: 5 }

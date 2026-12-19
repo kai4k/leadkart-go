@@ -27,7 +27,7 @@ func TestExport_StreamsThroughTheServedChain(t *testing.T) {
 	mw, err := buildPublicChain(chainConfig("none"), silentLogger(), idempotency.NewInMemoryStore(time.Now), v, time.Now, nil)
 	require.NoError(t, err)
 
-	ex := tablehttp.NewExporter(silentLogger(), 1, time.Minute, time.Now)
+	ex := tablehttp.NewExporter(silentLogger(), tablehttp.DefaultLimits(), authn.ExportCaller, time.Now)
 	headersSeen := make(chan struct{})
 	columns := []tablehttp.Column[string]{{
 		ColumnMeta: tablehttp.ColumnMeta{Key: "name", Label: "Name", Kind: tablehttp.KindText},

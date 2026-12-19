@@ -5,6 +5,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
@@ -219,46 +220,68 @@ func (s server) readItc04(w http.ResponseWriter, r *http.Request, tid tenant.ID)
 	return itc04Dto(v), true
 }
 
-// exportItc04 answers one ITC-04 table as a CSV file through the exporter. A request refused before the
-// file starts is noted on the audit row too.
+// exportItc04 answers one ITC-04 table as a CSV file through the exporter, which reads the return inside
+// an export slot. A request refused before the file starts is noted on the audit row too.
 func (s server) exportItc04(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	params := itc04Params(q)
 	refused := func() {
-		authn.NoteExport(r.Context(), tablehttp.Outcome{Format: tablehttp.FormatCSV,
-			Refused: true})
+		authn.NoteExport(r.Context(), tablehttp.Outcome{Format: tablehttp.FormatCSV, Params: params, Refused: true})
 	}
 	_, tid, ok := actorTenant(w, r)
 	if !ok {
 		refused()
 		return
 	}
-	table := r.URL.Query().Get("table")
+	table := q.Get("table")
 	if table != itc04Table4 && table != itc04Table5A {
 		refused()
 		httpanswer.WriteProblem(w, http.StatusBadRequest, errCodeInvalidFilter, "an export names its table: table=4 or table=5A")
 		return
 	}
-	dto, ok := s.readItc04(w, r, tid)
+	from, ok := dateField(w, "from", q.Get("from"))
+	if !ok {
+		refused()
+		return
+	}
+	to, ok := dateField(w, "to", q.Get("to"))
 	if !ok {
 		refused()
 		return
 	}
 	tablehttp.SendFile(s.exporter, w, r, tablehttp.File{
-		Name:        "itc-04-table-" + table + "-" + dto.From + "-to-" + dto.To + ".csv",
+		Name:        "itc-04-table-" + table + "-" + from.Format(time.DateOnly) + "-to-" + to.Format(time.DateOnly) + ".csv",
 		ContentType: "text/csv; charset=utf-8",
 		Format:      tablehttp.FormatCSV,
-	}, func(context.Context, int) (int, error) {
+		Fail:        func(w http.ResponseWriter, r *http.Request, err error) { s.fail(w, r, err, "itc-04") },
+	}, func(ctx context.Context, _ int) (Itc04Dto, int, error) {
+		v, err := s.a.Queries.Itc04.Handle(ctx, query.Itc04Query{TenantID: tid, From: from, To: to})
+		if err != nil {
+			return Itc04Dto{}, 0, err
+		}
+		dto := itc04Dto(v)
 		_, rows := itc04Table(dto, table)
-		return len(rows), nil
-	}, func(_ context.Context, out io.Writer) (int, error) {
+		return dto, len(rows), nil
+	}, func(_ context.Context, out io.Writer, dto Itc04Dto) (int, error) {
 		return writeItc04CSV(out, dto, table)
-	}, noteItc04Export(dto.From, dto.To, table))
+	}, noteItc04Export(params))
 }
 
-// noteItc04Export is the export's audit note with the period and the table the file holds, each already
-// validated. The file is no list, so it has no ListSpec for the audit to read its filters from.
-func noteItc04Export(from, to, table string) tablehttp.Note {
+// itc04Params is what the audit keeps of an ITC-04 export, refused or not: the period and the table. The
+// file is no list, so it has no spec for the exporter to read them from.
+func itc04Params(q url.Values) map[string]string {
+	params := tablehttp.AuditFilters(q, []string{"from", "to", "table"}, nil)
+	// "5A" is a table, though not the shape of a code
+	if t := q.Get("table"); t == itc04Table4 || t == itc04Table5A {
+		params["table"] = t
+	}
+	return params
+}
+
+// noteItc04Export is the export's audit note with params.
+func noteItc04Export(params map[string]string) tablehttp.Note {
 	return func(ctx context.Context, o tablehttp.Outcome) {
-		o.Params = map[string]string{"from": from, "to": to, "table": table}
+		o.Params = params
 		authn.NoteExport(ctx, o)
 	}
 }

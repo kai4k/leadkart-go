@@ -2,6 +2,7 @@ package ports
 
 import (
 	"encoding/csv"
+	"errors"
 	"strings"
 	"testing"
 
@@ -40,4 +41,16 @@ func TestWriteItc04CSV_OfficialShapeAndSafeCells(t *testing.T) {
 	require.Equal(t, itc04Table5AHeader, rows[0])
 	require.Equal(t, []string{"29AAACP1234C1Z5", "", "JW-0001", "30-11-2026", "'@JWC-9", "02-12-2026", "packing", "Carton", "NOS",
 		"380", "NOS", "5"}, rows[1])
+}
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// The audit counts the rows handed to the file, also when the last flush fails.
+func TestWriteItc04CSV_AFailedFlushStillCountsTheRows(t *testing.T) {
+	t.Parallel()
+	n, err := writeItc04CSV(brokenPipe{}, Itc04Dto{Sent: []Itc04SentDto{{ChallanNo: "JW-0001"}}}, itc04Table4)
+	require.Error(t, err)
+	require.Equal(t, 1, n)
 }

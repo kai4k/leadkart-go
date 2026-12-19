@@ -684,14 +684,14 @@ func allNames() []string {
 		p.Purchase.Materials.Read, p.Purchase.Materials.Manage,
 		p.Purchase.JobWork.Read, p.Purchase.JobWork.Manage,
 
-		// The Home (workbook importer Task 12).
-
 		// Reports and list export (ADR 0092).
 		p.Reports.Sales.View, p.Reports.Sales.Export, p.Reports.GST.View, p.Reports.GST.Export,
 		p.Reports.Purchase.View, p.Reports.Purchase.Export,
 		p.Orders.Quotations.Export, p.Orders.Orders.Export, p.Orders.Payments.Export, p.Orders.Invoices.Export,
 		p.Purchase.Suppliers.Export, p.Purchase.Orders.Export, p.Purchase.Bills.Export, p.Purchase.Payments.Export,
 		p.Purchase.Materials.Export, p.Purchase.JobWork.Export,
+
+		// The Home (workbook importer Task 12).
 		p.Home.DataCompleteness.View,
 	}
 }
