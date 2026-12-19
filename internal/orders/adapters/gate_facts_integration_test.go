@@ -7,15 +7,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
@@ -169,4 +172,37 @@ func TestGateFacts_AdvanceCountsMoneyPaidOnTheInvoice(t *testing.T) {
 	got := b.gateFacts(o)
 	require.Equal(t, int64(2_000), got.InvoicePaidPaise)
 	require.True(t, got.DispatchGate().Met)
+}
+
+// The gate is judged under the customer's money lock (order lock, then money lock, as the confirm): a dispatch racing a
+// receipt cancel waits for it and reads the money it left.
+func TestStartDispatch_QueuesOnTheMoneyLockBehindAReceiptCancel(t *testing.T) {
+	// arch-test:serial — integration: its own company's books on the shared database
+	b := newMoneyBooks(t)
+	b.ctx = bounded(t, b.ctx)
+	b.storePayment(1, func(p *commercepolicy.Payment) { p.DispatchGate = commercepolicy.DispatchGateFullPay })
+	lead := "99999999-9999-4999-8999-999999999999"
+	o, inv := b.invoicedAndOpen(lead)
+	owed, found := b.receivable(inv)
+	require.True(t, found)
+	paid, err := b.recordReceipt().Handle(b.ctx, command.RecordReceiptCommand{TenantID: b.tid, By: b.actor,
+		Author: creditapplication.Author{MembershipID: b.actor}, CustomerLeadID: lead, AmountPaise: owed, Method: string(payment.MethodUPI),
+		Applications: []creditapplication.Line{toInvoice(inv, owed)}})
+	require.NoError(t, err)
+	require.True(t, b.gateFacts(o).DispatchGate().Met)
+
+	orders, requests := adapters.NewOrderRepository(b.pool, b.tx), adapters.NewDispatchRequestRepository(b.pool, b.tx)
+	cmd := command.StartDispatchCommand{TenantID: b.tid, AttemptID: dispatchrequest.ID(uuid.NewString()), OrderID: o.ID(),
+		ConsignmentNoteID: uuid.NewString(), RequestedBy: b.actor}
+	start := command.NewStartDispatchHandler(b.tx, orders, requests, b.accounts(), adapters.NewGateFacts(b.pool, b.tx), adapters.NewOutboxEnqueuer(), nowUTC)
+	queued, errCancel, errStart := pair(t, b, "%", func(uow pg.UnitOfWork) error {
+		return b.cancelReceipt(uow).Handle(b.ctx, command.CancelReceiptCommand{TenantID: b.tid, By: b.actor,
+			Author: creditapplication.Author{MembershipID: b.actor}, ReceiptID: paid.ReceiptID, Reason: "entered by mistake"})
+	}, func() error { return start.Handle(b.ctx, cmd) })
+	requireQueuedNoDeadlock(t, queued, errCancel, errStart)
+
+	row, err := requests.GetByID(b.ctx, b.tid, cmd.AttemptID)
+	require.NoError(t, err)
+	require.Equal(t, dispatchrequest.ReasonPaymentGateNotMet, row.Reason())
+	require.Equal(t, order.StateInvoiced, b.reload(o).State())
 }

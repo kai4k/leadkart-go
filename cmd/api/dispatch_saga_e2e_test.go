@@ -861,7 +861,7 @@ func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing
 	orderRepo := ordersadapters.NewOrderRepository(one, tx)
 	requests := ordersadapters.NewDispatchRequestRepository(one, tx)
 	ordersOutbox := ordersadapters.NewOutboxEnqueuer()
-	start := orderscommand.NewStartDispatchHandler(tx, orderRepo, requests, ordersadapters.NewGateFacts(one, tx), ordersOutbox, time.Now)
+	start := orderscommand.NewStartDispatchHandler(tx, orderRepo, requests, ordersadapters.NewCustomerAccountRepository(one, tx), ordersadapters.NewGateFacts(one, tx), ordersOutbox, time.Now)
 	confirm := orderscommand.NewConfirmDispatchHandler(tx, orderRepo, requests, ordersOutbox, time.Now)
 	reverse := orderscommand.NewReverseDispatchHandler(tx, orderRepo, requests, ordersOutbox, time.Now)
 	ship := newShipHandler(one)

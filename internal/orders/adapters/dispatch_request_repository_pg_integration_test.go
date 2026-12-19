@@ -123,7 +123,7 @@ func TestDispatchRequest_StartIsAtomicWithTheOrder(t *testing.T) {
 		TenantID: tid, AttemptID: dispatchrequest.ID(uuid.NewString()), OrderID: id, ConsignmentNoteID: uuid.NewString(), RequestedBy: actor,
 	}
 
-	err := command.NewStartDispatchHandler(tx, orders, requests, adapters.NewGateFacts(pool, tx), failingEnqueuer{}, nowUTC).Handle(t.Context(), cmd)
+	err := command.NewStartDispatchHandler(tx, orders, requests, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewGateFacts(pool, tx), failingEnqueuer{}, nowUTC).Handle(t.Context(), cmd)
 	require.ErrorContains(t, err, "injected")
 
 	got, err := orders.GetByID(t.Context(), tid, id)
@@ -133,7 +133,7 @@ func TestDispatchRequest_StartIsAtomicWithTheOrder(t *testing.T) {
 	require.ErrorIs(t, err, dispatchrequest.ErrNotFound, "no ledger row")
 
 	// And with the outbox it all commits: the order dispatching, the row started, the answer in the outbox.
-	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, adapters.NewGateFacts(pool, tx), adapters.NewOutboxEnqueuer(), nowUTC).Handle(t.Context(), cmd))
+	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewGateFacts(pool, tx), adapters.NewOutboxEnqueuer(), nowUTC).Handle(t.Context(), cmd))
 	got, err = orders.GetByID(t.Context(), tid, id)
 	require.NoError(t, err)
 	require.Equal(t, order.StateDispatching, got.State())
@@ -164,7 +164,7 @@ func TestDispatchRequest_ReverseAgainstPostgres(t *testing.T) {
 	cmd := command.StartDispatchCommand{
 		TenantID: tid, AttemptID: dispatchrequest.ID(uuid.NewString()), OrderID: id, ConsignmentNoteID: uuid.NewString(), RequestedBy: actor,
 	}
-	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, adapters.NewGateFacts(pool, tx), outbox, nowUTC).Handle(t.Context(), cmd))
+	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewGateFacts(pool, tx), outbox, nowUTC).Handle(t.Context(), cmd))
 
 	rev := command.ReverseDispatchCommand{TenantID: tid, AttemptID: cmd.AttemptID, Reason: dispatchrequest.ReasonOrderStockExpired}
 	reverse := command.NewReverseDispatchHandler(tx, orders, requests, outbox, nowUTC)
@@ -183,7 +183,7 @@ func TestDispatchRequest_ReverseAgainstPostgres(t *testing.T) {
 	// the order can be dispatched again by a new attempt
 	again := cmd
 	again.AttemptID = dispatchrequest.ID(uuid.NewString())
-	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, adapters.NewGateFacts(pool, tx), outbox, nowUTC).Handle(t.Context(), again))
+	require.NoError(t, command.NewStartDispatchHandler(tx, orders, requests, adapters.NewCustomerAccountRepository(pool, tx), adapters.NewGateFacts(pool, tx), outbox, nowUTC).Handle(t.Context(), again))
 	got, _ = orders.GetByID(t.Context(), tid, id)
 	require.Equal(t, order.StateDispatching, got.State())
 }

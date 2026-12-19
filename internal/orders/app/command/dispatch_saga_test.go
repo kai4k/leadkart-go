@@ -35,7 +35,7 @@ func newSagaWorld(t *testing.T) *sagaWorld {
 }
 
 func (w *sagaWorld) start() command.StartDispatchHandler {
-	return command.NewStartDispatchHandler(fakeUoW{}, w.orders, w.requests, w.gate, w.enq, now)
+	return command.NewStartDispatchHandler(fakeUoW{}, w.orders, w.requests, &fakeMoneyLock{}, w.gate, w.enq, now)
 }
 func (w *sagaWorld) confirm() command.ConfirmDispatchHandler {
 	return command.NewConfirmDispatchHandler(fakeUoW{}, w.orders, w.requests, w.enq, now)

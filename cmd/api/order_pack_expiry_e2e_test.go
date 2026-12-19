@@ -159,7 +159,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	dispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
 	dispatchOutbox := ordersadapters.NewOutboxEnqueuer()
 	ordersSaga := orderssubscribers.NewDispatchSagaSubscriber(
-		orderscommand.NewStartDispatchHandler(tx, orderRepo, dispatchRequests, ordersadapters.NewGateFacts(pool, tx), dispatchOutbox, time.Now),
+		orderscommand.NewStartDispatchHandler(tx, orderRepo, dispatchRequests, ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewGateFacts(pool, tx), dispatchOutbox, time.Now),
 		orderscommand.NewConfirmDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
 		orderscommand.NewReverseDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now))
 

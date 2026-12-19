@@ -147,23 +147,27 @@ type DispatchGateJudger interface {
 // request redelivered later is never accepted.
 type StartDispatchHandler struct {
 	dispatchSaga
-	gate DispatchGateJudger
+	money MoneyLocker
+	gate  DispatchGateJudger
 }
 
 // NewStartDispatchHandler wires the handler; every dependency is required.
 func NewStartDispatchHandler(uow pg.TenantUnitOfWork, orders order.Repository, requests dispatchrequest.Repository,
-	gate DispatchGateJudger, events OutboxEnqueuer, now func() time.Time,
+	money MoneyLocker, gate DispatchGateJudger, events OutboxEnqueuer, now func() time.Time,
 ) StartDispatchHandler {
-	if gate == nil {
-		panic("command: NewStartDispatchHandler requires the dispatch gate")
+	if money == nil || gate == nil {
+		panic("command: NewStartDispatchHandler requires the money lock and the dispatch gate")
 	}
-	return StartDispatchHandler{dispatchSaga: newDispatchSaga(uow, orders, requests, events, now), gate: gate}
+	return StartDispatchHandler{dispatchSaga: newDispatchSaga(uow, orders, requests, events, now), money: money, gate: gate}
 }
 
 // gateRefusal judges the company's dispatch rule on the order's money: a plain read in the caller's transaction,
-// under the order's lock.
+// under the order's lock and then the customer's money lock (the confirm's order), so no money moves while it is judged.
 func (h StartDispatchHandler) gateRefusal(ctx context.Context, tid tenant.ID, o *order.Order) (dispatchrequest.Reason, error) {
 	// policy-reads: payment.dispatch_gate
+	if err := h.money.LockMoney(ctx, tid, o.CustomerLeadID().String()); err != nil {
+		return "", fmt.Errorf("lock the customer's money: %w", err)
+	}
 	met, err := h.gate.DispatchMet(ctx, tid, o)
 	if err != nil {
 		return "", fmt.Errorf("judge the dispatch gate: %w", err)
