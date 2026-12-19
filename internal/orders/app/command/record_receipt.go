@@ -60,21 +60,22 @@ type RecordReceiptHandler struct {
 	apps     creditapplication.Repository
 	balances creditapplication.BalanceReader
 	numbers  documentnumber.Allocator
+	advances AdvanceRulesReader
 	clock    businessClock
 	newID    func() receipt.ID
 	newAppID func() creditapplication.ID
 }
 
 // NewRecordReceiptHandler wires the handler; orders answers a token receipt's order (an unlocked read), terms gives
-// the business day, now, newID and newAppID are required.
+// the business day and the advance a token must meet, now, newID and newAppID are required.
 func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.Repository, receipts receipt.Repository,
-	apps creditapplication.Repository, balances creditapplication.BalanceReader, numbers documentnumber.Allocator, terms InvoiceTermsReader,
+	apps creditapplication.Repository, balances creditapplication.BalanceReader, numbers documentnumber.Allocator, terms ReceiptRules,
 	now func() time.Time, newID func() receipt.ID, newAppID func() creditapplication.ID) RecordReceiptHandler {
-	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || balances == nil || numbers == nil || newID == nil || newAppID == nil {
-		panic("command: NewRecordReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the balances, the numbers, newID and newAppID")
+	if uow == nil || money == nil || orders == nil || receipts == nil || apps == nil || balances == nil || numbers == nil || terms == nil || newID == nil || newAppID == nil {
+		panic("command: NewRecordReceiptHandler needs the unit of work, the money lock, the orders, the receipts, the applications, the balances, the numbers, the company's rules, newID and newAppID")
 	}
 	return RecordReceiptHandler{uow: uow, money: money, orders: orders, receipts: receipts, apps: apps, balances: balances, numbers: numbers,
-		clock: newBusinessClock(terms, now), newID: newID, newAppID: newAppID}
+		advances: terms, clock: newBusinessClock(terms, now), newID: newID, newAppID: newAppID}
 }
 
 // Handle records the receipt. Refusals, the first met answering (a refusal writes nothing and takes no number, F22):
@@ -86,7 +87,8 @@ func NewRecordReceiptHandler(uow pg.UnitOfWork, money MoneyLocker, orders order.
 //  2. from unlocked reads before P: a token receipt's order that is not there (order.ErrNotFound), is another
 //     customer's (creditapplication.ErrNotSameParty) or is not waiting for its token (order.ErrNotAwaitingToken); the
 //     order read again under P (still unlocked) refuses the same, so a cancel that held P first is seen; a
-//     bill that is not there or is another customer's (a *settlement.LineError on target_id);
+//     bill that is not there or is another customer's (a *settlement.LineError on target_id); a token below the
+//     advance its order owes (*receipt.BelowAdvanceError);
 //  3. under P, [creditapplication.CheckLines] against the bills as they stand (a line's receivable_opening,
 //     target_not_open, applied_before_document, exceeds_outstanding);
 //  4. after the number: receipt.ErrDuplicateReference (the company's unique reference; the rollback gives the number
@@ -131,7 +133,7 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 			// again under P: an order cancel holds its order's lock and this customer's money lock (O then P) from its money
 			// check to its commit, so a cancel this receipt queued behind is seen and the receipt never lands pending on an
 			// order cancelled without it (its settlement settles only the money the person was asked about)
-			if err := h.orderAwaitsToken(ctx, cmd); err != nil {
+			if _, err := h.orderAwaitsToken(ctx, cmd); err != nil {
 				return err
 			}
 		}
@@ -169,18 +171,18 @@ func (h RecordReceiptHandler) Handle(ctx context.Context, cmd RecordReceiptComma
 // not waiting for its token ([order.ErrNotAwaitingToken]). The state can move after the read: the order decides under
 // its own lock when the receipt reaches it, and refuses then (the token saga), so this read only spares a receipt the
 // order would refuse at once. It takes no lock and waits for none.
-func (h RecordReceiptHandler) orderAwaitsToken(ctx context.Context, cmd RecordReceiptCommand) error {
+func (h RecordReceiptHandler) orderAwaitsToken(ctx context.Context, cmd RecordReceiptCommand) (*order.Order, error) {
 	o, err := h.orders.GetByID(ctx, cmd.TenantID, order.ID(cmd.OrderID))
 	if err != nil {
-		return fmt.Errorf("read the token's order: %w", err)
+		return nil, fmt.Errorf("read the token's order: %w", err)
 	}
 	if o.CustomerLeadID().String() != cmd.CustomerLeadID {
-		return fmt.Errorf("%w: the order belongs to another customer", creditapplication.ErrNotSameParty)
+		return nil, fmt.Errorf("%w: the order belongs to another customer", creditapplication.ErrNotSameParty)
 	}
 	if o.State() != order.StateQuotationApproved {
-		return fmt.Errorf("%w: the order is %s", order.ErrNotAwaitingToken, o.State())
+		return nil, fmt.Errorf("%w: the order is %s", order.ErrNotAwaitingToken, o.State())
 	}
-	return nil
+	return o, nil
 }
 
 // checkLines reads the named bills under P and checks the applications against them, the new receipt's amount the
@@ -199,7 +201,11 @@ func (h RecordReceiptHandler) checkLines(ctx context.Context, cmd RecordReceiptC
 // and, when the receipt is applied at entry, its bills' customer ([targetsOfParty]).
 func (h RecordReceiptHandler) checkUnlocked(ctx context.Context, cmd RecordReceiptCommand, applied bool, offset int) error {
 	if cmd.OrderID != "" {
-		if err := h.orderAwaitsToken(ctx, cmd); err != nil {
+		o, err := h.orderAwaitsToken(ctx, cmd)
+		if err != nil {
+			return err
+		}
+		if err := requireAdvance(ctx, h.advances, o, cmd.AmountPaise); err != nil {
 			return err
 		}
 	}

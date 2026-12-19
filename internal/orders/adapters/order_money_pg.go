@@ -1,7 +1,7 @@
 // order_money_pg.go — the pgx/sqlc-backed read of the money on an order a cancel frees (apply credit plan 2 Task 9):
 // the order's money facts in one statement (GetOrderMoneyFacts) and the cheques allocated to it still in hand or
 // deposited (ListChequesInHandForOrder), whether a payment of the company has a reference already (a cancel's refund,
-// PaymentReferenceTaken), and whether a token_paid order's token money still stands (IsTokenLive, the
+// PaymentReferenceTaken), and whether a token_paid order's token money still stands (LiveTokenPaise, the
 // confirm's check), each in the caller's transaction when there is one (the money lock's, or the order's and the money
 // lock's), so what is measured is what the caller's locks hold still.
 
@@ -142,22 +142,22 @@ func (m *OrderMoney) ChequeReturnedSincePaise(ctx context.Context, tid tenant.ID
 	return got.ReturnedPaise, err
 }
 
-// IsTokenLive satisfies command.TokenLiveReader: whether the money a token_paid order names as its token still pays it,
-// in one statement by the ref's kind (IsReceiptTokenLive, IsChequeTokenLive). A malformed id names no money: false.
+// LiveTokenPaise satisfies command.TokenLiveReader: what the money an order names as its token still pays of it, in one
+// statement by the ref's kind (ReceiptTokenLivePaise, ChequeTokenLivePaise). A malformed id names no money: 0.
 // Joins the caller's transaction when there is one (the confirm's, under the customer's money lock).
-func (m *OrderMoney) IsTokenLive(ctx context.Context, tid tenant.ID, ref order.TokenRef) (bool, error) {
+func (m *OrderMoney) LiveTokenPaise(ctx context.Context, tid tenant.ID, ref order.TokenRef) (int64, error) {
 	tenantID, id, err := tenantAndID(tid, ref.ID)
 	if err != nil {
-		return false, nil
+		return 0, nil
 	}
-	var live bool
+	var live int64
 	err = m.tx.JoinTxPgxTenant(ctx, tid.String(), func(ctx context.Context, tx pgx.Tx) error {
 		var qerr error
 		switch ref.Kind {
 		case order.TokenReceipt:
-			live, qerr = m.q.WithTx(tx).IsReceiptTokenLive(ctx, db.IsReceiptTokenLiveParams{TenantID: tenantID, ReceiptID: id})
+			live, qerr = m.q.WithTx(tx).ReceiptTokenLivePaise(ctx, db.ReceiptTokenLivePaiseParams{TenantID: tenantID, ReceiptID: id})
 		case order.TokenChequePayment:
-			live, qerr = m.q.WithTx(tx).IsChequeTokenLive(ctx, db.IsChequeTokenLiveParams{TenantID: tenantID, PaymentID: id})
+			live, qerr = m.q.WithTx(tx).ChequeTokenLivePaise(ctx, db.ChequeTokenLivePaiseParams{TenantID: tenantID, PaymentID: id})
 		default:
 			return fmt.Errorf("orders repo: token liveness: %w: token kind %q", order.ErrInvalid, ref.Kind)
 		}

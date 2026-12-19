@@ -371,8 +371,8 @@ func TestDescribe_CarriesInUse(t *testing.T) {
 			t.Errorf("%s omits in_use: %s", i.Key, raw)
 		}
 	}
-	if got["payment.advance_mode"] {
-		t.Error("payment.advance_mode is in_use before anything reads it")
+	if got["payment.completion_rule"] {
+		t.Error("payment.completion_rule is in_use before anything reads it")
 	}
 	if !got["credit.enabled"] {
 		t.Error("credit.enabled is not in_use")

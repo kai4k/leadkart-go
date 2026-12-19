@@ -99,8 +99,8 @@ var registry = []Setting{
 	{Key: "einvoice.mode", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{EInvoiceOff, EInvoiceManualIRN}, ptr: func(p *Policy) any { return &p.EInvoice.Mode }},
 	{Key: "eway.enforcement", InUse: false, TaxManage: true, Kind: KindEnum, Options: []string{EwayWarn, EwayBlock}, ptr: func(p *Policy) any { return &p.Eway.Enforcement }},
 
-	{Key: "payment.advance_mode", InUse: false, Kind: KindEnum, Options: []string{AdvanceNone, AdvanceAnyAmount, AdvancePercent, AdvanceFixed}, ptr: func(p *Policy) any { return &p.Payment.AdvanceMode }},
-	{Key: "payment.advance_value", InUse: false, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.AdvanceValue }},
+	{Key: "payment.advance_mode", InUse: true, Kind: KindEnum, Options: []string{AdvanceNone, AdvanceAnyAmount, AdvancePercent, AdvanceFixed}, ptr: func(p *Policy) any { return &p.Payment.AdvanceMode }},
+	{Key: "payment.advance_value", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.AdvanceValue }},
 	{Key: "payment.part_payments", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.PartPayments }},
 	{Key: "payment.overpayment", InUse: false, Kind: KindEnum, Options: []string{OverpayRefuse, OverpayCustomerCredit, OverpayRefundDue}, ptr: func(p *Policy) any { return &p.Payment.Overpayment }},
 	{Key: "payment.dispatch_gate", InUse: false, Kind: KindEnum, Options: []string{DispatchGateNone, DispatchGateAdvanceMet, DispatchGateFullPay}, ptr: func(p *Policy) any { return &p.Payment.DispatchGate }},

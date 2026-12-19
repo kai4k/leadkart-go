@@ -442,6 +442,20 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// writeAdvanceNotMet answers a confirm whose advance is not paid (409 advance_not_met with the amounts due and paid)
+// and reports whether err was that.
+func writeAdvanceNotMet(w http.ResponseWriter, err error) bool {
+	short, ok := errors.AsType[*order.AdvanceNotMetError](err)
+	if !ok {
+		return false
+	}
+	httpanswer.WriteJSON(w, http.StatusConflict, AdvanceNotMetProblem{
+		Problem:       httpanswer.NewProblem(http.StatusConflict, errCodeAdvanceNotMet, "the advance this order needs is not paid"),
+		RequiredPaise: short.RequiredPaise, PaidPaise: short.PaidPaise,
+	})
+	return true
+}
+
 // mapOrderMutation maps a failed order write (err is never nil).
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	var hold *command.CreditHoldError
@@ -462,6 +476,7 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 			},
 			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise, CreditToApplyPaise: hold.CreditToApplyPaise,
 		})
+	case writeAdvanceNotMet(w, err):
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
 	case errors.Is(err, command.ErrCreditOverrideDenied):

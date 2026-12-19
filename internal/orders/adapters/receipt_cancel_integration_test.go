@@ -429,9 +429,9 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 //     its invoice's applications through idx_orders_credit_apps_target, each fixing the company and the document;
 //   - ListChequesInHandForOrder reads the order's allocations through idx_orders_cheque_allocations_order and each cheque
 //     by cheques_pkey;
-//   - the confirm's token check probes the receipt by its key (IsReceiptTokenLive), or the cheque line's payment by its
+//   - the confirm's token check probes the receipt by its key (ReceiptTokenLivePaise), or the cheque line's payment by its
 //     key and the cheque_return of the same cheque, order and presentation through uq_orders_payments_cheque_order
-//     (IsChequeTokenLive);
+//     (ChequeTokenLivePaise);
 //   - a cancel's refund reference probes uq_orders_payments_external_reference (IsPaymentReferenceTaken; a third of the
 //     payments carry a reference);
 //   - the cheque returns after a settlement read the order's payments through idx_orders_payments_tenant_order_received,
@@ -552,13 +552,13 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		requireOnlyThroughIndexes(t, plan, what, "cheque_allocations", map[string]string{"idx_orders_cheque_allocations_order": "order_id"})
 		requireOnlyThroughIndexes(t, plan, what, "cheques", map[string]string{"cheques_pkey": "id"})
 	}
-	for mode, plan := range plans("IsReceiptTokenLive", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
-		what := "IsReceiptTokenLive " + mode
+	for mode, plan := range plans("ReceiptTokenLivePaise", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
+		what := "ReceiptTokenLivePaise " + mode
 		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, what)
 		pgtest.UniqueKeysWith(t, ordersPool(t), "orders.receipts", "id").RequireProbes(t, plan, what)
 	}
-	for mode, plan := range plans("IsChequeTokenLive", map[string]any{"tenant_id": tid, "payment_id": key("pay", 3)}) {
-		what := "IsChequeTokenLive " + mode
+	for mode, plan := range plans("ChequeTokenLivePaise", map[string]any{"tenant_id": tid, "payment_id": key("pay", 3)}) {
+		what := "ChequeTokenLivePaise " + mode
 		requireOnlyThroughIndexes(t, plan, what, "payments", map[string]string{"payments_pkey": "id", "uq_orders_payments_cheque_order": "cheque_id"})
 	}
 	for mode, plan := range plans("IsPaymentReferenceTaken", map[string]any{"tenant_id": tid, "reference": "UTR-4"}) {

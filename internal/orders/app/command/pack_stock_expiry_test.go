@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
@@ -48,6 +49,11 @@ func invoiceDeps(stock *fakeStockGuard) command.InvoiceOrderDeps {
 type fakeTerms struct {
 	days, offset int
 	bounceCharge int64
+	advance      commercepolicy.Payment
+}
+
+func (f fakeTerms) AdvanceRules(context.Context, tenant.ID) (commercepolicy.Payment, error) {
+	return f.advance, nil
 }
 
 func (f fakeTerms) InvoiceTerms(context.Context, tenant.ID) (int, int, error) {

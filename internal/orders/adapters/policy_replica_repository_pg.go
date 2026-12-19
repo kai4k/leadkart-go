@@ -135,6 +135,17 @@ func (r *PolicyReplicaRepository) CreditRules(ctx context.Context, tenantID tena
 	}, nil
 }
 
+// AdvanceRules satisfies [command.AdvanceRulesReader]: the company's advance mode and value, read through the
+// transaction on ctx.
+func (r *PolicyReplicaRepository) AdvanceRules(ctx context.Context, tenantID tenant.ID) (commercepolicy.Payment, error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return commercepolicy.Payment{}, err
+	}
+	// policy-reads: payment.advance_mode payment.advance_value
+	return v.Policy.Payment, nil
+}
+
 // loadPolicyReplica reads one row, mapping a missing one to
 // [ErrPolicyReplicaNotFound].
 func loadPolicyReplica(ctx context.Context, q *db.Queries, tid uuid.UUID) (commercepolicy.Versioned, error) {

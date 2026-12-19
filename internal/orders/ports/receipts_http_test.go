@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/fieldcheck"
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
@@ -287,6 +288,9 @@ func (noOrderMoney) ChequeReturnedSincePaise(context.Context, tenant.ID, string,
 type terms330 struct{}
 
 func (terms330) InvoiceTerms(context.Context, tenant.ID) (int, int, error) { return 30, 330, nil }
+func (terms330) AdvanceRules(context.Context, tenant.ID) (commercepolicy.Payment, error) {
+	return commercepolicy.Payment{}, nil
+}
 
 // testNow is the fixed instant of these tests, before the receipts' dates (2026-12-01 is on or before its business day).
 func testNow() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }

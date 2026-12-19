@@ -180,6 +180,14 @@ New module, new routes, all under `/api/v1/company/`. Nothing existing changed. 
 
 **Defaults changed (w1 sales rules).** A company with nothing stored now reads `payment.advance_mode` `none` (was `any_amount`) and `credit.enabled` `true` (was `false`): credit sales, with the overdue hold on and no credit limit.
 
+**Confirm reads the company's advance.** `POST /orders/orders/{orderId}/confirm` now accepts an order at
+`quotation_approved` (no token) when no advance is due, which is the default (`payment.advance_mode=none`): show
+Confirm there. When the advance is short it answers 409 `advance_not_met` with `required_paise` and `paid_paise`.
+`credit_override_reason` (permission `orders.credit.override`) waives the advance and a credit hold with one reason.
+A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 422 `validation_failed`,
+`errors.amount_paise=["below_advance"]`, with `required_paise`; nothing is written. `payment.advance_mode` and
+`payment.advance_value` now answer `in_use: true`.
+
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
 Owner decision 2026-11-23: nothing is deleted. People are active or inactive; companies are pending, active or suspended. Privacy erasure is deferred (decide before about May 2027 or the first customer outside India). The routes below no longer exist: a call answers 404. Deactivate, reactivate, global suspension, suspend and activate are unchanged.

@@ -8640,7 +8640,9 @@ paths:
         `credit_target_not_found`; 409 `order_not_awaiting_token` (the order is past its token),
         `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open` (a bill that owes nothing), `order_settling` (an invoice of an order that is cancelled and not settled yet), `receivable_opening` (an invoice whose
         receivable opens a moment later: try again); 422 `not_same_party`, `applied_before_document`, `date_in_future`,
-        `validation_failed` (`errors.applications = [not_allowed]` with an `order_id`, `errors.method`), a text past its
+        `validation_failed` (`errors.applications = [not_allowed]` with an `order_id`, `errors.method`,
+        `errors.amount_paise = [below_advance]` with `required_paise`: a token below the advance the order owes under
+        `payment.advance_mode`), a text past its
         limit (`reference_too_long`, `notes_too_long`). A refused line names itself:
         `errors["applications[i].<field>"] = [code]`. A refusal writes nothing and takes no number. Answers 201
         `{id, number}`. Gate `orders.payments.record`.
@@ -8665,7 +8667,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { description: "`order_not_found`, `lead_not_found` (outside the caller's lead scope, or not there), `credit_target_not_found` (on its line)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '409': { description: "`order_not_awaiting_token`, `payment_duplicate_reference`, `exceeds_outstanding`, `target_not_open`, `order_settling`, `receivable_opening`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: "`validation_failed` with `errors` keyed by the field (`errors.method = [not_allowed]` for `order_transfer`, `[invalid]` for a method outside the set; `errors.amount_paise = [too_small]`; `errors[\"applications[i].target_kind\"] = [invalid]`, `errors[\"applications[i].target_id\"] = [duplicate | not_allowed]` (one target twice, the receipt itself); `errors.applications = [not_allowed]` with an `order_id`; `[invalid_id]` on an id; `errors.received_on = [required]`), `cheque_payment_use_register`, `not_same_party`, `applied_before_document`, `date_in_future`, `reference_too_long`, `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors` keyed by the field (`errors.method = [not_allowed]` for `order_transfer`, `[invalid]` for a method outside the set; `errors.amount_paise = [too_small]`; `errors[\"applications[i].target_kind\"] = [invalid]`, `errors[\"applications[i].target_id\"] = [duplicate | not_allowed]` (one target twice, the receipt itself); `errors.applications = [not_allowed]` with an `order_id`; `[invalid_id]` on an id; `errors.received_on = [required]`; `errors.amount_paise = [below_advance]` with `required_paise`, a token below the order's advance), `cheque_payment_use_register`, `not_same_party`, `applied_before_document`, `date_in_future`, `reference_too_long`, `notes_too_long`", content: { application/json: { schema: { $ref: '#/components/schemas/BelowAdvanceProblem' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
     get:
       tags: [orders]
@@ -9779,9 +9781,18 @@ paths:
   /api/v1/orders/orders/{orderId}/confirm:
     post:
       tags: [orders]
-      summary: Confirm an order (token_paid → confirmed)
+      summary: Confirm an order (token_paid, or quotation_approved when no advance is due, → confirmed)
       description: |
-        Runs the credit gate first (only when the company turned `credit.enabled` on), inside the
+        The company's advance comes first. `payment.advance_mode` says what the order owes before it is
+        confirmed: `none` nothing (the default: a credit sale confirms straight from `quotation_approved`,
+        with no token), `any_amount` any token at all, `percent` that share of the grand total rounded up,
+        `fixed` that sum capped at the total. The advance paid is what the order's token money still pays.
+        Short and with no reason: 409 `advance_not_met` with `required_paise` and `paid_paise`; a
+        `credit_override_reason` from a caller with `orders.credit.override` waives it (without the right
+        403 `credit_override_denied`). One reason waives the advance and a credit hold together and is
+        recorded once; with nothing short it is ignored.
+
+        Then runs the credit gate (only when the company turned `credit.enabled` on), inside the
         confirm transaction with the customer's credit lock held: the customer's exposure (open
         receivables plus orders confirmed but not yet invoiced, net of their payments and, confirmed or
         packed, the token receipts they hold, less the customer's credit to apply: receipts on account and receivables below
@@ -9822,7 +9833,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: "Invalid state transition; `credit_hold` (the body then also carries `reasons`, `exposure_paise` (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
+          description: "Invalid state transition; `advance_not_met` (the body then also carries `required_paise` and `paid_paise`); `credit_hold` (the body then also carries `reasons`, `exposure_paise` (net of the credit to apply), `limit_paise` and `credit_to_apply_paise`); `order_stock_release_pending` — the order went back to quotation and Inventory has not released its stock yet (the order read shows `stock_release`); try again once it is gone; or `order_token_withdrawn` — the money that paid the token_paid order's token was taken away (its token receipt cancelled, or its cheque line returned after clearance) and the order's own step is still on its way; the order's token money is no longer there, so it cannot be confirmed until a token is in place again or the order is changed; refetch it"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CreditHoldProblem' }
@@ -14126,6 +14137,16 @@ components:
             exposure_paise: { type: integer, format: int64, description: 'What the customer owes and has ordered, net of the credit to apply; negative when the credit is more.' }
             limit_paise: { type: integer, format: int64, minimum: 0, description: 'The credit limit judged (the account''s or the company default); 0 is no limit.' }
             credit_to_apply_paise: { type: integer, format: int64, minimum: 0, description: 'The customer''s credit not applied to any bill yet; it also covers the overdue part.' }
+            required_paise: { type: integer, format: int64, minimum: 1, description: 'Only on `advance_not_met`: the advance the order owes before it is confirmed.' }
+            paid_paise: { type: integer, format: int64, minimum: 0, description: 'Only on `advance_not_met`: the advance its token money still pays.' }
+
+    BelowAdvanceProblem:
+      description: "The 422 of a receipt. A token (`order_id`) below the advance its order owes is `validation_failed` with `errors.amount_paise = [below_advance]`, and the body also carries `required_paise` (absent on the other 422s)."
+      allOf:
+        - { $ref: '#/components/schemas/ErrorResponse' }
+        - type: object
+          properties:
+            required_paise: { type: integer, format: int64, minimum: 1, description: 'Only on `below_advance`: the least the token must be.' }
 
     ChequesInHandProblem:
       description: "The 409 of an order cancel, and of a token receipt's cancel with `order: cancel_order`. On `order_has_cheques_in_hand` the ErrorResponse problem also carries `cheques` (absent on the other 409 codes): the cheques allocated to the order not cleared yet, to hand back or allocate elsewhere first."

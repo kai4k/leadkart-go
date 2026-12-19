@@ -335,6 +335,21 @@ type CreditHoldProblem struct {
 	CreditToApplyPaise int64    `json:"credit_to_apply_paise"`
 }
 
+// AdvanceNotMetProblem is the 409 advance_not_met body of a confirm: the problem plus the advance due and the advance
+// paid.
+type AdvanceNotMetProblem struct {
+	httpanswer.Problem
+	RequiredPaise int64 `json:"required_paise"`
+	PaidPaise     int64 `json:"paid_paise"`
+}
+
+// BelowAdvanceProblem is the 422 body of a token receipt below the advance its order owes: validation_failed with
+// errors.amount_paise below_advance, plus the advance due.
+type BelowAdvanceProblem struct {
+	httpanswer.Problem
+	RequiredPaise int64 `json:"required_paise"`
+}
+
 // ChequeOnOpenSlipProblem is the 409 cheque_on_open_slip of a single-cheque deposit or hand-back while a
 // draft deposit slip holds the cheque: the slip's number, so the caller can say "on slip DS-0007".
 type ChequeOnOpenSlipProblem struct {

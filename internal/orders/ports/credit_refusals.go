@@ -90,6 +90,7 @@ type creditWrite struct {
 // errors[field] = [code]); an aggregate's invalid input (422 validation_failed). Anything else is logged and answers 500.
 func mapCreditWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, c creditWrite, err error) {
 	switch {
+	case writeBelowAdvance(w, err):
 	case writeCreditLineRefusal(w, err):
 	case mapCancelMoney(w, err):
 		// a field (errors[field]), cheques in hand for the order, a refund without the right
@@ -104,6 +105,19 @@ func mapCreditWrite(w http.ResponseWriter, log *slog.Logger, r *http.Request, c 
 	default:
 		mapCreditSentinel(w, log, r, c.op, err)
 	}
+}
+
+// writeBelowAdvance answers a token below the advance its order owes (422 validation_failed on amount_paise, with the
+// amount due) and reports whether err was that.
+func writeBelowAdvance(w http.ResponseWriter, err error) bool {
+	below, ok := errors.AsType[*receipt.BelowAdvanceError](err)
+	if !ok {
+		return false
+	}
+	p := httpanswer.NewProblem(http.StatusUnprocessableEntity, errCodeValidation, httpanswer.MessageFieldsInvalid)
+	p.Errors = map[string][]string{"amount_paise": {errCodeBelowAdvance}}
+	httpanswer.WriteJSON(w, p.Status, BelowAdvanceProblem{Problem: p, RequiredPaise: below.RequiredPaise})
+	return true
 }
 
 // mapCreditSentinel is the tail of [mapCreditWrite]: the table, a refused input ([httpanswer.WriteInputRefusal]),
