@@ -37,6 +37,8 @@ ON CONFLICT (tenant_id, lead_id) DO NOTHING;
 -- The open leads (not converted, not lost) each of the members holds, and the leads the rules picked them for that no assignment has
 -- reached yet (routing and assigning are two steps: a burst must count what it already promised).
 -- The picks are reached from the company's waiting leads, so the cost follows the pool and not the picks ever made.
+-- OFFSET 0 keeps the probe one lead at a time by primary key: the planner overestimates a company's waiting leads (it takes
+-- company and "unassigned" as independent) and would otherwise hash the whole pick history.
 SELECT member, sum(n)::bigint AS open_leads
 FROM (
     SELECT assignee_membership_id AS member, count(*) AS n
@@ -48,7 +50,12 @@ FROM (
     UNION ALL
     SELECT p.member, count(*)
     FROM   crm.crm_leads l
-    JOIN   crm.distribution_picks p ON p.tenant_id = l.tenant_id AND p.lead_id = l.id
+    CROSS  JOIN LATERAL (
+        SELECT dp.member
+        FROM   crm.distribution_picks dp
+        WHERE  dp.tenant_id = l.tenant_id AND dp.lead_id = l.id
+        OFFSET 0
+    ) p
     WHERE  l.tenant_id = sqlc.arg(tenant_id)::uuid
     AND    l.assignee_membership_id IS NULL
     AND    l.stage NOT IN ('converted', 'lost')

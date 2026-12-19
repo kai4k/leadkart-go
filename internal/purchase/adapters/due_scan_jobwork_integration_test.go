@@ -78,10 +78,18 @@ func TestDueScan_ChallansDueBackPlan(t *testing.T) {
 	const seed = "jwd"
 	owner := ownerConn(t)
 	tail := pgtest.Tail{Seed: seed, From: 1, To: 3000, Each: 4, Like: pgtest.Company(seed, 0)}
+	// The job workers exist, as the FK requires. Without them the planner reads other tests' suppliers, sees almost no overlap
+	// with the challans' job_worker_id and costs a merge join that stops early, which hides the by-date index.
+	suppliers := tail
+	suppliers.Each = 20
 	sharedPG.GiveBack(t,
 		pgtest.Rows{Table: "purchase.jobwork_challans", Where: `tenant_id = md5($1::text || '0')::uuid`, Args: []any{seed}},
-		tail.Rows("purchase.jobwork_challans"))
+		pgtest.Rows{Table: "purchase.suppliers", Where: `tenant_id = md5($1::text || '0')::uuid`, Args: []any{seed}},
+		tail.Rows("purchase.jobwork_challans"), suppliers.Rows("purchase.suppliers"))
 	_, err := owner.Exec(ctx, `SET session_replication_role = replica`)
+	require.NoError(t, err)
+	_, err = owner.Exec(ctx, `INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)
+	   SELECT md5('jwdsup' || g)::uuid, md5('jwd0')::uuid, 'Job worker ' || g, 'other', '27', true, 0, now(), now(), gen_random_uuid() FROM generate_series(0, 19) g`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO purchase.jobwork_challans (id, tenant_id, number_seq, job_worker_id, challan_date, state,
 	        lines, total_value_paise, version, created_at, updated_at, created_by_membership_id)
@@ -89,6 +97,7 @@ func TestDueScan_ChallansDueBackPlan(t *testing.T) {
 	          CASE WHEN g % 10 = 0 THEN 'open' ELSE 'closed' END, '[]'::jsonb, 100, 0, now(), now(), gen_random_uuid()
 	   FROM generate_series(1, 5000) g`)
 	require.NoError(t, err)
+	pgtest.SeedTail(t, owner, suppliers, "purchase.suppliers")   // and analysed
 	pgtest.SeedTail(t, owner, tail, "purchase.jobwork_challans") // and analysed
 
 	tid := tail.Like

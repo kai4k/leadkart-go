@@ -152,6 +152,8 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 		"login_device_failures",   // 20261224010001 (a login's wrong passwords counted per browser / gap audit F7)
 		"login_device_trust",      // 20261224010001 (the browsers a login trusts, per settled password / gap audit F7)
 		"company_drug_licences",   // 20261230010003 (a company's drug licences with their validity / ADR 0091)
+		"saved_views",             // 20261231010003 (a member's named filters of a list, private or shared)
+		"saved_view_defaults",     // 20261231010003 (the view a member opens a list with)
 	}
 	var count int
 	if err := db.QueryRow(`
