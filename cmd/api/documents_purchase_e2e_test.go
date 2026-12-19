@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
 )
@@ -188,4 +189,34 @@ func TestE2E_DepositSlipDocument(t *testing.T) {
 	_, nobody := f.createMemberAndLogin(t, owner, "rep")
 	denied := f.authedJSON(t, http.MethodGet, "/api/v1/documents/deposit-slip/"+slip.ID, nobody, nil)
 	f.wantStatus(t, "without reconcile", denied, http.StatusForbidden)
+}
+
+// A debit note prints once its goods have left: the return is saved, Inventory confirms it, and the
+// note goes out with its own number.
+func TestE2E_DebitNoteDocument(t *testing.T) {
+	r := purchaseRigOn(t, newSourcesFixture(t))
+	f, tok := r.f, r.tok
+	grn, _ := r.creditBills(t)
+	batchID, _, _ := r.batchOf(t, grn)
+	moved := f.authedJSON(t, http.MethodPost, "/api/v1/inventory/batches/"+batchID+"/movements", tok,
+		invports.LogMovementRequest{Type: "quarantine", Quantity: 10, Reason: "expired in transit"})
+	f.wantStatus(t, "quarantine", moved, http.StatusCreated)
+	st, out := r.post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, Reason: "expired",
+		Lines: []purchaseports.DebitNoteLineRequest{{ProductID: r.productID, BatchID: batchID, Qty: 10}}})
+	require.Equal(t, http.StatusCreated, st, "debit note: %v", out)
+	note, _ := out["id"].(string)
+	issued := r.waitStatus(t, "/debit-notes/"+note, "issued")
+
+	text := f.printed(t, tok, "debit-note/"+note)
+
+	assert.Contains(t, text, "Debit note")
+	assert.Contains(t, text, "DN-0001")
+	assert.Contains(t, text, "Sun Remedies")
+	assert.Contains(t, text, "LOT-1", "the batch that went back")
+	version, _ := issued["version"].(float64)
+	require.NoError(t, f.archived(t, r.reg.TenantID, "debit-note", note, int64(version)))
+
+	_, nobody := f.createMemberAndLogin(t, r.reg, "clerk")
+	denied := f.authedJSON(t, http.MethodGet, "/api/v1/documents/debit-note/"+note, nobody, nil)
+	f.wantStatus(t, "without purchase read", denied, http.StatusForbidden)
 }
