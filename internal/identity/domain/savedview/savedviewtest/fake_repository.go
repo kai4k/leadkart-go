@@ -38,7 +38,7 @@ func (f *FakeRepository) CountLive(_ context.Context, tenantID tenant.ID, owner 
 func (f *FakeRepository) nameTaken(v *savedview.View) bool {
 	return !v.IsArchived() && slices.ContainsFunc(f.Views, func(o *savedview.View) bool {
 		return o.ID() != v.ID() && !o.IsArchived() && o.TenantID() == v.TenantID() && o.Owner() == v.Owner() &&
-			o.ListKey() == v.ListKey() && strings.ToLower(o.Name()) == strings.ToLower(v.Name())
+			o.ListKey() == v.ListKey() && strings.EqualFold(o.Name(), v.Name())
 	})
 }
 
