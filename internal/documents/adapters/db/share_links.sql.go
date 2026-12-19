@@ -231,6 +231,7 @@ SET    revoked_at                    = $1,
        revoked_by_operator_person_id = $4
 WHERE  tenant_id = $5
 AND    id        = $6
+AND    revoked_at IS NULL
 `
 
 type RevokeShareLinkParams struct {

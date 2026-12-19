@@ -54,4 +54,5 @@ SET    revoked_at                    = sqlc.arg('revoked_at'),
        revoked_by_membership_id      = sqlc.narg('revoked_by_membership_id'),
        revoked_by_operator_person_id = sqlc.narg('revoked_by_operator_person_id')
 WHERE  tenant_id = sqlc.arg('tenant_id')
-AND    id        = sqlc.arg('id');
+AND    id        = sqlc.arg('id')
+AND    revoked_at IS NULL;
