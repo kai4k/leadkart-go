@@ -1,6 +1,6 @@
 # ADR 0092 — Exports and reports are audited reads
 
-**Status:** Proposed (accepted with the tests of its fitness function)
+**Status:** Accepted
 **Date:** 2026-12-19
 
 **Amends** [ADR 0087](0087-every-write-is-audited-at-the-edge.md) (decision 5: an export is recorded although it is a read) and [ADR 0051](0051-shared-kernel-classification.md) (two new `internal/common` packages). Builds on ADR 0038 and 0089 (the list grammar), 0075 (lead scope), 0076 and 0045 (operator scope and impersonation).
@@ -35,4 +35,8 @@ The web needs the registers and reports a business files and shares (decisions D
 
 ## Fitness function
 
-The tests are named when they land; until then this ADR is Proposed.
+- `TestArch_OnlyTheExporterWritesFiles`: only the exporter sets `Content-Disposition`.
+- `TestExportAudit_EveryExportRouteIsAudited`, `TestExportAudit_GateNamesAnUnauditedExport`: every `/export` route in the spec leaves an `api.export` row.
+- `TestExportAudit_ImpersonationIsRefusedAndRecorded`, `TestImpersonationRefused_EveryExportRoute`: a support session downloads nothing, and the attempt is recorded.
+- `TestAuditWrites_RecordsAnExportRouteOnce`, `TestAuditWrites_ARefusedExportIsAPIExport`, `TestAuditRefusalsBeforeRouting_RecordsARefusedExport`: one row, refusals included.
+- `TestE2E_ITC04Export_*`: the real route leaves its row, refuses without the permission and inside operator scope, and records no search text.

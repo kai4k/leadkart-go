@@ -92,7 +92,7 @@ func newCreditRig(t *testing.T, perms ...string) *creditRig {
 		},
 	}
 	r.mux = http.NewServeMux()
-	ports.AddRoutes(r.mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: perms}, stubStampValidator{})
+	ports.AddRoutes(r.mux, slog.New(slog.NewTextHandler(io.Discard, nil)), a, permVerifier{perms: perms}, stubStampValidator{}, testExporter())
 	return r
 }
 
