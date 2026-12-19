@@ -118,3 +118,14 @@ SELECT (SELECT COALESCE(SUM(p.amount_paise), 0)
                              LIMIT  1) r
         WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.id = sqlc.arg('order_id')
         AND    r.cancelled_at IS NULL)::uuid AS transfer_receipt_id;
+
+-- name: SumChequesInHandAllocatedToOrder :one
+-- The order's share of the cheques that have not cleared yet, in hand or deposited, as the dispatch gate counts it: the
+-- order's allocations through idx_orders_cheque_allocations_order, each one's cheque state by a sub-select on its key
+-- (cheques_pkey), not a join (see RefreshReceivable).
+SELECT COALESCE(SUM(a.amount_paise), 0)::bigint AS total_paise
+FROM   orders.cheque_allocations a
+WHERE  a.tenant_id = sqlc.arg('tenant_id')
+AND    a.order_id  = sqlc.arg('order_id')
+AND    (SELECT k.state FROM orders.cheques k
+        WHERE  k.tenant_id = a.tenant_id AND k.id = a.cheque_id) IN ('in_hand', 'deposited');

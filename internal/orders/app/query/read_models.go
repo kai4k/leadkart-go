@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 
+	"github.com/leadkart/leadkart-go/internal/common/commercepolicy"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/approval"
@@ -77,4 +78,24 @@ type ApprovalReadModel interface {
 	GetByID(ctx context.Context, tenantID tenant.ID, id approval.ID) (*approval.Request, error)
 	GetLatestForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (*approval.Request, error)
 	ListByFilter(ctx context.Context, tenantID tenant.ID, f approval.ListFilter) ([]*approval.Request, error)
+}
+
+// GateFacts are what an order's advance and dispatch gate are judged on, read together in one tenant transaction.
+type GateFacts struct {
+	// Payment is the company's payment rules as Orders last learned them.
+	Payment commercepolicy.Payment
+	// AdvanceRequiredPaise is the advance the order was confirmed against, or before a confirm what the rules ask now.
+	AdvanceRequiredPaise int64
+	// AdvancePaidPaise is the live money on the order's token.
+	AdvancePaidPaise int64
+	Waived           bool
+	// OutstandingPaise is what the order's invoice still owes, nil while its receivable is not open.
+	OutstandingPaise *int64
+	// ChequesInHandPaise is the order's share of the cheques in hand or deposited.
+	ChequesInHandPaise int64
+}
+
+// GateFactsReader reads an order's [GateFacts]; the pg adapter joins the transaction on ctx.
+type GateFactsReader interface {
+	GateFacts(ctx context.Context, tid tenant.ID, o *order.Order) (GateFacts, error)
 }

@@ -220,6 +220,31 @@ type OrderDto struct {
 	CreditTermsDays *int               `json:"credit_terms_days,omitzero"`
 	CreditOverride  *CreditOverrideDto `json:"credit_override,omitzero"`
 	CreditWarnings  []string           `json:"credit_warnings,omitzero"`
+	// Advance is the advance the order's company asks and what is paid towards it: on the single read and the order write
+	// answers once the order has left quotation_draft; absent from the list.
+	Advance *OrderAdvanceDto `json:"advance,omitzero"`
+	// DispatchGate says whether the company's dispatch rule is met: on the same reads once the order is invoiced.
+	DispatchGate *OrderDispatchGateDto `json:"dispatch_gate,omitzero"`
+}
+
+// OrderAdvanceDto is the advance of one order. RequiredPaise is the amount kept at confirm, or the live policy's before
+// it; Met is true when PaidPaise covers it or it was waived.
+type OrderAdvanceDto struct {
+	Mode          string `json:"mode"`
+	RequiredPaise int64  `json:"required_paise"`
+	PaidPaise     int64  `json:"paid_paise"`
+	Met           bool   `json:"met"`
+	Waived        bool   `json:"waived"`
+}
+
+// OrderDispatchGateDto is the dispatch gate of an invoiced order: the company's rule, what it asks (NeededPaise), what
+// counts towards it (CountedPaise) and the order's share of cheques not yet cleared.
+type OrderDispatchGateDto struct {
+	Rule               string `json:"rule"`
+	Met                bool   `json:"met"`
+	NeededPaise        int64  `json:"needed_paise"`
+	CountedPaise       int64  `json:"counted_paise"`
+	ChequesInHandPaise int64  `json:"cheques_in_hand_paise"`
 }
 
 // OrderTokenDto is the money that pays an order's token: a receipt earmarked to the order (the token saga) or a cleared

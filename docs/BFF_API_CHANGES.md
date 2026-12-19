@@ -188,6 +188,8 @@ A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 4
 `errors.amount_paise=["below_advance"]`, with `required_paise`; nothing is written. `payment.advance_mode` and
 `payment.advance_value` now answer `in_use: true`.
 
+- **Order read: the advance and the dispatch gate** (`GET /orders/orders/{id}` and the order write answers; not the list). `advance { mode, required_paise, paid_paise, met, waived }` once the order has left `quotation_draft` (absent on an order cancelled before confirm). `dispatch_gate { rule, met, needed_paise, counted_paise, cheques_in_hand_paise }` once the order is invoiced and not cancelled. The web shows `met` and computes neither. `payment.dispatch_gate` and `payment.cheque_in_hand_meets_gate` now report `in_use: true`.
+
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
 Owner decision 2026-11-23: nothing is deleted. People are active or inactive; companies are pending, active or suspended. Privacy erasure is deferred (decide before about May 2027 or the first customer outside India). The routes below no longer exist: a call answers 404. Deactivate, reactivate, global suspension, suspend and activate are unchanged.

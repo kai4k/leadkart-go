@@ -552,6 +552,11 @@ func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T)
 		requireOnlyThroughIndexes(t, plan, what, "cheque_allocations", map[string]string{"idx_orders_cheque_allocations_order": "order_id"})
 		requireOnlyThroughIndexes(t, plan, what, "cheques", map[string]string{"cheques_pkey": "id"})
 	}
+	for mode, plan := range plans("SumChequesInHandAllocatedToOrder", map[string]any{"tenant_id": tid, "order_id": key("ord", 5)}) {
+		what := "SumChequesInHandAllocatedToOrder " + mode
+		requireOnlyThroughIndexes(t, plan, what, "cheque_allocations", map[string]string{"idx_orders_cheque_allocations_order": "order_id"})
+		requireOnlyThroughIndexes(t, plan, what, "cheques", map[string]string{"cheques_pkey": "id"})
+	}
 	for mode, plan := range plans("ReceiptTokenLivePaise", map[string]any{"tenant_id": tid, "receipt_id": key("r", 5)}) {
 		what := "ReceiptTokenLivePaise " + mode
 		require.NotContains(t, plan, `"Node Type": "Seq Scan"`, what)

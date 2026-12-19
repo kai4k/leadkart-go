@@ -18863,6 +18863,12 @@ components:
         held_money:
           $ref: '#/components/schemas/HeldMoneyDto'
           description: "The money the order holds that a cancel decides, and the choices the cancel accepts for it now (AC3b): on the single read and the order write answers to a caller holding `orders.payments.read`; absent when nothing is held, or the order cannot be cancelled (cancelled, completed, dispatching). The web shows `choices` and computes none."
+        advance:
+          $ref: '#/components/schemas/OrderAdvanceDto'
+          description: "The advance the company asks on this order and what is paid towards it: on the single read and the order write answers once the order has left quotation; absent from the list."
+        dispatch_gate:
+          $ref: '#/components/schemas/OrderDispatchGateDto'
+          description: "Whether the company's dispatch rule is met: on the same reads once the order is invoiced."
         stock_release:
           type: object
           description: "Present while the order, sent back to quotation, waits for Inventory to release its stock (apply credit plan 2 T8): it cannot be confirmed until then (409 `order_stock_release_pending`). Pending is visible and never timed out: `stalled` says it has waited past the saga's stall time. On the single read and the order write answers and on the list row (read from the order's own row), so a stalled release shows in the list."
@@ -18884,6 +18890,28 @@ components:
           type: array
           description: 'On a confirm answer only, when the company warns instead of blocking: why the customer is over its credit rules.'
           items: { type: string, enum: [over_limit, overdue, on_hold] }
+
+    OrderAdvanceDto:
+      type: object
+      description: "The advance of one order. `required_paise` is the amount kept when the order was confirmed, or the live policy's before that. `paid_paise` is the money that pays the order's token. `met` is true when the paid money covers the required amount or the advance was waived at confirm."
+      required: [mode, required_paise, paid_paise, met, waived]
+      properties:
+        mode: { type: string, enum: [none, any_amount, percent, fixed], description: "The company's `payment.advance_mode` as it reads now." }
+        required_paise: { type: integer, format: int64, minimum: 0 }
+        paid_paise: { type: integer, format: int64, minimum: 0 }
+        met: { type: boolean }
+        waived: { type: boolean, description: 'Confirmed past the advance with a credit override.' }
+
+    OrderDispatchGateDto:
+      type: object
+      description: "The dispatch gate of an invoiced order: whether the company's rule lets the goods leave."
+      required: [rule, met, needed_paise, counted_paise, cheques_in_hand_paise]
+      properties:
+        rule: { type: string, enum: [none, advance_met, full_payment] }
+        met: { type: boolean }
+        needed_paise: { type: integer, format: int64, minimum: 0, description: "`advance_met`: the advance due. `full_payment`: what the invoice still owes. `none`: 0." }
+        counted_paise: { type: integer, format: int64, minimum: 0, description: "What counts towards `needed_paise`: the advance paid and, when cheques in hand meet the gate, the order's share of them; `full_payment` counts only that share." }
+        cheques_in_hand_paise: { type: integer, format: int64, minimum: 0, description: "The order's share of cheques in hand or deposited, whether or not it counts." }
 
     OrderTokenDto:
       type: object

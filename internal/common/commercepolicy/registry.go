@@ -103,10 +103,10 @@ var registry = []Setting{
 	{Key: "payment.advance_value", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.AdvanceValue }},
 	{Key: "payment.part_payments", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.PartPayments }},
 	{Key: "payment.overpayment", InUse: false, Kind: KindEnum, Options: []string{OverpayRefuse, OverpayCustomerCredit, OverpayRefundDue}, ptr: func(p *Policy) any { return &p.Payment.Overpayment }},
-	{Key: "payment.dispatch_gate", InUse: false, Kind: KindEnum, Options: []string{DispatchGateNone, DispatchGateAdvanceMet, DispatchGateFullPay}, ptr: func(p *Policy) any { return &p.Payment.DispatchGate }},
+	{Key: "payment.dispatch_gate", InUse: true, Kind: KindEnum, Options: []string{DispatchGateNone, DispatchGateAdvanceMet, DispatchGateFullPay}, ptr: func(p *Policy) any { return &p.Payment.DispatchGate }},
 	{Key: "payment.completion_rule", InUse: false, Kind: KindEnum, Options: []string{CompletionFullPayment, CompletionOnDelivery}, ptr: func(p *Policy) any { return &p.Payment.CompletionRule }},
 	{Key: "payment.cheque_bounce_charge_paise", InUse: true, Kind: KindInt, Min: 0, Max: 1 << 50, ptr: func(p *Policy) any { return &p.Payment.ChequeBounceChargePaise }},
-	{Key: "payment.cheque_in_hand_meets_gate", InUse: false, Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.ChequeInHandMeetsGate }},
+	{Key: "payment.cheque_in_hand_meets_gate", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Payment.ChequeInHandMeetsGate }},
 
 	{Key: "credit.enabled", InUse: true, Kind: KindBool, ptr: func(p *Policy) any { return &p.Credit.Enabled }},
 	{Key: "credit.enforcement", InUse: true, Kind: KindEnum, Options: []string{CreditWarn, CreditBlock}, ptr: func(p *Policy) any { return &p.Credit.Enforcement }},

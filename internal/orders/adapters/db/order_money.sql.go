@@ -269,3 +269,27 @@ func (q *Queries) ReceiptTokenLivePaise(ctx context.Context, arg ReceiptTokenLiv
 	err := row.Scan(&live_paise)
 	return live_paise, err
 }
+
+const sumChequesInHandAllocatedToOrder = `-- name: SumChequesInHandAllocatedToOrder :one
+SELECT COALESCE(SUM(a.amount_paise), 0)::bigint AS total_paise
+FROM   orders.cheque_allocations a
+WHERE  a.tenant_id = $1
+AND    a.order_id  = $2
+AND    (SELECT k.state FROM orders.cheques k
+        WHERE  k.tenant_id = a.tenant_id AND k.id = a.cheque_id) IN ('in_hand', 'deposited')
+`
+
+type SumChequesInHandAllocatedToOrderParams struct {
+	TenantID pgtype.UUID
+	OrderID  pgtype.UUID
+}
+
+// The order's share of the cheques that have not cleared yet, in hand or deposited, as the dispatch gate counts it: the
+// order's allocations through idx_orders_cheque_allocations_order, each one's cheque state by a sub-select on its key
+// (cheques_pkey), not a join (see RefreshReceivable).
+func (q *Queries) SumChequesInHandAllocatedToOrder(ctx context.Context, arg SumChequesInHandAllocatedToOrderParams) (int64, error) {
+	row := q.db.QueryRow(ctx, sumChequesInHandAllocatedToOrder, arg.TenantID, arg.OrderID)
+	var total_paise int64
+	err := row.Scan(&total_paise)
+	return total_paise, err
+}

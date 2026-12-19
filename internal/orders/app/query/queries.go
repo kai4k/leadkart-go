@@ -113,6 +113,11 @@ type OrderView struct {
 	// StockRelease is the stock release the order waits for after it went back to quotation (nil when none): it cannot
 	// be confirmed until Inventory answers (ADR 0086 §5: pending is visible, never timed out).
 	StockRelease *StockReleaseView
+	// Advance is the order's advance and DispatchGate the company's dispatch rule judged on it, filled by the single
+	// read only ([GetOrderHandler]): the advance from quotation approved on (none on an order cancelled unconfirmed), the
+	// gate from invoiced on.
+	Advance      *AdvanceView
+	DispatchGate *GateAnswer
 }
 
 // StockReleaseView is an order's wait for Inventory to release its stock: asked at RequestedAt; Stalled once it has
@@ -227,6 +232,7 @@ type GetOrderHandler struct {
 	leads     LeadSource
 	customers customerNames
 	members   MemberNameReader
+	gate      GateFactsReader
 	now       func() time.Time
 }
 
@@ -239,7 +245,7 @@ func NewGetOrderHandler(orders OrderLoader, leads LeadSource, opts ...Option) Ge
 		panic("query: NewGetOrderHandler leads required")
 	}
 	st := newSettings(opts)
-	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, now: st.now}
+	return GetOrderHandler{orders: orders, leads: leads, customers: customerNames{st.customers}, members: st.members, gate: st.gate, now: st.now}
 }
 
 // Handle returns the order read model or [ErrOrderNotFound].
@@ -266,7 +272,32 @@ func (h GetOrderHandler) Handle(ctx context.Context, q GetOrderQuery) (*OrderVie
 	if err := nameOverriders(ctx, h.members, q.TenantID, one); err != nil {
 		return nil, fmt.Errorf("orders get_order: %w", err)
 	}
+	if err := h.judgeGate(ctx, q.TenantID, o, &one[0]); err != nil {
+		return nil, fmt.Errorf("orders get_order: %w", err)
+	}
 	return &one[0], nil
+}
+
+// judgeGate fills the view's advance and dispatch gate from the order's money; without a facts reader, or before the
+// order has either, they stay nil.
+func (h GetOrderHandler) judgeGate(ctx context.Context, tid tenant.ID, o *order.Order, v *OrderView) error {
+	cancelledUnconfirmed := o.State() == order.StateCancelled && o.ConfirmedAt() == nil
+	if h.gate == nil || o.State() == order.StateQuotationDraft || cancelledUnconfirmed {
+		return nil
+	}
+	f, err := h.gate.GateFacts(ctx, tid, o)
+	if err != nil {
+		return fmt.Errorf("read the order's gate facts: %w", err)
+	}
+	v.Advance = &AdvanceView{
+		Mode: f.Payment.AdvanceMode, RequiredPaise: f.AdvanceRequiredPaise, PaidPaise: f.AdvancePaidPaise,
+		Met: f.Waived || f.AdvancePaidPaise >= f.AdvanceRequiredPaise, Waived: f.Waived,
+	}
+	if o.InvoicedAt() != nil && o.State() != order.StateCancelled {
+		gate := f.DispatchGate()
+		v.DispatchGate = &gate
+	}
+	return nil
 }
 
 // ----- GetQuotation ---------------------------------------------------------

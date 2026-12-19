@@ -597,7 +597,18 @@ func orderToDto(v query.OrderView) OrderDto {
 	if v.CreditOverrideAt != nil {
 		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, ByName: v.CreditOverrideByName, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
 	}
+	var advance *OrderAdvanceDto
+	if a := v.Advance; a != nil {
+		dto := OrderAdvanceDto(*a)
+		advance = &dto
+	}
+	var gate *OrderDispatchGateDto
+	if g := v.DispatchGate; g != nil {
+		dto := OrderDispatchGateDto(*g)
+		gate = &dto
+	}
 	return OrderDto{
+		Advance: advance, DispatchGate: gate,
 		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
 		CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
