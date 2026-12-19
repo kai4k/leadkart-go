@@ -221,7 +221,7 @@ func TestE2E_CompanySettings_OnlyTheAdminTierChangesThem(t *testing.T) {
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-tier")
 	p := permission.IdentityPermissions.CompanySettings
-	credit := csPatch(0, "r", map[string]map[string]any{"credit": {"enabled": true}})
+	credit := csPatch(0, "r", map[string]map[string]any{"credit": {"enabled": false}})
 
 	manager := csTokenAt(t, f, reg, 20, p.Read, p.Manage, p.TaxManage)
 	if r := f.authedJSON(t, http.MethodGet, csSettings, manager, nil); r.status != http.StatusOK {
@@ -250,7 +250,7 @@ func TestE2E_CompanySettings_OnlyTheAdminTierChangesThem(t *testing.T) {
 	}
 	taxOnly := csTokenAt(t, f, reg, 10, p.Read, p.TaxManage)
 	other := f.authedJSON(t, http.MethodPatch, csSettings, taxOnly,
-		csPatch(1, "", map[string]map[string]any{"credit": {"enabled": false}}))
+		csPatch(1, "", map[string]map[string]any{"credit": {"enabled": true}}))
 	if other.status != http.StatusForbidden {
 		t.Errorf("tax-only admin changing a non-tax key: %d %s", other.status, other.body)
 	}

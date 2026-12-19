@@ -57,11 +57,10 @@ func TestE2E_Orders_CreditHoldAnswersTheCreditToApplyOnTheWire(t *testing.T) {
 		var dto csports.SettingsDto
 		return r.status == http.StatusOK && json.Unmarshal(r.body, &dto) == nil && dto.Version == 1
 	})
-	csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodPatch, csSettings, o.owner.AccessToken,
-		csPatch(1, "", map[string]map[string]any{"credit": {"enabled": true}})), http.StatusOK)
-	waitFor(t, "version 2 in Orders' replica", func() bool {
+	// Credit control is on in the seeded settings.
+	waitFor(t, "version 1 in Orders' replica, credit control on", func() bool {
 		v, err := replicas.ReadPolicy(t.Context(), tid)
-		return err == nil && v.Version == 2
+		return err == nil && v.Version == 1 && v.Policy.Credit.Enabled
 	})
 
 	const advance, limit = 5_000, 1
