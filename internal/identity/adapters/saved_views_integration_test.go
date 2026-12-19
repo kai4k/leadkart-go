@@ -47,7 +47,9 @@ func newViewWorld(t *testing.T) viewWorld {
 	w := newTreeWorld(t)
 	tx := pg.NewTransactor(w.pool)
 	views := adapters.NewSavedViewRepository(tx)
-	lists := func() (savedview.Lists, error) { return savedview.Lists{savedViewList: {"requester"}}, nil }
+	lists := func() (savedview.Lists, error) {
+		return savedview.Lists{savedViewList: {PageKeys: []string{"requester"}}}, nil
+	}
 	now := func() time.Time { return time.Now().UTC() }
 	newID := func() savedview.ID { return savedview.ID(ids.NewV7().String()) }
 	return viewWorld{

@@ -1191,8 +1191,11 @@ paths:
       description: |
         At most 50 live views per person per list. `payload` is the view document:
         `{v: 1, layout: list|register, sort?: "key:asc|desc", url?: {name: string|string[]},
-        page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB; `page` takes only the list's
-        declared member keys, as lower-case UUIDs.
+        page?: {name: id|id[]}, columns?: string[]}`, at most 8 KB. `sort` must be one the list offers.
+        `url` takes only the list's declared filters, never typed text (`q`, `search`, `phone`, `name`,
+        `gstin`, `email`, `docket`, `customer`, `maker`) or a member key; `page` takes only the list's
+        declared member keys, as lower-case UUIDs. `columns` are at most 64 unique column ids
+        (`^[A-Za-z][A-Za-z0-9_.-]{0,59}$`). Anything else is `invalid_payload`.
       parameters:
         - { $ref: '#/components/parameters/XCommandId' }
       requestBody:

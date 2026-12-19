@@ -89,8 +89,8 @@ func TestListSpecs_AReportKeyRegisters(t *testing.T) {
 	if got := problems(mods, nil); len(got) != 0 {
 		t.Fatalf("a well-formed report: %q", got)
 	}
-	if got := pageKeys(mods, nil)["reports.sales-by-rep"]; !slices.Equal(got, []string{"owner", "team"}) {
-		t.Fatalf("pageKeys[reports.sales-by-rep] = %v", got)
+	if got := viewKeys(mods, nil)["reports.sales-by-rep"].Page; !slices.Equal(got, []string{"owner", "team"}) {
+		t.Fatalf("page keys[reports.sales-by-rep] = %v", got)
 	}
 	if got := all(mods, nil); len(got) != 1 || got[0].Key != report.Key {
 		t.Fatalf("all = %v", got)
@@ -118,8 +118,8 @@ func TestListSpecs_PageKeysAreTheListsOwnFilters(t *testing.T) {
 		if got := problems([]module{mod("identity", s)}, nil); len(got) != 0 {
 			t.Errorf("%s: problems %q", s.Key, got)
 		}
-		if got := pageKeys([]module{mod("identity", s)}, nil)[s.Key]; !slices.Equal(got, s.PageKeys) {
-			t.Errorf("%s: pageKeys = %v, want %v", s.Key, got, s.PageKeys)
+		if got := viewKeys([]module{mod("identity", s)}, nil)[s.Key].Page; !slices.Equal(got, s.PageKeys) {
+			t.Errorf("%s: page keys = %v, want %v", s.Key, got, s.PageKeys)
 		}
 	}
 	people := &listquery.ListSpec{Key: "identity.people", Sorts: offered("name:asc"), Filters: []string{"member"}, PageKeys: []string{"member", "manager"}}
@@ -147,12 +147,12 @@ func TestSeal_EveryRegisteredSpecIsSealed(t *testing.T) {
 			t.Errorf("after Seal: %v", err)
 		}
 	}
-	pages, err := PageKeys()
+	pages, err := SavedViewKeys()
 	if err != nil {
-		t.Fatalf("PageKeys after Seal: %v", err)
+		t.Fatalf("SavedViewKeys after Seal: %v", err)
 	}
-	if got := pages["targets.targets"]; !slices.Equal(got, []string{"team"}) {
-		t.Errorf("PageKeys()[targets.targets] = %v, want [team]", got)
+	if got := pages["targets.targets"].Page; !slices.Equal(got, []string{"team"}) {
+		t.Errorf("SavedViewKeys()[targets.targets].Page = %v, want [team]", got)
 	}
 }
 
@@ -162,7 +162,7 @@ func TestSeal_EveryRegisteredSpecIsSealed(t *testing.T) {
 func TestPageKeys_RefusesASpecNotLive(t *testing.T) {
 	t.Parallel()
 	unsealed := &listquery.ListSpec{Key: "regtest.unsealed", Filters: []string{"owner"}, PageKeys: []string{"owner"}}
-	got, err := sealedPageKeys([]module{mod("regtest", unsealed)}, nil)
+	got, err := sealedViewKeys([]module{mod("regtest", unsealed)}, nil)
 	if !errors.Is(err, listquery.ErrSpecNotRegistered) || !strings.Contains(err.Error(), `"regtest.unsealed" unsealed`) || got != nil {
 		t.Fatalf("page keys of an unsealed spec: %v, %v; want ErrSpecNotRegistered naming it, and nothing", got, err)
 	}
@@ -235,5 +235,34 @@ func TestSeal_RefusesASpecSealedOutsideTheRegistry(t *testing.T) {
 	err = seal([]module{mod("regtest", stable)}, nil, func(*listquery.ListSpec) error { return nil }, skipped.keys)
 	if err == nil || !strings.Contains(err.Error(), `"regtest.stable"`) || !strings.Contains(err.Error(), "not sealed") {
 		t.Fatalf("a registered spec left unsealed: %v, want it refused naming regtest.stable", err)
+	}
+}
+
+// A saved view stores a list's own filters only: never a typed text or personal datum, never a
+// member id outside "page", and only an offered sort.
+func TestSavedViewKeys_NeverStoreTextOrMemberIDsInTheURL(t *testing.T) {
+	t.Parallel()
+	if err := Seal(); err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	keys, err := SavedViewKeys()
+	if err != nil {
+		t.Fatalf("SavedViewKeys: %v", err)
+	}
+	for list, k := range keys {
+		for _, name := range []string{"q", "search", "phone", "name", "gstin", "email", "docket", "customer", "maker"} {
+			if slices.Contains(k.URL, name) {
+				t.Errorf("%s: a view may store %q", list, name)
+			}
+		}
+		for _, name := range k.Page {
+			if slices.Contains(k.URL, name) {
+				t.Errorf("%s: page key %q is also a URL key", list, name)
+			}
+		}
+	}
+	leads := keys["crm.leads"]
+	if !slices.Contains(leads.URL, "stage") || !slices.Contains(leads.Sorts, "name:asc") {
+		t.Errorf("crm.leads = %+v, want stage in the URL keys and name:asc offered", leads)
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 )
@@ -78,5 +80,8 @@ func decodeViewPayload(raw []byte) (savedview.Payload, error) {
 	for key, set := range doc.Page {
 		page[key] = set.values
 	}
-	return savedview.Payload{Version: doc.V, Layout: doc.Layout, Sort: doc.Sort, Page: page, JSON: out}, nil
+	return savedview.Payload{
+		Version: doc.V, Layout: doc.Layout, Sort: doc.Sort, URL: slices.Collect(maps.Keys(doc.URL)),
+		Page: page, Columns: doc.Columns, JSON: out,
+	}, nil
 }

@@ -17,7 +17,7 @@ const (
 
 var (
 	now   = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	lists = savedview.Lists{"identity.permission_requests": {"requester"}, "notifications.inbox": {}}
+	lists = savedview.Lists{"identity.permission_requests": {PageKeys: []string{"requester"}}, "notifications.inbox": {}}
 )
 
 func payload() savedview.Payload {

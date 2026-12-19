@@ -94,6 +94,9 @@ func TestE2E_Identity_SavedViews(t *testing.T) {
 	refused(http.MethodPost, "/api/v1/saved-views", repToken,
 		ports.CreateSavedViewRequest{ListKey: list, Name: "Phone", Visibility: "private", Payload: json.RawMessage(`{"v":1,"layout":"list","page":{"phone":"9876543210"}}`)},
 		http.StatusUnprocessableEntity, "invalid_payload")
+	refused(http.MethodPost, "/api/v1/saved-views", repToken,
+		ports.CreateSavedViewRequest{ListKey: list, Name: "Typed", Visibility: "private", Payload: json.RawMessage(`{"v":1,"layout":"list","url":{"search":"9876543210"}}`)},
+		http.StatusUnprocessableEntity, "invalid_payload")
 	refused(http.MethodGet, "/api/v1/saved-views?list_key=nope", repToken, nil, http.StatusUnprocessableEntity, "unknown_list")
 
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/saved-views/"+team+"/archivals", owner.AccessToken, nil); r.status != http.StatusNoContent {

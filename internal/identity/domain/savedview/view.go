@@ -81,7 +81,7 @@ func New(p NewParams) (*View, error) {
 	if p.ID.IsZero() || p.TenantID == "" || p.Owner == "" {
 		return nil, errors.New("savedview: id, tenant and owner are required")
 	}
-	pageKeys, ok := p.Lists[p.ListKey]
+	list, ok := p.Lists[p.ListKey]
 	if !ok {
 		return nil, ErrUnknownList
 	}
@@ -93,7 +93,7 @@ func New(p NewParams) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = p.Payload.validate(pageKeys)
+	err = p.Payload.validate(list)
 	if err != nil {
 		return nil, err
 	}
@@ -188,11 +188,11 @@ func (v *View) ChangePayload(lists Lists, p Payload, now time.Time) (bool, error
 	if v.IsArchived() {
 		return false, ErrNotFound
 	}
-	pageKeys, ok := lists[v.listKey]
+	list, ok := lists[v.listKey]
 	if !ok {
 		return false, ErrUnknownList
 	}
-	err := p.validate(pageKeys)
+	err := p.validate(list)
 	if err != nil {
 		return false, err
 	}

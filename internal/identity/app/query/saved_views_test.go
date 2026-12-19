@@ -14,7 +14,7 @@ import (
 
 func TestSavedViewsHandler_OwnAndManagersTeamViews(t *testing.T) {
 	t.Parallel()
-	lists := savedview.Lists{"identity.permission_requests": {"requester"}}
+	lists := savedview.Lists{"identity.permission_requests": {PageKeys: []string{"requester"}}}
 	views := &savedviewtest.FakeRepository{}
 	for _, v := range []struct{ id, owner, name, visibility string }{
 		{"v1", "me", "b mine", "private"},

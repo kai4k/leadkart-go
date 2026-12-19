@@ -1,8 +1,8 @@
 package savedview
 
 import (
+	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -10,9 +10,20 @@ import (
 // MaxPayloadBytes bounds a view's payload, as sent and as stored.
 const MaxPayloadBytes = 8 << 10
 
-// Lists is every list a view may be saved for, each with the keys its "page" member may hold
-// (the filters the web keeps out of the URL because they name a person or a company).
-type Lists map[string][]string
+// Lists is every list a view may be saved for.
+type Lists map[string]List
+
+// List is what a saved view of one list may hold.
+type List struct {
+	// URLKeys are the list's filters a view stores as URL parameters: never typed text, personal
+	// data or a member id.
+	URLKeys []string
+	// PageKeys are the filters the web keeps out of the URL because they name a person or a
+	// company; "page" holds them, as ids only.
+	PageKeys []string
+	// Sorts are the offered sorts ("key:dir").
+	Sorts []string
+}
 
 // Payload is a view's filters, sort, layout and columns as the caller decoded them. Page values
 // are ids only, so a typed name or phone number is never stored there. JSON is the whole
@@ -21,31 +32,47 @@ type Payload struct {
 	Version int
 	Layout  string
 	Sort    string
+	URL     []string // the keys of "url"
 	Page    map[string][]string
+	Columns []string
 	JSON    []byte
 }
 
-func (p Payload) validate(pageKeys []string) error {
+func (p Payload) validate(list List) error {
 	if len(p.JSON) > MaxPayloadBytes {
 		return ErrPayloadTooLarge
 	}
-	if p.Version != 1 || (p.Layout != "list" && p.Layout != "register") || !validSort(p.Sort) || len(p.JSON) == 0 {
+	if p.Version != 1 || (p.Layout != "list" && p.Layout != "register") || len(p.JSON) == 0 ||
+		(p.Sort != "" && !slices.Contains(list.Sorts, p.Sort)) || !validColumns(p.Columns) {
+		return ErrInvalidPayload
+	}
+	if slices.ContainsFunc(p.URL, func(key string) bool { return !slices.Contains(list.URLKeys, key) }) {
 		return ErrInvalidPayload
 	}
 	for key, values := range p.Page {
-		if !slices.Contains(pageKeys, key) || slices.ContainsFunc(values, notCanonicalID) {
+		if !slices.Contains(list.PageKeys, key) || slices.ContainsFunc(values, notCanonicalID) {
 			return ErrInvalidPayload
 		}
 	}
 	return nil
 }
 
-func validSort(s string) bool {
-	if s == "" {
-		return true
+// columnRE is a column id: a short identifier, so no name or number is stored as one.
+var columnRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,59}$`)
+
+// maxColumns bounds a view's column list.
+const maxColumns = 64
+
+func validColumns(columns []string) bool {
+	if len(columns) > maxColumns {
+		return false
 	}
-	key, dir, ok := strings.Cut(s, ":")
-	return ok && key != "" && (dir == "asc" || dir == "desc")
+	for i, c := range columns {
+		if !columnRE.MatchString(c) || slices.Contains(columns[:i], c) {
+			return false
+		}
+	}
+	return true
 }
 
 func notCanonicalID(s string) bool {

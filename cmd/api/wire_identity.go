@@ -483,12 +483,16 @@ func mfaAttemptLimit(rl config.RateLimitConfig) adapters.MfaAttemptLimit {
 	return adapters.MfaAttemptLimit{PerMinute: l.PerMinute, Burst: l.Burst}
 }
 
-// savedViewLists is the closed set of lists a saved view may name, each with its page keys. It is
-// read per call: the lists are sealed after the modules are wired.
+// savedViewLists is the closed set of lists a saved view may name, each with what its views may hold.
+// It is read per call: the lists are sealed after the modules are wired.
 func savedViewLists() (savedview.Lists, error) {
-	keys, err := listregistry.PageKeys()
+	keys, err := listregistry.SavedViewKeys()
 	if err != nil {
 		return nil, fmt.Errorf("saved view lists: %w", err)
 	}
-	return savedview.Lists(keys), nil
+	lists := make(savedview.Lists, len(keys))
+	for key, k := range keys {
+		lists[key] = savedview.List{URLKeys: k.URL, PageKeys: k.Page, Sorts: k.Sorts}
+	}
+	return lists, nil
 }
