@@ -22,7 +22,7 @@ type DocumentDepositSlips struct {
 	Accounts companysettingsquery.PrintBankAccountHandler
 }
 
-// DepositSlip answers one slip. A slip carries no version, so its last change stands for one.
+// DepositSlip answers one slip.
 func (b DocumentDepositSlips) DepositSlip(ctx context.Context, tenantID tenant.ID, id string) (documentsquery.DepositSlipFacts, error) {
 	var none documentsquery.DepositSlipFacts
 	v, err := b.Slips.Handle(ctx, ordersquery.GetDepositSlipQuery{TenantID: tenantID, SlipID: depositslip.ID(id)})
@@ -39,7 +39,7 @@ func (b DocumentDepositSlips) DepositSlip(ctx context.Context, tenantID tenant.I
 		return none, fmt.Errorf("account of the slip: %w", err)
 	}
 	facts := documentsquery.DepositSlipFacts{
-		Number: v.NumberDisplay, ChangedAt: v.UpdatedAt, Date: expiry.BusinessDay(v.CreatedAt, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes),
+		Number: v.NumberDisplay, Date: expiry.BusinessDay(v.CreatedAt, commercepolicy.Default().Expiry.BusinessDayUTCOffsetMinutes),
 		Account: documentsquery.BankAccountFacts(account), TotalPaise: v.TotalPaise,
 	}
 	if v.DepositOn != nil {

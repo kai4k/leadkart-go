@@ -162,14 +162,17 @@ func TestJobWorkChallanSource_PlaceOfSupplyIsTheJobWorkersState(t *testing.T) {
 
 func TestDepositSlipSource_EveryChangeIsAnotherFile(t *testing.T) {
 	t.Parallel()
-	changed := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	keyAt := func(at time.Time) string {
-		doc, err := loaders(records{slip: query.DepositSlipFacts{Number: "DS-0001", ChangedAt: at}})[kind.DepositSlip].
-			Load(t.Context(), printdoc.LoadQuery{TenantID: "tenant", SourceID: "slip"})
+	keyOf := func(amount int64) string {
+		slip := query.DepositSlipFacts{
+			Number: "DS-0001", Date: day, TotalPaise: amount,
+			Cheques: []query.SlipChequeFacts{{Number: "000123", AmountPaise: amount}},
+		}
+		doc, err := loaders(records{slip: slip})[kind.DepositSlip].Load(t.Context(), printdoc.LoadQuery{TenantID: "tenant", SourceID: "slip"})
 		require.NoError(t, err)
 		return doc.Meta().ParamsKey
 	}
-	first := keyAt(changed)
-	assert.Equal(t, first, keyAt(changed), "an unchanged slip is the same file")
-	assert.NotEqual(t, first, keyAt(changed.Add(time.Microsecond)))
+	first := keyOf(100)
+	assert.Equal(t, first, keyOf(100), "an unchanged slip is the same file")
+	assert.NotEqual(t, first, keyOf(200), "other lines, another file")
+	assert.LessOrEqual(t, len(first), 64, "the archive's limit")
 }

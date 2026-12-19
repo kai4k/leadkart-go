@@ -145,10 +145,9 @@ type BankAccountFacts struct {
 	AccountNumber string
 }
 
-// DepositSlipFacts is one bank deposit slip. A slip has no version number; ChangedAt is its last change.
+// DepositSlipFacts is one bank deposit slip.
 type DepositSlipFacts struct {
 	Number     string
-	ChangedAt  time.Time
 	Date       time.Time
 	Account    BankAccountFacts
 	Cheques    []SlipChequeFacts

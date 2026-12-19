@@ -2,7 +2,11 @@ package sources
 
 import (
 	"context"
-	"strconv"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 	"github.com/leadkart/leadkart-go/internal/documents/app/query"
@@ -40,14 +44,33 @@ func (s DepositSlip) Load(ctx context.Context, q printdoc.LoadQuery) (printdoc.D
 	if err != nil {
 		return nil, err
 	}
+	params, err := slipContentKey(slip)
+	if err != nil {
+		return nil, err
+	}
 	data := &DepositSlipData{
 		Sheet: printdoc.Sheet{Letterhead: head, Meta: printdoc.Meta{
 			Kind: kind.DepositSlip, Title: "Bank deposit slip", Number: slip.Number,
 			Date: slip.Date.Format(dateLayout),
-			// The archive keys a version in 32 bits, so the time of the last change goes with the parameters.
-			ParamsKey: "changed=" + strconv.FormatInt(slip.ChangedAt.UnixMicro(), 10),
+			// A slip has no version number, so what it prints goes with the parameters.
+			ParamsKey: params,
 		}},
 		Account: slip.Account, Cheques: slip.Cheques, TotalPaise: slip.TotalPaise,
 	}
 	return document{meta: data.Meta, data: data}, nil
+}
+
+// slipContentKey tells one printing of a slip from another by what it shows, not by when it changed:
+// two changes may carry one time, and a clock may step back.
+func slipContentKey(slip query.DepositSlipFacts) (string, error) {
+	shown, err := json.Marshal(struct {
+		Date    time.Time
+		Cheques []query.SlipChequeFacts
+		Total   int64
+	}{slip.Date, slip.Cheques, slip.TotalPaise})
+	if err != nil {
+		return "", fmt.Errorf("deposit slip content: %w", err)
+	}
+	sum := sha256.Sum256(shown)
+	return "sum=" + hex.EncodeToString(sum[:16]), nil
 }
