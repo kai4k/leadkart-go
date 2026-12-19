@@ -240,8 +240,9 @@ services:
       # comma separated, the front key first. It seals TOTP secrets and MACs recovery codes; a
       # rotation puts a new key in front and keeps the old one while anything it made is live.
       LEADKART_IDENTITY__MFA_KEYS: "${LEADKART_IDENTITY__MFA_KEYS:?set to <id>:<openssl rand -base64 32> (comma separated, the front key first)}"
-      # Every staff member signs in with a second factor; production refuses optional.
-      LEADKART_IDENTITY__STAFF_MFA: "required"
+      # optional (default): sign in with email and password; only a person who already holds an authenticator
+      # is asked for a code. required: every staff member signs in with a second factor.
+      LEADKART_IDENTITY__STAFF_MFA: "${LEADKART_IDENTITY__STAFF_MFA:-optional}"
       # REQUIRED in production (config.Validate): the list-cursor keyring, <id>:<openssl rand -base64 32>,
       # comma separated, the front key first. It seals every list cursor; a rotation puts a new key in
       # front and keeps the old one until its cursors are stale.

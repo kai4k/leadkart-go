@@ -123,15 +123,11 @@ func validateLockoutKey(cfg AppConfig) error {
 	return nil
 }
 
-// validateMfa: the staff MFA mode is required or optional, production refuses optional and needs the
+// validateMfa: the staff MFA mode is required or optional in every environment, production needs the
 // keyring; a keyring given anywhere must parse.
 func validateMfa(cfg AppConfig) error {
 	switch cfg.Identity.StaffMfa {
-	case StaffMfaRequired:
-	case StaffMfaOptional:
-		if cfg.ProductionLike() {
-			return errors.New("config: Identity.StaffMfa must be required in staging and production (optional is for the dev stack and the e2e harness)")
-		}
+	case StaffMfaRequired, StaffMfaOptional:
 	default:
 		return fmt.Errorf("config: Identity.StaffMfa must be %q or %q (got %q)", StaffMfaRequired, StaffMfaOptional, cfg.Identity.StaffMfa)
 	}

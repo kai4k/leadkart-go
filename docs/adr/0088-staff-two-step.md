@@ -2,6 +2,9 @@
 
 **Status:** Accepted (owner, production lane spec 2026-12-17)
 **Date:** 2026-12-17
+**Amended:** 2026-12-20 (owner): staging and production sign in with email and password only ("We will add captcha to
+filter bots. But nothing else is required."). `staff_mfa = optional` is the default and valid in every environment;
+`required` is an opt-in by config. Captcha is a separate task.
 
 Number taken at merge (other slices add ADRs in parallel): "ADR staff-two-step" in the spec and plans.
 
@@ -20,8 +23,9 @@ still open), and ten single-use recovery codes stored as HMACs under the key id 
 key rotation keeps them working. Nothing is deleted: a factor is revoked with a reason and who did it.
 
 **2. Order at sign-in.** Password, then the factor (or enrolment), then the company choice or the session,
-then must-change-password. A person with a confirmed factor is always asked; with `staff_mfa = required`
-(production refuses `optional`) a platform member with none enrols at first sign-in. The challenge is a
+then must-change-password. A person with a confirmed factor is always asked; with `staff_mfa = required` (opt-in)
+a platform member with none enrols at first sign-in. With `optional` (the default) nobody new enrols: self-service
+only replaces a factor already held (decision 5). The challenge is a
 5-minute JWT (audience `leadkart-mfa`) bound to the proved logins' stamps and the session count, five code
 attempts each. Anyone with the password can read its payload, so it holds neither value, only a keyed digest
 (`bound`) over them and the token's own id: no two tokens can be compared to see whether the person signed in
@@ -111,7 +115,7 @@ answers hold secrets or tokens and a stored copy would be permanent); only `mfa-
   code step) and a staff reset of the factor, which ends the lock.
 - In `optional` mode both gates ask every holder of a live factor: the scope gate reads the session guard's
   factor bit (`identity:session_guards:v2`, at most 30 s behind a reset, which also rotates the stamps), so a
-  token whose `amr` lacks the factor is not stepped up. Production runs `required`.
+  token whose `amr` lacks the factor is not stepped up. A person with no factor passes both gates.
 - A self enrolment is a replacement: the held factor stays live until the replacement is confirmed, so one
   never confirmed leaves the person exactly as protected as before.
 
