@@ -13738,6 +13738,90 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+  /api/v1/documents/{kindId}/{sourceId}/share-links:
+    post:
+      tags: [documents]
+      summary: Create an expiring share link for one document
+      description: |
+        Prints the document (or reuses its archived copy) and makes a link that opens that file for
+        `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
+        own read permission and, for a kind that follows leads, the document in the caller's lead scope.
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string } }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                variant: { type: string, enum: [print, share], default: share }
+                expires_in_days: { type: integer, minimum: 1, maximum: 30, default: 7 }
+                from: { type: string, format: date }
+                to: { type: string, format: date }
+      responses:
+        '201': { description: The link and its token, content: { application/json: { schema: { $ref: '#/components/schemas/CreatedShareLinkDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`document_not_ready`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.expires_in_days` (`out_of_range`), `errors.variant`, `errors.from` or `errors.to`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '503': { description: "`renderer_unavailable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    get:
+      tags: [documents]
+      summary: List a document's share links
+      description: The document's links, newest first, at most 100. No token is ever listed.
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string } }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: The links, content: { application/json: { schema: { $ref: '#/components/schemas/ShareLinkListDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/documents/{kindId}/{sourceId}/share-links/{linkId}/revocations:
+    post:
+      tags: [documents]
+      summary: Revoke a share link
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string } }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: linkId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200': { description: The revoked link, content: { application/json: { schema: { $ref: '#/components/schemas/ShareLinkDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found` or `share_link_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`already_revoked`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.reason`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -14247,6 +14331,35 @@ components:
       required: [id]
       properties:
         id: { type: string, format: uuid }
+
+    CreatedShareLinkDto:
+      type: object
+      required: [id, token, path, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        token: { type: string, description: Answered once; a secret }
+        path: { type: string, description: "The web app's path for the token" }
+        expires_at: { type: string, format: date-time }
+
+    ShareLinkDto:
+      type: object
+      required: [id, variant, expires_at, created_at, created_by_name]
+      properties:
+        id: { type: string, format: uuid }
+        variant: { type: string, enum: [print, share] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        created_by_name: { type: string }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        revoke_reason: { type: string }
+        revoked_by_name: { type: string }
+
+    ShareLinkListDto:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ShareLinkDto' } }
+        has_more: { type: boolean, description: older links exist beyond the newest 50 }
 
     FileDto:
       type: object

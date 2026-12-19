@@ -1787,6 +1787,16 @@ which calls this route with `goFetch` (the proxy refuses a link: it has no conte
 "The document service is busy. Try again in a moment." Other refusals: 404 `document_not_found`, 409
 `document_not_ready`, 403 `forbidden`. The response is `application/pdf`, `Cache-Control: private, no-store`.
 
+**Share links** (`POST|GET /api/v1/documents/{kindId}/{sourceId}/share-links`,
+`POST …/share-links/{linkId}/revocations`). Create takes `{variant?, expires_in_days?, from?, to?}` (1 to 30
+days, 7 when left out; the share copy unless `variant=print`) and answers 201 `{id, token, path, expires_at}`;
+`path` is `/d/{token}` and the token is answered only here (an `X-Command-Id` replay answers it again). The
+list is `{items: [{id, variant, expires_at, created_at, created_by_name, revoked_at?, revoke_reason?,
+revoked_by_name?}]}`. Revoke takes `{reason}` and answers the link; 409 `already_revoked`, 404
+`share_link_not_found`, 422 `validation_failed` (`errors.expires_in_days`: `out_of_range`; `errors.variant`,
+`errors.reason`: `invalid`). The route that opens a token (`GET /api/v1/shared-documents/{token}`) is **not
+served yet**: do not build the public `/d/{token}` page against it.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

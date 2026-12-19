@@ -72,6 +72,7 @@ CREATE TABLE documents.share_links (
     tenant_id                     UUID        NOT NULL,
     id                            UUID        NOT NULL,
     rendition_id                  UUID        NOT NULL,
+    variant                       TEXT        NOT NULL,
     kind                          TEXT        NOT NULL,
     source_id                     UUID        NOT NULL,
     token_sha256                  BYTEA       NOT NULL,
@@ -85,6 +86,7 @@ CREATE TABLE documents.share_links (
     revoked_by_operator_person_id UUID,
     PRIMARY KEY (tenant_id, id),
     FOREIGN KEY (tenant_id, rendition_id) REFERENCES documents.renditions (tenant_id, id),
+    CONSTRAINT documents_share_links_variant_check CHECK (variant IN ('print','share')),
     CONSTRAINT documents_share_links_token_check CHECK (octet_length(token_sha256) = 32),
     CONSTRAINT documents_share_links_reason_check CHECK (char_length(revoke_reason) <= 500),
     CONSTRAINT documents_share_links_creator_check CHECK (num_nonnulls(created_by_membership_id, created_by_operator_person_id) = 1)

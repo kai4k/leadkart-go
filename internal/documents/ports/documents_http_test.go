@@ -3,6 +3,7 @@ package ports_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,9 +22,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/app"
 	"github.com/leadkart/leadkart-go/internal/documents/app/command"
 	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
+	"github.com/leadkart/leadkart-go/internal/documents/app/query"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition/renditiontest"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink/sharelinktest"
 	"github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -95,6 +99,7 @@ type noLabels struct{}
 func (noLabels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string, error) { return nil, nil }
 
 type routeRig struct {
+	app     app.Application
 	mux     *http.ServeMux
 	printer *printer
 }
@@ -107,18 +112,27 @@ func newRouteRig(loader printdoc.Loader, permissions ...string) routeRig {
 	}}
 	p := &printer{}
 	a := app.Application{Kinds: kinds, LeadTeam: aloneTeam{}}
+	loaders := printdoc.Loaders{"invoice": loader}
+	store := archive{objects: map[string][]byte{}}
+	renditions := renditiontest.NewFakeRepository()
+	links := sharelinktest.NewFakeRepository()
 	a.Commands.RenderDocument = command.NewRenderDocumentHandler(command.RenderDocumentDeps{
-		Kinds: kinds, Loaders: printdoc.Loaders{"invoice": loader}, Labels: noLabels{}, Pages: pages{},
-		Renderer: p, Store: archive{objects: map[string][]byte{}}, Renditions: renditiontest.NewFakeRepository(),
+		Kinds: kinds, Loaders: loaders, Labels: noLabels{}, Pages: pages{},
+		Renderer: p, Store: store, Renditions: renditions,
 		Now: time.Now, NewID: func() rendition.ID { return rendition.ID(uuid.NewString()) },
 		Meter: noop.NewMeterProvider().Meter("test"),
 	})
+	a.Commands.CreateShareLink = command.NewCreateShareLinkHandler(a.Commands.RenderDocument, links, rigClock,
+		func() sharelink.ID { return sharelink.ID(uuid.NewString()) }, rand.Reader)
+	a.Commands.RevokeShareLink = command.NewRevokeShareLinkHandler(loaders, links, rigClock)
+	a.Queries.ShareLinks = query.NewShareLinksHandler(loaders, links, memberNames{})
+	a.Queries.SharedDocument = query.NewSharedDocumentHandler(links, renditions, store)
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.DiscardHandler), a, claimsVerifier{claims: &jwt.Claims{
 		TenantID: uuid.NewString(), MembershipID: uuid.NewString(), FamilyID: uuid.NewString(),
 		Permissions: permissions, SecurityStamp: "s", RegisteredClaims: jwtv5.RegisteredClaims{Subject: uuid.NewString()},
 	}}, stubStampValidator{})
-	return routeRig{mux: mux, printer: p}
+	return routeRig{mux: mux, printer: p, app: a}
 }
 
 func (r routeRig) get(t *testing.T, path string) *httptest.ResponseRecorder {

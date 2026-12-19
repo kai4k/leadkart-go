@@ -418,6 +418,7 @@ type DocumentsShareLink struct {
 	TenantID                  pgtype.UUID
 	ID                        pgtype.UUID
 	RenditionID               pgtype.UUID
+	Variant                   string
 	Kind                      string
 	SourceID                  pgtype.UUID
 	TokenSha256               []byte

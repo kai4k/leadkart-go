@@ -62,16 +62,21 @@ func periodOf(w http.ResponseWriter, r *http.Request, e kind.Entry) (printdoc.Pa
 		return printdoc.Params{}, true
 	}
 	p := printdoc.Params{From: r.URL.Query().Get("from"), To: r.URL.Query().Get("to")}
-	for field, day := range map[string]string{"from": p.From, "to": p.To} {
-		if day == "" {
+	return p, validPeriod(w, p)
+}
+
+// validPeriod checks the days of a period; it answers the refusal itself.
+func validPeriod(w http.ResponseWriter, p printdoc.Params) bool {
+	for _, side := range [...]struct{ field, day string }{{"from", p.From}, {"to", p.To}} {
+		if side.day == "" {
 			continue
 		}
-		if _, err := time.Parse(time.DateOnly, day); err != nil {
-			fieldRefused(w, field, "invalid")
-			return printdoc.Params{}, false
+		if _, err := time.Parse(time.DateOnly, side.day); err != nil {
+			fieldRefused(w, side.field, "invalid")
+			return false
 		}
 	}
-	return p, true
+	return true
 }
 
 // renderRequest reads the whole request into the command; it answers the refusal itself.

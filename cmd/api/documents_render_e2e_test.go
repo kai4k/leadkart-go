@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
@@ -29,10 +31,16 @@ import (
 
 const sampleSlug kind.Slug = "test-sample"
 
+// hiddenSource is the document the test kind's loader keeps from every caller.
+const hiddenSource = "0190f1e2-0000-7000-8000-00000000dead"
+
 // sampleDocuments is the loader, the page layout and the labels of the test kind.
 type sampleDocuments struct{}
 
 func (sampleDocuments) Load(_ context.Context, q printdoc.LoadQuery) (printdoc.Document, error) {
+	if q.SourceID == hiddenSource {
+		return nil, printdoc.ErrSourceNotFound
+	}
 	return sampleDocument{number: q.SourceID}, nil
 }
 
@@ -54,7 +62,16 @@ func (d sampleDocument) Data() printdoc.Picturer { return d }
 
 func (sampleDocument) Pictures() map[string][]byte { return nil }
 
-func TestE2E_Documents_RenderTestKind(t *testing.T) {
+// printFixture is the whole server over the test kind, and the switch that takes its renderer down.
+type printFixture struct {
+	e2eFixture
+	owner registeredTenant
+	down  *atomic.Bool
+	pool  *pgxpool.Pool
+}
+
+func newPrintFixture(t *testing.T) printFixture {
+	t.Helper()
 	var down atomic.Bool
 	renderer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if down.Load() {
@@ -79,6 +96,8 @@ func TestE2E_Documents_RenderTestKind(t *testing.T) {
 	documents := documentsapp.New(documentsapp.Deps{
 		Files:      adapters.NewFileRepository(deps.Tx),
 		Renditions: adapters.NewRenditionRepository(deps.Tx),
+		ShareLinks: adapters.NewShareLinkRepository(deps.Tx),
+		Names:      bridges.NewMemberNames(deps.Tx),
 		Store:      &memoryObjects{objects: map[string][]byte{}},
 		Renderer:   adapters.NewGotenberg(renderer.URL, 5*time.Second, adapters.NewRendererClient()),
 		Pages:      sampleDocuments{},
@@ -98,7 +117,12 @@ func TestE2E_Documents_RenderTestKind(t *testing.T) {
 		withDocuments(documents))))
 	t.Cleanup(srv.Close)
 	f := e2eFixture{URL: srv.URL, Issuer: wiring.Issuer, Pool: pool, app: wiring.App, persons: wiring.Persons, stamps: wiring.StampCache}
-	owner := f.registerAndLogin(t, "print-co")
+	return printFixture{e2eFixture: f, owner: f.registerAndLogin(t, "print-co"), down: &down, pool: pool}
+}
+
+func TestE2E_Documents_RenderTestKind(t *testing.T) {
+	f := newPrintFixture(t)
+	owner, down := f.owner, f.down
 
 	printOf := func(path string) httpResp {
 		return f.authedJSON(t, http.MethodGet, "/api/v1/documents/"+path, owner.AccessToken, nil)

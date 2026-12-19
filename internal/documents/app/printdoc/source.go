@@ -3,6 +3,7 @@ package printdoc
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
@@ -43,13 +44,27 @@ type Document interface {
 	Data() Picturer
 }
 
-// Loader reads the documents of one kind (ErrSourceNotFound, ErrSourceNotReady).
+// Loader reads the documents of one kind (ErrSourceNotFound, ErrSourceNotReady). ErrSourceNotReady is
+// answered only for a document the query's scope reaches.
 type Loader interface {
 	Load(ctx context.Context, q LoadQuery) (Document, error)
 }
 
 // Loaders is the loader of each kind, bound by the composition root.
 type Loaders map[kind.Slug]Loader
+
+// Reach reports whether the caller's scope reaches the document, printable now or not:
+// ErrSourceNotFound when it does not, kind.ErrUnknown for a kind with no loader.
+func (l Loaders) Reach(ctx context.Context, k kind.Slug, q LoadQuery) error {
+	loader, ok := l[k]
+	if !ok {
+		return fmt.Errorf("%w: %s has no loader", kind.ErrUnknown, string(k))
+	}
+	if _, err := loader.Load(ctx, q); err != nil && !errors.Is(err, ErrSourceNotReady) {
+		return fmt.Errorf("load %s: %w", k, err)
+	}
+	return nil
+}
 
 // LabelReader answers the copies a company prints of a kind whose labels it may set; none means one
 // unlabelled copy.

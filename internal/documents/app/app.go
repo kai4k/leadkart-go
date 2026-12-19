@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
@@ -16,6 +17,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/documents/domain/file"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/kind"
 	"github.com/leadkart/leadkart-go/internal/documents/domain/rendition"
+	"github.com/leadkart/leadkart-go/internal/documents/domain/sharelink"
 )
 
 // Application is the documents facade.
@@ -30,8 +32,10 @@ type Application struct {
 
 // Commands aggregates the command handlers.
 type Commands struct {
-	UploadFile     command.UploadFileHandler
-	RenderDocument command.RenderDocumentHandler
+	UploadFile      command.UploadFileHandler
+	RenderDocument  command.RenderDocumentHandler
+	CreateShareLink command.CreateShareLinkHandler
+	RevokeShareLink command.RevokeShareLinkHandler
 }
 
 // Queries aggregates the query handlers.
@@ -39,7 +43,9 @@ type Queries struct {
 	GetFile     query.GetFileHandler
 	FileContent query.FileContentHandler
 	// FileInfo answers another module which purpose a file has.
-	FileInfo query.FileInfoHandler
+	FileInfo       query.FileInfoHandler
+	ShareLinks     query.ShareLinksHandler
+	SharedDocument query.SharedDocumentHandler
 }
 
 // TeamReader reads the reporting tree under a member.
@@ -48,10 +54,17 @@ type TeamReader interface {
 	Subtree(ctx context.Context, tenantID tenancy.ID, membershipID string) ([]hierarchy.Node, error)
 }
 
+// NameReader names members of a company; a leaver still has a name.
+type NameReader interface {
+	MemberNames(ctx context.Context, tenantID tenancy.ID, ids []string) (map[string]string, error)
+}
+
 // Deps is what the module is composed over.
 type Deps struct {
 	Files      file.Repository
 	Renditions rendition.Repository
+	ShareLinks sharelink.Repository
+	Names      NameReader
 	Store      ObjectStore
 	Renderer   PDFRenderer
 	Pages      PageLayouter
@@ -65,20 +78,25 @@ type Deps struct {
 
 // New composes the module.
 func New(d Deps) Application {
+	render := command.NewRenderDocumentHandler(command.RenderDocumentDeps{
+		Kinds: d.Kinds, Loaders: d.Loaders, Labels: d.Labels, Pages: d.Pages, Renderer: d.Renderer,
+		Store: d.Store, Renditions: d.Renditions, Now: d.Now, NewID: newRenditionID, Meter: d.Meter,
+	})
 	return Application{
 		Kinds:    d.Kinds,
 		LeadTeam: d.LeadTeam,
 		Commands: Commands{
-			UploadFile: command.NewUploadFileHandler(d.Files, d.Store, d.Now, newFileID),
-			RenderDocument: command.NewRenderDocumentHandler(command.RenderDocumentDeps{
-				Kinds: d.Kinds, Loaders: d.Loaders, Labels: d.Labels, Pages: d.Pages, Renderer: d.Renderer,
-				Store: d.Store, Renditions: d.Renditions, Now: d.Now, NewID: newRenditionID, Meter: d.Meter,
-			}),
+			UploadFile:      command.NewUploadFileHandler(d.Files, d.Store, d.Now, newFileID),
+			RenderDocument:  render,
+			CreateShareLink: command.NewCreateShareLinkHandler(render, d.ShareLinks, d.Now, newShareLinkID, rand.Reader),
+			RevokeShareLink: command.NewRevokeShareLinkHandler(d.Loaders, d.ShareLinks, d.Now),
 		},
 		Queries: Queries{
-			GetFile:     query.NewGetFileHandler(d.Files),
-			FileContent: query.NewFileContentHandler(d.Files, d.Store),
-			FileInfo:    query.NewFileInfoHandler(d.Files),
+			GetFile:        query.NewGetFileHandler(d.Files),
+			FileContent:    query.NewFileContentHandler(d.Files, d.Store),
+			FileInfo:       query.NewFileInfoHandler(d.Files),
+			ShareLinks:     query.NewShareLinksHandler(d.Loaders, d.ShareLinks, d.Names),
+			SharedDocument: query.NewSharedDocumentHandler(d.ShareLinks, d.Renditions, d.Store),
 		},
 	}
 }
@@ -86,3 +104,4 @@ func New(d Deps) Application {
 func newFileID() file.ID { return file.ID(ids.NewV7().String()) }
 
 func newRenditionID() rendition.ID { return rendition.ID(ids.NewV7().String()) }
+func newShareLinkID() sharelink.ID { return sharelink.ID(ids.NewV7().String()) }

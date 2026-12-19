@@ -59,6 +59,8 @@ func wireDocuments(cfg config.DocumentsConfig, deps hostDeps, store documentsapp
 	return documentsapp.New(documentsapp.Deps{
 		Files:      documentsadapters.NewFileRepository(deps.Tx),
 		Renditions: documentsadapters.NewRenditionRepository(deps.Tx),
+		ShareLinks: documentsadapters.NewShareLinkRepository(deps.Tx),
+		Names:      bridges.NewMemberNames(deps.Tx),
 		Store:      store,
 		Renderer:   renderer,
 		Pages:      kit,

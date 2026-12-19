@@ -32,4 +32,7 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		p.Orders.Cheques.Reconcile, p.Dispatch.ConsignmentNotes.Read, p.Purchase.Orders.Read, p.Purchase.Bills.Read,
 		p.Purchase.JobWork.Read)
 	mux.Handle("GET /api/v1/documents/{kindId}/{sourceId}", printer(handleGetDocument(log, a)))
+	mux.Handle("POST /api/v1/documents/{kindId}/{sourceId}/share-links", printer(handleCreateShareLink(log, a)))
+	mux.Handle("GET /api/v1/documents/{kindId}/{sourceId}/share-links", printer(handleListShareLinks(log, a)))
+	mux.Handle("POST /api/v1/documents/{kindId}/{sourceId}/share-links/{linkId}/revocations", printer(handleRevokeShareLink(log, a)))
 }

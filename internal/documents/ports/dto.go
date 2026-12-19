@@ -32,4 +32,35 @@ const (
 	ErrCodeDocumentNotFound    = "document_not_found"
 	ErrCodeDocumentNotReady    = "document_not_ready"
 	ErrCodeRendererUnavailable = "renderer_unavailable"
+
+	ErrCodeInvalidBody            = "invalid_body"
+	ErrCodeShareLinkNotFound      = "share_link_not_found"
+	ErrCodeAlreadyRevoked         = "already_revoked"
+	ErrCodeSharedDocumentNotFound = "shared_document_not_found"
 )
+
+// CreatedShareLinkDto is a new share link. Token and Path are answered by the create and never again.
+type CreatedShareLinkDto struct {
+	ID        string    `json:"id"`
+	Token     string    `json:"token"`
+	Path      string    `json:"path"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ShareLinkDto is one share link; a name is empty when the platform operator acted.
+type ShareLinkDto struct {
+	ID            string     `json:"id"`
+	Variant       string     `json:"variant"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	CreatedByName string     `json:"created_by_name"`
+	RevokedAt     *time.Time `json:"revoked_at,omitzero"`
+	RevokeReason  string     `json:"revoke_reason,omitempty"`
+	RevokedByName string     `json:"revoked_by_name,omitempty"`
+}
+
+// ShareLinkListDto is the newest links of one document, newest first; HasMore says older ones exist.
+type ShareLinkListDto struct {
+	Items   []ShareLinkDto `json:"items"`
+	HasMore bool           `json:"has_more"`
+}
