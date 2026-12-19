@@ -7053,8 +7053,10 @@ paths:
         starts its own saga: `dispatched` counts the requests accepted, not goods already gone. A note the
         single call would refuse is skipped with that call's code (`consignment_note_not_found`,
         `invalid_status_transition`, `dispatch_in_progress`, `missing_field`,
-        `docket_number_too_long`, `docket_number_invalid_characters`, `invalid_body` for another docket on a
-        note already dispatched). Retried with the same `X-Command-Id` it replays the stored answer. Gate
+        `docket_number_too_long`, `docket_number_invalid_characters`, `invalid_consignment_note` for another
+        docket on a note already dispatched), and a note that failed for no reason of its own is skipped as
+        `internal_error` while the others go on.
+        Retried with the same `X-Command-Id` it replays the stored answer. Gate
         `dispatch.consignment_notes.manage`.
 
         Answers: 400 `invalid_body`, `invalid_selection` (no notes, or one note with two dockets),
@@ -17684,7 +17686,9 @@ components:
             required: [consignment_note_id, code]
             properties:
               consignment_note_id: { type: string, format: uuid }
-              code: { type: string }
+              code:
+                type: string
+                enum: [consignment_note_not_found, invalid_status_transition, dispatch_in_progress, missing_field, docket_number_too_long, docket_number_invalid_characters, invalid_consignment_note, internal_error]
 
     MarkDispatchedRequest:
       type: object
