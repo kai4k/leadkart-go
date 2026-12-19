@@ -23,7 +23,7 @@ type Repository interface {
 	// GetLatestForRevision returns the newest discount request on the quotation revision, any state,
 	// or nil when there is none.
 	GetLatestForRevision(ctx context.Context, tenantID tenant.ID, quotationID string, revision int64) (*Request, error)
-	// ListByFilter returns one keyset page of requests, newest first.
+	// ListByFilter returns one keyset page of requests, in the filter's order.
 	ListByFilter(ctx context.Context, tenantID tenant.ID, f ListFilter) ([]*Request, error)
 }
 
@@ -44,8 +44,10 @@ type ListFilter struct {
 	MaxValue *int64
 	// OldestFirst reads the decide box longest-waiting first, Limit rows, no keyset (the Home window).
 	OldestFirst bool
-	// Keyset: (created_at, id) strictly before the cursor; zero = first page.
-	BeforeCreatedAt time.Time
-	BeforeID        ID
+	// Ascending reads oldest first, keyset; otherwise newest first.
+	Ascending bool
+	// Keyset: (created_at, id) strictly past the cursor in the read's order; an empty CursorID = first page.
+	CursorCreatedAt time.Time
+	CursorID        ID
 	Limit           int
 }

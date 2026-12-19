@@ -935,6 +935,7 @@ type ListApprovalsResponse struct {
 	Items      []ApprovalDto `json:"items"`
 	HasMore    bool          `json:"has_more"`
 	NextCursor string        `json:"next_cursor,omitempty"`
+	Sort       string        `json:"sort"`
 }
 
 // RejectApprovalRequest is the body for POST /orders/approvals/{id}/reject.

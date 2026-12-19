@@ -8055,7 +8055,7 @@ paths:
   /api/v1/orders/approvals:
     get:
       tags: [orders]
-      summary: A box of discount and write-off approval requests, newest first (cursor-paginated)
+      summary: A box of discount and write-off approval requests, longest waiting first (cursor-paginated)
       description: |
         `box=to_decide` (with `kind`, required): the pending requests the caller may decide right now
         under the decide rule (a member below them in the reporting tree, or anyone for the
@@ -8069,18 +8069,36 @@ paths:
         permission still sees and withdraws their own; approve and reject need one of the first four.
         403 `permission_required` otherwise; the caller's own company (no operator scope). 400
         `invalid_box`, `invalid_kind`, `invalid_cursor`.
+
+        `sort` (ADR 0089): `created:asc` (default, the longest waiting first) or `created:desc`; the answer names
+        it and a cursor belongs to it. Filters (all optional): `requester` (repeatable membership ids; within what
+        the box already shows, so one outside it gives an empty page), `created_from` and `created_to` (calendar
+        days of the company's business day on which it was asked, `YYYY-MM-DD`, inclusive; 400
+        `invalid_created_from`, `invalid_created_to`, `invalid_created_range`).
+      x-list-key: orders.approvals
       parameters:
         - { name: box, in: query, required: true, schema: { type: string, enum: [to_decide, mine] } }
         - { name: kind, in: query, required: false, schema: { type: string, enum: [discount, write_off] } }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['created:asc', 'created:desc']
+            default: 'created:asc'
+        - { name: requester, in: query, required: false, schema: { type: array, items: { type: string, format: uuid } } }
+        - { name: created_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: created_to, in: query, required: false, schema: { type: string, format: date } }
       responses:
         '200':
           description: A page
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListApprovalsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -19407,11 +19425,12 @@ components:
 
     ListApprovalsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/ApprovalDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { $ref: '#/components/schemas/ListSort' }
 
     RejectApprovalRequest:
       type: object

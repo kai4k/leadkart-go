@@ -14,7 +14,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec}
 }
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its
@@ -101,4 +101,17 @@ var depositSlipsSpec = &listquery.ListSpec{
 	Route:   "GET /api/v1/orders/deposit-slips",
 	Sorts:   []listquery.SortOption{{Sort: query.DepositSlipSort, Kind: pagination.ValueTime}},
 	Filters: []string{"bank_account", "state", "date_from", "date_to", "number"},
+}
+
+// approvalsSpec is GET /orders/approvals (ADR 0089), both boxes: oldest first by default, filtered by who asked and the
+// day they asked.
+var approvalsSpec = &listquery.ListSpec{
+	Key:   "orders.approvals",
+	Route: "GET /api/v1/orders/approvals",
+	Sorts: []listquery.SortOption{
+		{Sort: query.ApprovalSortOldest, Kind: pagination.ValueTime},
+		{Sort: query.ApprovalSortNewest, Kind: pagination.ValueTime},
+	},
+	Filters:  []string{"requester", "created_from", "created_to"},
+	PageKeys: []string{"requester"},
 }
