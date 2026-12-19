@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
 )
 
 // ErrCommitted — the batch has been reserved, sold or returned to its maker, so its printed details
@@ -42,6 +42,7 @@ func (b *Batch) commitOn(movement MovementType, now time.Time) {
 }
 
 // Correct changes printed details typed wrong, while the batch is not committed ([ErrCommitted]).
+// A blank field is filled ([Batch.Fill]), not corrected: naming one is [completeness.ErrNotSet].
 // The values meet the rules [New] applies. Only fields that differ change; none differing is
 // [ErrNothingToCorrect]. Records [CorrectedEvent].
 func (b *Batch) Correct(actorID membership.ID, c Correction, reason string, now time.Time) error {
@@ -51,9 +52,12 @@ func (b *Batch) Correct(actorID membership.ID, c Correction, reason string, now 
 	if !b.committedAt.IsZero() {
 		return fmt.Errorf("%w: batch %s", ErrCommitted, b.id)
 	}
-	reason, err := product.TrimCorrectionReason(reason)
+	reason, err := textlimit.CorrectionReason(reason)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if unset := b.unsetFields(c); len(unset) > 0 {
+		return &completeness.NotSetError{Kind: completeness.KindBatch, Fields: unset}
 	}
 	next := *b
 	changed, err := c.applyDates(&next)
@@ -69,8 +73,8 @@ func (b *Batch) Correct(actorID membership.ID, c Correction, reason string, now 
 		if *m < 0 {
 			return fmt.Errorf("%w: mrp_paise must be >= 0 (got %d)", ErrInvalid, *m)
 		}
-		if !b.hasMRP || b.mrpPaise != *m {
-			next.mrpPaise, next.hasMRP = *m, true
+		if b.mrpPaise != *m {
+			next.mrpPaise = *m
 			changed = append(changed, FieldMRP)
 		}
 	}
@@ -147,4 +151,25 @@ func (c Correction) applyTexts(b *Batch) ([]string, error) {
 		}
 	}
 	return changed, nil
+}
+
+// unsetFields names the fields c changes that the batch does not have yet.
+func (b *Batch) unsetFields(c Correction) []string {
+	var unset []string
+	for _, f := range []struct {
+		field        string
+		named, blank bool
+	}{
+		{FieldBatchNumber, c.BatchNumber != nil, b.batchNumber == ""},
+		{FieldManufactureDate, c.ManufactureDate != nil, b.manufactureDate.IsZero()},
+		{FieldExpiryDate, c.ExpiryDate != nil, b.expiryDate.IsZero()},
+		{FieldMRP, c.MRPPaise != nil, !b.hasMRP},
+		{FieldManufacturerName, c.ManufacturerName != nil, b.manufacturerName == ""},
+		{FieldManufacturingLicenceNumber, c.ManufacturingLicenceNumber != nil, b.manufacturingLicenceNumber == ""},
+	} {
+		if f.named && f.blank {
+			unset = append(unset, f.field)
+		}
+	}
+	return unset
 }

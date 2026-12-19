@@ -5878,7 +5878,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: '`concurrency_conflict`: the product changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: '`nothing_to_correct` (no member differs from the product) or `validation_failed` (rules on `CorrectProductRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`field_not_set` (`errors{<member>: [field_not_set]}`): the product has no value there yet; fill it with `PATCH`. `nothing_to_correct` (no member differs from the product) or `validation_failed` (rules on `CorrectProductRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/inventory/products/{productId}/deactivate:
     post:
@@ -6219,7 +6219,7 @@ paths:
         '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { description: '`batch_committed`: the batch has been reserved, sold or returned to its maker. `batch_number_taken` (`errors{batch_number: [batch_number_taken]}`): another batch of the product has that batch number. `concurrency_conflict`: the batch changed at the same moment; retry.', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
-        '422': { description: '`nothing_to_correct` (no member differs from the batch) or `validation_failed` (rules on `CorrectBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: '`field_not_set` (`errors{<member>: [field_not_set]}`): the batch has no value there yet; fill it with `PATCH /inventory/batches/{batchId}`. `nothing_to_correct` (no member differs from the batch) or `validation_failed` (rules on `CorrectBatchRequest`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/inventory/batches/{batchId}/movements:
     post:
@@ -18766,6 +18766,7 @@ components:
         product_category:            { type: string, maxLength: 64, description: 'Optional. Absent or blank: `General`. Trimmed; at most 64 characters.' }
         reorder_level:               { type: integer, minimum: 0, maximum: 2147483647, default: 0, description: 'Optional. Units below which the product is low on stock; 0 (the default) switches the low-stock alert off. 422 `validation_failed`, `errors.reorder_level`: `too_small` (below 0), `too_large` (above 2147483647).' }
         expiry_alert_threshold_days: { type: integer, minimum: 0, maximum: 36500, default: 90, description: 'Optional. Absent: 90. An explicit 0 switches the expiry alert off and is stored as 0. 422 `validation_failed`, `errors.expiry_alert_threshold_days`: `too_small` (below 0), `too_large` (above 36500).' }
+        own_brand:     { type: boolean, description: 'Optional. Whether the company sells the product under its own brand. Omitted or null: not known.' }
 
     CreateProductResponse:
       type: object

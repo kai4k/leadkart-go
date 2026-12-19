@@ -105,6 +105,8 @@ type Spec struct {
 	// DrugScheduleClassID is the company drug schedule class (an id from its own
 	// list); empty means the product carries none. Nothing here knows any class.
 	DrugScheduleClassID string
+	// OwnBrand says whether the company sells the product under its own brand; nil when not known.
+	OwnBrand *bool
 }
 
 // UpdateSpec is the partial-update input for [Product.Update].
@@ -285,6 +287,10 @@ func New(id ID, tenantID tenant.ID, actorID membership.ID, spec Spec, now time.T
 		productCategory:          category,
 		createdAt:                now,
 		updatedAt:                now,
+	}
+	if spec.OwnBrand != nil {
+		own := *spec.OwnBrand
+		p.ownBrand = &own
 	}
 	p.record(Registered{ProductID: id, TenantID: tenantID, ActorID: actorID, Source: SourceManual, At: now})
 	return p, nil

@@ -18,7 +18,7 @@ func TestCorrectBatch_TakenNumberIsRefused(t *testing.T) {
 	tid, actor := newTenantID(t), newMembershipID(t)
 	p := seedProduct(t, products, tid, actor, "CORR-1")
 	add := func(number string) *batch.Batch {
-		b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: number}, fixedNow)
+		b, err := batch.NewImported(testNewBatchID(), p.ID(), tid, actor, uuid.Nil, testOrigin(), batch.ImportSpec{BatchNumber: number, ManufactureDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)}, fixedNow)
 		require.NoError(t, err)
 		require.NoError(t, batches.Add(t.Context(), b))
 		return b

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/leadkart/leadkart-go/internal/common/completenesshttp"
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
@@ -80,6 +81,7 @@ func handleCorrectBatch(log *slog.Logger, a app.Application) http.Handler {
 
 func writeCorrectBatchError(ctx context.Context, w http.ResponseWriter, log *slog.Logger, err error) {
 	switch {
+	case completenesshttp.WriteNotSet(w, err, batchFillMembers):
 	case errors.Is(err, batch.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeNotFound, "")
 	case errors.Is(err, batch.ErrCommitted):

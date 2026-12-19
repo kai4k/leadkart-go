@@ -84,7 +84,7 @@ SET    quantity_on_hand = $2,
        supplier_id      = sqlc.narg(supplier_id),
        pending_maker_key = sqlc.narg(pending_maker_key),
        opening_stock_pending = sqlc.narg(opening_stock_pending),
-       committed_at     = sqlc.narg(committed_at)
+       committed_at     = COALESCE(committed_at, sqlc.narg(committed_at))
 WHERE  id = $1
 AND    version = sqlc.arg(version_expected);
 
@@ -377,7 +377,7 @@ SET    quantity_on_hand             = u.quantity_on_hand,
        supplier_id                  = u.supplier_id,
        pending_maker_key            = NULLIF(u.pending_maker_key, ''),
        opening_stock_pending        = NULLIF(u.opening_stock_pending, ''),
-       committed_at                 = u.committed_at
+       committed_at                 = COALESCE(b.committed_at, u.committed_at)
 FROM   (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id,
                unnest(sqlc.arg(quantities_on_hand)::bigint[]) AS quantity_on_hand,
                unnest(sqlc.arg(versions)::bigint[]) AS version,

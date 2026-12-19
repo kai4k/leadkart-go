@@ -1,19 +1,15 @@
 package product
 
 import (
-	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/errs"
 	"github.com/leadkart/leadkart-go/internal/common/textlimit"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 )
-
-// CorrectionReasonMaxLen bounds the reason a correction is made with, in characters.
-const CorrectionReasonMaxLen = 500
 
 // ErrNothingToCorrect is a correction that names no change.
 var ErrNothingToCorrect = errs.New(errs.KindInvalidInput, "product", "nothing to correct")
@@ -25,29 +21,20 @@ type Correction struct {
 	DosageForm *string
 }
 
-// TrimCorrectionReason is the rule for the reason of a correction, to a product or one of its batches:
-// required, at most [CorrectionReasonMaxLen] characters.
-func TrimCorrectionReason(reason string) (string, error) {
-	reason = strings.TrimSpace(reason)
-	if reason == "" {
-		return "", errors.New("reason required")
-	}
-	if err := textlimit.Chars("reason", reason, CorrectionReasonMaxLen); err != nil {
-		return "", fmt.Errorf("reason: %w", err)
-	}
-	return reason, nil
-}
-
-// Correct changes a product's HSN code, pack size and dosage form, with a reason. The values meet the
+// Correct changes a product's HSN code, pack size and dosage form, with a reason. A blank field is
+// filled ([Product.Fill]), not corrected: naming one is [completeness.ErrNotSet]. The values meet the
 // rules [New] applies. Only fields that differ change; none differing is [ErrNothingToCorrect].
 // Records [CorrectedEvent].
 func (p *Product) Correct(actorID membership.ID, c Correction, reason string, now time.Time) error {
 	if actorID.IsZero() {
 		return fmt.Errorf("%w: actorID required", ErrInvalid)
 	}
-	reason, err := TrimCorrectionReason(reason)
+	reason, err := textlimit.CorrectionReason(reason)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if unset := p.unsetFields(c); len(unset) > 0 {
+		return &completeness.NotSetError{Kind: completeness.KindProduct, Fields: unset}
 	}
 	next := *p
 	changed, err := c.apply(&next)
@@ -98,4 +85,22 @@ func (c Correction) apply(p *Product) ([]string, error) {
 		set("hsn_code", &p.hsnCode, string(v))
 	}
 	return changed, nil
+}
+
+// unsetFields names the fields c changes that the product does not have yet.
+func (p *Product) unsetFields(c Correction) []string {
+	var unset []string
+	for _, f := range []struct {
+		field        string
+		named, blank bool
+	}{
+		{FieldDosageForm, c.DosageForm != nil, p.dosageForm == ""},
+		{FieldPackSize, c.PackSize != nil, p.packSize == ""},
+		{FieldHSNCode, c.HSNCode != nil, p.hsnCode == ""},
+	} {
+		if f.named && f.blank {
+			unset = append(unset, f.field)
+		}
+	}
+	return unset
 }

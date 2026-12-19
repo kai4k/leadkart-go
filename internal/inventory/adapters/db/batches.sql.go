@@ -992,7 +992,7 @@ SET    quantity_on_hand = $2,
        supplier_id      = $14,
        pending_maker_key = $15,
        opening_stock_pending = $16,
-       committed_at     = $17
+       committed_at     = COALESCE(committed_at, $17)
 WHERE  id = $1
 AND    version = $18
 `
@@ -1066,7 +1066,7 @@ SET    quantity_on_hand             = u.quantity_on_hand,
        supplier_id                  = u.supplier_id,
        pending_maker_key            = NULLIF(u.pending_maker_key, ''),
        opening_stock_pending        = NULLIF(u.opening_stock_pending, ''),
-       committed_at                 = u.committed_at
+       committed_at                 = COALESCE(b.committed_at, u.committed_at)
 FROM   (SELECT unnest($1::uuid[]) AS id,
                unnest($2::bigint[]) AS quantity_on_hand,
                unnest($3::bigint[]) AS version,

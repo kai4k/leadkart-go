@@ -11,8 +11,11 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE inventory.batches
     ADD COLUMN committed_at         timestamptz NULL,
-    ADD COLUMN replaced_by_batch_id uuid        NULL REFERENCES inventory.batches (id),
-    ADD COLUMN rebatch_in_transit   jsonb       NULL;
+    ADD COLUMN replaced_by_batch_id uuid        NULL,
+    ADD COLUMN rebatch_in_transit   jsonb       NULL,
+    -- Composite on purpose: the replacing batch belongs to the same company.
+    ADD CONSTRAINT fk_batches_replaced_by FOREIGN KEY (replaced_by_batch_id, tenant_id)
+        REFERENCES inventory.batches (id, tenant_id);
 
 COMMENT ON COLUMN inventory.batches.committed_at IS
     'When the batch was first reserved, sold or returned to its maker; its printed details are corrected only while NULL. Set once.';

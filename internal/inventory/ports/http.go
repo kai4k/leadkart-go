@@ -203,6 +203,7 @@ func handleCreateProduct(log *slog.Logger, a app.Application) http.Handler {
 			ProductCategory:          derefOr(req.ProductCategory, ""),
 			ReorderLevel:             derefOr(req.ReorderLevel, 0),
 			ExpiryAlertThresholdDays: req.ExpiryAlertThresholdDays,
+			OwnBrand:                 req.OwnBrand,
 		})
 		var refusal *product.FieldRefusal
 		switch {
@@ -326,7 +327,7 @@ func writeProductResult(w http.ResponseWriter, log *slog.Logger, r *http.Request
 			switch {
 			case errors.As(err, &refusal):
 				httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, refusal.Fields)
-			case completenesshttp.WriteAlreadySet(w, err, nil):
+			case completenesshttp.WriteAlreadySet(w, err, nil), completenesshttp.WriteNotSet(w, err, nil):
 			case errors.Is(err, product.ErrNothingToCorrect):
 				httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, ErrCodeNothingToCorrect, "")
 			case errors.Is(err, product.ErrNotFound):

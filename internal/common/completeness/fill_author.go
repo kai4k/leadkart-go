@@ -37,6 +37,23 @@ func (e *AlreadySetError) Error() string {
 // Unwrap makes errors.Is(err, ErrAlreadySet) and the error's kind (conflict) match.
 func (e *AlreadySetError) Unwrap() error { return ErrAlreadySet }
 
+// ErrNotSet is a correction of a field the record does not have: a correction changes a saved
+// value, a blank one is filled. Every [*NotSetError] matches it.
+var ErrNotSet = errs.New(errs.KindConflict, "completeness", "field not set")
+
+// NotSetError names the fields of a record a correction found blank.
+type NotSetError struct {
+	Kind   Kind
+	Fields []string
+}
+
+func (e *NotSetError) Error() string {
+	return string(e.Kind) + ": " + ErrNotSet.Error() + ": " + strings.Join(e.Fields, ", ")
+}
+
+// Unwrap makes errors.Is(err, ErrNotSet) and the error's kind (conflict) match.
+func (e *NotSetError) Unwrap() error { return ErrNotSet }
+
 // ErrAuthor is an imported record without exactly one author.
 var ErrAuthor = errors.New("completeness: an imported record has exactly one author, a member or an operator person")
 
