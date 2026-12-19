@@ -1706,6 +1706,12 @@ Every cursor the API issues now carries the list it came from and the company it
 - A bad query now answers the shared codes (`invalid_sort`, `invalid_filter`, `too_many_values`, `invalid_created_from`, …). A customer text that matches too many leads answers `customer_query_too_broad`; a docket start that matches more than 2,000 notes answers `search_too_broad` (type more of it).
 - `?order_id=` still refuses every list parameter.
 
+### 5bg. Dispatch sorts (W3 lists 5)
+
+- **`GET /dispatch/consignment-notes`** takes `sort=dispatched:desc` (newest dispatch first) and `sort=expected_delivery:asc` (soonest expected first) besides `created:desc`. Under both, the notes without that date come last.
+- A cursor belongs to its sort and filters: send the same ones with it.
+- **Keep asking while `has_more` is true**: under a filter (a `status` included) a page may be short or empty.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

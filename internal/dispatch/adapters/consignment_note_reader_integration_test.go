@@ -124,6 +124,96 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 	}
 }
 
+// By dispatched (newest first) and by expected delivery (soonest first) a page runs on from the notes with the
+// date into the notes without it, one at a time or all at once, for the company, a lead-bound scope and a docket.
+func TestConsignmentNoteReader_ListByDatePagesIntoTheNotesWithoutIt(t *testing.T) {
+	pool := dispatchPool(t)
+	tx := pg.NewTransactor(pool)
+	repo := adapters.NewConsignmentNoteRepository(pool, tx)
+	reader := adapters.NewConsignmentNoteReader(pool, tx)
+	tid := tenant.ID(ids.NewV7().String())
+	base := nowUTC()
+	lead := ids.NewV7().String()
+	by := membership.ID(ids.NewV7().String())
+
+	// expected and sent are hours after base; 0 is no date. A note that was sent has a docket "RUN-n".
+	add := func(n int, expected, sent int) string {
+		in := consignmentnote.NewInput{
+			ID: consignmentnote.ID(ids.NewV7().String()), TenantID: tid, OrderID: consignmentnote.OrderID(ids.NewV7().String()),
+			CustomerLeadID: consignmentnote.LeadID(lead), CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 1000,
+			CreatedByMembershipID: by, Now: base.Add(time.Duration(n) * time.Minute),
+		}
+		if expected != 0 {
+			at := base.Add(time.Duration(expected) * time.Hour)
+			in.ExpectedDeliveryAt = &at
+		}
+		cn, err := consignmentnote.New(in)
+		require.NoError(t, err)
+		require.NoError(t, repo.Add(t.Context(), cn))
+		if sent != 0 {
+			require.NoError(t, repo.UpdateByID(t.Context(), tid, cn.ID(), func(c *consignmentnote.ConsignmentNote) (bool, error) {
+				at, attempt := base.Add(time.Duration(sent)*time.Hour), ids.NewV7().String()
+				if err := c.RequestDispatch(attempt, "RUN-"+strconv.Itoa(n), by, at); err != nil {
+					return false, err
+				}
+				return c.CompleteDispatch(attempt, at), nil
+			}))
+		}
+		return cn.ID().String()
+	}
+	n1, n2, n3, n4, n5 := add(1, 30, 3), add(2, 0, 5), add(3, 10, 0), add(4, 0, 0), add(5, 20, 4)
+
+	dispatched := listquery.Sort{Key: "dispatched", Dir: listquery.Desc}
+	expected := listquery.Sort{Key: "expected_delivery", Dir: listquery.Asc}
+	walk := func(sort listquery.Sort, f query.NoteListFilter, limit int) []string {
+		t.Helper()
+		out := []string{}
+		cursor := pagination.Cursor{}
+		for range 10 {
+			scan, err := reader.ListNotes(t.Context(), tid, f, sort, cursor, limit)
+			require.NoError(t, err)
+			for _, r := range scan.Rows {
+				out = append(out, r.ID)
+			}
+			switch {
+			case scan.Resume != nil:
+				cursor = *scan.Resume
+			case len(scan.Rows) == limit:
+				cursor = query.NoteKeyOf(scan.Rows[limit-1], sort).Cursor(sort)
+			default:
+				return out
+			}
+		}
+		t.Fatal("the list never ended")
+		return nil
+	}
+	bound := query.LeadFilter{Restricted: true, IDs: []string{lead}}
+	sentFrom := base.Add(4 * time.Hour)
+	for _, tc := range []struct {
+		name   string
+		sort   listquery.Sort
+		filter query.NoteListFilter
+		want   []string
+	}{
+		{"newest dispatch first", dispatched, query.NoteListFilter{}, []string{n2, n5, n1, n4, n3}},
+		{"newest dispatch, sent from", dispatched, query.NoteListFilter{DispatchedFrom: &sentFrom}, []string{n2, n5}},
+		{"newest dispatch, sent before", dispatched, query.NoteListFilter{DispatchedBefore: &sentFrom}, []string{n1}},
+		{"newest dispatch, still pending", dispatched, query.NoteListFilter{Statuses: []string{"pending"}}, []string{n4, n3}},
+		{"soonest expected first", expected, query.NoteListFilter{}, []string{n3, n5, n1, n2, n4}},
+		{"soonest expected, sent from", expected, query.NoteListFilter{DispatchedFrom: &sentFrom}, []string{n5, n2}},
+	} {
+		for _, limit := range []int{1, 2, 10} {
+			what := tc.name + ", pages of " + strconv.Itoa(limit)
+			assert.Equal(t, tc.want, walk(tc.sort, tc.filter, limit), what)
+			f := tc.filter
+			f.Leads = bound
+			assert.Equal(t, tc.want, walk(tc.sort, f, limit), what+", bound to the lead")
+		}
+	}
+	assert.Equal(t, []string{n2, n5, n1}, walk(dispatched, query.NoteListFilter{Docket: "run"}, 1), "a docket, newest dispatch first")
+	assert.Equal(t, []string{n5, n1, n2}, walk(expected, query.NoteListFilter{Docket: "run"}, 1), "a docket, soonest expected first")
+}
+
 // Both list statements are served by their own index under a custom AND a generic plan, for every scope
 // (RG2-I2): the whole company walks the company's keyset (or, with a status, its status keyset under a
 // custom plan); a restricted scope reads its leads' notes through idx_cn_tenant_lead_created, except a
@@ -143,16 +233,20 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	tail := pgtest.Tail{Seed: "nt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("nt", 0)}
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`},
 		tail.Rows("dispatch.consignment_notes"))
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number, dispatched_at, expected_delivery_at)
 		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval, 'D' || g
+		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval, 'D' || g,
+		       CASE WHEN g % 5 IN (0, 4) THEN NULL ELSE now() - (g || ' minutes')::interval END,
+		       CASE WHEN g % 7 = 0 THEN NULL ELSE now() + ((g % 40000) || ' minutes')::interval END
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number)
+	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number, dispatched_at, expected_delivery_at)
 		SELECT gen_random_uuid(), md5('nt' || (1 + g % 5))::uuid, gen_random_uuid(), md5('no' || (g % 2500))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
-		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval, 'D' || g
+		       now() - (g || ' minutes')::interval, gen_random_uuid(), now() - (g || ' minutes')::interval, 'D' || g,
+		       CASE WHEN g % 5 IN (0, 4) THEN NULL ELSE now() - (g || ' minutes')::interval END,
+		       CASE WHEN g % 7 = 0 THEN NULL ELSE now() + ((g % 40000) || ' minutes')::interval END
 		FROM generate_series(1, 20000) g`)
 	require.NoError(t, err)
 	pgtest.SeedTail(t, owner, tail, "dispatch.consignment_notes") // and analysed
@@ -211,6 +305,64 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 			Named: map[string]any{"tenant_id": tenantID.String(), "docket": "d1234", "cap": 2001}, Tenant: tenantID.String(),
 			Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"idx_dispatch_consignment_notes_tenant_docket"}},
 	})
+
+	// Dispatched and expected delivery: each segment of the sort walks its own partial index on its keyset.
+	bySort := func(name, statement, index, cond string, set map[string]any) pgtest.SortGateRow {
+		row := walk(name, statement, index, set)
+		row.WantIndexCond = map[string]string{index: cond}
+		row.Named["dispatched_from"], row.Named["dispatched_before"], row.Named["created_before"] = nil, nil, nil
+		return row
+	}
+	soonest := map[string]any{"cursor_at": "-infinity", "cursor_id": uuid.Nil.String()}
+	notSent := bySort("by dispatched, not dispatched", "WalkNotesNotDispatchedDesc", "idx_dispatch_consignment_notes_tenant_not_dispatched", "id <", nil)
+	unexpected := bySort("by expected delivery, none expected", "WalkNotesNoExpectedDeliveryAsc", "idx_dispatch_consignment_notes_tenant_no_expected", "id >", map[string]any{"cursor_id": uuid.Nil.String()})
+	delete(notSent.Named, "cursor_at")
+	delete(unexpected.Named, "cursor_at")
+	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		bySort("by dispatched", "WalkNotesDispatchedDesc", "idx_dispatch_consignment_notes_tenant_dispatched", "ROW(dispatched_at, id) <", nil),
+		notSent,
+		bySort("by expected delivery", "WalkNotesExpectedDeliveryAsc", "idx_dispatch_consignment_notes_tenant_expected", "ROW(expected_delivery_at, id) >", soonest),
+		unexpected,
+	})
+	// A rep's scope and a team's read each lead's keys through the sort's lead index; a docket through its own.
+	for _, by := range []struct {
+		statement, index string
+		first            string
+		id               uuid.UUID
+	}{
+		{"ListConsignmentNoteKeysByDispatched", "idx_dispatch_consignment_notes_tenant_lead_dispatched", "infinity", uuid.Max},
+		{"ListConsignmentNoteKeysByExpected", "idx_dispatch_consignment_notes_tenant_lead_expected", "-infinity", uuid.Nil},
+	} {
+		named := map[string]any{"tenant_id": tenantID, "statuses": []string{}, "carriers": []string{}, "failure_reasons": []string{},
+			"created_from": nil, "created_before": nil, "dispatched_from": nil, "dispatched_before": nil,
+			"cursor_at": by.first, "cursor_id": by.id, "row_limit": 51}
+		ofDocket := maps.Clone(named)
+		ofDocket["docket"], ofDocket["match_cap"] = "d1234", 2000
+		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+			{Name: by.statement + " of a docket", Statement: pgtest.ShippedStatement(t, "sql/consignment_note_sorts.sql", by.statement+"OfDocket"),
+				Named: ofDocket, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
+				WantIndexes: []string{"idx_dispatch_consignment_notes_tenant_docket"}, WantSorts: 1, SortBound: "the docket's matches", SortRows: 11, MinRows: 11},
+		})
+		st := pgtest.ShippedStatement(t, "sql/consignment_note_sorts.sql", by.statement+"OfLeads")
+		for _, scope := range [][]string{own, team} {
+			named["docket"], named["lead_ids"] = nil, scope
+			args := st.Args(t, nil, named)
+			for mode, plan := range map[string]func(pgx.Tx) (string, error){
+				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
+				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
+			} {
+				tx, err := sharedPG.Pool().Begin(ctx)
+				require.NoError(t, err)
+				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
+				got, err := plan(tx)
+				require.NoError(t, tx.Rollback(ctx))
+				require.NoError(t, err)
+				what := by.statement + "OfLeads of " + strconv.Itoa(len(scope)) + " leads (" + mode + ")"
+				assert.Equal(t, []string{by.index}, pgtest.IndexNames(got), "%s reads another index than its own", what)
+				requireReadsPerLead(t, got, by.index, 1, what)
+			}
+		}
+	}
 
 	ofLeads := pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesPageOfLeads")
 	page := func(status string, lead []string) map[string]any {

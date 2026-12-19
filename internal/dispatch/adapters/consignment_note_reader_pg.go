@@ -47,18 +47,22 @@ type noteBounds struct {
 	leadIDs                          []pgtype.UUID
 }
 
-func boundsOf(tenantID tenant.ID, f query.NoteListFilter, c pagination.Cursor) (noteBounds, error) {
+func boundsOf(tenantID tenant.ID, f query.NoteListFilter, sort listquery.Sort, c pagination.Cursor) (noteBounds, error) {
 	var b noteBounds
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return b, fmt.Errorf("parse tenant id: %w", err)
 	}
-	at, id := pagination.FirstPageSortValue(), uuid.Max
+	at, id := firstOf(sort)
 	if c.ID != "" {
 		if id, err = uuid.Parse(c.ID); err != nil {
 			return b, fmt.Errorf("parse cursor id: %w", err)
 		}
-		at = c.SortValue
+		if c.Null {
+			at = farEnd(sort)
+		} else {
+			at = pgconv.PgRequiredTimestamp(c.SortValue)
+		}
 	}
 	if b.leadIDs, err = leadIDsParam(f.Leads); err != nil {
 		return b, err
@@ -69,7 +73,7 @@ func boundsOf(tenantID tenant.ID, f query.NoteListFilter, c pagination.Cursor) (
 		}
 		return pgconv.PgRequiredTimestamp(*t)
 	}
-	b.tenant, b.curID, b.curAt = pgconv.PgUUID(tid), pgconv.PgUUID(id), pgconv.PgRequiredTimestamp(at)
+	b.tenant, b.curID, b.curAt = pgconv.PgUUID(tid), pgconv.PgUUID(id), at
 	b.statuses = append([]string{}, f.Statuses...)
 	b.carriers = append([]string{}, f.Carriers...)
 	b.failures = append([]string{}, f.FailureReasons...)
@@ -80,10 +84,10 @@ func boundsOf(tenantID tenant.ID, f query.NoteListFilter, c pagination.Cursor) (
 }
 
 // ListNotes satisfies [query.NoteReader]. A lead-bound list reads each lead's notes; a company-wide docket
-// search reads the docket index; every other company-wide list is a walk of a (created_at, id) index under
+// search reads the docket index; every other company-wide list is a walk of the sort's index under
 // the list scan budget ([pagination.ScanBudget]), then the page's rows by id.
 func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenant.ID, f query.NoteListFilter, sort listquery.Sort, cursor pagination.Cursor, limit int) (query.NoteScan, error) {
-	b, err := boundsOf(tenantID, f, cursor)
+	b, err := boundsOf(tenantID, f, sort, cursor)
 	if err != nil {
 		return query.NoteScan{}, fmt.Errorf("dispatch list: %w", err)
 	}
@@ -94,6 +98,23 @@ func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenant.I
 		var rows []db.DispatchConsignmentNote
 		var qerr error
 		switch {
+		case sort.Key == sortByDispatched || sort.Key == sortByExpected:
+			var keys []query.NoteKey
+			switch {
+			case f.Leads.Restricted:
+				keys, qerr = nullableKeys(ctx, q, b, sort, true, rowLimit)
+			case b.docket != "":
+				if qerr = docketFits(ctx, q, b); qerr != nil {
+					break
+				}
+				keys, qerr = nullableKeys(ctx, q, b, sort, false, rowLimit)
+			default:
+				keys, scan.Resume, qerr = walkByDate(ctx, q, b, sort, cursor.Null, limit)
+			}
+			if qerr != nil {
+				break
+			}
+			rows, qerr = notesByKeys(ctx, q, b.tenant, keys)
 		case f.Leads.Restricted:
 			var docket *string
 			if b.docket != "" {
@@ -106,12 +127,8 @@ func (r *ConsignmentNoteReader) ListNotes(ctx context.Context, tenantID tenant.I
 				CursorCreatedAt: b.curAt, CursorID: b.curID, RowLimit: rowLimit,
 			})
 		case b.docket != "":
-			var matches int64
-			if matches, qerr = q.CountConsignmentNotesOfDocket(ctx, db.CountConsignmentNotesOfDocketParams{TenantID: b.tenant, Docket: b.docket, Cap: query.MaxDocketMatches + 1}); qerr != nil {
+			if qerr = docketFits(ctx, q, b); qerr != nil {
 				break
-			}
-			if matches > query.MaxDocketMatches {
-				return query.ErrDocketSearchTooBroad
 			}
 			rows, qerr = q.ListConsignmentNotesPageOfDocket(ctx, db.ListConsignmentNotesPageOfDocketParams{
 				TenantID: b.tenant, Docket: b.docket, Statuses: b.statuses, Carriers: b.carriers, FailureReasons: b.failures,
@@ -176,8 +193,9 @@ func walkNotes(ctx context.Context, q *db.Queries, b noteBounds, limit int) (key
 	}
 	walked := make([]pagination.WalkRow[query.NoteKey], len(rows))
 	for i, x := range rows {
+		at := pgconv.TimeFromPg(x.CreatedAt)
 		walked[i] = pagination.WalkRow[query.NoteKey]{
-			Key:     query.NoteKey{ID: uuid.UUID(x.ID.Bytes).String(), CreatedAt: pgconv.TimeFromPg(x.CreatedAt)},
+			Key:     query.NoteKey{ID: uuid.UUID(x.ID.Bytes).String(), At: &at},
 			Matched: x.Matched, IsLast: x.IsLast, Scanned: x.Scanned, N: x.N,
 		}
 	}
@@ -229,4 +247,16 @@ func leadIDsParam(f query.LeadFilter) ([]pgtype.UUID, error) {
 		out = append(out, pgconv.PgUUID(id))
 	}
 	return out, nil
+}
+
+// docketFits refuses a docket search that matches more notes than the list reads.
+func docketFits(ctx context.Context, q *db.Queries, b noteBounds) error {
+	matches, err := q.CountConsignmentNotesOfDocket(ctx, db.CountConsignmentNotesOfDocketParams{TenantID: b.tenant, Docket: b.docket, Cap: query.MaxDocketMatches + 1})
+	if err != nil {
+		return fmt.Errorf("count the docket's matches: %w", err)
+	}
+	if matches > query.MaxDocketMatches {
+		return query.ErrDocketSearchTooBroad
+	}
+	return nil
 }

@@ -3,6 +3,9 @@
 // index under the list scan budget, one over the whole company and one over one status. The created range is a range of
 // the index's own key (the created-before bound is the reader's: it starts the walk there); the filters the walked index does not serve are residuals. The SQL file holds the rendering
 // between two markers, which a test holds equal to this package's output.
+//
+// The dispatched and expected-delivery sorts walk their own indexes in two segments ([listsqlgen.NullSegments]): the
+// notes with a value by (value, id), then the notes with none by id. The created range is a residual there.
 package notesqlgen
 
 import "github.com/leadkart/leadkart-go/internal/common/listsqlgen"
@@ -14,7 +17,7 @@ const (
 )
 
 // columns are what a step reads: the id (the first, the tiebreak), the sort key and the residuals' columns.
-var columns = []string{"id", "created_at", "status", "carrier_name", "dispatched_at", "failure_reason", "dispatch_failure_code"}
+var columns = []string{"id", "created_at", "status", "carrier_name", "dispatched_at", "failure_reason", "dispatch_failure_code", "expected_delivery_at"}
 
 // Every walk carries every residual, so all the statements bind the same parameters and return the same columns.
 var residuals = []string{
@@ -34,6 +37,29 @@ var seeks = []struct{ name, of, index, cond string }{
 	{"OfStatus", "the company's notes of one status", "idx_cn_tenant_status_created", "\n             AND    status = (sqlc.arg(statuses)::text[])[1]"},
 }
 
+// createdRange are the created range as residuals, for the walks whose index is not ordered by created_at.
+var createdRange = []string{
+	"(sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)",
+	"(sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)",
+}
+
+// nullable are the sorts over a column a note may not have: the walk of the notes with a value, the walk of those
+// with none, and the range of the column that bounds the first (never the second, which has no value to bound).
+var nullable = []struct {
+	name, nulls, column, of, bound, index, nullIndex string
+	desc                                             bool
+}{
+	{
+		"WalkNotesDispatchedDesc", "WalkNotesNotDispatchedDesc", "dispatched_at", "dispatched, newest first",
+		"\n             AND    dispatched_at >= COALESCE(sqlc.narg(dispatched_from)::timestamptz, '-infinity')",
+		"idx_dispatch_consignment_notes_tenant_dispatched", "idx_dispatch_consignment_notes_tenant_not_dispatched", true,
+	},
+	{
+		"WalkNotesExpectedDeliveryAsc", "WalkNotesNoExpectedDeliveryAsc", "expected_delivery_at", "expected, soonest first", "",
+		"idx_dispatch_consignment_notes_tenant_expected", "idx_dispatch_consignment_notes_tenant_no_expected", false,
+	},
+}
+
 func walks() listsqlgen.WalkSet {
 	set := listsqlgen.WalkSet{Table: "dispatch.consignment_notes", Columns: columns}
 	for _, s := range seeks {
@@ -43,6 +69,20 @@ func walks() listsqlgen.WalkSet {
 			Key:  "created_at", KeyParam: "sqlc.arg(cursor_at)::timestamptz", Desc: true,
 			Seek: "tenant_id = sqlc.arg(walk_tenant)::uuid" + s.cond + dates, Residuals: residuals,
 		})
+	}
+	byValue := append(append([]string{}, residuals...), createdRange...)
+	for _, s := range nullable {
+		dated, undated, err := listsqlgen.NullSegments(listsqlgen.WalkStatement{
+			Name: s.name, Key: s.column, KeyParam: "sqlc.arg(cursor_at)::timestamptz", Desc: s.desc,
+			Seek: "tenant_id = sqlc.arg(walk_tenant)::uuid", Residuals: byValue,
+		}, s.column, s.nulls)
+		if err != nil {
+			panic(err) // the statements are this file's own
+		}
+		dated.Doc = "The note list by " + s.of + ": a walk of " + s.index + "."
+		dated.Seek += s.bound
+		undated.Doc = "The note list by " + s.of + ", the notes without the date, after all the others: a walk of " + s.nullIndex + "."
+		set.Statements = append(set.Statements, dated, undated)
 	}
 	return set
 }

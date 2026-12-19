@@ -36,9 +36,17 @@ func TestParseConsignmentList_W3(t *testing.T) {
 		t.Fatalf("owners = %v, sort = %q", q.Owners.Owners, p.sort)
 	}
 
+	for _, sort := range []string{"dispatched:desc", "expected_delivery:asc", "created:desc"} {
+		if p, rec, ok := parse("sort=" + sort); !ok || p.sort != sort || p.query.Sort.String() != sort {
+			t.Errorf("sort %s: ok=%v sort=%q body=%s", sort, ok, p.sort, rec.Body)
+		}
+	}
+
 	for raw, code := range map[string]string{
 		"status=lost":                          errCodeInvalidStatusFilter,
 		"sort=docket:asc":                      "invalid_sort",
+		"sort=dispatched:asc":                  "invalid_sort",
+		"sort=expected_delivery:desc":          "invalid_sort",
 		"owner=none":                           errCodeInvalidFilter,
 		"docket=ab":                            "search_query_too_short",
 		"customer=ab":                          "customer_query_too_short",

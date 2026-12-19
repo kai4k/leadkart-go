@@ -14,16 +14,16 @@ import (
 const walkNotesCreatedDesc = `-- name: WalkNotesCreatedDesc :many
 
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
             AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
             AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = $9::uuid
              AND    created_at >= COALESCE($10::timestamptz, '-infinity')
@@ -31,16 +31,16 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
             AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
             AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = $9::uuid
              AND    created_at >= COALESCE($10::timestamptz, '-infinity')
@@ -50,9 +50,9 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
     AND    w.m < $12::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -79,6 +79,7 @@ type WalkNotesCreatedDescRow struct {
 	DispatchedAt        pgtype.Timestamptz
 	FailureReason       string
 	DispatchFailureCode string
+	ExpectedDeliveryAt  pgtype.Timestamptz
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -118,6 +119,505 @@ func (q *Queries) WalkNotesCreatedDesc(ctx context.Context, arg WalkNotesCreated
 			&i.DispatchedAt,
 			&i.FailureReason,
 			&i.DispatchFailureCode,
+			&i.ExpectedDeliveryAt,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkNotesDispatchedDesc = `-- name: WalkNotesDispatchedDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS dispatched_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
+            AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $11::uuid AND dispatched_at IS NOT NULL
+             AND    dispatched_at >= COALESCE($7::timestamptz, '-infinity')
+                 AND    (dispatched_at, id) < (c.dispatched_at, c.id)
+                 ORDER  BY dispatched_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
+            AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $11::uuid AND dispatched_at IS NOT NULL
+             AND    dispatched_at >= COALESCE($7::timestamptz, '-infinity')
+                 AND    (dispatched_at, id) < (w.dispatched_at, w.id)
+                 ORDER  BY dispatched_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkNotesDispatchedDescParams struct {
+	ScanBudget       int32
+	CursorAt         pgtype.Timestamptz
+	CursorID         pgtype.UUID
+	Statuses         []string
+	Carriers         []string
+	FailureReasons   []string
+	DispatchedFrom   pgtype.Timestamptz
+	DispatchedBefore pgtype.Timestamptz
+	CreatedFrom      pgtype.Timestamptz
+	CreatedBefore    pgtype.Timestamptz
+	WalkTenant       pgtype.UUID
+	HasResidual      bool
+	PageSize         int32
+}
+
+type WalkNotesDispatchedDescRow struct {
+	ID                  pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	Status              string
+	CarrierName         string
+	DispatchedAt        pgtype.Timestamptz
+	FailureReason       string
+	DispatchFailureCode string
+	ExpectedDeliveryAt  pgtype.Timestamptz
+	Matched             bool
+	IsLast              bool
+	Scanned             int64
+	N                   int32
+}
+
+// The note list by dispatched, newest first: a walk of idx_dispatch_consignment_notes_tenant_dispatched.
+func (q *Queries) WalkNotesDispatchedDesc(ctx context.Context, arg WalkNotesDispatchedDescParams) ([]WalkNotesDispatchedDescRow, error) {
+	rows, err := q.db.Query(ctx, walkNotesDispatchedDesc,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Carriers,
+		arg.FailureReasons,
+		arg.DispatchedFrom,
+		arg.DispatchedBefore,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.WalkTenant,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkNotesDispatchedDescRow
+	for rows.Next() {
+		var i WalkNotesDispatchedDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Status,
+			&i.CarrierName,
+			&i.DispatchedAt,
+			&i.FailureReason,
+			&i.DispatchFailureCode,
+			&i.ExpectedDeliveryAt,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkNotesExpectedDeliveryAsc = `-- name: WalkNotesExpectedDeliveryAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::timestamptz AS expected_delivery_at, $3::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
+            AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $11::uuid AND expected_delivery_at IS NOT NULL
+                 AND    (expected_delivery_at, id) > (c.expected_delivery_at, c.id)
+                 ORDER  BY expected_delivery_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
+            AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
+            AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at >= $9::timestamptz)
+            AND ($10::timestamptz IS NULL OR s.created_at < $10::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $11::uuid AND expected_delivery_at IS NOT NULL
+                 AND    (expected_delivery_at, id) > (w.expected_delivery_at, w.id)
+                 ORDER  BY expected_delivery_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $12::boolean THEN $1::int + 1 ELSE $13::int END
+    AND    w.m < $13::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkNotesExpectedDeliveryAscParams struct {
+	ScanBudget       int32
+	CursorAt         pgtype.Timestamptz
+	CursorID         pgtype.UUID
+	Statuses         []string
+	Carriers         []string
+	FailureReasons   []string
+	DispatchedFrom   pgtype.Timestamptz
+	DispatchedBefore pgtype.Timestamptz
+	CreatedFrom      pgtype.Timestamptz
+	CreatedBefore    pgtype.Timestamptz
+	WalkTenant       pgtype.UUID
+	HasResidual      bool
+	PageSize         int32
+}
+
+type WalkNotesExpectedDeliveryAscRow struct {
+	ID                  pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	Status              string
+	CarrierName         string
+	DispatchedAt        pgtype.Timestamptz
+	FailureReason       string
+	DispatchFailureCode string
+	ExpectedDeliveryAt  pgtype.Timestamptz
+	Matched             bool
+	IsLast              bool
+	Scanned             int64
+	N                   int32
+}
+
+// The note list by expected, soonest first: a walk of idx_dispatch_consignment_notes_tenant_expected.
+func (q *Queries) WalkNotesExpectedDeliveryAsc(ctx context.Context, arg WalkNotesExpectedDeliveryAscParams) ([]WalkNotesExpectedDeliveryAscRow, error) {
+	rows, err := q.db.Query(ctx, walkNotesExpectedDeliveryAsc,
+		arg.ScanBudget,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Carriers,
+		arg.FailureReasons,
+		arg.DispatchedFrom,
+		arg.DispatchedBefore,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.WalkTenant,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkNotesExpectedDeliveryAscRow
+	for rows.Next() {
+		var i WalkNotesExpectedDeliveryAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Status,
+			&i.CarrierName,
+			&i.DispatchedAt,
+			&i.FailureReason,
+			&i.DispatchFailureCode,
+			&i.ExpectedDeliveryAt,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkNotesNoExpectedDeliveryAsc = `-- name: WalkNotesNoExpectedDeliveryAsc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+            AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
+            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $10::uuid AND expected_delivery_at IS NULL
+                 AND    (id) > (c.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+            AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
+            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $10::uuid AND expected_delivery_at IS NULL
+                 AND    (id) > (w.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
+    AND    w.m < $12::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkNotesNoExpectedDeliveryAscParams struct {
+	ScanBudget       int32
+	CursorID         pgtype.UUID
+	Statuses         []string
+	Carriers         []string
+	FailureReasons   []string
+	DispatchedFrom   pgtype.Timestamptz
+	DispatchedBefore pgtype.Timestamptz
+	CreatedFrom      pgtype.Timestamptz
+	CreatedBefore    pgtype.Timestamptz
+	WalkTenant       pgtype.UUID
+	HasResidual      bool
+	PageSize         int32
+}
+
+type WalkNotesNoExpectedDeliveryAscRow struct {
+	ID                  pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	Status              string
+	CarrierName         string
+	DispatchedAt        pgtype.Timestamptz
+	FailureReason       string
+	DispatchFailureCode string
+	ExpectedDeliveryAt  pgtype.Timestamptz
+	Matched             bool
+	IsLast              bool
+	Scanned             int64
+	N                   int32
+}
+
+// The note list by expected, soonest first, the notes without the date, after all the others: a walk of idx_dispatch_consignment_notes_tenant_no_expected.
+func (q *Queries) WalkNotesNoExpectedDeliveryAsc(ctx context.Context, arg WalkNotesNoExpectedDeliveryAscParams) ([]WalkNotesNoExpectedDeliveryAscRow, error) {
+	rows, err := q.db.Query(ctx, walkNotesNoExpectedDeliveryAsc,
+		arg.ScanBudget,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Carriers,
+		arg.FailureReasons,
+		arg.DispatchedFrom,
+		arg.DispatchedBefore,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.WalkTenant,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkNotesNoExpectedDeliveryAscRow
+	for rows.Next() {
+		var i WalkNotesNoExpectedDeliveryAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Status,
+			&i.CarrierName,
+			&i.DispatchedAt,
+			&i.FailureReason,
+			&i.DispatchFailureCode,
+			&i.ExpectedDeliveryAt,
+			&i.Matched,
+			&i.IsLast,
+			&i.Scanned,
+			&i.N,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const walkNotesNotDispatchedDesc = `-- name: WalkNotesNotDispatchedDesc :many
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT $2::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+            AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
+            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $10::uuid AND dispatched_at IS NULL
+                 AND    (id) < (c.id)
+                 ORDER  BY id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($3::text[]) = 0 OR s.status = ANY($3::text[]))
+            AND (cardinality($4::text[]) = 0 OR s.carrier_name = ANY($4::text[]))
+            AND (cardinality($5::text[]) = 0 OR s.failure_reason = ANY($5::text[]) OR s.dispatch_failure_code = ANY($5::text[]))
+            AND ($6::timestamptz IS NULL OR s.dispatched_at >= $6::timestamptz)
+            AND ($7::timestamptz IS NULL OR s.dispatched_at < $7::timestamptz)
+            AND ($8::timestamptz IS NULL OR s.created_at >= $8::timestamptz)
+            AND ($9::timestamptz IS NULL OR s.created_at < $9::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = $10::uuid AND dispatched_at IS NULL
+                 AND    (id) < (w.id)
+                 ORDER  BY id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
+    AND    w.m < $12::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
+`
+
+type WalkNotesNotDispatchedDescParams struct {
+	ScanBudget       int32
+	CursorID         pgtype.UUID
+	Statuses         []string
+	Carriers         []string
+	FailureReasons   []string
+	DispatchedFrom   pgtype.Timestamptz
+	DispatchedBefore pgtype.Timestamptz
+	CreatedFrom      pgtype.Timestamptz
+	CreatedBefore    pgtype.Timestamptz
+	WalkTenant       pgtype.UUID
+	HasResidual      bool
+	PageSize         int32
+}
+
+type WalkNotesNotDispatchedDescRow struct {
+	ID                  pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	Status              string
+	CarrierName         string
+	DispatchedAt        pgtype.Timestamptz
+	FailureReason       string
+	DispatchFailureCode string
+	ExpectedDeliveryAt  pgtype.Timestamptz
+	Matched             bool
+	IsLast              bool
+	Scanned             int64
+	N                   int32
+}
+
+// The note list by dispatched, newest first, the notes without the date, after all the others: a walk of idx_dispatch_consignment_notes_tenant_not_dispatched.
+func (q *Queries) WalkNotesNotDispatchedDesc(ctx context.Context, arg WalkNotesNotDispatchedDescParams) ([]WalkNotesNotDispatchedDescRow, error) {
+	rows, err := q.db.Query(ctx, walkNotesNotDispatchedDesc,
+		arg.ScanBudget,
+		arg.CursorID,
+		arg.Statuses,
+		arg.Carriers,
+		arg.FailureReasons,
+		arg.DispatchedFrom,
+		arg.DispatchedBefore,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.WalkTenant,
+		arg.HasResidual,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WalkNotesNotDispatchedDescRow
+	for rows.Next() {
+		var i WalkNotesNotDispatchedDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Status,
+			&i.CarrierName,
+			&i.DispatchedAt,
+			&i.FailureReason,
+			&i.DispatchFailureCode,
+			&i.ExpectedDeliveryAt,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,
@@ -135,16 +635,16 @@ func (q *Queries) WalkNotesCreatedDesc(ctx context.Context, arg WalkNotesCreated
 
 const walkNotesOfStatusCreatedDesc = `-- name: WalkNotesOfStatusCreatedDesc :many
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT $2::timestamptz AS created_at, $3::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
             AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
             AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = $9::uuid
              AND    status = ($4::text[])[1]
@@ -153,16 +653,16 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
-             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
+             SELECT s.id, s.created_at, s.status, s.carrier_name, s.dispatched_at, s.failure_reason, s.dispatch_failure_code, s.expected_delivery_at, COALESCE(((cardinality($4::text[]) = 0 OR s.status = ANY($4::text[]))
             AND (cardinality($5::text[]) = 0 OR s.carrier_name = ANY($5::text[]))
             AND (cardinality($6::text[]) = 0 OR s.failure_reason = ANY($6::text[]) OR s.dispatch_failure_code = ANY($6::text[]))
             AND ($7::timestamptz IS NULL OR s.dispatched_at >= $7::timestamptz)
             AND ($8::timestamptz IS NULL OR s.dispatched_at < $8::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = $9::uuid
              AND    status = ($4::text[])[1]
@@ -173,9 +673,9 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN $11::boolean THEN $1::int + 1 ELSE $12::int END
     AND    w.m < $12::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
        t.matched, (t.n = LEAST(t.total, $1::int)) AS is_last, t.total AS scanned, t.n
-FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
+FROM (SELECT w.id, w.created_at, w.status, w.carrier_name, w.dispatched_at, w.failure_reason, w.dispatch_failure_code, w.expected_delivery_at, w.matched, w.n, w.m, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= $1::int AND (t.matched OR t.n = LEAST(t.total, $1::int))
 `
 
@@ -202,6 +702,7 @@ type WalkNotesOfStatusCreatedDescRow struct {
 	DispatchedAt        pgtype.Timestamptz
 	FailureReason       string
 	DispatchFailureCode string
+	ExpectedDeliveryAt  pgtype.Timestamptz
 	Matched             bool
 	IsLast              bool
 	Scanned             int64
@@ -239,6 +740,7 @@ func (q *Queries) WalkNotesOfStatusCreatedDesc(ctx context.Context, arg WalkNote
 			&i.DispatchedAt,
 			&i.FailureReason,
 			&i.DispatchFailureCode,
+			&i.ExpectedDeliveryAt,
 			&i.Matched,
 			&i.IsLast,
 			&i.Scanned,

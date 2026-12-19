@@ -166,3 +166,13 @@ func PtrIf[T comparable](v T, ok bool) *T {
 	}
 	return &v
 }
+
+// PgTimestampBeforeAll is the timestamptz -infinity: the keyset bound before every instant.
+func PgTimestampBeforeAll() pgtype.Timestamptz {
+	return pgtype.Timestamptz{InfinityModifier: pgtype.NegativeInfinity, Valid: true}
+}
+
+// PgTimestampAfterAll is the timestamptz infinity: the keyset bound after every instant.
+func PgTimestampAfterAll() pgtype.Timestamptz {
+	return pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}
+}

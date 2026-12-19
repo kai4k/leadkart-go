@@ -57,15 +57,30 @@ type NoteListFilter struct {
 	Leads LeadFilter
 }
 
-// NoteKey is a note's place in the list's order.
+// NoteKey is a note's place in a list's order: the value of the sort's column (nil when the note has none) and the id.
 type NoteKey struct {
-	ID        string
-	CreatedAt time.Time
+	ID string
+	At *time.Time
+}
+
+// NoteKeyOf is a row's place in the sort's order.
+func NoteKeyOf(v ConsignmentNoteView, sort listquery.Sort) NoteKey {
+	switch sort.Key {
+	case "dispatched":
+		return NoteKey{ID: v.ID, At: v.DispatchedAt}
+	case "expected_delivery":
+		return NoteKey{ID: v.ID, At: v.ExpectedDeliveryAt}
+	}
+	return NoteKey{ID: v.ID, At: &v.CreatedAt}
 }
 
 // Cursor is the cursor that resumes the list after this key.
 func (k NoteKey) Cursor(sort listquery.Sort) pagination.Cursor {
-	return pagination.Cursor{Key: sort.String(), ID: k.ID, SortValue: k.CreatedAt}
+	c := pagination.Cursor{Key: sort.String(), ID: k.ID, Null: k.At == nil}
+	if k.At != nil {
+		c.SortValue = *k.At
+	}
+	return c
 }
 
 // NoteScan is one read of the list: the rows, and where to resume when the read stopped at its scan
@@ -164,7 +179,7 @@ func (h ListConsignmentNotesPageHandler) Handle(ctx context.Context, q ListConsi
 	}
 	bind := pagination.BindTenant(pagination.ListDispatchConsignmentNotes, q.TenantID)
 	page, err := pagination.BuildWalkPage(rows, size, scan.Resume, bind, func(v ConsignmentNoteView) pagination.Cursor {
-		return NoteKey{ID: v.ID, CreatedAt: v.CreatedAt}.Cursor(q.Sort)
+		return NoteKeyOf(v, q.Sort).Cursor(q.Sort)
 	})
 	if err != nil {
 		return none, err

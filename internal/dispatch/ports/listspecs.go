@@ -12,7 +12,7 @@ func ListSpecs() []*listquery.ListSpec {
 	return []*listquery.ListSpec{consignmentNotesSpec}
 }
 
-// consignmentNotesSpec is GET /dispatch/consignment-notes: the company's notes, newest first. Filters: statuses,
+// consignmentNotesSpec is GET /dispatch/consignment-notes: the company's notes, newest first, or by when they were dispatched (newest first) or are expected (soonest first), the notes without that date last. Filters: statuses,
 // carriers, failure reasons, ranges of business days, the order's owner or team, a prefix of the docket number and a
 // prefix of the customer's name.
 var consignmentNotesSpec = &listquery.ListSpec{
@@ -20,6 +20,8 @@ var consignmentNotesSpec = &listquery.ListSpec{
 	Route: "GET /api/v1/dispatch/consignment-notes",
 	Sorts: []listquery.SortOption{
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: "dispatched", Dir: listquery.Desc}, Kind: pagination.ValueTime.Nullable()},
+		{Sort: listquery.Sort{Key: "expected_delivery", Dir: listquery.Asc}, Kind: pagination.ValueTime.Nullable()},
 	},
 	Filters:  []string{"status", "carrier", "failure_reason", "created_from", "created_to", "dispatched_from", "dispatched_to", "owner", "team", "docket", "customer"},
 	PageKeys: []string{"owner", "team"},

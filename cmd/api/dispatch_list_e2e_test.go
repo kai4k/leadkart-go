@@ -12,7 +12,9 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
+	"time"
 
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 )
@@ -82,4 +84,59 @@ func jsonHasError(body []byte, code string) bool {
 		Error string `json:"error"`
 	}
 	return json.Unmarshal(body, &e) == nil && e.Error == code
+}
+
+// W3: the list by dispatched and by expected delivery, the notes without the date last, paged across them.
+func TestE2E_Dispatch_ViewSorts(t *testing.T) {
+	f := newE2EFixture(t)
+	owner := f.registerAndLogin(t, "dispatchsorts")
+	tok := owner.AccessToken
+
+	create := func(tag string, expected *time.Time) string {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes", tok, dispatchports.CreateConsignmentNoteRequest{
+			OrderID: invoicedOrderID(t, f, tok, tag), CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 1000, ExpectedDeliveryAt: expected,
+		})
+		var c dispatchports.CreateConsignmentNoteResponse
+		if r.status != http.StatusCreated || json.Unmarshal(r.body, &c) != nil {
+			t.Fatalf("create note: %d %s", r.status, r.body)
+		}
+		return c.ConsignmentNoteID
+	}
+	in := func(days int) *time.Time { at := time.Now().UTC().AddDate(0, 0, days); return &at }
+	later, unsent, soon := create("SORT-A", in(9)), create("SORT-B", nil), create("SORT-C", in(2))
+	if r := f.authedJSON(t, http.MethodPost, "/api/v1/dispatch/consignment-notes/"+later+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "DK-9"}); r.status != http.StatusOK {
+		t.Fatalf("dispatch: %d %s", r.status, r.body)
+	}
+	waitFor(t, "the saga dispatches the note", func() bool {
+		var n dispatchports.ConsignmentNoteDto
+		return json.Unmarshal(f.authedJSON(t, http.MethodGet, "/api/v1/dispatch/consignment-notes/"+later, tok, nil).body, &n) == nil && n.Status == "dispatched"
+	})
+
+	for sort, want := range map[string][]string{
+		"dispatched:desc":       {later, soon, unsent},
+		"expected_delivery:asc": {soon, later, unsent},
+	} {
+		got, cursor := []string{}, ""
+		for range 5 {
+			r := f.authedJSON(t, http.MethodGet, "/api/v1/dispatch/consignment-notes?page_size=1&sort="+sort+cursor, tok, nil)
+			var page dispatchports.ListConsignmentNotesResponse
+			if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil || page.Sort != sort {
+				t.Fatalf("%s: %d %s", sort, r.status, r.body)
+			}
+			for _, n := range page.Items {
+				got = append(got, n.ID)
+			}
+			if !page.HasMore {
+				break
+			}
+			cursor = "&cursor=" + page.NextCursor
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", sort, got, want)
+		}
+	}
+	if r := f.authedJSON(t, http.MethodGet, "/api/v1/dispatch/consignment-notes?sort=dispatched:asc", tok, nil); r.status != http.StatusBadRequest || !jsonHasError(r.body, "invalid_sort") {
+		t.Errorf("dispatched:asc: %d %s, want 400 invalid_sort", r.status, r.body)
+	}
 }

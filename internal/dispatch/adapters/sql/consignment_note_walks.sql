@@ -4,7 +4,7 @@
 -- name: WalkNotesCreatedDesc :many
 -- The note list (C-3), newest first: a walk of idx_cn_tenant_created_keyset, the company's notes.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_at)::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
@@ -13,7 +13,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
             AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    created_at >= COALESCE(sqlc.narg(created_from)::timestamptz, '-infinity')
@@ -21,7 +21,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
@@ -30,7 +30,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
             AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    created_at >= COALESCE(sqlc.narg(created_from)::timestamptz, '-infinity')
@@ -40,7 +40,7 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
@@ -48,7 +48,7 @@ WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, 
 -- name: WalkNotesOfStatusCreatedDesc :many
 -- The note list (C-3), newest first: a walk of idx_cn_tenant_status_created, the company's notes of one status.
 WITH RECURSIVE walk AS (
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, 1 AS n, x.matched::int AS m
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
     FROM   (SELECT sqlc.arg(cursor_at)::timestamptz AS created_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
@@ -57,7 +57,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
             AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    status = (sqlc.arg(statuses)::text[])[1]
@@ -66,7 +66,7 @@ WITH RECURSIVE walk AS (
                  ORDER  BY created_at DESC, id DESC
                  LIMIT  1) s) x
     UNION ALL
-    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.matched, w.n + 1, w.m + x.matched::int
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
     FROM   walk w
     CROSS  JOIN LATERAL (
              SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
@@ -75,7 +75,7 @@ WITH RECURSIVE walk AS (
             AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
             AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)), false)::boolean AS matched
              FROM (
-                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
                  FROM   dispatch.consignment_notes
                  WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid
              AND    status = (sqlc.arg(statuses)::text[])[1]
@@ -86,7 +86,193 @@ WITH RECURSIVE walk AS (
     WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
     AND    w.m < sqlc.arg(page_size)::int
 )
-SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code,
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkNotesDispatchedDesc :many
+-- The note list by dispatched, newest first: a walk of idx_dispatch_consignment_notes_tenant_dispatched.
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_at)::timestamptz AS dispatched_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND dispatched_at IS NOT NULL
+             AND    dispatched_at >= COALESCE(sqlc.narg(dispatched_from)::timestamptz, '-infinity')
+                 AND    (dispatched_at, id) < (c.dispatched_at, c.id)
+                 ORDER  BY dispatched_at DESC, id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND dispatched_at IS NOT NULL
+             AND    dispatched_at >= COALESCE(sqlc.narg(dispatched_from)::timestamptz, '-infinity')
+                 AND    (dispatched_at, id) < (w.dispatched_at, w.id)
+                 ORDER  BY dispatched_at DESC, id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkNotesNotDispatchedDesc :many
+-- The note list by dispatched, newest first, the notes without the date, after all the others: a walk of idx_dispatch_consignment_notes_tenant_not_dispatched.
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND dispatched_at IS NULL
+                 AND    (id) < (c.id)
+                 ORDER  BY id DESC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND dispatched_at IS NULL
+                 AND    (id) < (w.id)
+                 ORDER  BY id DESC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkNotesExpectedDeliveryAsc :many
+-- The note list by expected, soonest first: a walk of idx_dispatch_consignment_notes_tenant_expected.
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_at)::timestamptz AS expected_delivery_at, sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND expected_delivery_at IS NOT NULL
+                 AND    (expected_delivery_at, id) > (c.expected_delivery_at, c.id)
+                 ORDER  BY expected_delivery_at ASC, id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND expected_delivery_at IS NOT NULL
+                 AND    (expected_delivery_at, id) > (w.expected_delivery_at, w.id)
+                 ORDER  BY expected_delivery_at ASC, id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
+       t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
+FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
+WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));
+
+-- name: WalkNotesNoExpectedDeliveryAsc :many
+-- The note list by expected, soonest first, the notes without the date, after all the others: a walk of idx_dispatch_consignment_notes_tenant_no_expected.
+WITH RECURSIVE walk AS (
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, 1 AS n, x.matched::int AS m
+    FROM   (SELECT sqlc.arg(cursor_id)::uuid AS id OFFSET 0) c
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND expected_delivery_at IS NULL
+                 AND    (id) > (c.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    UNION ALL
+    SELECT x.id, x.created_at, x.status, x.carrier_name, x.dispatched_at, x.failure_reason, x.dispatch_failure_code, x.expected_delivery_at, x.matched, w.n + 1, w.m + x.matched::int
+    FROM   walk w
+    CROSS  JOIN LATERAL (
+             SELECT s.*, COALESCE(((cardinality(sqlc.arg(statuses)::text[]) = 0 OR s.status = ANY(sqlc.arg(statuses)::text[]))
+            AND (cardinality(sqlc.arg(carriers)::text[]) = 0 OR s.carrier_name = ANY(sqlc.arg(carriers)::text[]))
+            AND (cardinality(sqlc.arg(failure_reasons)::text[]) = 0 OR s.failure_reason = ANY(sqlc.arg(failure_reasons)::text[]) OR s.dispatch_failure_code = ANY(sqlc.arg(failure_reasons)::text[]))
+            AND (sqlc.narg(dispatched_from)::timestamptz IS NULL OR s.dispatched_at >= sqlc.narg(dispatched_from)::timestamptz)
+            AND (sqlc.narg(dispatched_before)::timestamptz IS NULL OR s.dispatched_at < sqlc.narg(dispatched_before)::timestamptz)
+            AND (sqlc.narg(created_from)::timestamptz IS NULL OR s.created_at >= sqlc.narg(created_from)::timestamptz)
+            AND (sqlc.narg(created_before)::timestamptz IS NULL OR s.created_at < sqlc.narg(created_before)::timestamptz)), false)::boolean AS matched
+             FROM (
+                 SELECT id, created_at, status, carrier_name, dispatched_at, failure_reason, dispatch_failure_code, expected_delivery_at
+                 FROM   dispatch.consignment_notes
+                 WHERE  tenant_id = sqlc.arg(walk_tenant)::uuid AND expected_delivery_at IS NULL
+                 AND    (id) > (w.id)
+                 ORDER  BY id ASC
+                 LIMIT  1) s) x
+    WHERE  w.n < CASE WHEN sqlc.arg(has_residual)::boolean THEN sqlc.arg(scan_budget)::int + 1 ELSE sqlc.arg(page_size)::int END
+    AND    w.m < sqlc.arg(page_size)::int
+)
+SELECT t.id, t.created_at, t.status, t.carrier_name, t.dispatched_at, t.failure_reason, t.dispatch_failure_code, t.expected_delivery_at,
        t.matched, (t.n = LEAST(t.total, sqlc.arg(scan_budget)::int)) AS is_last, t.total AS scanned, t.n
 FROM (SELECT w.*, (count(*) OVER ())::bigint AS total FROM walk w) t
 WHERE  t.n <= sqlc.arg(scan_budget)::int AND (t.matched OR t.n = LEAST(t.total, sqlc.arg(scan_budget)::int));

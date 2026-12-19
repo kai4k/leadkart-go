@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/hierarchy"
@@ -216,4 +217,26 @@ func TestListConsignmentNotes_DaysAreTheCompanysBusinessDays(t *testing.T) {
 	require.Equal(t, time.Date(2026, 11, 19, 18, 30, 0, 0, time.UTC), r.gotF.CreatedFrom.UTC())
 	require.Equal(t, time.Date(2026, 11, 20, 18, 30, 0, 0, time.UTC), r.gotF.CreatedBefore.UTC(), "the whole of the last day")
 	require.Nil(t, r.gotF.DispatchedFrom)
+}
+
+// The next page resumes after the last row's value of the sort's own column; a row with none says so.
+func TestListConsignmentNotes_CursorCarriesTheSortsValue(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	sent, due := created.Add(time.Hour), created.Add(2*time.Hour)
+	full := query.ConsignmentNoteView{ID: "n1", CreatedAt: created, DispatchedAt: &sent, ExpectedDeliveryAt: &due}
+	bare := query.ConsignmentNoteView{ID: "n2", CreatedAt: created}
+	for name, tc := range map[string]struct {
+		sort listquery.Sort
+		row  query.ConsignmentNoteView
+		want pagination.Cursor
+	}{
+		"created":            {listquery.Sort{Key: "created", Dir: listquery.Desc}, full, pagination.Cursor{Key: "created:desc", ID: "n1", SortValue: created}},
+		"dispatched":         {listquery.Sort{Key: "dispatched", Dir: listquery.Desc}, full, pagination.Cursor{Key: "dispatched:desc", ID: "n1", SortValue: sent}},
+		"not yet dispatched": {listquery.Sort{Key: "dispatched", Dir: listquery.Desc}, bare, pagination.Cursor{Key: "dispatched:desc", ID: "n2", Null: true}},
+		"expected":           {listquery.Sort{Key: "expected_delivery", Dir: listquery.Asc}, full, pagination.Cursor{Key: "expected_delivery:asc", ID: "n1", SortValue: due}},
+		"no expected date":   {listquery.Sort{Key: "expected_delivery", Dir: listquery.Asc}, bare, pagination.Cursor{Key: "expected_delivery:asc", ID: "n2", Null: true}},
+	} {
+		assert.Equal(t, tc.want, query.NoteKeyOf(tc.row, tc.sort).Cursor(tc.sort), name)
+	}
 }
