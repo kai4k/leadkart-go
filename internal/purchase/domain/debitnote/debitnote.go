@@ -177,6 +177,20 @@ type Failure struct {
 	BatchID string
 }
 
+// checkAmounts bounds a line's value and tax: a stated value is within a unit's rounding of quantity times rate at most.
+func checkAmounts(pre string, l LineInput) error {
+	if l.TaxablePaise < 0 || l.TaxablePaise > l.Qty*(l.RatePaise+1) {
+		return fmt.Errorf("%w: %s: taxable value out of range", ErrInvalid, pre)
+	}
+	if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
+		return fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
+	}
+	if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || (l.CGSTPaise+l.SGSTPaise+l.IGSTPaise)*10000 > l.TaxablePaise*commercepolicy.MaxGSTRateBps+10000 {
+		return fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
+	}
+	return nil
+}
+
 func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 	if len(in) == 0 || len(in) > MaxLines {
 		return nil, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
@@ -193,18 +207,11 @@ func buildLines(reason Reason, in []LineInput) ([]Line, error) {
 		if l.RatePaise == 0 {
 			return nil, fmt.Errorf("%w: %s: a line debits a positive rate", ErrInvalid, pre)
 		}
-		// an unstated value is quantity times rate; a stated one is within a unit's rounding of it at most
-		if l.TaxablePaise == 0 {
+		if l.TaxablePaise == 0 { // an unstated value is quantity times rate
 			l.TaxablePaise = l.Qty * l.RatePaise
 		}
-		if l.TaxablePaise < 0 || l.TaxablePaise > l.Qty*(l.RatePaise+1) {
-			return nil, fmt.Errorf("%w: %s: taxable value out of range", ErrInvalid, pre)
-		}
-		if !commercepolicy.IsGSTSlab(l.GSTRateBps) {
-			return nil, fmt.Errorf("%w: %s: gst_rate_bps must be a GST slab %v", ErrInvalid, pre, commercepolicy.GSTSlabsBps())
-		}
-		if l.CGSTPaise < 0 || l.SGSTPaise < 0 || l.IGSTPaise < 0 || l.Tax()*10000 > l.Taxable()*commercepolicy.MaxGSTRateBps+10000 {
-			return nil, fmt.Errorf("%w: %s: tax heads out of range", ErrInvalid, pre)
+		if err := checkAmounts(pre, l); err != nil {
+			return nil, err
 		}
 		desc, err := fieldcheck.Text(ErrInvalid, pre+".description", l.Description, 200, reason != ReasonRateDifference && reason != ReasonShort)
 		if err != nil {

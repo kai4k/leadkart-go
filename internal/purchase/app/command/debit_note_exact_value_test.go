@@ -22,7 +22,7 @@ func (w *world) billedExact(qty, taxable int64) (supplier.ID, bill.ID) {
 	cmd.InvoiceTotalPaise = intraTotal(taxable, 500)
 	out, err := w.billHandler("29").Handle(w.t.Context(), cmd)
 	require.NoError(w.t, err)
-	require.EqualValues(w.t, taxable, w.bills.Bills[out.BillID].Lines()[0].TaxablePaise)
+	require.Equal(w.t, taxable, w.bills.Bills[out.BillID].Lines()[0].TaxablePaise)
 	return sup, out.BillID
 }
 

@@ -2,7 +2,7 @@ package command
 
 import (
 	"fmt"
-	"math/bits"
+	"math/big"
 	"slices"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -121,9 +121,8 @@ func taxLine(l *debitnote.LineInput, reason debitnote.Reason, before debited, su
 	return nil
 }
 
-// shareOf is value×part/whole, floored, for 0 <= part <= whole (the product is taken in 128 bits).
+// shareOf is value×part/whole, floored, for 0 <= part <= whole (the product can pass an int64).
 func shareOf(value, part, whole int64) int64 {
-	hi, lo := bits.Mul64(uint64(value), uint64(part))
-	q, _ := bits.Div64(hi, lo, uint64(whole))
-	return int64(q)
+	p := new(big.Int).Mul(big.NewInt(value), big.NewInt(part))
+	return p.Quo(p, big.NewInt(whole)).Int64()
 }
