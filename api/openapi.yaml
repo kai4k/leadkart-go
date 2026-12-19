@@ -1390,14 +1390,14 @@ paths:
   /api/v1/tenants/{tenantId}/statutory:
     patch:
       tags: [tenants]
-      summary: Update tenant statutory IDs (GST / PAN / drug licence)
+      summary: Update tenant statutory IDs (GST / PAN)
       description: |
         Empty strings clear the corresponding declaration; the aggregate
         accepts a zero Statutory VO for tenants that haven't yet
         onboarded their compliance IDs.
-        A malformed GST, PAN or drug-licence number is 422 `validation_failed` with an
-        `errors` entry under `gst_number` (`["invalid_gstin"]`), `pan_number` (`["invalid_pan"]`) or
-        `drug_licence_number` (`["invalid_drug_licence"]`). Each value is a stable code, never a sentence.
+        A malformed GST or PAN number is 422 `validation_failed` with an
+        `errors` entry under `gst_number` (`["invalid_gstin"]`) or `pan_number` (`["invalid_pan"]`).
+        Each value is a stable code, never a sentence. Drug licences are not statutory IDs: see `/drug-licences`.
         When both a GSTIN and a PAN are sent, the PAN must be the one embedded in the GSTIN
         (characters 3 to 12); otherwise the answer is 422 `tenant_invalid` with
         `errors{pan_number: ["gstin_pan_mismatch"]}`, nothing is written and the message echoes
@@ -1425,6 +1425,144 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '409': { description: "Conflict with the current state of the resource (see the `error` code)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences:
+    get:
+      tags: [tenants]
+      summary: List the company's drug licences
+      description: |
+        Every licence the company keeps, active and inactive (at most 20, so one page holds them all and `has_more` is false).
+        A licence is never deleted, only made inactive.
+        Requires `identity.tenants.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.view]
+      parameters:
+        - { $ref: '#/components/parameters/TenantId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [tenants]
+      summary: Record a drug licence
+      description: |
+        A company with no licence in force has the `drug_licence` gap, which blocks invoicing.
+        Refusals: 422 `validation_failed` with `errors{forms: required|invalid|duplicate, number: required|invalid,
+        issuing_state_code: required|invalid, valid_from: required|invalid_date, valid_to: invalid_date|before_valid_from}`;
+        409 `drug_licence_duplicate` (the company keeps the number already, active or not); 422 `drug_licence_limit`
+        (the company keeps 20 licences already).
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddDrugLicenceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedDrugLicenceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '409': { description: "`drug_licence_duplicate`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences/{licenceId}:
+    put:
+      tags: [tenants]
+      summary: Replace a drug licence
+      description: |
+        Full replace of the licence's values, against the version the form was loaded at
+        (409 `drug_licence_version_conflict`). Field refusals are those of the create; 409
+        `drug_licence_duplicate`; 404 `drug_licence_not_found`.
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - { name: licenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditDrugLicenceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licence, as the list shows it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '409': { description: "`drug_licence_version_conflict` or `drug_licence_duplicate`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/deactivations:
+    post:
+      tags: [tenants]
+      summary: Make a drug licence inactive
+      description: |
+        No body. An inactive licence stays in the list and no longer counts for the `drug_licence` gap.
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - { name: licenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licence, as the list shows it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`drug_licence_version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/activations:
+    post:
+      tags: [tenants]
+      summary: Make a drug licence active again
+      description: |
+        No body.
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - { name: licenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licence, as the list shows it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`drug_licence_version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/tenants/{tenantId}/admin-contact:
     patch:
@@ -7883,7 +8021,7 @@ paths:
 
         `company.missing`: the company profile's own gaps (its `missing_fields`), blocking first:
         `gstin` blocks quoting, invoicing and purchasing; `state` (the admin address's state) blocks
-        invoicing; `pan`, `drug_licence`, `phone`, `address` are only shown.
+        invoicing; `drug_licence` (no licence in force) blocks invoicing; `pan`, `phone`, `address` are only shown.
 
         Each module's counts are one bounded read in one tenant transaction (the product counts and the
         company's schedule policy they depend on in the same one); the modules are read concurrently, so
@@ -15384,7 +15522,6 @@ components:
         suspended_at: { type: string, format: date-time }
         gst_number:           { type: string }
         pan_number:           { type: string }
-        drug_licence_number:  { type: string }
         admin_phone:          { type: string }
         admin_address: { $ref: '#/components/schemas/AdminAddressDto' }
         password_policy: { $ref: '#/components/schemas/PasswordPolicyDto' }
@@ -15394,7 +15531,7 @@ components:
         currency:    { type: string }
         missing_fields:
           type: array
-          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` blocks quoting, invoicing and purchasing; no `state` blocks invoicing; the rest are shown); always present, empty when complete.'
+          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` blocks quoting, invoicing and purchasing; no `state` blocks invoicing; `drug_licence`, meaning no licence in force, blocks invoicing; the rest are shown); always present, empty when complete.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:  { type: boolean, description: '`missing_fields` is not empty.' }
 
@@ -15458,12 +15595,60 @@ components:
     UpdateTenantStatutoryRequest:
       type: object
       description: Full replace. Every field is required (an empty string clears that declaration); a body that omits one is 400 `invalid_body` and nothing is changed.
-      required: [gst_number, pan_number, drug_licence_number]
+      required: [gst_number, pan_number]
       properties:
         gst_number:           { type: string }
         pan_number:           { type: string, description: "When `gst_number` is also sent, must equal the PAN embedded in it (characters 3 to 12), else 422 `tenant_invalid` with `errors{pan_number: [\"gstin_pan_mismatch\"]}`." }
-        drug_licence_number:  { type: string }
         expected_version:     { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
+
+    DrugLicenceDto:
+      type: object
+      required: [id, forms, number, issuing_state_code, valid_from, active, status, version]
+      properties:
+        id:                 { type: string, format: uuid }
+        forms:              { type: array, items: { type: string }, description: 'The drug licence forms the licence is granted on (e.g. `20B`, `21B`).' }
+        number:             { type: string }
+        issuing_state_code: { type: string, description: 'GST state code of the licensing authority.' }
+        valid_from:         { type: string, format: date }
+        valid_to:           { type: string, format: date, description: 'Absent: no end date.' }
+        active:             { type: boolean }
+        status:             { type: string, enum: [active, expired, inactive], description: '`expired`: active but past `valid_to`.' }
+        version:            { type: integer, format: int64, minimum: 1 }
+
+    DrugLicenceListResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DrugLicenceDto' } }
+        has_more: { type: boolean, description: 'Always false: a company keeps at most 20 licences and the list is whole.' }
+
+    CreatedDrugLicenceResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    AddDrugLicenceRequest:
+      type: object
+      required: [forms, number, issuing_state_code, valid_from]
+      properties:
+        forms:              { type: array, items: { type: string } }
+        number:             { type: string }
+        issuing_state_code: { type: string }
+        valid_from:         { type: string, format: date }
+        valid_to:           { type: string, format: date, description: 'Absent or empty: no end date.' }
+
+    EditDrugLicenceRequest:
+      type: object
+      description: Full replace; an absent `valid_to` clears the end date.
+      required: [forms, number, issuing_state_code, valid_from, expected_version]
+      properties:
+        forms:              { type: array, items: { type: string } }
+        number:             { type: string }
+        issuing_state_code: { type: string }
+        valid_from:         { type: string, format: date }
+        valid_to:           { type: string, format: date }
+        expected_version:   { type: integer, format: int64, minimum: 1 }
 
     UpdateTenantAdminContactRequest:
       type: object

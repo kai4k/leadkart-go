@@ -64,7 +64,7 @@ func purchaseRigOn(t *testing.T, f e2eFixture) purchaseRig {
 	r := purchaseRig{f: f, tok: reg.AccessToken, reg: reg}
 	startPurchaseSagaStack(t, f.Pool) // Inventory answers the receipts and returns on the production outbox and router
 	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+reg.TenantID+"/statutory", r.tok,
-		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
+		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
 	}
 	rate := e2eRate(t, f, r.tok, 500) // GST 2.0: medicines at the 5% slab

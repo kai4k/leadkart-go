@@ -440,6 +440,22 @@ type IdentityAuthRouting struct {
 	UpdatedAt      pgtype.Timestamptz
 }
 
+type IdentityCompanyDrugLicence struct {
+	TenantID                  pgtype.UUID
+	ID                        pgtype.UUID
+	Forms                     []string
+	Number                    string
+	IssuingStateCode          string
+	ValidFrom                 pgtype.Date
+	ValidTo                   pgtype.Date
+	Active                    bool
+	Version                   int64
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	CreatedByMembershipID     pgtype.UUID
+	CreatedByOperatorPersonID pgtype.UUID
+}
+
 // ADR 0078. A member's request to change their sign-in email, and its decision. Never deleted: the application role holds no DELETE.
 type IdentityEmailChangeRequest struct {
 	ID                    pgtype.UUID
@@ -773,7 +789,6 @@ type IdentityTenant struct {
 	SuspendedAt               pgtype.Timestamptz
 	GstNumber                 string
 	PanNumber                 string
-	DrugLicenceNumber         string
 	AdminPhone                string
 	AdminAddressStreet        string
 	AdminAddressCity          string

@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/google/uuid"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
@@ -25,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/permissions"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/emailchange"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/mfa"
@@ -81,6 +83,7 @@ type identityWiring struct {
 func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	pool, tx, now, hybridCache := deps.Pool, deps.Tx, deps.Now, deps.Cache
 	tenants := adapters.NewTenantRepository(pool, tx)
+	licences := adapters.NewCompanyLicenceRepository(tx)
 	persons := adapters.NewPersonRepository(pool, tx)
 	logins := adapters.NewLoginRepository(pool, tx) // ADR 0079 amendment: a login is (company, email)
 	memberships := adapters.NewMembershipRepository(pool, tx)
@@ -283,6 +286,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 
 				UpdateTenantProfile:            command.NewUpdateTenantProfileHandler(tenants, now),
 				UpdateTenantStatutory:          command.NewUpdateTenantStatutoryHandler(tenants, now),
+				AddDrugLicence:                 command.NewAddDrugLicenceHandler(licences, newDrugLicenceID, now),
+				EditDrugLicence:                command.NewEditDrugLicenceHandler(licences, now),
+				SetDrugLicenceActive:           command.NewSetDrugLicenceActiveHandler(licences, now),
 				UpdateTenantAdminContact:       command.NewUpdateTenantAdminContactHandler(tenants, now),
 				UpdateTenantSettings:           command.NewUpdateTenantSettingsHandler(tenants, now),
 				UpdateTenantDisplayPreferences: command.NewUpdateTenantDisplayPreferencesHandler(tenants, now),
@@ -368,8 +374,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 					memberships,
 				),
 				GetOwnPasswordPolicy:      query.NewGetOwnPasswordPolicyHandler(tenants),
-				GetTenant:                 query.NewGetTenantHandler(tenants),
-				GetTenantBySlug:           query.NewGetTenantBySlugHandler(tenants),
+				GetTenant:                 query.NewGetTenantHandler(tenants, licences, now),
+				GetTenantBySlug:           query.NewGetTenantBySlugHandler(tenants, licences, now),
 				GetUser:                   query.NewGetUserHandler(memberships, persons),
 				GetUserOverrides:          query.NewGetUserOverridesHandler(memberships, roles, persons, now),
 				GetReportingHistory:       query.NewGetReportingHistoryHandler(memberships, reportingHistory),
@@ -387,7 +393,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				GetPerson:                 query.NewGetPersonHandler(persons),
 				GetPersonByEmail:          query.NewGetPersonByEmailHandler(persons),
 				ListPersonMemberships:     query.NewListPersonMembershipsHandler(memberships, persons, query.WithCompanies(companyDirectory)),
-				ListTenantsPage:           query.NewListTenantsPageHandler(tenants),
+				ListTenantsPage:           query.NewListTenantsPageHandler(tenants, licences, now),
 				ListImpersonationSessions: query.NewListImpersonationSessionsHandler(impersonationStore, tenants),
 				PlatformStats: query.NewCachedPlatformStatsHandler(
 					query.NewPlatformStatsHandler(statsReader),
@@ -415,7 +421,9 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 
 				CompanyGST:                  query.NewCompanyGSTHandler(tenants),
 				CompanyName:                 query.NewCompanyNameHandler(tenants),
-				CompanyGaps:                 query.NewCompanyGapsHandler(tenants),
+				CompanyGaps:                 query.NewCompanyGapsHandler(tenants, licences, now),
+				CompanyLicences:             query.NewCompanyLicencesHandler(licences, now),
+				ValidLicences:               query.NewValidLicencesHandler(licences),
 				IsCurrentMember:             query.NewIsCurrentMemberHandler(reportingTree),
 				Ancestors:                   query.NewAncestorsHandler(reportingTree),
 				RankedHolders:               query.NewRankedHoldersHandler(permissionHolders),
@@ -476,3 +484,6 @@ func mfaAttemptLimit(rl config.RateLimitConfig) adapters.MfaAttemptLimit {
 	}
 	return adapters.MfaAttemptLimit{PerMinute: l.PerMinute, Burst: l.Burst}
 }
+
+// newDrugLicenceID mints a time-ordered licence id.
+func newDrugLicenceID() companylicence.ID { return companylicence.ID(uuid.Must(uuid.NewV7()).String()) }

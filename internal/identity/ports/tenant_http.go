@@ -8,7 +8,6 @@ import (
 	"net/http"
 
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
-	"github.com/leadkart/leadkart-go/internal/common/druglicence"
 	"github.com/leadkart/leadkart-go/internal/common/gst"
 	"github.com/leadkart/leadkart-go/internal/common/httpanswer"
 	"github.com/leadkart/leadkart-go/internal/common/pan"
@@ -161,11 +160,10 @@ func handleUpdateTenantStatutory(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 		err := a.Commands.UpdateTenantStatutory.Handle(r.Context(), command.UpdateTenantStatutoryCommand{
-			ExpectedVersion:   req.ExpectedVersion,
-			TenantID:          id,
-			GSTNumber:         req.GSTNumber,
-			PANNumber:         req.PANNumber,
-			DrugLicenceNumber: req.DrugLicenceNumber,
+			ExpectedVersion: req.ExpectedVersion,
+			TenantID:        id,
+			GSTNumber:       req.GSTNumber,
+			PANNumber:       req.PANNumber,
 		})
 		writeTenantResult(w, log, r, a, id, err)
 	})
@@ -325,9 +323,9 @@ func parseTenantIDPath(w http.ResponseWriter, r *http.Request) (tenant.ID, bool)
 //   - tenant.ErrInvalid (wrapped from aggregate) → 422 (lifecycle
 //     transition rejected, over-length names, missing reason, etc.); a PAN
 //     that is not the GSTIN's names `pan_number` with `gstin_pan_mismatch`
-//   - gst / pan / druglicence / phone / postaladdress ErrInvalid → 422
+//   - gst / pan / phone / postaladdress ErrInvalid → 422
 //     validation_failed with a per-field `errors` entry holding a stable code
-//     (gst_number, pan_number, drug_licence_number, phone, and one
+//     (gst_number, pan_number, phone, and one
 //     `address.<part>` key per refused part of a postal address)
 //   - tenant.ErrSlugTaken → 409 (mostly relevant for register flow,
 //     included here for completeness when slug-update endpoints land)
@@ -358,8 +356,6 @@ func writeTenantMutationError(w http.ResponseWriter, log *slog.Logger, r *http.R
 		writeFieldInvalid(w, "gst_number", FieldCodeInvalidGSTIN)
 	case errors.Is(err, pan.ErrInvalid):
 		writeFieldInvalid(w, "pan_number", FieldCodeInvalidPAN)
-	case errors.Is(err, druglicence.ErrInvalid):
-		writeFieldInvalid(w, "drug_licence_number", FieldCodeInvalidDrugLicence)
 	case errors.Is(err, phone.ErrInvalid):
 		writeFieldInvalid(w, "phone", FieldCodeInvalidPhone)
 	case errors.Is(err, postaladdress.ErrInvalid):
@@ -394,18 +390,17 @@ func writeAddressInvalid(w http.ResponseWriter, err error) {
 // free of `json:` tags + time.Time formatting concerns.
 func projectViewToDto(v query.TenantView) TenantDto {
 	return TenantDto{
-		ID:                v.ID,
-		Slug:              v.Slug,
-		LegalName:         v.LegalName,
-		DisplayName:       v.DisplayName,
-		Status:            v.Status,
-		CreatedAt:         v.CreatedAt,
-		ActivatedAt:       v.ActivatedAt,
-		SuspendedAt:       v.SuspendedAt,
-		GSTNumber:         v.GSTNumber,
-		PANNumber:         v.PANNumber,
-		DrugLicenceNumber: v.DrugLicenceNumber,
-		AdminPhone:        v.AdminPhone,
+		ID:          v.ID,
+		Slug:        v.Slug,
+		LegalName:   v.LegalName,
+		DisplayName: v.DisplayName,
+		Status:      v.Status,
+		CreatedAt:   v.CreatedAt,
+		ActivatedAt: v.ActivatedAt,
+		SuspendedAt: v.SuspendedAt,
+		GSTNumber:   v.GSTNumber,
+		PANNumber:   v.PANNumber,
+		AdminPhone:  v.AdminPhone,
 		AdminAddress: AdminAddressDto{
 			Street:    v.AdminAddress.Street,
 			City:      v.AdminAddress.City,

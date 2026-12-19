@@ -826,20 +826,19 @@ type TenantDto struct {
 	DisplayName string `json:"display_name"`
 	// admin_email removed in migration 20260507000008 — now derived
 	// (CompanyOwner membership → person.email). Use /v1/users instead.
-	Status            string            `json:"status"`
-	CreatedAt         time.Time         `json:"created_at"`
-	ActivatedAt       time.Time         `json:"activated_at,omitzero"`
-	SuspendedAt       time.Time         `json:"suspended_at,omitzero"`
-	GSTNumber         string            `json:"gst_number,omitzero"`
-	PANNumber         string            `json:"pan_number,omitzero"`
-	DrugLicenceNumber string            `json:"drug_licence_number,omitzero"`
-	AdminPhone        string            `json:"admin_phone,omitzero"`
-	AdminAddress      AdminAddressDto   `json:"admin_address"`
-	PasswordPolicy    PasswordPolicyDto `json:"password_policy"`
-	Locale            string            `json:"locale,omitzero"`
-	TimeZone          string            `json:"time_zone,omitzero"`
-	DateFormat        string            `json:"date_format,omitzero"`
-	Currency          string            `json:"currency,omitzero"`
+	Status         string            `json:"status"`
+	CreatedAt      time.Time         `json:"created_at"`
+	ActivatedAt    time.Time         `json:"activated_at,omitzero"`
+	SuspendedAt    time.Time         `json:"suspended_at,omitzero"`
+	GSTNumber      string            `json:"gst_number,omitzero"`
+	PANNumber      string            `json:"pan_number,omitzero"`
+	AdminPhone     string            `json:"admin_phone,omitzero"`
+	AdminAddress   AdminAddressDto   `json:"admin_address"`
+	PasswordPolicy PasswordPolicyDto `json:"password_policy"`
+	Locale         string            `json:"locale,omitzero"`
+	TimeZone       string            `json:"time_zone,omitzero"`
+	DateFormat     string            `json:"date_format,omitzero"`
+	Currency       string            `json:"currency,omitzero"`
 	// Version counts the section edits that changed the company (C5-1; 0 when never edited): send it
 	// back as expected_version on a section PATCH.
 	Version int64 `json:"version"`
@@ -885,10 +884,9 @@ type UpdateTenantProfileRequest struct {
 // Empty strings clear a declaration; a zero [tenant.Statutory] is valid
 // for not-yet-onboarded tenants.
 type UpdateTenantStatutoryRequest struct {
-	GSTNumber         string `json:"gst_number"`
-	PANNumber         string `json:"pan_number"`
-	DrugLicenceNumber string `json:"drug_licence_number"`
-	ExpectedVersion   *int64 `json:"expected_version" optional:"true"`
+	GSTNumber       string `json:"gst_number"`
+	PANNumber       string `json:"pan_number"`
+	ExpectedVersion *int64 `json:"expected_version" optional:"true"`
 }
 
 // UpdateTenantAdminContactRequest — PATCH .../admin-contact.
@@ -1292,4 +1290,48 @@ type CapabilitiesMfaDto struct {
 	Required bool       `json:"required"`
 	Enrolled bool       `json:"enrolled"`
 	StepUpAt *time.Time `json:"step_up_at"`
+}
+
+// DrugLicenceDto is one of a company's drug licences.
+type DrugLicenceDto struct {
+	ID               string   `json:"id"`
+	Forms            []string `json:"forms"`
+	Number           string   `json:"number"`
+	IssuingStateCode string   `json:"issuing_state_code"`
+	ValidFrom        string   `json:"valid_from"`
+	ValidTo          string   `json:"valid_to,omitzero"`
+	Active           bool     `json:"active"`
+	Status           string   `json:"status"`
+	Version          int64    `json:"version"`
+}
+
+// DrugLicenceListResponse is GET /api/v1/tenants/{tenantId}/drug-licences: at most
+// [companylicence.MaxPerCompany] licences, so one page holds them all and has_more is false.
+type DrugLicenceListResponse struct {
+	Items   []DrugLicenceDto `json:"items"`
+	HasMore bool             `json:"has_more"`
+}
+
+// CreatedDrugLicenceResponse answers the create of a drug licence.
+type CreatedDrugLicenceResponse struct {
+	ID string `json:"id"`
+}
+
+// AddDrugLicenceRequest is POST /api/v1/tenants/{tenantId}/drug-licences.
+type AddDrugLicenceRequest struct {
+	Forms            []string `json:"forms"`
+	Number           string   `json:"number"`
+	IssuingStateCode string   `json:"issuing_state_code"`
+	ValidFrom        string   `json:"valid_from"`
+	ValidTo          string   `json:"valid_to" optional:"true"`
+}
+
+// EditDrugLicenceRequest is PUT /api/v1/tenants/{tenantId}/drug-licences/{licenceId}.
+type EditDrugLicenceRequest struct {
+	Forms            []string `json:"forms"`
+	Number           string   `json:"number"`
+	IssuingStateCode string   `json:"issuing_state_code"`
+	ValidFrom        string   `json:"valid_from"`
+	ValidTo          string   `json:"valid_to" optional:"true"`
+	ExpectedVersion  int64    `json:"expected_version"`
 }

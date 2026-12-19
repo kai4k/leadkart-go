@@ -46,7 +46,7 @@ func (q *Queries) CountTenantsByStatus(ctx context.Context) ([]CountTenantsBySta
 const getTenantByID = `-- name: GetTenantByID :one
 SELECT id, slug, legal_name, display_name, status,
        created_at, activated_at, suspended_at,
-       gst_number, pan_number, drug_licence_number,
+       gst_number, pan_number,
        admin_phone, admin_address_street, admin_address_city,
        admin_address_district, admin_address_state, admin_address_state_code,
        admin_address_pincode,
@@ -72,7 +72,6 @@ func (q *Queries) GetTenantByID(ctx context.Context, id pgtype.UUID) (IdentityTe
 		&i.SuspendedAt,
 		&i.GstNumber,
 		&i.PanNumber,
-		&i.DrugLicenceNumber,
 		&i.AdminPhone,
 		&i.AdminAddressStreet,
 		&i.AdminAddressCity,
@@ -99,7 +98,7 @@ func (q *Queries) GetTenantByID(ctx context.Context, id pgtype.UUID) (IdentityTe
 const getTenantByIDForUpdate = `-- name: GetTenantByIDForUpdate :one
 SELECT id, slug, legal_name, display_name, status,
        created_at, activated_at, suspended_at,
-       gst_number, pan_number, drug_licence_number,
+       gst_number, pan_number,
        admin_phone, admin_address_street, admin_address_city,
        admin_address_district, admin_address_state, admin_address_state_code,
        admin_address_pincode,
@@ -128,7 +127,6 @@ func (q *Queries) GetTenantByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 		&i.SuspendedAt,
 		&i.GstNumber,
 		&i.PanNumber,
-		&i.DrugLicenceNumber,
 		&i.AdminPhone,
 		&i.AdminAddressStreet,
 		&i.AdminAddressCity,
@@ -155,7 +153,7 @@ func (q *Queries) GetTenantByIDForUpdate(ctx context.Context, id pgtype.UUID) (I
 const getTenantBySlug = `-- name: GetTenantBySlug :one
 SELECT id, slug, legal_name, display_name, status,
        created_at, activated_at, suspended_at,
-       gst_number, pan_number, drug_licence_number,
+       gst_number, pan_number,
        admin_phone, admin_address_street, admin_address_city,
        admin_address_district, admin_address_state, admin_address_state_code,
        admin_address_pincode,
@@ -181,7 +179,6 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (IdentityTen
 		&i.SuspendedAt,
 		&i.GstNumber,
 		&i.PanNumber,
-		&i.DrugLicenceNumber,
 		&i.AdminPhone,
 		&i.AdminAddressStreet,
 		&i.AdminAddressCity,
@@ -209,7 +206,7 @@ const insertTenant = `-- name: InsertTenant :exec
 
 INSERT INTO identity.tenants (
     id, slug, legal_name, display_name, status, created_at,
-    gst_number, pan_number, drug_licence_number,
+    gst_number, pan_number,
     admin_phone, admin_address_street, admin_address_city,
     admin_address_district, admin_address_state, admin_address_state_code,
     admin_address_pincode,
@@ -220,11 +217,11 @@ INSERT INTO identity.tenants (
     activated_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9,
-    $10, $11, $12, $13, $14, $15, $16,
-    $17, $18, $19, $20, $21, $22, $23,
-    $24, $25, $26, $27,
-    $28
+    $7, $8,
+    $9, $10, $11, $12, $13, $14, $15,
+    $16, $17, $18, $19, $20, $21, $22,
+    $23, $24, $25, $26,
+    $27
 )
 `
 
@@ -237,7 +234,6 @@ type InsertTenantParams struct {
 	CreatedAt                 pgtype.Timestamptz
 	GstNumber                 string
 	PanNumber                 string
-	DrugLicenceNumber         string
 	AdminPhone                string
 	AdminAddressStreet        string
 	AdminAddressCity          string
@@ -272,7 +268,6 @@ func (q *Queries) InsertTenant(ctx context.Context, arg InsertTenantParams) erro
 		arg.CreatedAt,
 		arg.GstNumber,
 		arg.PanNumber,
-		arg.DrugLicenceNumber,
 		arg.AdminPhone,
 		arg.AdminAddressStreet,
 		arg.AdminAddressCity,
@@ -334,7 +329,7 @@ func (q *Queries) ListTenantNamesByIDs(ctx context.Context, tenantIds []pgtype.U
 const listTenantsPage = `-- name: ListTenantsPage :many
 SELECT id, slug, legal_name, display_name, status,
        created_at, activated_at, suspended_at,
-       gst_number, pan_number, drug_licence_number,
+       gst_number, pan_number,
        admin_phone, admin_address_street, admin_address_city,
        admin_address_district, admin_address_state, admin_address_state_code,
        admin_address_pincode,
@@ -392,7 +387,6 @@ func (q *Queries) ListTenantsPage(ctx context.Context, arg ListTenantsPageParams
 			&i.SuspendedAt,
 			&i.GstNumber,
 			&i.PanNumber,
-			&i.DrugLicenceNumber,
 			&i.AdminPhone,
 			&i.AdminAddressStreet,
 			&i.AdminAddressCity,
@@ -496,26 +490,25 @@ SET    legal_name                  = $2,
        suspended_at                 = $6,
        gst_number                   = $7,
        pan_number                   = $8,
-       drug_licence_number          = $9,
-       admin_phone                  = $10,
-       admin_address_street         = $11,
-       admin_address_city           = $12,
-       admin_address_district       = $13,
-       admin_address_state          = $14,
-       admin_address_state_code     = $15,
-       admin_address_pincode        = $16,
-       password_min_length          = $17,
-       password_require_uppercase   = $18,
-       password_require_lowercase   = $19,
-       password_require_digit       = $20,
-       password_require_symbol      = $21,
-       password_max_failed_attempts = $22,
-       password_lockout_minutes     = $23,
-       locale                       = $24,
-       time_zone                    = $25,
-       date_format                  = $26,
-       currency                     = $27,
-       version                      = $28
+       admin_phone                  = $9,
+       admin_address_street         = $10,
+       admin_address_city           = $11,
+       admin_address_district       = $12,
+       admin_address_state          = $13,
+       admin_address_state_code     = $14,
+       admin_address_pincode        = $15,
+       password_min_length          = $16,
+       password_require_uppercase   = $17,
+       password_require_lowercase   = $18,
+       password_require_digit       = $19,
+       password_require_symbol      = $20,
+       password_max_failed_attempts = $21,
+       password_lockout_minutes     = $22,
+       locale                       = $23,
+       time_zone                    = $24,
+       date_format                  = $25,
+       currency                     = $26,
+       version                      = $27
 WHERE  id = $1
 `
 
@@ -528,7 +521,6 @@ type UpdateTenantParams struct {
 	SuspendedAt               pgtype.Timestamptz
 	GstNumber                 string
 	PanNumber                 string
-	DrugLicenceNumber         string
 	AdminPhone                string
 	AdminAddressStreet        string
 	AdminAddressCity          string
@@ -566,7 +558,6 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) erro
 		arg.SuspendedAt,
 		arg.GstNumber,
 		arg.PanNumber,
-		arg.DrugLicenceNumber,
 		arg.AdminPhone,
 		arg.AdminAddressStreet,
 		arg.AdminAddressCity,

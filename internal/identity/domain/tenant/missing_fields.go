@@ -16,7 +16,8 @@ const (
 // "The company profile follows the same rule"): a company may be created with only its name, slug and
 // admin, and its statutory and contact sections stay optional. The state is the admin-contact
 // address's state code; invoicing needs it and the GSTIN.
-func (t *Tenant) MissingFields() []completeness.Gap {
+// Drug licences are their own aggregate, so the caller says whether one is in force today.
+func (t *Tenant) MissingFields(hasValidLicence bool) []completeness.Gap {
 	s, c := t.statutory, t.adminContact
 	var gaps []completeness.Gap
 	for _, f := range []struct {
@@ -26,7 +27,7 @@ func (t *Tenant) MissingFields() []completeness.Gap {
 		{FieldGSTIN, s.GST().IsZero()},
 		{FieldState, c.Address().StateCode() == ""},
 		{FieldPAN, s.PAN().IsZero()},
-		{FieldDrugLicence, s.DrugLicence().IsZero()},
+		{FieldDrugLicence, !hasValidLicence},
 		{FieldPhone, c.Phone().IsZero()},
 		{FieldAddress, c.Address().IsZero()},
 	} {

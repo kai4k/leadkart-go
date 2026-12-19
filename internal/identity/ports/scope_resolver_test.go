@@ -8,6 +8,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
@@ -47,7 +48,7 @@ func TestTenantScopeResolver_OnlyAnActiveCompanyIsActive(t *testing.T) {
 		_ = tn.Suspend("billing overdue", now) // arch-test:ignore-err - fixture setup
 	})
 
-	r := NewTenantScopeResolver(app.Application{Queries: app.Queries{GetTenant: query.NewGetTenantHandler(repo)}})
+	r := NewTenantScopeResolver(app.Application{Queries: app.Queries{GetTenant: query.NewGetTenantHandler(repo, companylicencetest.NewFakeRepository(), licenceClock)}})
 	for _, tc := range []struct {
 		name string
 		id   string

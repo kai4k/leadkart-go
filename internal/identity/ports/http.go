@@ -137,6 +137,18 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		mux.Handle("PATCH /api/v1/tenants/{tenantId}/display-preferences",
 			tenantUpdate(handleUpdateTenantDisplayPreferences(log, a)))
 
+		// The company's drug licences: a list of their own, under the profile's permissions.
+		mux.Handle("GET /api/v1/tenants/{tenantId}/drug-licences",
+			tenantView(handleListDrugLicences(log, a)))
+		mux.Handle("POST /api/v1/tenants/{tenantId}/drug-licences",
+			tenantUpdate(handleAddDrugLicence(log, a)))
+		mux.Handle("PUT /api/v1/tenants/{tenantId}/drug-licences/{licenceId}",
+			tenantUpdate(handleEditDrugLicence(log, a)))
+		mux.Handle("POST /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/deactivations",
+			tenantUpdate(handleSetDrugLicenceActive(log, a, false)))
+		mux.Handle("POST /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/activations",
+			tenantUpdate(handleSetDrugLicenceActive(log, a, true)))
+
 		// Lifecycle — Platform-only per multi-tenancy.md "SuperUser
 		// god-mode" + identity.tenants.{suspend,activate,delete}
 		// permissions. Tenants do NOT self-suspend / self-restore via

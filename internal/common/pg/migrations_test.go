@@ -615,6 +615,8 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 		"documents.files":       {"SELECT", "INSERT"},
 		"documents.renditions":  {"SELECT", "INSERT"},
 		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
+		// A company drug licence is deactivated, never deleted (ADR 0071).
+		"identity.company_drug_licences": {"SELECT", "INSERT", "UPDATE"},
 		// the opening balances are never deleted; an opening receivable is never rewritten but for a bill's
 		// missing number, filled once (Task 9 H8, lane OA)
 		"orders.opening_receivables": {"SELECT", "INSERT", "UPDATE"},

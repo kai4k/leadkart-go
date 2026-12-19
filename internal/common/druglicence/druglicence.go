@@ -83,3 +83,6 @@ func (n Number) IsZero() bool { return n.value == "" }
 
 // Equal compares two licence values.
 func (n Number) Equal(other Number) bool { return n.value == other.value }
+
+// FromStored rebuilds a stored number without validating it, for rehydration.
+func FromStored(value string) Number { return Number{value: value} }

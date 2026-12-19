@@ -103,6 +103,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"documents.files":       {"SELECT", "INSERT"},
 		"documents.renditions":  {"SELECT", "INSERT"},
 		"documents.share_links": {"SELECT", "INSERT", "UPDATE"},
+		// A company drug licence is deactivated, never deleted (ADR 0071).
+		"identity.company_drug_licences": {"SELECT", "INSERT", "UPDATE"},
 		// The opening balances of the workbook importer are never deleted; an opening receivable is posted
 		// once and never rewritten but for a bill's missing number, filled once (a trigger refuses any other
 		// change), an opening payable's settlement moves (ADR 0071, Task 9 H8, lane OA).

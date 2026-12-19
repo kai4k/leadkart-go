@@ -53,6 +53,9 @@ type Commands struct {
 	// Tenant management.
 	UpdateTenantProfile            command.UpdateTenantProfileHandler
 	UpdateTenantStatutory          command.UpdateTenantStatutoryHandler
+	AddDrugLicence                 command.AddDrugLicenceHandler
+	EditDrugLicence                command.EditDrugLicenceHandler
+	SetDrugLicenceActive           command.SetDrugLicenceActiveHandler
 	UpdateTenantAdminContact       command.UpdateTenantAdminContactHandler
 	UpdateTenantSettings           command.UpdateTenantSettingsHandler
 	UpdateTenantDisplayPreferences command.UpdateTenantDisplayPreferencesHandler
@@ -177,6 +180,8 @@ type Queries struct {
 	CompanyGST                  query.CompanyGSTHandler
 	CompanyName                 query.CompanyNameHandler
 	CompanyGaps                 query.CompanyGapsHandler
+	CompanyLicences             query.CompanyLicencesHandler
+	ValidLicences               query.ValidLicencesHandler
 	IsCurrentMember             query.IsCurrentMemberHandler
 	Ancestors                   query.AncestorsHandler
 	RankedHolders               query.RankedHoldersHandler
