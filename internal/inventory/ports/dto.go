@@ -385,3 +385,17 @@ const (
 	// batch.<field>).
 	ErrCodeInvalidMissingFilter = "invalid_missing_filter"
 )
+
+// BatchRegisterRowDto is one batch in the company's register: the batch and the medicine it is of.
+type BatchRegisterRowDto struct {
+	BatchDto
+	ProductName string `json:"product_name"`
+}
+
+// ListBatchRegisterResponse — GET /api/v1/inventory/batches page, in the sort it answers.
+type ListBatchRegisterResponse struct {
+	Items      []BatchRegisterRowDto `json:"items"`
+	HasMore    bool                  `json:"has_more"`
+	NextCursor string                `json:"next_cursor,omitzero"`
+	Sort       string                `json:"sort"`
+}

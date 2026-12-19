@@ -64,6 +64,7 @@ func wireInventory(deps hostDeps) inventoryapp.Application {
 			CountProductsByStatus:    inventoryquery.NewCountProductsByStatusHandler(productReader),
 			GetBatch:                 inventoryquery.NewGetBatchHandler(batches, policyReplica, time.Now),
 			ListBatchesByProduct:     inventoryquery.NewListBatchesByProductHandler(batches, policyReplica, time.Now),
+			ListBatchRegister:        inventoryquery.NewListBatchRegisterHandler(inventoryadapters.NewBatchRegisterReader(pool, tx), policyReplica, time.Now),
 			ListBatchMovementsPage:   inventoryquery.NewListBatchMovementsPageHandler(movements),
 			ListProductMovementsPage: inventoryquery.NewListProductMovementsPageHandler(inventoryadapters.NewProductMovementReader(pool, tx)),
 			FefoBatches:              inventoryquery.NewFefoBatchesHandler(batches, policyReplica, time.Now),

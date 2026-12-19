@@ -31,7 +31,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  id = $1;
 
@@ -47,7 +47,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = sqlc.arg(batch_number)::text;
@@ -160,7 +160,7 @@ SELECT t.id, t.product_id, t.tenant_id, t.batch_number,
        t.created_by_membership_id,
        t.quantity_reserved, t.quantity_quarantined,
        t.supplier_id, t.operator_person_id,
-       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending
+       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending, t.batch_number_key
 FROM   (SELECT k.id, k.expiry_date
         FROM   (SELECT id, NULL::date AS expiry_date FROM no_expiry
                 UNION ALL
@@ -192,7 +192,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -261,7 +261,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -342,7 +342,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  id = ANY(sqlc.arg(ids)::uuid[])
 ORDER  BY id

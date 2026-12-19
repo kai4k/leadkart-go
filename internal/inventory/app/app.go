@@ -40,11 +40,13 @@ type Commands struct {
 
 // Queries aggregates all Inventory query handlers.
 type Queries struct {
-	GetProduct             query.GetProductHandler
-	ListProductsPage       query.ListProductsPageHandler
-	CountProductsByStatus  query.CountProductsByStatusHandler
-	GetBatch               query.GetBatchHandler
-	ListBatchesByProduct   query.ListBatchesByProductHandler
+	GetProduct            query.GetProductHandler
+	ListProductsPage      query.ListProductsPageHandler
+	CountProductsByStatus query.CountProductsByStatusHandler
+	GetBatch              query.GetBatchHandler
+	ListBatchesByProduct  query.ListBatchesByProductHandler
+	// ListBatchRegister is every batch of the company (the batch register).
+	ListBatchRegister      query.ListBatchRegisterHandler
 	ListBatchMovementsPage query.ListBatchMovementsPageHandler
 	// ListProductMovementsPage is the ledger of a whole product across its batches (C-5).
 	ListProductMovementsPage query.ListProductMovementsPageHandler

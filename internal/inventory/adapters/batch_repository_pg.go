@@ -227,7 +227,7 @@ func (r *BatchRepository) ListByProductPage(ctx context.Context, tenantID tenant
 	if err != nil {
 		return pagination.Page[*batch.Batch]{}, err
 	}
-	page, err := pagination.BuildPage(out, pageSize, pagination.BindTenant(pagination.ListInventoryBatches, tenantID), func(b *batch.Batch) pagination.Cursor {
+	page, err := pagination.BuildPage(out, pageSize, pagination.BindTenant(pagination.ListInventoryProductBatches, tenantID), func(b *batch.Batch) pagination.Cursor {
 		if !b.HasExpiry() {
 			return pagination.Cursor{ID: b.ID().String()} // no date: the no-expiry region
 		}

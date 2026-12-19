@@ -28,10 +28,11 @@ const (
 	ListIdentityMyEmailChangeRequests    = "identity.my_email_change_requests"
 	ListIdentityStaffEmailChangeRequests = "identity.staff_email_change_requests"
 	// inventory
-	ListInventoryProducts     = "inventory.products"
-	ListInventoryProductMoves = "inventory.product_movements"
-	ListInventoryBatches      = "inventory.batches"
-	ListInventoryBatchMoves   = "inventory.batch_movements"
+	ListInventoryProducts       = "inventory.products"
+	ListInventoryProductMoves   = "inventory.product_movements"
+	ListInventoryBatches        = "inventory.batches"
+	ListInventoryProductBatches = "inventory.product_batches"
+	ListInventoryBatchMoves     = "inventory.batch_movements"
 	// crm
 	ListCrmLeads               = "crm.leads"
 	ListCrmLeadsBulk           = "crm.leads_bulk"

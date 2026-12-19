@@ -1685,6 +1685,12 @@ Every cursor the API issues now carries the list it came from and the company it
 - **Ordering is unchanged:** the sort's key in its direction, ties by id; the rows of a short page are in that order, and so are the pages. A nullable sort keeps its null block where it was (last on `last_contacted:desc`, first on `:asc`; no reminder last on `next_follow_up:asc`).
 - **Bulk callers.** A bulk transfer that loops over the lead list pages on `has_more` and `next_cursor` (a short page is not its end); the web's own selection loop must do the same.
 
+## 5bc. The batch register (branch `feat/w3-lists-5-bc`, 2026-12-19; W3 lists plan 5, L10a)
+
+- **New `GET /inventory/batches`** (key `inventory.batches`, gate `inventory.stock.read`): every batch of the company. Sorts `expiry:asc` (default, undated last), `quantity:desc`, `received:desc`; filters `product_id`, `status` (one of `sellable`, `quarantined`, `expired`, `all`), `has_stock`, `expiring_within_days`, `expiry_from` / `expiry_to`, `maker`, `q` (batch number, starts-with). Each row is the batch as `GET /inventory/batches/{batchId}` answers it, plus `product_name`. **Keep asking while `has_more` is true**: under a sparse filter a page may be short or empty.
+- **No `replaced` filter** yet.
+- **Cursors of `GET /inventory/products/{productId}/batches` issued before this release are refused** (`400 invalid_cursor`): reload the first page.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

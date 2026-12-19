@@ -4965,6 +4965,50 @@ paths:
         '413': { description: "`import_chunk_too_large`: the body is over 1 MiB; send fewer rows", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /api/v1/inventory/batches:
+    get:
+      tags: [inventory]
+      summary: Every batch of the company (the batch register)
+      description: |
+        On the shared list grammar (ADR 0089): `sort` (default `expiry:asc`, soonest printed expiry first and the batches
+        without one last; `quantity:desc`, most units on hand first; `received:desc`, newest batch first), then id; the
+        answer's `sort` is the one applied and a `cursor` of one sort is refused for another (`invalid_cursor`). Filters,
+        all combining: `product_id`; `status` (ONE of `sellable`, `quarantined`, `expired`, `all`): `sellable` is a batch
+        inside the company's expiry cut-off, `expired` a batch whose printed month is over, `quarantined` one holding
+        units set apart; `has_stock`; `expiring_within_days` (the last sellable day is on or before the business day plus that many days, as on `GET /inventory/products`; batches already past it are included);
+        `expiry_from` / `expiry_to` (inclusive); `maker` and `q` (starts-with, any case) over the manufacturer's name and
+        the batch number. The list is a walk of the sort's index under the list scan budget (1,000 index rows a request):
+        under a sparse filter a page may be short, even empty, with `has_more: true`; keep asking while `has_more` is
+        true. Gate `inventory.stock.read`.
+      x-list-key: inventory.batches
+      x-required-permissions: [inventory.stock.read]
+      parameters:
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['expiry:asc', 'quantity:desc', 'received:desc']
+            default: 'expiry:asc'
+        - { name: product_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [sellable, quarantined, expired, all] } }
+        - { name: has_stock, in: query, required: false, schema: { type: boolean } }
+        - { name: expiring_within_days, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 36500 } }
+        - { name: expiry_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: expiry_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: maker, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { name: q, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 100 } }
+        - { $ref: '#/components/parameters/Cursor' }
+        - { $ref: '#/components/parameters/PageSize' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: A page of batches, content: { application/json: { schema: { $ref: '#/components/schemas/ListBatchRegisterResponse' } } } }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/inventory/batches/bulk:
     post:
       tags: [inventory]
@@ -17115,6 +17159,26 @@ components:
           items: { $ref: '#/components/schemas/BatchDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+
+    BatchRegisterRowDto:
+      description: 'A batch in the company register: the batch plus its product''s name.'
+      allOf:
+        - { $ref: '#/components/schemas/BatchDto' }
+        - type: object
+          required: [product_name]
+          properties:
+            product_name: { type: string }
+
+    ListBatchRegisterResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BatchRegisterRowDto' }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { type: string, description: 'The sort applied.' }
 
     MovementDto:
       type: object

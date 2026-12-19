@@ -87,6 +87,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 		stockRead(handleListBatchesForProduct(log, a)))
 	mux.Handle("GET /api/v1/inventory/products/{productId}/fefo-batches",
 		stockRead(handleFefoBatches(log, a)))
+	mux.Handle("GET /api/v1/inventory/batches",
+		stockRead(handleListBatchRegister(log, a)))
 	mux.Handle("GET /api/v1/inventory/batches/{batchId}",
 		stockRead(handleGetBatch(log, a)))
 	mux.Handle("PATCH /api/v1/inventory/batches/{batchId}",
@@ -570,7 +572,7 @@ func handleListBatchesForProduct(log *slog.Logger, a app.Application) http.Handl
 			return
 		}
 		q := r.URL.Query()
-		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListInventoryBatches, effTenant))
+		cursor, err := pagination.Decode(q.Get("cursor"), pagination.BindTenant(pagination.ListInventoryProductBatches, effTenant))
 		if err != nil {
 			httpanswer.WriteProblem(w, http.StatusBadRequest, ErrCodeInvalidCursor, "invalid cursor")
 			return

@@ -21,7 +21,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  id = $1
 `
@@ -53,6 +53,7 @@ func (q *Queries) GetBatchByID(ctx context.Context, id pgtype.UUID) (InventoryBa
 		&i.SourceKey,
 		&i.PendingMakerKey,
 		&i.OpeningStockPending,
+		&i.BatchNumberKey,
 	)
 	return i, err
 }
@@ -67,7 +68,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    batch_number = $2::text
@@ -107,6 +108,7 @@ func (q *Queries) GetBatchByProductAndNumber(ctx context.Context, arg GetBatchBy
 		&i.SourceKey,
 		&i.PendingMakerKey,
 		&i.OpeningStockPending,
+		&i.BatchNumberKey,
 	)
 	return i, err
 }
@@ -456,7 +458,7 @@ SELECT t.id, t.product_id, t.tenant_id, t.batch_number,
        t.created_by_membership_id,
        t.quantity_reserved, t.quantity_quarantined,
        t.supplier_id, t.operator_person_id,
-       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending
+       t.import_id, t.source_key, t.pending_maker_key, t.opening_stock_pending, t.batch_number_key
 FROM   (SELECT k.id, k.expiry_date
         FROM   (SELECT id, NULL::date AS expiry_date FROM no_expiry
                 UNION ALL
@@ -536,6 +538,7 @@ func (q *Queries) ListBatchesByProductPage(ctx context.Context, arg ListBatchesB
 			&i.SourceKey,
 			&i.PendingMakerKey,
 			&i.OpeningStockPending,
+			&i.BatchNumberKey,
 		); err != nil {
 			return nil, err
 		}
@@ -621,7 +624,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  id = ANY($1::uuid[])
 ORDER  BY id
@@ -663,6 +666,7 @@ func (q *Queries) ListBatchesForUpdate(ctx context.Context, ids []pgtype.UUID) (
 			&i.SourceKey,
 			&i.PendingMakerKey,
 			&i.OpeningStockPending,
+			&i.BatchNumberKey,
 		); err != nil {
 			return nil, err
 		}
@@ -684,7 +688,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -745,6 +749,7 @@ func (q *Queries) ListFefoBatchesForProduct(ctx context.Context, arg ListFefoBat
 			&i.SourceKey,
 			&i.PendingMakerKey,
 			&i.OpeningStockPending,
+			&i.BatchNumberKey,
 		); err != nil {
 			return nil, err
 		}
@@ -766,7 +771,7 @@ SELECT id, product_id, tenant_id, batch_number,
        created_by_membership_id,
        quantity_reserved, quantity_quarantined,
        supplier_id, operator_person_id,
-       import_id, source_key, pending_maker_key, opening_stock_pending
+       import_id, source_key, pending_maker_key, opening_stock_pending, batch_number_key
 FROM   inventory.batches
 WHERE  product_id = $1
 AND    quantity_on_hand - quantity_reserved - quantity_quarantined > 0
@@ -817,6 +822,7 @@ func (q *Queries) ListIncompleteBatchesForProduct(ctx context.Context, arg ListI
 			&i.SourceKey,
 			&i.PendingMakerKey,
 			&i.OpeningStockPending,
+			&i.BatchNumberKey,
 		); err != nil {
 			return nil, err
 		}

@@ -84,7 +84,7 @@ func TestBatchRepository_ListByProductPage_PagesAcrossTheNoExpiryRegion(t *testi
 					break
 				}
 				var derr error
-				cursor, derr = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListInventoryBatches, rig.tid))
+				cursor, derr = pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListInventoryProductBatches, rig.tid))
 				require.NoError(t, derr)
 			}
 			require.Equal(t, want, got, "%s, page size %d", name, size)

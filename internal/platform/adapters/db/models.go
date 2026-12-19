@@ -838,6 +838,7 @@ type InventoryBatch struct {
 	PendingMakerKey  *string
 	// The opening stock an import could not take in (a fraction, never rounded), as the file had it: the batch gap opening_stock. Cleared by the next stock movement on the batch. NULL otherwise.
 	OpeningStockPending *string
+	BatchNumberKey      *string
 }
 
 // Event-fed replica of the company commerce policy (ADR 0070). Upserted only when the event version is newer. No row = defaults at version 0. Tenant-scoped, FORCE RLS.
