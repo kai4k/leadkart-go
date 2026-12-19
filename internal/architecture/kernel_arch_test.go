@@ -57,6 +57,7 @@ var kernelLeaves = map[string]string{
 	"settlement":      "the oldest-first settlement rule and the apply-credit refusal vocabulary; Orders and Purchase",
 	"authorship":      "the house author pair's one shared rule; Orders and Purchase",
 	"listquery":       "list query grammar: sort, multi-value, ranges, search (ADR 0089)",
+	"amountwords":     "rupees in Indian words for printed documents and the invoice read; Documents and Orders",
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.
