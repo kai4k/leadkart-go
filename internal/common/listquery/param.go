@@ -1,6 +1,7 @@
 package listquery
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ type Param struct {
 	values   []string // enum
 	min, max int64    // number; max is the longest run of digits
 }
+
+// instantRE is the shape of an Instant; time.Parse alone takes a fraction of any length.
+var instantRE = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?(Z|[+-]\d\d:\d\d)$`)
 
 type paramKind uint8
 
@@ -36,7 +40,8 @@ func Enum(values ...string) Param { return Param{kind: paramEnum, values: values
 // Date is a calendar date, YYYY-MM-DD.
 func Date() Param { return Param{kind: paramDate} }
 
-// Instant is an RFC 3339 date-time.
+// Instant is an RFC 3339 date-time with at most milliseconds, as Date.toISOString writes it: a longer
+// fraction could carry a phone number.
 func Instant() Param { return Param{kind: paramInstant} }
 
 // Bool is "true" or "false".
@@ -70,7 +75,7 @@ func (p Param) Accepts(value string) bool {
 		return err == nil
 	case paramInstant:
 		_, err := time.Parse(time.RFC3339, value)
-		return err == nil
+		return err == nil && instantRE.MatchString(value)
 	case paramBool:
 		return value == "true" || value == "false"
 	case paramNumber:
