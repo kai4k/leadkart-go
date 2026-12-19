@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const ordersOrderAdvance = 20261229010011
+const ordersOrderAdvance = 20261229030001
 
 // A waived advance names its override reason, and the advance due is never negative.
 func TestOrdersAdvanceMigration_WaivedNeedsAnOverrideReason(t *testing.T) {

@@ -64,7 +64,7 @@ DO $guard$
 BEGIN
     PERFORM set_config('app.is_platform', 'true', true);
     IF EXISTS (SELECT 1 FROM orders.order_batch_allocations) THEN
-        RAISE EXCEPTION 'migration 20261229010013 down: batch allocations exist (roll forward instead)';
+        RAISE EXCEPTION 'migration 20261229030003 down: batch allocations exist (roll forward instead)';
     END IF;
 END
 $guard$;

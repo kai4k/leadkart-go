@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	ordersOrderStockState  = 20261229010012
-	ordersBatchAllocations = 20261229010013
+	ordersOrderStockState  = 20261229030002
+	ordersBatchAllocations = 20261229030003
 )
 
 func requireCheckViolation(t *testing.T, name string, err error) {
