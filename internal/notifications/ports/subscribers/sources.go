@@ -12,19 +12,20 @@ const (
 	SourceLeadBatch = "lead_batch"
 	// SourceReminder is a due follow-up; its source id opens with the lead (the notice opens the lead), then the
 	// reminder and its due time.
-	SourceReminder             = "reminder"
-	SourceWorkItem             = "work_item"
-	SourceOrder                = "order"
-	SourceTargetPlan           = "target_plan"
-	SourceApprovalRequest      = "approval_request"
-	SourceInvoiceDueSoon       = "invoice_due_soon"
-	SourceInvoiceOverdue       = "invoice_overdue"
-	SourceChequeBounced        = "cheque_bounced"
-	SourceBatchExpiryTier      = "batch_expiry_tier"
-	SourceBatchExpired         = "batch_expired"
-	SourceProductReorder       = "product_reorder"
-	SourcePurchaseOrderOverdue = "purchase_order_overdue"
-	SourcePurchaseBillDue      = "purchase_bill_due"
+	SourceReminder                 = "reminder"
+	SourceWorkItem                 = "work_item"
+	SourceOrder                    = "order"
+	SourceTargetPlan               = "target_plan"
+	SourceApprovalRequest          = "approval_request"
+	SourceInvoiceDueSoon           = "invoice_due_soon"
+	SourceInvoiceOverdue           = "invoice_overdue"
+	SourceChequeBounced            = "cheque_bounced"
+	SourceBatchExpiryTier          = "batch_expiry_tier"
+	SourceBatchExpired             = "batch_expired"
+	SourceProductReorder           = "product_reorder"
+	SourcePurchaseOrderOverdue     = "purchase_order_overdue"
+	SourcePurchaseBillDue          = "purchase_bill_due"
+	SourcePurchaseJobWorkReturnDue = "purchase_job_work_return_due"
 	// SourceOpeningReceivableDueSoon / SourceOpeningReceivableOverdue are the invoice alerts of an opening
 	// receivable (the old books' open bill, preflight M4): same categories, the opening as the target.
 	SourceOpeningReceivableDueSoon = "opening_receivable_due_soon"
@@ -68,7 +69,7 @@ func SourceTypes() []string {
 	return []string{
 		SourceLead, SourceLeadBatch, SourceReminder, SourceWorkItem, SourceOrder, SourceTargetPlan, SourceApprovalRequest,
 		SourceInvoiceDueSoon, SourceInvoiceOverdue, SourceChequeBounced, SourceBatchExpiryTier, SourceBatchExpired,
-		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourceHandoverAdmin, SourceHandoverLead,
+		SourceProductReorder, SourcePurchaseOrderOverdue, SourcePurchaseBillDue, SourcePurchaseJobWorkReturnDue, SourceHandoverAdmin, SourceHandoverLead,
 		SourceHandoverApprover, SourceHandoverReport, SourceHandoverReceiverLeads, SourceHandoverReceiverTasks,
 		SourceEmailChanged, SourceEmailChangeDenied, SourceEmailChangeRequested, SourceStaffEmailChangeRequested,
 		SourceMembersAdded, SourceMemberSignedInElsewhere, SourceOpeningReceivableDueSoon, SourceOpeningReceivableOverdue,

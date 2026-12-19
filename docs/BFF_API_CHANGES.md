@@ -1955,3 +1955,11 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | `POST /purchase/debit-notes` | A note that names a bill debits at the line's rate after discounts (`taxable_paise / qty`, half up); a `rate_difference` rate is at most that. A goods return with no bill line still takes the receipt's rate. | Prefill the net rate. |
 
 A variance is still judged on the gross rate (`rate_paise`), so a discount alone never holds a bill. Migration `20261230120000`.
+
+## 5bn. Job-work return alerts (branch `feat/w1-purchase-head`, 2026-12-19; W1 purchase head lane, Task 15)
+
+No new route. The daily scan raises a notification for an open job-work challan 30 days before its inputs are due back (`challan_date` + 365 days) and once more on the date, to the administrators and the holders of `purchase.job_work.read`.
+
+- New notification category `purchase_job_work_return_due`; titles `Job work due back: {number}` / `Job work overdue: {number}`.
+- New notification target kind `job_work_challan` with `id` = challan id; deep link `/purchase/job-work/{challanId}`.
+- New event `purchase.job_work_return_due.v1`.

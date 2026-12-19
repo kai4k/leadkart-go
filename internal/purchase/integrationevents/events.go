@@ -738,3 +738,30 @@ var (
 	_ TenantScoped = OrderOverdueV1{}
 	_ TenantScoped = BillDueV1{}
 )
+
+// JobWorkReturnDueV1 is raised by the daily scan when a job-work challan's inputs are due back within 30
+// days, and once more (Overdue) when the date arrives.
+type JobWorkReturnDueV1 struct {
+	ChallanID     uuid.UUID `json:"challan_id"`
+	TenantIDClaim uuid.UUID `json:"tenant_id"`
+	JobWorkerID   uuid.UUID `json:"job_worker_id"`
+	JobWorkerName string    `json:"job_worker_name"`
+	Number        string    `json:"number"`
+	ReturnDueOn   time.Time `json:"return_due_on"`
+	Overdue       bool      `json:"overdue"`
+	OccurredAtUTC time.Time `json:"occurred_at"`
+}
+
+// Topic returns the wire topic.
+func (JobWorkReturnDueV1) Topic() string { return "purchase.job_work_return_due.v1" }
+
+// OccurredAt returns the domain timestamp.
+func (e JobWorkReturnDueV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+
+// TenantID satisfies [TenantScoped].
+func (e JobWorkReturnDueV1) TenantID() uuid.UUID { return e.TenantIDClaim }
+
+var (
+	_              = register(JobWorkReturnDueV1{})
+	_ TenantScoped = JobWorkReturnDueV1{}
+)

@@ -13,11 +13,13 @@ import (
 )
 
 type fakeRepo struct {
-	late    []jobs.LateOrder
-	due     []jobs.DueBill
-	ledger  map[string]bool
-	emitted []integrationevents.Event
-	until   time.Time
+	late      []jobs.LateOrder
+	due       []jobs.DueBill
+	ledger    map[string]bool
+	emitted   []integrationevents.Event
+	until     time.Time
+	back      []jobs.DueChallan
+	backUntil time.Time
 }
 
 func (f *fakeRepo) ListTenants(context.Context) ([]uuid.UUID, error) { return nil, nil }
@@ -29,6 +31,11 @@ func (f *fakeRepo) ListLateOrders(context.Context, uuid.UUID, time.Time) ([]jobs
 func (f *fakeRepo) ListDueBills(_ context.Context, _ uuid.UUID, until time.Time) ([]jobs.DueBill, error) {
 	f.until = until
 	return f.due, nil
+}
+
+func (f *fakeRepo) ListChallansDueBack(_ context.Context, _ uuid.UUID, until time.Time) ([]jobs.DueChallan, error) {
+	f.backUntil = until
+	return f.back, nil
 }
 
 func (f *fakeRepo) EmitIfNew(_ context.Context, _ uuid.UUID, kind string, subject uuid.UUID, key string, evt integrationevents.Event) (bool, error) {
@@ -103,4 +110,46 @@ func TestScan_CarriesTheOpeningKindDateAndTheSuppliersMoneyOnAccount(t *testing.
 	require.Equal(t, "bill", evt.OpeningKind)
 	require.Equal(t, billDate, evt.BillDate)
 	require.Equal(t, int64(2500), evt.SupplierOnAccountPaise)
+}
+
+// Job-work inputs are due back a year after they left (CGST Act s.143): the scan announces a challan once
+// 30 days before that date and once more when the date arrives, however often it runs.
+func TestScan_JobWorkSoonThenOverdueOncePerKey(t *testing.T) {
+	t.Parallel()
+	due := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	challan := jobs.DueChallan{ChallanID: uuid.New(), JobWorkerID: uuid.New(), JobWorkerName: "Sai Labs", Number: "JW-0004",
+		ChallanDate: due.AddDate(0, 0, -365), ReturnDueOn: due}
+	now := time.Date(2026, 11, 30, 3, 0, 0, 0, time.UTC) // 30 days before due
+	repo := &fakeRepo{ledger: map[string]bool{}, back: []jobs.DueChallan{challan}}
+	s := jobs.NewScanner(repo, func() time.Time { return now })
+
+	n, err := s.Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, due, repo.backUntil, "challans due within 30 days are announced")
+	evt := repo.emitted[0].(integrationevents.JobWorkReturnDueV1)
+	require.Equal(t, challan.ChallanID, evt.ChallanID)
+	require.Equal(t, challan.JobWorkerID, evt.JobWorkerID)
+	require.Equal(t, "JW-0004", evt.Number)
+	require.Equal(t, "Sai Labs", evt.JobWorkerName)
+	require.Equal(t, due, evt.ReturnDueOn)
+	require.False(t, evt.Overdue)
+	require.True(t, repo.ledger[jobs.AlertKindJobWorkReturnDue+challan.ChallanID.String()+"soon:2026-12-30"])
+
+	now = now.AddDate(0, 0, 1)
+	n, err = s.Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Zero(t, n, "once per challan, not once a day")
+
+	now = time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)
+	n, err = s.Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.True(t, repo.emitted[1].(integrationevents.JobWorkReturnDueV1).Overdue)
+	require.True(t, repo.ledger[jobs.AlertKindJobWorkReturnDue+challan.ChallanID.String()+"overdue:2026-12-30"])
+
+	now = now.AddDate(0, 0, 5)
+	n, err = s.Scan(t.Context(), uuid.New())
+	require.NoError(t, err)
+	require.Zero(t, n)
 }

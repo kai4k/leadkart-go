@@ -26,6 +26,7 @@ func TestTargetOf(t *testing.T) {
 		"cheque bounced":               {"cheque_bounced", id, notification.Target{Kind: "cheque", ID: id}, true},
 		"purchase order overdue":       {"purchase_order_overdue", id + ":2026-11-30", notification.Target{Kind: "purchase_order", ID: id}, true},
 		"purchase bill due":            {"purchase_bill_due", id + ":2026-11-30", notification.Target{Kind: "purchase_bill", ID: id}, true},
+		"job work return due":          {"purchase_job_work_return_due", id + ":2026-11-30", notification.Target{Kind: "job_work_challan", ID: id}, true},
 		"approval":                     {"approval_request", id, notification.Target{Kind: "approval_request", ID: id}, true},
 		"order":                        {"order", id, notification.Target{Kind: "order", ID: id}, true},
 		"work item":                    {"work_item", id, notification.Target{Kind: "work_item", ID: id}, true},

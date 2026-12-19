@@ -16,6 +16,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/app/jobs"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/docnumber"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/jobwork"
 	"github.com/leadkart/leadkart-go/internal/purchase/integrationevents"
 )
 
@@ -34,7 +35,7 @@ func NewDueScanRepository(pool *pgxpool.Pool, tx *pg.Transactor) *DueScanReposit
 	return &DueScanRepository{tx: tx, q: db.New(pool)}
 }
 
-// ListTenants lists the companies with an open order or an unpaid bill (read as the platform).
+// ListTenants lists the companies with an open order, an unpaid bill or an open challan (read as the platform).
 func (r *DueScanRepository) ListTenants(ctx context.Context) ([]uuid.UUID, error) {
 	var out []uuid.UUID
 	err := r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
@@ -89,6 +90,25 @@ func (r *DueScanRepository) ListDueBills(ctx context.Context, tenantID uuid.UUID
 	})
 	if err != nil {
 		return nil, fmt.Errorf("purchase due scan repo: due bills: %w", err)
+	}
+	return out, nil
+}
+
+// ListChallansDueBack lists the company's open challans whose inputs are due back by until, overdue included.
+func (r *DueScanRepository) ListChallansDueBack(ctx context.Context, tenantID uuid.UUID, until time.Time) ([]jobs.DueChallan, error) {
+	var out []jobs.DueChallan
+	err := r.tx.WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := r.q.WithTx(tx).ChallanReturnAlertRows(ctx, db.ChallanReturnAlertRowsParams{TenantID: pgconv.PgUUID(tenantID),
+			SentBy: pgconv.PgDate(until.AddDate(0, 0, -jobwork.ReturnWindowDays))})
+		for _, x := range rows {
+			sent := pgconv.TimeFromPgDate(x.ChallanDate)
+			out = append(out, jobs.DueChallan{ChallanID: uuid.UUID(x.ID.Bytes), JobWorkerID: uuid.UUID(x.JobWorkerID.Bytes), JobWorkerName: x.JobWorkerName,
+				Number: docnumber.Format(docnumber.KindJobWork, x.NumberSeq), ChallanDate: sent, ReturnDueOn: sent.AddDate(0, 0, jobwork.ReturnWindowDays)})
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("purchase due scan repo: job work: %w", err)
 	}
 	return out, nil
 }

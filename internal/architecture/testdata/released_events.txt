@@ -2243,6 +2243,15 @@ purchase.job_work_received.v1 challan_id string required
 purchase.job_work_received.v1 job_worker_id string required
 purchase.job_work_received.v1 occurred_at_utc string required
 purchase.job_work_received.v1 tenant_id string required
+purchase.job_work_return_due.v1 $ object required
+purchase.job_work_return_due.v1 challan_id string required
+purchase.job_work_return_due.v1 job_worker_id string required
+purchase.job_work_return_due.v1 job_worker_name string required
+purchase.job_work_return_due.v1 number string required
+purchase.job_work_return_due.v1 occurred_at string required
+purchase.job_work_return_due.v1 overdue boolean required
+purchase.job_work_return_due.v1 return_due_on string required
+purchase.job_work_return_due.v1 tenant_id string required
 purchase.job_work_sent.v1 $ object required
 purchase.job_work_sent.v1 challan_id string required
 purchase.job_work_sent.v1 job_worker_id string required

@@ -11,6 +11,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const challanReturnAlertRows = `-- name: ChallanReturnAlertRows :many
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date
+FROM   purchase.jobwork_challans c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+WHERE  c.tenant_id = $1 AND c.state = 'open' AND c.challan_date <= $2::date
+ORDER  BY c.challan_date, c.id
+`
+
+type ChallanReturnAlertRowsParams struct {
+	TenantID pgtype.UUID
+	SentBy   pgtype.Date
+}
+
+type ChallanReturnAlertRowsRow struct {
+	ID            pgtype.UUID
+	NumberSeq     int64
+	JobWorkerID   pgtype.UUID
+	JobWorkerName string
+	ChallanDate   pgtype.Date
+}
+
+// The daily scan: open challans sent on or before sent_by, so due back within the alert window
+// (idx_purchase_jw_tenant_open_date).
+func (q *Queries) ChallanReturnAlertRows(ctx context.Context, arg ChallanReturnAlertRowsParams) ([]ChallanReturnAlertRowsRow, error) {
+	rows, err := q.db.Query(ctx, challanReturnAlertRows, arg.TenantID, arg.SentBy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChallanReturnAlertRowsRow
+	for rows.Next() {
+		var i ChallanReturnAlertRowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberSeq,
+			&i.JobWorkerID,
+			&i.JobWorkerName,
+			&i.ChallanDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getJobworkChallanByID = `-- name: GetJobworkChallanByID :one
 SELECT id, tenant_id, number_seq, job_worker_id, challan_date, purpose, state, lines, receipts, total_value_paise,
        version, created_at, updated_at, created_by_membership_id

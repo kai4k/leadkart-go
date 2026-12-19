@@ -163,3 +163,12 @@ FROM (
 WHERE  x.received_on::date BETWEEN sqlc.arg('from_date')::date AND sqlc.arg('to_date')::date
 ORDER  BY x.received_on, x.number_seq, x.line_no
 LIMIT  sqlc.arg('row_limit');
+
+-- name: ChallanReturnAlertRows :many
+-- The daily scan: open challans sent on or before sent_by, so due back within the alert window
+-- (idx_purchase_jw_tenant_open_date).
+SELECT c.id, c.number_seq, c.job_worker_id, s.name AS job_worker_name, c.challan_date
+FROM   purchase.jobwork_challans c
+JOIN   purchase.suppliers s ON s.id = c.job_worker_id
+WHERE  c.tenant_id = sqlc.arg('tenant_id') AND c.state = 'open' AND c.challan_date <= sqlc.arg('sent_by')::date
+ORDER  BY c.challan_date, c.id;
