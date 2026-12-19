@@ -18390,7 +18390,7 @@ components:
         items:       { type: array, items: { $ref: '#/components/schemas/ConsignmentNoteDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
-        sort:        { type: string, enum: ['created:desc'], description: 'The sort applied.' }
+        sort:        { type: string, enum: ['created:desc', 'dispatched:desc', 'expected_delivery:asc'], description: 'The sort applied.' }
 
     ConsignmentNoteDto:
       type: object
