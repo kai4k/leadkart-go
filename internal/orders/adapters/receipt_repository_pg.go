@@ -59,7 +59,7 @@ func (r *ReceiptRepository) Add(ctx context.Context, rc *receipt.Receipt) error 
 	}
 	if err := r.q.WithTx(tx).InsertReceipt(ctx, params); err != nil {
 		if isUniqueViolation(err, uqReceiptReference) {
-			return fmt.Errorf("orders repo: insert receipt: %w: %w", receipt.ErrDuplicateReference, err)
+			return fmt.Errorf("orders repo: insert receipt: %w", receipt.ErrDuplicateReference)
 		}
 		return fmt.Errorf("orders repo: insert receipt: %w", err)
 	}

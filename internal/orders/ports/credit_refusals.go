@@ -25,39 +25,42 @@ type creditRefusal struct {
 	target error
 	status int
 	code   string
+	// detail is the whole text the client reads: the error chain carries layer prefixes and driver text.
+	detail string
+	errs   map[string][]string // the field the form marks, if any
 }
 
 // creditRefusals is searched in order with errors.Is, after the refusals with a body of their own ([mapCreditWrite]).
 // The settlement vocabulary is plan 1's (settlement.Code*), with the statuses of the Global Constraints.
 var creditRefusals = []creditRefusal{
-	{receipt.ErrNotFound, http.StatusNotFound, errCodeReceiptNotFound},
-	{command.ErrNothingPending, http.StatusConflict, errCodeNotPending},
-	{receipt.ErrNotPending, http.StatusConflict, errCodeNotPending},
-	{advancerefund.ErrNotFound, http.StatusNotFound, errCodeAdvanceRefundNotFound},
-	{order.ErrNotFound, http.StatusNotFound, errCodeOrderNotFound},
-	{command.ErrRefundNotPermitted, http.StatusForbidden, errCodeNotPermitted},
-	{receipt.ErrDuplicateReference, http.StatusConflict, errCodePaymentConflict},
-	{payment.ErrAlreadyExistsForExternalReference, http.StatusConflict, errCodePaymentConflict},
-	{receipt.ErrAlreadyCancelled, http.StatusConflict, settlement.CodeAlreadyCancelled},
-	{receipt.ErrEarmarkPending, http.StatusConflict, errCodeReceiptTokenPending},
-	{receipt.ErrRefunded, http.StatusConflict, errCodeReceiptRefunded},
-	{receipt.ErrTransferNotReturned, http.StatusConflict, errCodeOrderTransferNotReturned},
-	{order.ErrNotAwaitingToken, http.StatusConflict, errCodeOrderNotAwaitingToken},
-	{order.ErrCancelled, http.StatusConflict, errCodeOrderNotAwaitingToken},
-	{command.ErrOrderChoiceNotAllowed, http.StatusConflict, errCodeOrderChoiceNotAllowed},
-	{receivable.ErrOpening, http.StatusConflict, errCodeReceivableOpening},
-	{creditapplication.ErrExceedsCredit, http.StatusConflict, settlement.CodeExceedsCredit},
-	{creditapplication.ErrExceedsOutstanding, http.StatusConflict, settlement.CodeExceedsOutstanding},
-	{creditapplication.ErrTargetNotOpen, http.StatusConflict, settlement.CodeTargetNotOpen},
-	{creditapplication.ErrOrderSettling, http.StatusConflict, errCodeOrderSettling},
-	{creditapplication.ErrSourceNotCredit, http.StatusConflict, settlement.CodeSourceNotCredit},
-	{creditapplication.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
-	{advancerefund.ErrAlreadyReversed, http.StatusConflict, settlement.CodeAlreadyReversed},
-	{creditapplication.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
-	{advancerefund.ErrNotReversible, http.StatusConflict, settlement.CodeReversalNotReversible},
-	{creditapplication.ErrNotSameParty, http.StatusUnprocessableEntity, settlement.CodeNotSameParty},
-	{creditapplication.ErrAppliedBeforeDocument, http.StatusUnprocessableEntity, settlement.CodeAppliedBeforeDocument},
-	{receipt.ErrChequeUseRegister, http.StatusUnprocessableEntity, errCodeChequeUseRegister},
+	{target: receipt.ErrNotFound, status: http.StatusNotFound, code: errCodeReceiptNotFound, detail: "the receipt was not found"},
+	{target: command.ErrNothingPending, status: http.StatusConflict, code: errCodeNotPending, detail: "nothing is pending"},
+	{target: receipt.ErrNotPending, status: http.StatusConflict, code: errCodeNotPending, detail: "the receipt is not pending"},
+	{target: advancerefund.ErrNotFound, status: http.StatusNotFound, code: errCodeAdvanceRefundNotFound, detail: "the advance refund was not found"},
+	{target: order.ErrNotFound, status: http.StatusNotFound, code: errCodeOrderNotFound, detail: "the order was not found"},
+	{target: command.ErrRefundNotPermitted, status: http.StatusForbidden, code: errCodeNotPermitted, detail: "a refund needs the right to record payments"},
+	{target: receipt.ErrDuplicateReference, status: http.StatusConflict, code: errCodePaymentConflict, detail: "a receipt with this reference is already recorded", errs: map[string][]string{"reference": {"duplicate"}}},
+	{target: payment.ErrAlreadyExistsForExternalReference, status: http.StatusConflict, code: errCodePaymentConflict, detail: "another payment already has this reference"},
+	{target: receipt.ErrAlreadyCancelled, status: http.StatusConflict, code: settlement.CodeAlreadyCancelled, detail: "the receipt is already cancelled"},
+	{target: receipt.ErrEarmarkPending, status: http.StatusConflict, code: errCodeReceiptTokenPending, detail: "the receipt is still pending for its order"},
+	{target: receipt.ErrRefunded, status: http.StatusConflict, code: errCodeReceiptRefunded, detail: "the receipt has been refunded"},
+	{target: receipt.ErrTransferNotReturned, status: http.StatusConflict, code: errCodeOrderTransferNotReturned, detail: "no cheque of the transferred order has come back since its settlement"},
+	{target: order.ErrNotAwaitingToken, status: http.StatusConflict, code: errCodeOrderNotAwaitingToken, detail: "the order is not awaiting a token"},
+	{target: order.ErrCancelled, status: http.StatusConflict, code: errCodeOrderNotAwaitingToken, detail: "the order is cancelled"},
+	{target: command.ErrOrderChoiceNotAllowed, status: http.StatusConflict, code: errCodeOrderChoiceNotAllowed, detail: "the order does not offer this choice"},
+	{target: receivable.ErrOpening, status: http.StatusConflict, code: errCodeReceivableOpening, detail: "the invoice is still opening; try again shortly"},
+	{target: creditapplication.ErrExceedsCredit, status: http.StatusConflict, code: settlement.CodeExceedsCredit, detail: "the amount is more than the credit available"},
+	{target: creditapplication.ErrExceedsOutstanding, status: http.StatusConflict, code: settlement.CodeExceedsOutstanding, detail: "the amount is more than what is outstanding"},
+	{target: creditapplication.ErrTargetNotOpen, status: http.StatusConflict, code: settlement.CodeTargetNotOpen, detail: "the document to apply to is not open"},
+	{target: creditapplication.ErrOrderSettling, status: http.StatusConflict, code: errCodeOrderSettling, detail: "the order is cancelled and still being settled; try again shortly"},
+	{target: creditapplication.ErrSourceNotCredit, status: http.StatusConflict, code: settlement.CodeSourceNotCredit, detail: "the source holds no credit"},
+	{target: creditapplication.ErrAlreadyReversed, status: http.StatusConflict, code: settlement.CodeAlreadyReversed, detail: "the application is already reversed"},
+	{target: advancerefund.ErrAlreadyReversed, status: http.StatusConflict, code: settlement.CodeAlreadyReversed, detail: "the advance refund is already reversed"},
+	{target: creditapplication.ErrNotReversible, status: http.StatusConflict, code: settlement.CodeReversalNotReversible, detail: "a reversal cannot be reversed"},
+	{target: advancerefund.ErrNotReversible, status: http.StatusConflict, code: settlement.CodeReversalNotReversible, detail: "a reversal cannot be reversed"},
+	{target: creditapplication.ErrNotSameParty, status: http.StatusUnprocessableEntity, code: settlement.CodeNotSameParty, detail: "the two documents belong to different customers"},
+	{target: creditapplication.ErrAppliedBeforeDocument, status: http.StatusUnprocessableEntity, code: settlement.CodeAppliedBeforeDocument, detail: "the application is dated before the document"},
+	{target: receipt.ErrChequeUseRegister, status: http.StatusUnprocessableEntity, code: errCodeChequeUseRegister, detail: "a cheque is logged in the cheque register"},
 }
 
 // creditRefusalFor is the first row of [creditRefusals] err wraps.
@@ -124,7 +127,7 @@ func writeBelowAdvance(w http.ResponseWriter, err error) bool {
 // an invalid input, else 500.
 func mapCreditSentinel(w http.ResponseWriter, log *slog.Logger, r *http.Request, op string, err error) {
 	if f, ok := creditRefusalFor(err); ok {
-		httpanswer.WriteProblem(w, f.status, f.code, err.Error())
+		httpanswer.WriteFieldProblem(w, f.status, f.code, f.detail, f.errs)
 		return
 	}
 	if httpanswer.WriteInputRefusal(w, err) {
@@ -132,7 +135,7 @@ func mapCreditSentinel(w http.ResponseWriter, log *slog.Logger, r *http.Request,
 	}
 	for _, invalid := range []error{receipt.ErrInvalid, creditapplication.ErrInvalid, advancerefund.ErrInvalid, order.ErrInvalid, payment.ErrInvalid} {
 		if errors.Is(err, invalid) {
-			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, err.Error())
+			httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeValidation, "the request is not valid")
 			return
 		}
 	}
@@ -146,14 +149,14 @@ func writeCreditLineRefusal(w http.ResponseWriter, err error) bool {
 	if !ok {
 		return false
 	}
-	status, code := http.StatusNotFound, errCodeCreditTargetNotFound
+	status, code, detail := http.StatusNotFound, errCodeCreditTargetNotFound, "the document to apply to was not found"
 	if !errors.Is(le.Err, creditapplication.ErrNotFound) {
 		f, known := creditRefusalFor(le.Err)
 		if !known {
 			return false
 		}
-		status, code = f.status, f.code
+		status, code, detail = f.status, f.code, f.detail
 	}
-	httpanswer.WriteFieldProblem(w, status, code, err.Error(), map[string][]string{fmt.Sprintf("applications[%d].%s", le.Index, le.Field): {code}})
+	httpanswer.WriteFieldProblem(w, status, code, detail, map[string][]string{fmt.Sprintf("applications[%d].%s", le.Index, le.Field): {code}})
 	return true
 }
