@@ -73,3 +73,62 @@ type Billed struct {
 }
 
 func (Billed) isGoodsReceiptEvent() {}
+
+// CancelStarted — a cancellation waits for the packing material to leave. Also that step sent again.
+type CancelStarted struct {
+	ReceiptID   ID
+	TenantID    tenant.ID
+	NumberSeq   int64
+	AttemptID   string
+	Materials   []MaterialQty
+	RequestedBy membership.ID
+	At          time.Time
+}
+
+func (CancelStarted) isGoodsReceiptEvent() {}
+
+// CancelRequested — Inventory is asked to take the receipt's units back out of its batches. Also that step
+// sent again.
+type CancelRequested struct {
+	ReceiptID   ID
+	TenantID    tenant.ID
+	NumberSeq   int64
+	AttemptID   string
+	Batches     []ReversedBatch
+	RequestedBy membership.ID
+	At          time.Time
+}
+
+func (CancelRequested) isGoodsReceiptEvent() {}
+
+// Cancelled — a goods receipt was cancelled.
+type Cancelled struct {
+	ReceiptID       ID
+	TenantID        tenant.ID
+	NumberSeq       int64
+	PurchaseOrderID string
+	Reason          string
+	OrderLines      []OrderLineQty
+	CancelledBy     membership.ID
+	At              time.Time
+}
+
+func (Cancelled) isGoodsReceiptEvent() {}
+
+// CancelFailed — a cancellation was refused and the receipt is received again. RestoreMaterials says the
+// packing material had already left and must come back.
+type CancelFailed struct {
+	ReceiptID        ID
+	TenantID         tenant.ID
+	NumberSeq        int64
+	AttemptID        string
+	Code             string
+	BatchID          string
+	BatchNumber      string
+	ShortQty         int64
+	RestoreMaterials bool
+	Materials        []MaterialQty
+	At               time.Time
+}
+
+func (CancelFailed) isGoodsReceiptEvent() {}

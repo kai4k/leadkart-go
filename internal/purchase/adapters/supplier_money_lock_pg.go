@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -84,6 +85,8 @@ const heldMemoKey = "purchase.supplier_money_held"
 type heldMemo struct {
 	tx   pgx.Tx
 	held map[db.LockSupplierMoneyParams]bool
+	// materials is the companies whose packing-material lock it holds (material_lock_pg.go).
+	materials map[pgtype.UUID]bool
 }
 
 // heldMemoOf is tx's memo. It lives on the transaction's connection, which runs one transaction at a time, and
@@ -95,7 +98,7 @@ func heldMemoOf(tx pgx.Tx) *heldMemo {
 	if m, ok := data[heldMemoKey].(*heldMemo); ok && m.tx == tx {
 		return m
 	}
-	m := &heldMemo{tx: tx, held: map[db.LockSupplierMoneyParams]bool{}}
+	m := &heldMemo{tx: tx, held: map[db.LockSupplierMoneyParams]bool{}, materials: map[pgtype.UUID]bool{}}
 	data[heldMemoKey] = m
 	return m
 }

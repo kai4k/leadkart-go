@@ -32,6 +32,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 	pool, tx, now := deps.Pool, deps.Tx, deps.Now
 	suppliers := purchaseadapters.NewSupplierRepository(pool, tx)
 	materials := purchaseadapters.NewMaterialRepository(pool, tx)
+	materialLock := purchaseadapters.NewMaterialLock(pool)
 	orders := purchaseadapters.NewPurchaseOrderRepository(pool, tx)
 	receipts := purchaseadapters.NewGoodsReceiptRepository(pool, tx)
 	bills := purchaseadapters.NewBillRepository(pool, tx)
@@ -86,10 +87,10 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			CreateSupplier:           purchasecommand.NewCreateSupplierHandler(suppliers, now, newSupplierID),
 			ChangeSupplier:           purchasecommand.NewChangeSupplierHandler(suppliers, now),
 			CreateMaterial:           purchasecommand.NewCreateMaterialHandler(materials, now, newMaterialID),
-			ChangeMaterial:           purchasecommand.NewChangeMaterialHandler(materials, now, newLedgerID),
+			ChangeMaterial:           purchasecommand.NewChangeMaterialHandler(tx, materialLock, materials, now, newLedgerID),
 			CreatePurchaseOrder:      purchasecommand.NewCreatePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, numbers, now, newOrderID),
 			ChangePurchaseOrder:      purchasecommand.NewChangePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, now),
-			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
+			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, materialLock, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, parties, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),
@@ -101,8 +102,8 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			IssueDebitNote:           purchasecommand.NewIssueDebitNoteHandler(tx, money, notes, bills, receipts, suppliers, company, quarantine, numbers, now, newNoteID),
 			RecordCreditNote:         purchasecommand.NewRecordCreditNoteHandler(notes, now),
 			ResendStockRequest:       purchasecommand.NewResendStockRequestHandler(receipts, notes, now),
-			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),
-			ReceiveJobWork:           purchasecommand.NewReceiveJobWorkHandler(tx, challans, materials, receipts, now, newLedgerID),
+			SendJobWork:              purchasecommand.NewSendJobWorkHandler(tx, materialLock, challans, materials, suppliers, numbers, now, newChallanID, newLedgerID),
+			ReceiveJobWork:           purchasecommand.NewReceiveJobWorkHandler(tx, materialLock, challans, materials, receipts, now, newLedgerID),
 		},
 		Queries: purchaseapp.Queries{
 			ListSuppliers:         purchasequery.NewListSuppliersHandler(supplierReader),

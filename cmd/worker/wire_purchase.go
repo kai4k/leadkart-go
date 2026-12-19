@@ -43,7 +43,7 @@ func wirePurchase(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	money := purchaseadapters.NewSupplierMoneyLock(pool) // an answer that moves a supplier's money takes it first
 	newLedgerID := func() string { return ids.NewV7().String() }
 	stockOutcomesSub := purchasesubscribers.NewStockOutcomesSubscriber(
-		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, now, newLedgerID),
+		purchasecommand.NewConfirmReceiptHandler(tx, purchaseadapters.NewMaterialLock(pool), receipts, materials, now, newLedgerID),
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, now),
 		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, money, notes, now),
 		purchasecommand.NewFailDebitNoteHandler(tx, money, notes, bills, now))

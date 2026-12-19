@@ -86,7 +86,7 @@ func startPurchaseSagaStack(t *testing.T, pool *pgxpool.Pool) *purchaseSagaStack
 	bills, notes := purchaseadapters.NewBillRepository(pool, tx), purchaseadapters.NewDebitNoteRepository(pool, tx)
 	newLedgerID := func() string { return ids.NewV7().String() }
 	outcomes := purchasesubscribers.NewStockOutcomesSubscriber(
-		purchasecommand.NewConfirmReceiptHandler(tx, receipts, materials, time.Now, newLedgerID),
+		purchasecommand.NewConfirmReceiptHandler(tx, purchaseadapters.NewMaterialLock(pool), receipts, materials, time.Now, newLedgerID),
 		purchasecommand.NewFailReceiptHandler(tx, receipts, orders, time.Now),
 		purchasecommand.NewIssueDebitNoteOnReturnHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), notes, time.Now),
 		purchasecommand.NewFailDebitNoteHandler(tx, purchaseadapters.NewSupplierMoneyLock(pool), notes, bills, time.Now))

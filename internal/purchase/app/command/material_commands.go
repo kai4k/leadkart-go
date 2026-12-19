@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/material"
@@ -83,43 +85,57 @@ type ChangeMaterialResult struct{}
 
 // ChangeMaterialHandler updates, switches or adjusts a packing material.
 type ChangeMaterialHandler struct {
+	uow           pg.TenantUnitOfWork
+	lock          MaterialLocker
 	materials     material.Repository
 	now           func() time.Time
 	newMovementID func() string
 }
 
 // NewChangeMaterialHandler wires the handler; newMovementID is required, now is required.
-func NewChangeMaterialHandler(materials material.Repository, now func() time.Time, newMovementID func() string) ChangeMaterialHandler {
-	if newMovementID == nil {
-		panic("command: NewChangeMaterialHandler newMovementID required")
+func NewChangeMaterialHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, materials material.Repository, now func() time.Time, newMovementID func() string) ChangeMaterialHandler {
+	if uow == nil || lock == nil || newMovementID == nil {
+		panic("command: NewChangeMaterialHandler uow, lock and newMovementID required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return ChangeMaterialHandler{materials: materials, now: now, newMovementID: newMovementID}
+	return ChangeMaterialHandler{uow: uow, lock: lock, materials: materials, now: now, newMovementID: newMovementID}
 }
 
-// Handle applies the change under the material's row lock.
+// Handle applies the change under the material's row lock; a count correction moves stock, so it takes the company's
+// packing-material lock first ([MaterialLocker]).
 func (h ChangeMaterialHandler) Handle(ctx context.Context, cmd ChangeMaterialCommand) (ChangeMaterialResult, error) {
 	if err := requireTenant("change material", cmd.TenantID); err != nil {
 		return ChangeMaterialResult{}, err
 	}
 	now := h.now()
-	err := h.materials.UpdateByID(ctx, cmd.TenantID, cmd.MaterialID, func(m *material.Material) (bool, error) {
-		var merr error
-		switch cmd.Change {
-		case MaterialUpdate:
-			merr = m.Update(cmd.Details, now)
-		case MaterialDeactivate:
-			merr = m.Deactivate(now)
-		case MaterialReactivate:
-			merr = m.Reactivate(now)
-		case MaterialAdjust:
-			merr = m.Apply(material.MovementAdjustment, cmd.Delta, cmd.Reason, cmd.Actor, h.newMovementID(), now)
-		default:
-			merr = errors.New("change material: unknown change")
+	change := func(ctx context.Context) error {
+		return h.materials.UpdateByID(ctx, cmd.TenantID, cmd.MaterialID, func(m *material.Material) (bool, error) {
+			var merr error
+			switch cmd.Change {
+			case MaterialUpdate:
+				merr = m.Update(cmd.Details, now)
+			case MaterialDeactivate:
+				merr = m.Deactivate(now)
+			case MaterialReactivate:
+				merr = m.Reactivate(now)
+			case MaterialAdjust:
+				merr = m.Apply(material.MovementAdjustment, cmd.Delta, cmd.Reason, cmd.Actor, h.newMovementID(), now)
+			default:
+				merr = errors.New("change material: unknown change")
+			}
+			return merr == nil, merr
+		})
+	}
+	if cmd.Change != MaterialAdjust {
+		return ChangeMaterialResult{}, change(ctx)
+	}
+	err := h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
+			return err
 		}
-		return merr == nil, merr
+		return change(ctx)
 	})
 	return ChangeMaterialResult{}, err
 }

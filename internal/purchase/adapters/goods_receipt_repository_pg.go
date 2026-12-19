@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -231,14 +232,14 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 	if err != nil {
 		return err
 	}
-	wasPending := false
+	was := goodsreceipt.Status("")
 	return runInTxUpdate(ctx, r.tx, tenantID,
 		func(ctx context.Context, tx pgx.Tx) (*goodsreceipt.GoodsReceipt, error) {
 			row, lerr := r.q.WithTx(tx).GetGoodsReceiptByIDForUpdate(ctx, pgconv.PgUUID(uid))
 			if lerr != nil {
 				return nil, goodsReceiptLookupErr(lerr)
 			}
-			wasPending = row.Status == string(goodsreceipt.StatusPending)
+			was = goodsreceipt.Status(row.Status)
 			return rowToGoodsReceipt(row)
 		},
 		mutator,
@@ -247,26 +248,96 @@ func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant
 			if perr != nil {
 				return perr
 			}
-			if perr := r.q.WithTx(tx).UpdateGoodsReceipt(ctx, db.UpdateGoodsReceiptParams{
-				ID: pgconv.PgUUID(uid), Billing: string(g.Billing()), Lines: lines, Version: g.Version(), Status: string(g.Status()),
-				FailureCode: string(g.Failure().Code), FailureLineNo: lineNo32(g.Failure().LineNo), FailureField: g.Failure().Field,
-				FailureFieldCode: g.Failure().FieldCode, FailedAt: pgconv.PgTimestamp(g.FailedAt()), RequestedAt: pgconv.PgRequiredTimestamp(g.RequestedAt()),
-			}); perr != nil {
+			params, perr := cancelParams(g.Cancellation())
+			if perr != nil {
+				return perr
+			}
+			params.ID, params.Billing, params.Lines = pgconv.PgUUID(uid), string(g.Billing()), lines
+			params.Version, params.Status = g.Version(), string(g.Status())
+			params.FailureCode, params.FailureLineNo = string(g.Failure().Code), lineNo32(g.Failure().LineNo)
+			params.FailureField, params.FailureFieldCode = g.Failure().Field, g.Failure().FieldCode
+			params.FailedAt, params.RequestedAt = pgconv.PgTimestamp(g.FailedAt()), pgconv.PgRequiredTimestamp(g.RequestedAt())
+			if perr := r.q.WithTx(tx).UpdateGoodsReceipt(ctx, params); perr != nil {
 				return fmt.Errorf("goods receipt repo: update: %w", perr)
 			}
-			if wasPending && g.Status() == goodsreceipt.StatusFailed {
+			if releasedAt, release := keysReleasedAt(was, g); release {
 				if perr := r.q.WithTx(tx).ReleaseGoodsReceiptKeys(ctx, db.ReleaseGoodsReceiptKeysParams{TenantID: tid, GoodsReceiptID: pgconv.PgUUID(uid),
-					ReleasedAt: pgconv.PgRequiredTimestamp(g.FailedAt())}); perr != nil {
+					ReleasedAt: pgconv.PgRequiredTimestamp(releasedAt)}); perr != nil {
 					return fmt.Errorf("goods receipt repo: release keys: %w", perr)
 				}
 			}
-			if wasPending && g.Status() == goodsreceipt.StatusReceived {
+			if was == goodsreceipt.StatusPending && g.Status() == goodsreceipt.StatusReceived {
 				if perr := r.recordLastPurchasesOf(ctx, tx, g); perr != nil {
 					return perr
 				}
 			}
 			return drainEvents(ctx, tx, tenantID, toAny(g.PullEvents()))
 		})
+}
+
+// keysReleasedAt says when a change frees the delivery the receipt booked: the move into failed, or into cancelled.
+func keysReleasedAt(was goodsreceipt.Status, g *goodsreceipt.GoodsReceipt) (time.Time, bool) {
+	switch {
+	case was == g.Status():
+		return time.Time{}, false
+	case g.Status() == goodsreceipt.StatusFailed:
+		return g.FailedAt(), true
+	case g.Status() == goodsreceipt.StatusCancelled:
+		return g.Cancellation().CancelledAt, true
+	}
+	return time.Time{}, false
+}
+
+// cancelParams is the cancellation attempt as the cancel_* columns hold it.
+func cancelParams(c goodsreceipt.Cancellation) (db.UpdateGoodsReceiptParams, error) {
+	p := db.UpdateGoodsReceiptParams{
+		CancelReason: c.Reason, CancelRequestedAt: pgconv.PgTimestamp(c.RequestedAt), CancelMaterialsOut: c.MaterialsOut,
+		CancelFailureCode: c.FailureCode, CancelFailureBatchNumber: c.FailureBatchNumber, CancelFailureShortQty: c.FailureShortQty,
+		CancelledAt: pgconv.PgTimestamp(c.CancelledAt),
+	}
+	if c.Step != "" {
+		step := string(c.Step)
+		p.CancelStep = &step
+	}
+	for _, f := range []struct {
+		what, value string
+		out         *pgtype.UUID
+	}{
+		{"cancel requested_by", c.RequestedBy.String(), &p.CancelRequestedByMembershipID},
+		{"cancel attempt id", c.AttemptID, &p.CancelAttemptID},
+		{"cancel batch id", c.FailureBatchID, &p.CancelFailureBatchID},
+	} {
+		if f.value == "" {
+			continue
+		}
+		id, err := parseID(f.what, f.value)
+		if err != nil {
+			return db.UpdateGoodsReceiptParams{}, err
+		}
+		*f.out = pgconv.PgUUID(id)
+	}
+	return p, nil
+}
+
+func rowToCancellation(row db.PurchaseGoodsReceipt) goodsreceipt.Cancellation {
+	c := goodsreceipt.Cancellation{
+		Reason: row.CancelReason, RequestedAt: pgconv.TimeFromPg(row.CancelRequestedAt), MaterialsOut: row.CancelMaterialsOut,
+		FailureCode: row.CancelFailureCode, FailureBatchNumber: row.CancelFailureBatchNumber, FailureShortQty: row.CancelFailureShortQty,
+		CancelledAt: pgconv.TimeFromPg(row.CancelledAt),
+	}
+	if row.CancelStep != nil {
+		c.Step = goodsreceipt.CancelStep(*row.CancelStep)
+	}
+	if row.CancelRequestedByMembershipID.Valid {
+		c.RequestedBy = membership.ID(pgconv.UUIDFromPg(row.CancelRequestedByMembershipID).String())
+	}
+	if row.CancelAttemptID.Valid {
+		c.AttemptID = pgconv.UUIDFromPg(row.CancelAttemptID).String()
+	}
+	if row.CancelFailureBatchID.Valid {
+		c.FailureBatchID = pgconv.UUIDFromPg(row.CancelFailureBatchID).String()
+	}
+	return c
 }
 
 func goodsReceiptLookupErr(err error) error {
@@ -293,6 +364,7 @@ func rowToGoodsReceipt(row db.PurchaseGoodsReceipt) (*goodsreceipt.GoodsReceipt,
 		Status: goodsreceipt.Status(row.Status), FailedAt: pgconv.TimeFromPg(row.FailedAt), RequestedAt: pgconv.TimeFromPg(row.RequestedAt),
 		Failure:   goodsreceipt.Failure{Code: goodsreceipt.FailureCode(row.FailureCode), LineNo: int(row.FailureLineNo), Field: row.FailureField, FieldCode: row.FailureFieldCode},
 		CreatedBy: membership.ID(pgconv.UUIDFromPg(row.CreatedByMembershipID).String()),
+		Cancel:    rowToCancellation(row),
 	}), nil
 }
 

@@ -253,6 +253,7 @@ type GoodsReceipt struct {
 	version     int64
 	createdAt   time.Time
 	createdBy   membership.ID
+	cancel      Cancellation
 	events      []Event
 }
 
@@ -479,6 +480,9 @@ func (g *GoodsReceipt) Resend(now time.Time) error {
 // ApplyBilling takes quantities of lines into a bill. A bill takes at most what was received and not
 // yet billed ([ErrOverBilled]); the receipt moves to part_billed or billed.
 func (g *GoodsReceipt) ApplyBilling(qs []BillQty, now time.Time) error {
+	if g.status != StatusReceived {
+		return fmt.Errorf("%w: it is %s", ErrNotReceived, g.status)
+	}
 	next := append([]Line(nil), g.lines...)
 	for _, q := range qs {
 		if q.LineNo < 1 || q.LineNo > len(next) || q.Qty <= 0 {
@@ -521,13 +525,14 @@ type Snapshot struct {
 	Version         int64
 	CreatedAt       time.Time
 	CreatedBy       membership.ID
+	Cancel          Cancellation
 }
 
 // UnmarshalFromDB rehydrates without validating or emitting events.
 func UnmarshalFromDB(s Snapshot) *GoodsReceipt {
 	return &GoodsReceipt{id: s.ID, tenantID: s.TenantID, numberSeq: s.NumberSeq, supplierID: s.SupplierID,
 		purchaseOrderID: s.PurchaseOrderID, supplierRef: s.SupplierRef, receivedOn: s.ReceivedOn, billing: s.Billing,
-		status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, notes: s.Notes, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy}
+		status: s.Status, failure: s.Failure, failedAt: s.FailedAt, requestedAt: s.RequestedAt, notes: s.Notes, lines: s.Lines, version: s.Version, createdAt: s.CreatedAt, createdBy: s.CreatedBy, cancel: s.Cancel}
 }
 
 // ID returns the primary key.
@@ -560,7 +565,7 @@ func (g *GoodsReceipt) LineKeys() []string {
 // ReceivedOn returns the date the goods arrived.
 func (g *GoodsReceipt) ReceivedOn() time.Time { return g.receivedOn }
 
-// Status returns where the receipt stands: pending, received or failed.
+// Status returns where the receipt stands: pending, received, failed, cancelling or cancelled.
 func (g *GoodsReceipt) Status() Status { return g.status }
 
 // Failure returns why the receipt failed; the zero Failure unless it did.

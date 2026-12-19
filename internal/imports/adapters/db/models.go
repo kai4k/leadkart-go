@@ -1864,14 +1864,25 @@ type PurchaseGoodsReceipt struct {
 	Version               int64
 	CreatedAt             pgtype.Timestamptz
 	CreatedByMembershipID pgtype.UUID
-	// pending (Inventory has not answered) | received | failed; saga of design X4E §3.
-	Status           string
-	FailureCode      string
-	FailureLineNo    int32
-	FailureField     string
-	FailureFieldCode string
-	FailedAt         pgtype.Timestamptz
-	RequestedAt      pgtype.Timestamptz
+	// pending (Inventory has not answered) | received | failed | cancelling (a step has not answered) | cancelled.
+	Status                        string
+	FailureCode                   string
+	FailureLineNo                 int32
+	FailureField                  string
+	FailureFieldCode              string
+	FailedAt                      pgtype.Timestamptz
+	RequestedAt                   pgtype.Timestamptz
+	CancelReason                  string
+	CancelRequestedAt             pgtype.Timestamptz
+	CancelRequestedByMembershipID pgtype.UUID
+	CancelAttemptID               pgtype.UUID
+	CancelStep                    *string
+	CancelMaterialsOut            bool
+	CancelFailureCode             string
+	CancelFailureBatchID          pgtype.UUID
+	CancelFailureBatchNumber      string
+	CancelFailureShortQty         int64
+	CancelledAt                   pgtype.Timestamptz
 }
 
 type PurchaseGoodsReceiptKey struct {

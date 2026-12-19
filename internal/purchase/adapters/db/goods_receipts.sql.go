@@ -14,7 +14,10 @@ import (
 const getGoodsReceiptByID = `-- name: GetGoodsReceiptByID :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at
 FROM   purchase.goods_receipts
 WHERE  id = $1
 `
@@ -43,6 +46,17 @@ func (q *Queries) GetGoodsReceiptByID(ctx context.Context, id pgtype.UUID) (Purc
 		&i.FailureFieldCode,
 		&i.FailedAt,
 		&i.RequestedAt,
+		&i.CancelReason,
+		&i.CancelRequestedAt,
+		&i.CancelRequestedByMembershipID,
+		&i.CancelAttemptID,
+		&i.CancelStep,
+		&i.CancelMaterialsOut,
+		&i.CancelFailureCode,
+		&i.CancelFailureBatchID,
+		&i.CancelFailureBatchNumber,
+		&i.CancelFailureShortQty,
+		&i.CancelledAt,
 	)
 	return i, err
 }
@@ -50,7 +64,10 @@ func (q *Queries) GetGoodsReceiptByID(ctx context.Context, id pgtype.UUID) (Purc
 const getGoodsReceiptByIDForUpdate = `-- name: GetGoodsReceiptByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at
 FROM   purchase.goods_receipts
 WHERE  id = $1
 FOR UPDATE
@@ -80,6 +97,17 @@ func (q *Queries) GetGoodsReceiptByIDForUpdate(ctx context.Context, id pgtype.UU
 		&i.FailureFieldCode,
 		&i.FailedAt,
 		&i.RequestedAt,
+		&i.CancelReason,
+		&i.CancelRequestedAt,
+		&i.CancelRequestedByMembershipID,
+		&i.CancelAttemptID,
+		&i.CancelStep,
+		&i.CancelMaterialsOut,
+		&i.CancelFailureCode,
+		&i.CancelFailureBatchID,
+		&i.CancelFailureBatchNumber,
+		&i.CancelFailureShortQty,
+		&i.CancelledAt,
 	)
 	return i, err
 }
@@ -101,7 +129,7 @@ type GoodsReceiptKeyBookedByParams struct {
 	LineKeys   []string
 }
 
-// Only a live key books a delivery: a failed receipt released its keys (released_at).
+// Only a live key books a delivery: a failed or cancelled receipt released its keys (released_at).
 // The receipt that already booked one of the delivered lines of the supplier's challan (the live-key index range).
 func (q *Queries) GoodsReceiptKeyBookedBy(ctx context.Context, arg GoodsReceiptKeyBookedByParams) (int64, error) {
 	row := q.db.QueryRow(ctx, goodsReceiptKeyBookedBy,
@@ -206,7 +234,10 @@ func (q *Queries) InsertGoodsReceiptKey(ctx context.Context, arg InsertGoodsRece
 const latestGoodsReceiptWithBatch = `-- name: LatestGoodsReceiptWithBatch :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
-       failure_field_code, failed_at, requested_at
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at
 FROM   purchase.goods_receipts
 WHERE  tenant_id = $1
 AND    status = 'received'
@@ -248,6 +279,17 @@ func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoo
 		&i.FailureFieldCode,
 		&i.FailedAt,
 		&i.RequestedAt,
+		&i.CancelReason,
+		&i.CancelRequestedAt,
+		&i.CancelRequestedByMembershipID,
+		&i.CancelAttemptID,
+		&i.CancelStep,
+		&i.CancelMaterialsOut,
+		&i.CancelFailureCode,
+		&i.CancelFailureBatchID,
+		&i.CancelFailureBatchNumber,
+		&i.CancelFailureShortQty,
+		&i.CancelledAt,
 	)
 	return i, err
 }
@@ -738,7 +780,7 @@ type ReleaseGoodsReceiptKeysParams struct {
 	ReleasedAt     pgtype.Timestamptz
 }
 
-// A failed receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
+// A failed or cancelled receipt releases the delivery it booked, so it can be posted again; the guard rows are kept.
 func (q *Queries) ReleaseGoodsReceiptKeys(ctx context.Context, arg ReleaseGoodsReceiptKeysParams) error {
 	_, err := q.db.Exec(ctx, releaseGoodsReceiptKeys, arg.TenantID, arg.GoodsReceiptID, arg.ReleasedAt)
 	return err
@@ -746,25 +788,40 @@ func (q *Queries) ReleaseGoodsReceiptKeys(ctx context.Context, arg ReleaseGoodsR
 
 const updateGoodsReceipt = `-- name: UpdateGoodsReceipt :exec
 UPDATE purchase.goods_receipts SET billing = $2, lines = $3, version = $4, status = $5, failure_code = $6,
-       failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11
+       failure_line_no = $7, failure_field = $8, failure_field_code = $9, failed_at = $10, requested_at = $11,
+       cancel_reason = $12, cancel_requested_at = $13, cancel_requested_by_membership_id = $14, cancel_attempt_id = $15,
+       cancel_step = $16, cancel_materials_out = $17, cancel_failure_code = $18, cancel_failure_batch_id = $19,
+       cancel_failure_batch_number = $20, cancel_failure_short_qty = $21, cancelled_at = $22
 WHERE id = $1
 `
 
 type UpdateGoodsReceiptParams struct {
-	ID               pgtype.UUID
-	Billing          string
-	Lines            []byte
-	Version          int64
-	Status           string
-	FailureCode      string
-	FailureLineNo    int32
-	FailureField     string
-	FailureFieldCode string
-	FailedAt         pgtype.Timestamptz
-	RequestedAt      pgtype.Timestamptz
+	ID                            pgtype.UUID
+	Billing                       string
+	Lines                         []byte
+	Version                       int64
+	Status                        string
+	FailureCode                   string
+	FailureLineNo                 int32
+	FailureField                  string
+	FailureFieldCode              string
+	FailedAt                      pgtype.Timestamptz
+	RequestedAt                   pgtype.Timestamptz
+	CancelReason                  string
+	CancelRequestedAt             pgtype.Timestamptz
+	CancelRequestedByMembershipID pgtype.UUID
+	CancelAttemptID               pgtype.UUID
+	CancelStep                    *string
+	CancelMaterialsOut            bool
+	CancelFailureCode             string
+	CancelFailureBatchID          pgtype.UUID
+	CancelFailureBatchNumber      string
+	CancelFailureShortQty         int64
+	CancelledAt                   pgtype.Timestamptz
 }
 
-// What moves after a receipt is posted: the billing progress, and the saga (status, failure, the request time) with
+// What moves after a receipt is posted: the billing progress, and the posting and cancellation sagas (status,
+// failure, the request time, the cancel_* attempt) with
 // the batches Inventory attached to the lines. The received facts of a receipt are never rewritten.
 func (q *Queries) UpdateGoodsReceipt(ctx context.Context, arg UpdateGoodsReceiptParams) error {
 	_, err := q.db.Exec(ctx, updateGoodsReceipt,
@@ -779,6 +836,17 @@ func (q *Queries) UpdateGoodsReceipt(ctx context.Context, arg UpdateGoodsReceipt
 		arg.FailureFieldCode,
 		arg.FailedAt,
 		arg.RequestedAt,
+		arg.CancelReason,
+		arg.CancelRequestedAt,
+		arg.CancelRequestedByMembershipID,
+		arg.CancelAttemptID,
+		arg.CancelStep,
+		arg.CancelMaterialsOut,
+		arg.CancelFailureCode,
+		arg.CancelFailureBatchID,
+		arg.CancelFailureBatchNumber,
+		arg.CancelFailureShortQty,
+		arg.CancelledAt,
 	)
 	return err
 }

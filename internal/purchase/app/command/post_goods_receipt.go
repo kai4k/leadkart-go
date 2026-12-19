@@ -67,6 +67,7 @@ type PostGoodsReceiptResult struct {
 // and moves its packing material now. Rejected units never enter stock.
 type PostGoodsReceiptHandler struct {
 	uow       pg.TenantUnitOfWork
+	lock      MaterialLocker
 	receipts  goodsreceipt.Repository
 	orders    purchaseorder.Repository
 	suppliers supplier.Repository
@@ -82,14 +83,14 @@ type PostGoodsReceiptHandler struct {
 
 // NewPostGoodsReceiptHandler wires the handler; the judge, the tolerances (the over-receipt allowance) and both ID
 // factories are required, now is required.
-func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductFinder, judge ReceiptAssessor, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
+func NewPostGoodsReceiptHandler(uow pg.TenantUnitOfWork, lock MaterialLocker, receipts goodsreceipt.Repository, orders purchaseorder.Repository, suppliers supplier.Repository, materials material.Repository, products ProductFinder, judge ReceiptAssessor, numbers docnumber.Allocator, limits TolerancesReader, now func() time.Time, newID func() goodsreceipt.ID, newMoveID func() string) PostGoodsReceiptHandler {
 	if newID == nil || newMoveID == nil || limits == nil || judge == nil {
 		panic("command: NewPostGoodsReceiptHandler judge, tolerances and ID factories required")
 	}
 	if now == nil {
 		panic("purchase: now is required")
 	}
-	return PostGoodsReceiptHandler{uow: uow, receipts: receipts, orders: orders, suppliers: suppliers, materials: materials, judge: judge,
+	return PostGoodsReceiptHandler{uow: uow, lock: lock, receipts: receipts, orders: orders, suppliers: suppliers, materials: materials, judge: judge,
 		stamper: itemStamper{products: products, materials: materials}, numbers: numbers, limits: limits, now: now, newID: newID, newMoveID: newMoveID}
 }
 
@@ -118,6 +119,12 @@ func (h PostGoodsReceiptHandler) Handle(ctx context.Context, cmd PostGoodsReceip
 	}
 	var out PostGoodsReceiptResult
 	err = h.uow.WithinTenantTx(ctx, cmd.TenantID.String(), func(ctx context.Context) error {
+		// the company's packing-material lock is the transaction's first lock ([MaterialLocker])
+		if slices.ContainsFunc(cmd.Lines, func(l ReceiptLine) bool { return l.Kind == goodsreceipt.LineMaterial }) {
+			if err := h.lock.LockMaterials(ctx, cmd.TenantID); err != nil {
+				return err
+			}
+		}
 		// the duplicate guard answers before the order is locked: the same delivery booked by the purchase
 		// team and the godown is refused with the receipt that booked it (the keys' primary key on insert
 		// stays the final guard)

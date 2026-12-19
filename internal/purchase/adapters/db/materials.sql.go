@@ -330,6 +330,40 @@ func (q *Queries) ListMaterialsPage(ctx context.Context, arg ListMaterialsPagePa
 	return items, nil
 }
 
+const lockMaterials = `-- name: LockMaterials :exec
+SELECT pg_advisory_xact_lock(hashtextextended('purchase.materials:' || $1::uuid::text, 0))
+`
+
+// A transaction-scoped advisory lock on the company's packing-material stock, held to the end of the transaction, in
+// its own key namespace ('purchase.materials:').
+func (q *Queries) LockMaterials(ctx context.Context, tenantID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockMaterials, tenantID)
+	return err
+}
+
+const materialLockHeld = `-- name: MaterialLockHeld :one
+SELECT EXISTS (
+    SELECT 1
+    FROM   pg_catalog.pg_locks l
+    WHERE  l.locktype = 'advisory'
+    AND    l.pid      = pg_backend_pid()
+    AND    l.database = (SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = current_database())
+    AND    l.granted
+    AND    l.objsubid = 1
+    AND    ((l.classid::bigint << 32) | l.objid::bigint)
+           = hashtextextended('purchase.materials:' || $1::uuid::text, 0)
+)::boolean AS held
+`
+
+// Whether THIS transaction holds the company's packing-material lock (LockMaterials' key): a granted advisory lock of
+// this backend whose 64-bit key (classid high, objid low, objsubid 1) is the same hash.
+func (q *Queries) MaterialLockHeld(ctx context.Context, tenantID pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, materialLockHeld, tenantID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const updateMaterial = `-- name: UpdateMaterial :exec
 UPDATE purchase.materials SET
     name = $2, name_key = $3, unit = $4, hsn = $5, gst_rate_bps = $6, reorder_level = $7,
