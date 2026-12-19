@@ -101,3 +101,12 @@ func (g *GateFacts) chequeShare(ctx context.Context, tid tenant.ID, id order.ID)
 	}
 	return total, nil
 }
+
+// DispatchMet judges the company's dispatch rule on the order's money, for the step that lets goods leave.
+func (g *GateFacts) DispatchMet(ctx context.Context, tid tenant.ID, o *order.Order) (bool, error) {
+	f, err := g.GateFacts(ctx, tid, o)
+	if err != nil {
+		return false, err
+	}
+	return f.DispatchGate().Met, nil
+}

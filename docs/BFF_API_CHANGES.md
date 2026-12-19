@@ -190,6 +190,10 @@ A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 4
 
 - **Order read: the advance and the dispatch gate** (`GET /orders/orders/{id}` and the order write answers; not the list). `advance { mode, required_paise, paid_paise, met, waived }` once the order has left `quotation_draft` (absent on an order cancelled before confirm). `dispatch_gate { rule, met, needed_paise, counted_paise, cheques_in_hand_paise }` once the order is invoiced and not cancelled. The web shows `met` and computes neither. `payment.dispatch_gate` and `payment.cheque_in_hand_meets_gate` now report `in_use: true`.
 
+### The dispatch gate (W1 sales rules)
+
+A company's `payment.dispatch_gate` is now enforced. When a consignment note is dispatched for an invoiced order and the rule is not met, the attempt fails like any other refusal: the note becomes `dispatch_failed` with `dispatch_failure.code = "payment_gate_not_met"` and the order stays `invoiced`. `advance_met` (default) asks the order's advance (a waived advance passes); `full_payment` asks that the invoice owes nothing; `none` asks nothing. With `payment.cheque_in_hand_meets_gate`, the order's share of uncleared cheques counts. Receive the money, then dispatch the note again. The order read's `dispatch_gate` says beforehand whether it is met and by how much it is short.
+
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 
 Owner decision 2026-11-23: nothing is deleted. People are active or inactive; companies are pending, active or suspended. Privacy erasure is deferred (decide before about May 2027 or the first customer outside India). The routes below no longer exist: a call answers 404. Deactivate, reactivate, global suspension, suspend and activate are unchanged.

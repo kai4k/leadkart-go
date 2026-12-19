@@ -157,7 +157,7 @@ func TestOrderFulfilmentLifecycle(t *testing.T) {
 	// The goods leave: the saga's start and confirm handlers → dispatched.
 	dispatchRequests := dispatchrequesttest.NewFakeRepository()
 	attempt := dispatchrequest.ID(uuid.NewString())
-	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.StartDispatchCommand{
+	require.NoError(t, command.NewStartDispatchHandler(uow, orders, dispatchRequests, &fakeGateFacts{}, enq, now).Handle(ctx, command.StartDispatchCommand{
 		TenantID: tid, AttemptID: attempt, OrderID: orderID, ConsignmentNoteID: noteID, RequestedBy: actor,
 	}))
 	require.NoError(t, command.NewConfirmDispatchHandler(uow, orders, dispatchRequests, enq, now).Handle(ctx, command.ConfirmDispatchCommand{TenantID: tid, AttemptID: attempt}))

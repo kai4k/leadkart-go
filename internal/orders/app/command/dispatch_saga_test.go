@@ -25,16 +25,17 @@ type sagaWorld struct {
 	orders   *ordertest.FakeRepository
 	requests *dispatchrequesttest.FakeRepository
 	enq      *fakeEnqueuer
+	gate     *fakeGateFacts
 }
 
 func newSagaWorld(t *testing.T) *sagaWorld {
 	t.Helper()
 	return &sagaWorld{t: t, tid: tenant.ID(uuid.NewString()), actor: membership.ID(uuid.NewString()),
-		orders: ordertest.NewFakeRepository(), requests: dispatchrequesttest.NewFakeRepository(), enq: &fakeEnqueuer{}}
+		orders: ordertest.NewFakeRepository(), requests: dispatchrequesttest.NewFakeRepository(), enq: &fakeEnqueuer{}, gate: &fakeGateFacts{}}
 }
 
 func (w *sagaWorld) start() command.StartDispatchHandler {
-	return command.NewStartDispatchHandler(fakeUoW{}, w.orders, w.requests, w.enq, now)
+	return command.NewStartDispatchHandler(fakeUoW{}, w.orders, w.requests, w.gate, w.enq, now)
 }
 func (w *sagaWorld) confirm() command.ConfirmDispatchHandler {
 	return command.NewConfirmDispatchHandler(fakeUoW{}, w.orders, w.requests, w.enq, now)

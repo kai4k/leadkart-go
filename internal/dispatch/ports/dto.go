@@ -56,7 +56,7 @@ type PendingRepackDto struct {
 
 // DispatchFailureDto is why the last dispatch attempt failed: the code of the refusing module (one of
 // order_not_invoiced, order_not_dispatchable, order_stock_mismatch, order_stock_not_held,
-// order_stock_expired) and when.
+// order_stock_expired, payment_gate_not_met) and when.
 type DispatchFailureDto struct {
 	Code     string    `json:"code"`
 	FailedAt time.Time `json:"failed_at"`

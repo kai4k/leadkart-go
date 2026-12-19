@@ -235,7 +235,7 @@ func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
 	ledger, enq, attempt := dispatchrequesttest.NewFakeRepository(), &sagaEnqueuer{}, dispatchrequest.ID(uuid.NewString())
-	require.NoError(t, command.NewStartDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.StartDispatchCommand{
+	require.NoError(t, command.NewStartDispatchHandler(fakeUoW{}, f.orders, ledger, noGate{}, enq, now).Handle(t.Context(), command.StartDispatchCommand{
 		TenantID: f.tenantID, AttemptID: attempt, OrderID: f.orderID, ConsignmentNoteID: noteID, RequestedBy: f.actor,
 	}))
 	require.NoError(t, command.NewConfirmDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: f.tenantID, AttemptID: attempt}))

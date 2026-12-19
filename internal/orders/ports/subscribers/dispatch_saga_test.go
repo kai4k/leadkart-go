@@ -58,7 +58,7 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 	o1 := invoicedOrder(t, orders, tenant.ID(tid.String()), membership.ID(actor.String()))
 	o2 := invoicedOrder(t, orders, tenant.ID(tid.String()), membership.ID(actor.String()))
 	sub := subscribers.NewDispatchSagaSubscriber(
-		command.NewStartDispatchHandler(fakeUoW{}, orders, ledger, enq, now),
+		command.NewStartDispatchHandler(fakeUoW{}, orders, ledger, noGate{}, enq, now),
 		command.NewConfirmDispatchHandler(fakeUoW{}, orders, ledger, enq, now),
 		command.NewReverseDispatchHandler(fakeUoW{}, orders, ledger, enq, now))
 
@@ -115,4 +115,11 @@ func TestDispatchSagaSubscriber_MapsEachEventToItsCommand(t *testing.T) {
 	})
 	require.ErrorIs(t, err, dispatchrequest.ErrInvalid)
 	require.True(t, messaging.IsNonRetryable(err), "retrying cannot make the code known: straight to the dead letter")
+}
+
+// noGate is a company whose dispatch rule holds no goods.
+type noGate struct{}
+
+func (noGate) DispatchMet(context.Context, tenant.ID, *order.Order) (bool, error) {
+	return true, nil
 }

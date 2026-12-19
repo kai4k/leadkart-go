@@ -18056,7 +18056,7 @@ components:
           description: 'Present only while the note is `dispatch_failed`: why the last attempt was refused; cleared by the next attempt'
           required: [code, failed_at]
           properties:
-            code:      { type: string, enum: [order_not_invoiced, order_not_dispatchable, order_stock_not_held, order_stock_mismatch, order_stock_expired], description: 'Orders refuses the first two, Inventory the other three; a closed list' }
+            code:      { type: string, enum: [order_not_invoiced, order_not_dispatchable, order_stock_not_held, order_stock_mismatch, order_stock_expired, payment_gate_not_met], description: 'Orders refuses order_not_invoiced, order_not_dispatchable and payment_gate_not_met (the company dispatch rule asks money the order has not received), Inventory the three stock codes; a closed list' }
             failed_at: { type: string, format: date-time }
         packed_at:                { type: string, format: date-time, description: 'The pack of the order this note serves (apply credit plan 2 T8)' }
         withdrawn_at:             { type: string, format: date-time, description: 'When the order went back to quotation and withdrew the note; present only while `withdrawn`' }

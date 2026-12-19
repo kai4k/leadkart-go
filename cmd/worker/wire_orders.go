@@ -70,7 +70,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersDispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
 	ordersDispatchOutbox := ordersadapters.NewOutboxEnqueuer()
 	ordersDispatchSagaSub := orderssubscribers.NewDispatchSagaSubscriber(
-		orderscommand.NewStartDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now),
+		orderscommand.NewStartDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersadapters.NewGateFacts(pool, tx), ordersDispatchOutbox, time.Now),
 		orderscommand.NewConfirmDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now),
 		orderscommand.NewReverseDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now))
 	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
