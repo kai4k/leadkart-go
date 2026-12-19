@@ -141,11 +141,13 @@ func handleListPermissionRequests(log *slog.Logger, a app.Application) http.Hand
 		var approver command.ListDecidablePermissionRequestsQuery
 		var cursor pagination.Cursor
 		var pageSize int
-		sort := "created:desc" // the requester's own history has one order
+		var sort string
 		if role == "approver" {
 			approver, sort, ok = parseApproverQueue(w, r, tid.String())
 		} else {
-			cursor, pageSize, ok = parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tid))
+			if sort, ok = parseRequesterSort(w, r); ok {
+				cursor, pageSize, ok = parsePaginationParams(w, r, pagination.BindTenant(pagination.ListIdentityMyPermissionRequests, tid))
+			}
 		}
 		if !ok {
 			return

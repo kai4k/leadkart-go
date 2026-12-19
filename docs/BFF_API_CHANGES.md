@@ -1819,7 +1819,7 @@ OpenAPI is the contract; this is what the web must do:
 - **`GET /permission-requests?role=approver` is on the shared list grammar** (key `identity.permission_requests`). **The default order is now oldest first** (`sort=created:asc`); `created:desc` is offered. The answer carries `sort` (both roles).
 - **Filters** (approver only): `requester` (membership ids, repeatable, at most 25), `created_from`, `created_to` (business days, `to` inclusive). Refusals: `400 invalid_sort`, `invalid_filter`, `invalid_created_from`, `invalid_created_to`, `invalid_created_range`, `invalid_cursor`. A requester outside what the caller may decide answers an empty page.
 - A cursor belongs to its sort; a cursor issued before this change is refused. **Keep asking while `has_more` is true**: a page may be short or empty.
-- `role=requester` is unchanged: newest first, `sort: "created:desc"`, no filters.
+- `role=requester`: newest first, `sort: "created:desc"`, no filters. `sort` is now read: `created:asc` is `400 sort_not_offered` and an unknown value `400 invalid_sort` (before, both were ignored).
 
 ## 5bt. Activity: filter by module and by record (branch `feat/w3-lists-5-e`, 2026-12-19; W3 lists plan 5, E2)
 

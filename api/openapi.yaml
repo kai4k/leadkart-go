@@ -3706,12 +3706,14 @@ paths:
         - name: sort
           in: query
           required: false
-          description: Approver queue only. The requester's history takes no sort.
+          description: The approver queue sorts either way; the requester's history is newest first only.
           schema:
             allOf:
               - $ref: '#/components/schemas/ListSort'
               - enum: ['created:asc', 'created:desc']
             default: 'created:asc'
+          x-view-sorts:
+            requester: ['created:desc']
         - { name: requester,    in: query, required: false, description: 'Approver queue only; membership ids.', schema: { type: array, maxItems: 25, items: { type: string, format: uuid } }, style: form, explode: true }
         - { name: created_from, in: query, required: false, description: 'Approver queue only; a business day.', schema: { type: string, format: date } }
         - { name: created_to,   in: query, required: false, description: 'Approver queue only; a business day, inclusive.', schema: { type: string, format: date } }

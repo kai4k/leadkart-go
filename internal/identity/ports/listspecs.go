@@ -16,7 +16,10 @@ func ListSpecs() []*listquery.ListSpec {
 	return []*listquery.ListSpec{permissionRequestsSpec, activitySpec}
 }
 
-const permReqRequesterFilter = "requester"
+const (
+	permReqRequesterFilter = "requester"
+	permReqRequesterView   = "requester" // ?role=requester
+)
 
 var permissionRequestsSpec = &listquery.ListSpec{
 	Key:   pagination.ListIdentityPermissionRequests,
@@ -25,8 +28,10 @@ var permissionRequestsSpec = &listquery.ListSpec{
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Asc}, Kind: pagination.ValueTime},
 		{Sort: listquery.Sort{Key: "created", Dir: listquery.Desc}, Kind: pagination.ValueTime},
 	},
-	Filters:  []string{permReqRequesterFilter, "created_from", "created_to"},
-	PageKeys: []string{permReqRequesterFilter},
+	// the requester's history is its own statement, newest first only
+	ViewSorts: map[string][]string{permReqRequesterView: {"created:desc"}},
+	Filters:   []string{permReqRequesterFilter, "created_from", "created_to"},
+	PageKeys:  []string{permReqRequesterFilter},
 }
 
 const (

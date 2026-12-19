@@ -107,3 +107,24 @@ func TestE2E_Tasks_FiltersAndSorts(t *testing.T) {
 	}
 	refused("sort=created:desc&cursor="+page.NextCursor, "invalid_cursor")
 }
+
+// W3 lists plan 5, E6: every view of the task list is a filter of one statement, so each answers
+// every sort.
+func TestE2E_Tasks_ViewSorts(t *testing.T) {
+	f := newE2EFixture(t)
+	owner := f.registerAndLogin(t, "taskviews")
+	me := owner.MembershipID
+	views := []string{
+		"", "assignee=" + me, "team=" + me, "lead_id=" + me, "batch_id=" + me, "open=true", "state=completed",
+	}
+	for _, spec := range tasksports.ListSpecs() {
+		for _, view := range views {
+			for _, s := range spec.Sorts {
+				path := "/api/v1/tasks/work-items?sort=" + s.Sort.String() + "&" + view
+				if r := f.authedJSON(t, http.MethodGet, path, owner.AccessToken, nil); r.status != http.StatusOK {
+					t.Errorf("%s: %d %s, want 200", path, r.status, r.body)
+				}
+			}
+		}
+	}
+}

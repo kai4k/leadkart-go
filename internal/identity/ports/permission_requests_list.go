@@ -46,3 +46,13 @@ func parseApproverQueue(w http.ResponseWriter, r *http.Request, tid string) (com
 	}
 	return out, opt.Sort.String(), true
 }
+
+// parseRequesterSort reads the sort of the requester's own history. It answers the 400 itself and
+// returns false.
+func parseRequesterSort(w http.ResponseWriter, r *http.Request) (string, bool) {
+	opt, err := permissionRequestsSpec.ParseSortQueryFor(permReqRequesterView, r.URL.Query())
+	if httpanswer.ListQueryProblem(w, err) {
+		return "", false
+	}
+	return opt.Sort.String(), true
+}
