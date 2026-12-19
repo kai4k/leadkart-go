@@ -118,13 +118,15 @@ type answerKey struct {
 
 // answerTypes is the reply event of every (kind, outcome).
 var answerTypes = map[answerKey]func([]byte) (integrationevents.Event, error){
-	{stockrequest.KindOrderShipment, stockrequest.OutcomeDone}:      decodeAnswer[integrationevents.OrderStockShippedV1],
-	{stockrequest.KindOrderShipment, stockrequest.OutcomeRefused}:   decodeAnswer[integrationevents.OrderStockShipRefusedV1],
-	{stockrequest.KindPurchaseReceipt, stockrequest.OutcomeDone}:    decodeAnswer[integrationevents.PurchasedStockReceivedV1],
-	{stockrequest.KindPurchaseReceipt, stockrequest.OutcomeRefused}: decodeAnswer[integrationevents.PurchasedStockRefusedV1],
-	{stockrequest.KindMakerReturn, stockrequest.OutcomeDone}:        decodeAnswer[integrationevents.StockReturnedToMakerV1],
-	{stockrequest.KindMakerReturn, stockrequest.OutcomeRefused}:     decodeAnswer[integrationevents.StockReturnRefusedV1],
-	{stockrequest.KindOrderRelease, stockrequest.OutcomeDone}:       decodeAnswer[integrationevents.OrderStockReleasedV1],
+	{stockrequest.KindOrderShipment, stockrequest.OutcomeDone}:       decodeAnswer[integrationevents.OrderStockShippedV1],
+	{stockrequest.KindOrderShipment, stockrequest.OutcomeRefused}:    decodeAnswer[integrationevents.OrderStockShipRefusedV1],
+	{stockrequest.KindPurchaseReceipt, stockrequest.OutcomeDone}:     decodeAnswer[integrationevents.PurchasedStockReceivedV1],
+	{stockrequest.KindPurchaseReceipt, stockrequest.OutcomeRefused}:  decodeAnswer[integrationevents.PurchasedStockRefusedV1],
+	{stockrequest.KindMakerReturn, stockrequest.OutcomeDone}:         decodeAnswer[integrationevents.StockReturnedToMakerV1],
+	{stockrequest.KindMakerReturn, stockrequest.OutcomeRefused}:      decodeAnswer[integrationevents.StockReturnRefusedV1],
+	{stockrequest.KindOrderRelease, stockrequest.OutcomeDone}:        decodeAnswer[integrationevents.OrderStockReleasedV1],
+	{stockrequest.KindOrderReservation, stockrequest.OutcomeDone}:    decodeAnswer[integrationevents.OrderStockReservedV1],
+	{stockrequest.KindOrderReservation, stockrequest.OutcomeRefused}: decodeAnswer[integrationevents.StockReservationFailedV1],
 }
 
 func decodeAnswer[E integrationevents.Event](raw []byte) (integrationevents.Event, error) {

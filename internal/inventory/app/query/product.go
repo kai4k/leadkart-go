@@ -275,5 +275,6 @@ func labelled(v ProductView, w batch.SaleWindow) ProductView {
 // scheduleRequired reports whether the company requires a drug schedule on every product: only
 // then is a missing schedule a gap.
 func scheduleRequired(w batch.SaleWindow) bool {
+	// policy-reads: drug_schedule.mode
 	return w.Policy.DrugSchedule.Mode == commercepolicy.DrugScheduleRequired
 }

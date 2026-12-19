@@ -20,6 +20,8 @@ import (
 type OrderListFilter struct {
 	// State is an exact order state ("" = every state). The port validates it.
 	State string
+	// StockShort limits the list to orders whose stock Inventory could not hold.
+	StockShort bool
 	// CustomerLeadID is the canonical id of the customer lead ("" = every customer).
 	CustomerLeadID string
 	// Customer is a starts-with, case-insensitive match on the customer's contact name ("" = every

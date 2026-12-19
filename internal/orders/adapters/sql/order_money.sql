@@ -60,30 +60,31 @@ WHERE  a.tenant_id = sqlc.arg('tenant_id')
 AND    a.order_id  = sqlc.arg('order_id')
 AND    k.state IN ('in_hand', 'deposited');
 
--- name: IsReceiptTokenLive :one
--- Whether a token receipt still pays its order's token, as a confirm reads it under the customer's money lock: not
--- cancelled and still earmarked to the order (pending: taken by the order, its hold on its way; held; or applied). A
--- probe of the receipt's key.
-SELECT EXISTS (SELECT 1
-               FROM   orders.receipts r
-               WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('receipt_id')
-               AND    r.cancelled_at IS NULL AND r.earmark IN ('pending', 'held', 'applied'))::boolean AS live;
+-- name: ReceiptTokenLivePaise :one
+-- What a token receipt still pays of its order's token, as a confirm reads it under the customer's money lock: its
+-- amount while it is not cancelled and still earmarked to the order (pending: taken by the order, its hold on its way;
+-- held; or applied), else 0. A probe of the receipt's key.
+SELECT COALESCE((SELECT r.amount_paise
+                 FROM   orders.receipts r
+                 WHERE  r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('receipt_id')
+                 AND    r.cancelled_at IS NULL AND r.earmark IN ('pending', 'held', 'applied')), 0)::bigint AS live_paise;
 
--- name: IsChequeTokenLive :one
--- Whether a cleared cheque line still pays its order's token, as a confirm reads it under the customer's money lock:
--- its full payment, with no cheque_return of the same cheque, order and presentation (the bounce after clearance). A
--- probe of the payment's key, then one of uq_orders_payments_cheque_order for that line (LIMIT 1: a lateral the planner
--- keeps per line, never a scan of the company's returns). False when the payment is not a cleared cheque line.
-SELECT EXISTS (SELECT 1
-               FROM   orders.payments p
-               LEFT   JOIN LATERAL (SELECT x.id
-                                    FROM   orders.payments x
-                                    WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
-                                    AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
-                                    LIMIT  1) r ON TRUE
-               WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('payment_id')
-               AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
-               AND    r.id IS NULL)::boolean AS live;
+-- name: ChequeTokenLivePaise :one
+-- What a cleared cheque line still pays of its order's token, as a confirm reads it under the customer's money lock:
+-- its full payment's amount while no cheque_return of the same cheque, order and presentation (the bounce after
+-- clearance) reverses it. A probe of the payment's key, then one of uq_orders_payments_cheque_order for that line
+-- (LIMIT 1: a lateral the planner keeps per line, never a scan of the company's returns). 0 when the payment is not a
+-- cleared cheque line.
+SELECT COALESCE((SELECT p.amount_paise
+                 FROM   orders.payments p
+                 LEFT   JOIN LATERAL (SELECT x.id
+                                      FROM   orders.payments x
+                                      WHERE  x.tenant_id = p.tenant_id AND x.cheque_id = p.cheque_id AND x.order_id = p.order_id
+                                      AND    x.kind = 'cheque_return' AND x.cheque_presentation = p.cheque_presentation
+                                      LIMIT  1) r ON TRUE
+                 WHERE  p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('payment_id')
+                 AND    p.kind = 'full' AND p.cheque_id IS NOT NULL
+                 AND    r.id IS NULL), 0)::bigint AS live_paise;
 
 -- name: IsPaymentReferenceTaken :one
 -- Whether a payment of the company has the reference already, compared as stored (a cancel's refund reads it before any
@@ -117,3 +118,14 @@ SELECT (SELECT COALESCE(SUM(p.amount_paise), 0)
                              LIMIT  1) r
         WHERE  o.tenant_id = sqlc.arg('tenant_id') AND o.id = sqlc.arg('order_id')
         AND    r.cancelled_at IS NULL)::uuid AS transfer_receipt_id;
+
+-- name: SumChequesInHandAllocatedToOrder :one
+-- The order's share of the cheques that have not cleared yet, in hand or deposited, as the dispatch gate counts it: the
+-- order's allocations through idx_orders_cheque_allocations_order, each one's cheque state by a sub-select on its key
+-- (cheques_pkey), not a join (see RefreshReceivable).
+SELECT COALESCE(SUM(a.amount_paise), 0)::bigint AS total_paise
+FROM   orders.cheque_allocations a
+WHERE  a.tenant_id = sqlc.arg('tenant_id')
+AND    a.order_id  = sqlc.arg('order_id')
+AND    (SELECT k.state FROM orders.cheques k
+        WHERE  k.tenant_id = a.tenant_id AND k.id = a.cheque_id) IN ('in_hand', 'deposited');

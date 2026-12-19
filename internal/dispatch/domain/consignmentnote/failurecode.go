@@ -22,6 +22,8 @@ const (
 	FailureOrderStockNotHeld FailureCode = "order_stock_not_held"
 	// FailureOrderStockExpired: a held batch is past its printed expiry.
 	FailureOrderStockExpired FailureCode = "order_stock_expired"
+	// FailurePaymentGateNotMet: the company's dispatch rule asks money the order has not received yet.
+	FailurePaymentGateNotMet FailureCode = "payment_gate_not_met"
 )
 
 // String returns the wire form.
@@ -32,7 +34,7 @@ func (c FailureCode) IsValid() bool { return slices.Contains(failureCodes, c) }
 
 var failureCodes = []FailureCode{
 	FailureOrderNotInvoiced, FailureOrderNotDispatchable, FailureOrderStockMismatch,
-	FailureOrderStockNotHeld, FailureOrderStockExpired,
+	FailureOrderStockNotHeld, FailureOrderStockExpired, FailurePaymentGateNotMet,
 }
 
 // FailureCodes is the closed list (a copy), for the contract test that compares it with Orders' refusal reasons.

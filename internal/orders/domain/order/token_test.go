@@ -51,7 +51,7 @@ func TestOrder_RecordTokenIsIdempotentOnItsRef(t *testing.T) {
 	confirmed, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
 	require.NoError(t, confirmed.RecordToken(chequeRef(), actor, at))
-	require.NoError(t, confirmed.Confirm(actor, at, ids.NewV7().String()))
+	require.NoError(t, confirmed.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}))
 	require.ErrorIs(t, confirmed.RecordToken(ref, actor, at), order.ErrNotAwaitingToken)
 
 	fresh, err := order.New(sampleNewInput(t))
@@ -93,7 +93,7 @@ func TestOrder_ReopenTokenOnlyForItsRef(t *testing.T) {
 
 	// the order took the token again and moved on: a late return of its ref leaves it where it is
 	require.NoError(t, o.RecordToken(ref, actor, at))
-	require.NoError(t, o.Confirm(actor, at, ids.NewV7().String()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}))
 	changed, err = o.ReopenToken(ref, actor, at)
 	require.NoError(t, err)
 	require.False(t, changed)

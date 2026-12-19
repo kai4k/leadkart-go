@@ -1,4 +1,4 @@
-# What the web BFF (leadkart-web) must handle after ADRs 0068 and 0069
+Asks Inventory again for a `short` order, or sends an unanswered (`awaiting`) request again. 200 with the order, `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order (after goods are received) and "Try again" on `stock.stalled`, then poll the order. |# What the web BFF (leadkart-web) must handle after ADRs 0068 and 0069
 
 Companion to [ADR 0068](adr/0068-authorization-hardening.md) and [ADR 0069](adr/0069-rank-hierarchy-and-grant-authority.md); it is the one list of every API change on branch `fix/identity-authz-and-bff-security` that the BFF or the web UI has to act on. Status: as built at the end of the final fix round (after fix round 13). The contract itself is `api/openapi.yaml` (regenerate the web types from it); local setup is [docs/LOCAL_BACKEND.md](LOCAL_BACKEND.md). Codes in the `status / code` column are the `error` field of the JSON body; switch on it, never on the message (messages are fixed strings and may change).
 
@@ -175,6 +175,58 @@ New module, new routes, all under `/api/v1/company/`. Nothing existing changed. 
 | `GET /company/gst-rates` (new) | The company's own list, in rate order, with `policy_version`; `?active=true` for the product picker. Needs `company_settings.read` OR `inventory.catalog.read` OR `inventory.catalog.manage`. | 200 | The picker source. An empty list means the company must add a rate first (product creation will be blocked until it has one, in a later round). |
 | `POST /company/gst-rates` (new) | Body `{rate_bps, label, confirmed_by, confirmed_on, reason}`: the company confirms each rate by name; LeadKart does not check it against the law. Needs `company_settings.tax.manage`. Moves the policy version. | 201 with the rate and `policy_version`; 422 `errors.rate_bps` (`required`, `out_of_range`), `errors.label` (`required`, `too_long`, `invalid_characters`, `duplicate`: the same rate under the same label, any case), `errors.confirmed_by`, `errors.confirmed_on` (`invalid_format`, `in_future`), `errors.reason` | Show who confirmed each rate and when. |
 | `PATCH /company/gst-rates/{rateId}` (new) | Edit `label`, `confirmed_by`, `confirmed_on` or `active`; a rate is deactivated, never deleted; its `rate_bps` never changes (add a new rate). `reason` required. An edit that changes nothing leaves the version. | 200 with the rate and `policy_version`; 404 `not_found`; 422 as above | Offer "deactivate", not "delete". |
+
+**`options[].in_use` (w1 sales rules).** Every option now carries `in_use` (bool, always present): `true` when the server reads the setting, `false` when nothing reads it yet. Hide or disable a `false` setting; do not offer a control that does nothing. `tax.annual_return_filed` is `false`. Switches turn `true` as their features ship, so read the flag, never a list in the web.
+
+**Defaults changed (w1 sales rules).** A company with nothing stored now reads `payment.advance_mode` `none` (was `any_amount`) and `credit.enabled` `true` (was `false`): credit sales, with the overdue hold on and no credit limit.
+
+**Confirm reads the company's advance.** `POST /orders/orders/{orderId}/confirm` now accepts an order at
+`quotation_approved` (no token) when no advance is due, which is the default (`payment.advance_mode=none`): show
+Confirm there. When the advance is short it answers 409 `advance_not_met` with `required_paise` and `paid_paise`.
+`credit_override_reason` (permission `orders.credit.override`) waives the advance and a credit hold with one reason.
+A token receipt (`POST /orders/receipts` with `order_id`) below the advance is 422 `validation_failed`,
+`errors.amount_paise=["below_advance"]`, with `required_paise`; nothing is written. `payment.advance_mode` and
+`payment.advance_value` now answer `in_use: true`.
+
+**A confirm can overtake a token.** With no advance due, Confirm from `quotation_approved` is not held back by a token
+receipt still `pending`. The order then refuses that token and the money stays on the customer's account (the receipt
+reads `earmark_reason: order_not_awaiting_token`). Nothing is lost; show it as money on account, not as a failure.
+
+**Credit write refusals (receipts, credit applications, advance refunds).** `detail` is now one fixed sentence per
+code and no longer carries internal text; switch on `error`, never on it. A duplicate receipt reference stays 409
+`payment_duplicate_reference` and now carries `errors.reference = ["duplicate"]`: mark the reference field.
+
+- **Order read: the advance and the dispatch gate** (`GET /orders/orders/{id}` and the order write answers; not the list). `advance { mode, required_paise, paid_paise, met, waived }` once the order has left `quotation_draft` (absent on an order cancelled before confirm). `dispatch_gate { rule, met, needed_paise, counted_paise, cheques_in_hand_paise }` once the order is invoiced and not cancelled. The web shows `met` and computes neither. `payment.dispatch_gate` and `payment.cheque_in_hand_meets_gate` now report `in_use: true`.
+
+### The dispatch gate (W1 sales rules)
+
+A company's `payment.dispatch_gate` is now enforced. When a consignment note is dispatched for an invoiced order and the rule is not met, the attempt fails like any other refusal: the note becomes `dispatch_failed` with `dispatch_failure.code = "payment_gate_not_met"` and the order stays `invoiced`. `advance_met` (default) asks the order's advance (a waived advance passes); `full_payment` asks that the invoice owes nothing; `none` asks nothing. With `payment.cheque_in_hand_meets_gate`, the order's share of uncleared cheques counts. Receive the money, then dispatch the note again. The order read's `dispatch_gate` says beforehand whether it is met and by how much it is short. Under `advance_met` the advance counts money paid on the invoice by any route (receipts, credit applied), not only the order's token, so `counted_paise` can exceed `advance.paid_paise`.
+
+### Credit sales and the advance (W1 sales rules)
+
+The flows a company can now run, all by the routes above:
+
+- **Credit, no advance** (the default): approve the quotation, confirm, pack, invoice. The invoice's receivable is the whole grand total.
+- **Advance first** (`any_amount`, `percent`, `fixed`): record a receipt with `order_id` of at least the advance, wait for the order to read `token_paid`, confirm. A smaller token receipt is 422 `below_advance`.
+- **Waived**: confirm with `credit_override_reason` (permission `orders.credit.override`); the order read then says `advance.waived: true` and `advance.met: true`.
+
+Confirm and receipt are safe to retry with the same `X-Command-Id`: the first answer comes back with `X-Idempotent-Replay: true`.
+
+### Stock held before pack (W1 sales rules)
+
+A confirmed order is now packed and invoiced only once Inventory holds its stock. Inventory answers a moment after confirm, so a pack sent straight after confirm can be refused.
+
+| Change | Detail | Web must do |
+|---|---|---|
+| `POST .../orders/{orderId}/pack`, `POST .../orders/{orderId}/invoice` | 409 `order_stock_not_held` while the stock is awaited or short. No invoice number is taken. | Offer Pack only when the order's stock state is `held`; on the 409 refetch the order. |
+| `POST .../orders/{orderId}/stock-reservations` (new, `orders.orders.manage`, `X-Command-Id`, no body) | Asks Inventory again for a `short` order. 200 with the order, now `awaiting`; 409 `order_stock_not_short` otherwise. | Offer "Retry stock" on a short order, after goods are received, then poll the order. |
+
+### Stock state and the short-orders filter (W1 sales rules)
+
+- Every order (single read, write answers, list rows) carries `stock_state`: `none | awaiting | held | short`.
+- The single read and the write answers also add `stock`: `{state, requested_at?, shortfalls: [{product_id, sku, description, requested_quantity, available_quantity}], gap?: {batch_id, batch_number, field}, stalled}`. The list never carries it.
+- `GET /api/v1/orders/orders?stock=short` lists only short orders; any other value is 400 `invalid_filter` with `errors.stock: ["not_allowed"]`.
+- A reservation Inventory has not answered reads `stock.stalled: true` and is in the stalled-steps registry; `POST .../stock-reservations` asks again for it too (200, still `awaiting`; the wait restarts).
 
 ## 4d. Erasure routes removed (ADR 0071, branch `fix/commerce-integrity`)
 

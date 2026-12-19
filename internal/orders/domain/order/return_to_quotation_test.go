@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 )
 
 func receiptRef() order.TokenRef {
@@ -28,11 +29,11 @@ func tokenOrderAt(t *testing.T, state order.State, ref order.TokenRef, reserve s
 	if state != order.StateTokenPaid {
 		require.NoError(t, o.SnapshotCreditTerms(30))
 		require.NoError(t, o.RecordCreditOverride(actor, "known customer", at))
-		require.NoError(t, o.Confirm(actor, at, reserve))
+		require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: reserve}))
 	}
 	past := map[order.State]int{order.StateInvoiced: 1, order.StateDispatching: 2, order.StateDispatched: 3, order.StateDelivered: 4, order.StateComplete: 5}
 	if state == order.StatePacked || past[state] > 0 {
-		require.NoError(t, o.MarkPacked(actor, at))
+		require.NoError(t, ordertest.Pack(o, actor, at))
 	}
 	if past[state] >= 1 {
 		require.NoError(t, o.AttachInvoice(ids.NewV7().String(), actor, at))
@@ -134,7 +135,7 @@ func TestOrder_ReturnToQuotation(t *testing.T) {
 		require.NoError(t, o.SnapshotCreditTerms(45))
 		again := ids.NewV7().String()
 		later := at.Add(time.Hour)
-		require.NoError(t, o.Confirm(actor, later, again))
+		require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: later, ReservationRequestID: again}))
 		require.Equal(t, 45, *o.CreditTermsDays(), "the new terms, not the first confirm's")
 		require.Equal(t, later, *o.ConfirmedAt())
 		require.Equal(t, again, o.ReservationRequestID())
@@ -164,13 +165,13 @@ func TestOrder_ConfirmWaitsForItsStockRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(receiptRef(), actor, at))
 
-	require.ErrorIs(t, o.Confirm(actor, at, ids.NewV7().String()), order.ErrStockReleasePending)
+	require.ErrorIs(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}), order.ErrStockReleasePending)
 	require.Equal(t, order.StateTokenPaid, o.State())
 	require.False(t, o.StockReleased(ids.NewV7().String()), "a stale reply")
-	require.ErrorIs(t, o.Confirm(actor, at, ids.NewV7().String()), order.ErrStockReleasePending)
+	require.ErrorIs(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}), order.ErrStockReleasePending)
 	require.True(t, o.StockReleased(releaseID))
 	require.False(t, o.StockReleased(releaseID), "a redelivered reply changes nothing")
-	require.NoError(t, o.Confirm(actor, at, ids.NewV7().String()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}))
 }
 
 // A live order past its token (confirmed, packed, invoiced, dispatching, dispatched, delivered) keeps going without its
@@ -207,13 +208,13 @@ func TestOrder_ConfirmKeepsItsReservationRequest(t *testing.T) {
 	actor := membership.ID(ids.NewV7().String())
 	first := ids.NewV7().String()
 	o := tokenOrderAt(t, order.StateConfirmed, receiptRef(), first)
-	require.NoError(t, o.Confirm(actor, fixedNow(), ids.NewV7().String()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow(), ReservationRequestID: ids.NewV7().String()}))
 	require.Equal(t, first, o.ReservationRequestID())
 
 	fresh, err := order.New(sampleNewInput(t))
 	require.NoError(t, err)
 	require.NoError(t, fresh.RecordToken(receiptRef(), actor, fixedNow()))
-	require.ErrorIs(t, fresh.Confirm(actor, fixedNow(), ""), order.ErrInvalid, "a confirm names its reservation")
+	require.ErrorIs(t, fresh.Confirm(order.ConfirmInput{Actor: actor, Now: fixedNow(), ReservationRequestID: ""}), order.ErrInvalid, "a confirm names its reservation")
 }
 
 // Try again of a stalled stock release (ADR 0086 §5): the order asks Inventory again under the release the return kept,

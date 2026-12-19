@@ -80,6 +80,7 @@ func (h *HomeFacts) Policy(ctx context.Context, tenantID tenancy.ID) (homefacts.
 	if err != nil {
 		return homefacts.BusinessPolicy{}, fmt.Errorf("orders home: policy: %w", err)
 	}
+	// policy-reads: credit.default_terms_days targets.basis
 	return homefacts.BusinessPolicy{
 		OffsetMinutes: v.Policy.Expiry.BusinessDayUTCOffsetMinutes, CreditTermsDays: v.Policy.Credit.DefaultTermsDays,
 		Basis: v.Policy.Targets.Basis,

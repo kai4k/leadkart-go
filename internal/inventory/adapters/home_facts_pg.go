@@ -53,6 +53,7 @@ func (h *HomeFacts) StockAlerts(ctx context.Context, tenantID tenancy.ID, today 
 	if err != nil {
 		return homefacts.StockAlerts{}, fmt.Errorf("inventory home: policy: %w", err)
 	}
+	// policy-reads: expiry.stop_months_before
 	minSellable := expiry.MinSellableExpiry(today, pol.Policy.Expiry.StopMonthsBefore)
 	out := homefacts.StockAlerts{Totals: map[string]int64{}}
 	//nolint:gosec // perKind is a small constant chosen by the Home
@@ -113,6 +114,7 @@ func (h *HomeFacts) ProductsBelowReorder(ctx context.Context, tenantID tenant.ID
 	if err != nil {
 		return nil, fmt.Errorf("inventory low stock: policy: %w", err)
 	}
+	// policy-reads: expiry.stop_months_before
 	minSellable := expiry.MinSellableExpiry(today, pol.Policy.Expiry.StopMonthsBefore)
 	out := []query.LowStockProduct{}
 	err = h.tx.JoinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {

@@ -112,6 +112,7 @@ func (s *Scanner) ScanTenant(ctx context.Context, tid uuid.UUID) (int, error) {
 	}
 	at := s.now().UTC()
 	today := expiry.BusinessDay(at, p.Policy.Expiry.BusinessDayUTCOffsetMinutes)
+	// policy-reads: credit.due_soon_days
 	soon := p.Policy.Credit.DueSoonDays
 	emitted := 0
 	var after *AlertCursor

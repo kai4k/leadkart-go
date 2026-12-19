@@ -36,7 +36,7 @@ func TestGetOrder_ShowsAPendingStockReleaseAndWhenItStalls(t *testing.T) {
 		if err := o.RecordToken(token, scopeMe, reopenedAt); err != nil {
 			return false, err
 		}
-		if err := o.Confirm(scopeMe, reopenedAt, ids.NewV7().String()); err != nil {
+		if err := o.Confirm(order.ConfirmInput{Actor: scopeMe, Now: reopenedAt, ReservationRequestID: ids.NewV7().String()}); err != nil {
 			return false, err
 		}
 		return o.ReturnToQuotation(token, ids.NewV7().String(), scopeMe, reopenedAt)

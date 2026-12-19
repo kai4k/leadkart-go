@@ -103,3 +103,15 @@ func TestReceiptCancelledHandlers_AreReplaySafe(t *testing.T) {
 	require.Equal(t, "orders.subscribers.ApplyReceiptCancel", subscribers.HandlerApplyReceiptCancel)
 	require.Empty(t, subscribers.ReceiptCancelledHandlers(nil))
 }
+
+// W1 sales rules: both stock answers are replay-safe: the order takes one only while it awaits the request it names.
+func TestStockAnswersHandlers_AreReplaySafe(t *testing.T) {
+	t.Parallel()
+	handlers := subscribers.StockAnswersHandlers(&subscribers.StockAnswersSubscriber{})
+	require.ElementsMatch(t,
+		[]string{subscribers.HandlerStockReserved, subscribers.HandlerStockReservationFailed},
+		messaging.ReplaySafeHandlerNames(handlers))
+	require.Equal(t, "orders.subscribers.StockReserved", subscribers.HandlerStockReserved)
+	require.Equal(t, "orders.subscribers.StockReservationFailed", subscribers.HandlerStockReservationFailed)
+	require.Empty(t, subscribers.StockAnswersHandlers(nil))
+}

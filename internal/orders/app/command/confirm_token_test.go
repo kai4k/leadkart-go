@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/google/uuid"
@@ -21,8 +22,8 @@ import (
 // liveTokens answers every token live: the confirms that use it hold no token money that went away.
 type liveTokens struct{}
 
-func (liveTokens) IsTokenLive(context.Context, tenant.ID, order.TokenRef) (bool, error) {
-	return true, nil
+func (liveTokens) LiveTokenPaise(context.Context, tenant.ID, order.TokenRef) (int64, error) {
+	return math.MaxInt64, nil
 }
 
 // bookTokens answers a token's liveness from fake books, the rule IsOrderTokenLive reads on real ones: a receipt not
@@ -33,22 +34,25 @@ type bookTokens struct {
 	payments *paymenttest.FakeRepository
 }
 
-func (b bookTokens) IsTokenLive(_ context.Context, _ tenant.ID, ref order.TokenRef) (bool, error) {
+func (b bookTokens) LiveTokenPaise(_ context.Context, _ tenant.ID, ref order.TokenRef) (int64, error) {
 	if ref.Kind == order.TokenReceipt {
 		r, ok := b.receipts.Receipts[receipt.ID(ref.ID)]
-		return ok && !r.IsCancelled() && r.Earmark() != receipt.EarmarkReleased && r.Earmark() != receipt.EarmarkNone, nil
+		if !ok || r.IsCancelled() || r.Earmark() == receipt.EarmarkReleased || r.Earmark() == receipt.EarmarkNone {
+			return 0, nil
+		}
+		return r.AmountPaise(), nil
 	}
 	line, ok := b.payments.Store[payment.ID(ref.ID)]
 	if !ok || line.Kind() != payment.KindFull || line.ChequeID() == "" {
-		return false, nil
+		return 0, nil
 	}
 	for _, p := range b.payments.Store {
 		if p.Kind() == payment.KindChequeReturn && p.OrderID() == line.OrderID() && p.ChequeID() == line.ChequeID() &&
 			p.ChequePresentation() == line.ChequePresentation() {
-			return false, nil
+			return 0, nil
 		}
 	}
-	return true, nil
+	return line.AmountPaise(), nil
 }
 
 // confirmOn is the rig's confirm over its books and payments (no credit limit to speak of), its tokens read from them.

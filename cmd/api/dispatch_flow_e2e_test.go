@@ -136,7 +136,8 @@ var orderEventRecorders sync.Map
 // order's step of a token receipt's cancel.
 func orderEventStackHandler(name string) bool {
 	return slices.Contains([]string{
-		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
+		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReserveStockOnRetry, inventorysubscribers.HandlerReleaseStock,
+		orderssubscribers.HandlerStockReserved, orderssubscribers.HandlerStockReservationFailed,
 		inventorysubscribers.HandlerOrderDispatchStarted,
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
 		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
@@ -347,6 +348,7 @@ func packedOrderID(t *testing.T, f e2eFixture, tok, sku string) (orderID, orderP
 		r, _ := b["quantity_reserved"].(float64)
 		return r == 10
 	})
+	ensureStockHeld(t, f, tok, orderPath)
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
 	}

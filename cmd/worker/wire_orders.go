@@ -70,7 +70,7 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	ordersDispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
 	ordersDispatchOutbox := ordersadapters.NewOutboxEnqueuer()
 	ordersDispatchSagaSub := orderssubscribers.NewDispatchSagaSubscriber(
-		orderscommand.NewStartDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now),
+		orderscommand.NewStartDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersAccounts, ordersadapters.NewGateFacts(pool, tx), ordersDispatchOutbox, time.Now),
 		orderscommand.NewConfirmDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now),
 		orderscommand.NewReverseDispatchHandler(tx, ordersOrderRepo, ordersDispatchRequests, ordersDispatchOutbox, time.Now))
 	ordersAutoInvoiceSub := orderssubscribers.NewAutoInvoiceSubscriber(ordersInvoiceOrder)
@@ -141,6 +141,10 @@ func wireOrders(deps hostDeps, workers *river.Workers) (moduleWiring, error) {
 	handlers = append(handlers, orderssubscribers.TokenSagaHandlers(ordersTokenSagaSub)...)
 	// An order sent back to quotation waits for Inventory to release its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(ordersOrderRepo)))...)
+	// A confirmed order learns from Inventory whether its stock is held or short (W1 sales rules).
+	handlers = append(handlers, orderssubscribers.StockAnswersHandlers(orderssubscribers.NewStockAnswersSubscriber(
+		orderscommand.NewStockReservedHandler(tx, ordersOrderRepo, ordersadapters.NewBatchAllocations(pool, tx), time.Now),
+		orderscommand.NewStockShortHandler(ordersOrderRepo, time.Now)))...)
 	// A token receipt cancelled: the order applies the person's choice in its own transaction and records how it ended
 	// (apply credit plan 2 T9, the receipt-cancel saga).
 	handlers = append(handlers, orderssubscribers.ReceiptCancelledHandlers(orderssubscribers.NewReceiptCancelledSubscriber(

@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
+	"github.com/leadkart/leadkart-go/internal/orders/domain/order/ordertest"
 )
 
 func refundOn(day string) *order.RefundInstruction {
@@ -152,8 +153,8 @@ func TestOrder_ClearToken(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(ref, actor, at))
 	require.False(t, o.ClearToken(ref), "token_paid keeps its token: the person's choice moves it")
-	require.NoError(t, o.Confirm(actor, at, ids.NewV7().String()))
-	require.NoError(t, o.MarkPacked(actor, at))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: actor, Now: at, ReservationRequestID: ids.NewV7().String()}))
+	require.NoError(t, ordertest.Pack(o, actor, at))
 	require.NoError(t, o.AttachInvoice(ids.NewV7().String(), actor, at))
 	_ = o.PullEvents()
 	require.False(t, o.ClearToken(order.TokenRef{Kind: order.TokenReceipt, ID: ids.NewV7().String()}), "another ref")

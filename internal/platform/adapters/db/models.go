@@ -1322,6 +1322,30 @@ type OrdersOrder struct {
 	StockReleaseReservationRequestID   pgtype.UUID
 	StockReleaseReopenedAt             pgtype.Timestamptz
 	StockReleaseReopenedByMembershipID pgtype.UUID
+	AdvanceRequiredPaise               *int64
+	AdvanceWaived                      bool
+	StockState                         string
+	StockRequestedAt                   pgtype.Timestamptz
+	StockRequestedByMembershipID       pgtype.UUID
+	StockShortfalls                    []byte
+	StockGap                           []byte
+}
+
+// The batches Inventory holds for an order, one row per batch of a reservation request. A later reservation supersedes the earlier rows; never deleted.
+type OrdersOrderBatchAllocation struct {
+	TenantID              pgtype.UUID
+	ReservationRequestID  pgtype.UUID
+	OrderID               pgtype.UUID
+	ProductID             pgtype.UUID
+	BatchID               pgtype.UUID
+	Quantity              int64
+	BatchNumber           string
+	ExpiryMonth           string
+	ManufacturedOn        pgtype.Date
+	MrpPaise              int64
+	ReservedAt            pgtype.Timestamptz
+	CreatedByMembershipID pgtype.UUID
+	SupersededAt          pgtype.Timestamptz
 }
 
 // The money side of an order's cancel (ADR 0086 §2), one row per order: none, keep_as_advance or refund, with what was kept and refunded; outcome failed (with failure_reason) when it could not be settled as chosen. Append-only.

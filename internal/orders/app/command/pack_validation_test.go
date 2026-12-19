@@ -45,6 +45,9 @@ func confirmedOrder(t *testing.T) (*ordertest.FakeRepository, tenant.ID, order.I
 		TenantID: tid, OrderID: appr.OrderID, ConfirmedByMembership: actor,
 	})
 	require.NoError(t, err)
+	o, err := orders.GetByID(ctx, tid, appr.OrderID)
+	require.NoError(t, err)
+	ordertest.Held(o, now())
 	return orders, tid, appr.OrderID, actor
 }
 

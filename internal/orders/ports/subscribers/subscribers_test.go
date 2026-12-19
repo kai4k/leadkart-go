@@ -181,8 +181,8 @@ func newFixture(t *testing.T) *fixture {
 	})
 	require.NoError(t, err)
 	require.NoError(t, o.RecordToken(order.TokenRef{Kind: order.TokenReceipt, ID: uuid.NewString()}, f.actor, now()))
-	require.NoError(t, o.Confirm(f.actor, now(), uuid.NewString()))
-	require.NoError(t, o.MarkPacked(f.actor, now()))
+	require.NoError(t, o.Confirm(order.ConfirmInput{Actor: f.actor, Now: now(), ReservationRequestID: uuid.NewString()}))
+	require.NoError(t, ordertest.Pack(o, f.actor, now()))
 	o.PullEvents()
 	require.NoError(t, f.orders.Add(t.Context(), o))
 	f.orderID = o.ID()
@@ -235,7 +235,7 @@ func (f *fixture) invoiceAndDispatchNote(t *testing.T, noteID string) {
 		PackedAtUTC: now(), PackedByMembershipID: f.actor.String(),
 	}))
 	ledger, enq, attempt := dispatchrequesttest.NewFakeRepository(), &sagaEnqueuer{}, dispatchrequest.ID(uuid.NewString())
-	require.NoError(t, command.NewStartDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.StartDispatchCommand{
+	require.NoError(t, command.NewStartDispatchHandler(fakeUoW{}, f.orders, ledger, &fakeMoneyLock{}, noGate{}, enq, now).Handle(t.Context(), command.StartDispatchCommand{
 		TenantID: f.tenantID, AttemptID: attempt, OrderID: f.orderID, ConsignmentNoteID: noteID, RequestedBy: f.actor,
 	}))
 	require.NoError(t, command.NewConfirmDispatchHandler(fakeUoW{}, f.orders, ledger, enq, now).Handle(t.Context(), command.ConfirmDispatchCommand{TenantID: f.tenantID, AttemptID: attempt}))

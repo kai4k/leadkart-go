@@ -130,6 +130,7 @@ type Series struct {
 // commerce policy p: doc.invoice_prefix, doc.credit_note_prefix, and
 // [commercepolicy.CancellationNotePrefix] for a cancellation note.
 func PrefixFor(p commercepolicy.Policy, kind Kind) string {
+	// policy-reads: doc.invoice_prefix doc.credit_note_prefix
 	switch kind {
 	case KindInvoice:
 		return p.Doc.InvoicePrefix

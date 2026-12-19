@@ -16,8 +16,9 @@ import (
 // closed lists, so none can change without the others (design X4E §2; carried from the X4E-2 review, which pinned
 // Inventory's list as literals).
 //
-// Orders refuses two cases of its own before Inventory is asked; every other reason is Inventory's.
-var ordersOwnReasons = []string{"order_not_invoiced", "order_not_dispatchable"}
+// Orders refuses three cases of its own before Inventory is asked (the dispatch gate is one); every other reason is
+// Inventory's.
+var ordersOwnReasons = []string{"order_not_invoiced", "order_not_dispatchable", "payment_gate_not_met"}
 
 func ordersReasons() []string {
 	var out []string

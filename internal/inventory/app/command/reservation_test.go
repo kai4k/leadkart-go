@@ -73,7 +73,7 @@ func TestReserveOrderStock_ReservesAcrossFefoBatches(t *testing.T) {
 	require.Equal(t, int64(30), b1.QuantityReserved())
 	require.Equal(t, int64(10), b2.QuantityReserved())
 	require.Equal(t, 2, countMovements(movements, batch.MovementReservation))
-	require.Empty(t, enq.events)
+	require.Len(t, enq.events, 1, "the held answer")
 }
 
 // TestReserveOrderStock_NeverAllocatesABatchPrintedBelowTheSaleRate is the DPCO rule at the point

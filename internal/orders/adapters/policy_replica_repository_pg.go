@@ -106,6 +106,7 @@ func (r *PolicyReplicaRepository) InvoiceTerms(ctx context.Context, tenantID ten
 	if err != nil {
 		return 0, 0, err
 	}
+	// policy-reads: credit.default_terms_days
 	return v.Policy.Credit.DefaultTermsDays, v.Policy.Expiry.BusinessDayUTCOffsetMinutes, nil
 }
 
@@ -115,6 +116,7 @@ func (r *PolicyReplicaRepository) ChequeBounceCharge(ctx context.Context, tenant
 	if err != nil {
 		return 0, err
 	}
+	// policy-reads: payment.cheque_bounce_charge_paise
 	return v.Policy.Payment.ChequeBounceChargePaise, nil
 }
 
@@ -125,11 +127,23 @@ func (r *PolicyReplicaRepository) CreditRules(ctx context.Context, tenantID tena
 	if err != nil {
 		return command.CreditRules{}, err
 	}
+	// policy-reads: credit.enabled credit.enforcement credit.default_limit_paise credit.default_terms_days credit.block_on_overdue credit.overdue_grace_days
 	c := v.Policy.Credit
 	return command.CreditRules{
 		Enabled: c.Enabled, Enforcement: c.Enforcement, DefaultLimitPaise: c.DefaultLimitPaise, DefaultTermsDays: c.DefaultTermsDays,
 		BlockOnOverdue: c.BlockOnOverdue, OverdueGraceDays: c.OverdueGraceDays, OffsetMinutes: v.Policy.Expiry.BusinessDayUTCOffsetMinutes,
 	}, nil
+}
+
+// AdvanceRules satisfies [command.AdvanceRulesReader]: the company's advance mode and value, read through the
+// transaction on ctx.
+func (r *PolicyReplicaRepository) AdvanceRules(ctx context.Context, tenantID tenant.ID) (commercepolicy.Payment, error) {
+	v, err := r.ReadPolicy(ctx, tenantID)
+	if err != nil {
+		return commercepolicy.Payment{}, err
+	}
+	// policy-reads: payment.advance_mode payment.advance_value
+	return v.Policy.Payment, nil
 }
 
 // loadPolicyReplica reads one row, mapping a missing one to

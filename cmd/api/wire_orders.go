@@ -183,6 +183,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			CancelOrder:                 orderscommand.NewCancelOrderHandler(tx, orders, customerAccounts, orderMoney, policyReplica, now),
 			ResendOrderCancellation:     orderscommand.NewResendOrderCancellationHandler(orders, ordersadapters.NewCancelSettlementRepository(pool, tx), now),
 			ResendStockRelease:          orderscommand.NewResendStockReleaseHandler(orders, now),
+			RetryReservation:            orderscommand.NewRetryReservationHandler(orders, func() string { return ids.NewV7().String() }, now),
 			ResendTokenReceipt:          orderscommand.NewResendTokenReceiptHandler(tx, customerAccounts, receipts, orderscommand.NewOpenInvoiceReceivableHandler(tx, customerAccounts, receivables, tokenMoney), now),
 			ResendReceiptCancel:         orderscommand.NewResendReceiptCancelHandler(tx, customerAccounts, receipts, orders, receiptEffects, now),
 			DismissReceiptEffect:        orderscommand.NewDismissReceiptEffectHandler(tx, receiptEffects, ordersadapters.NewReceiptEffectDismissalRepository(pool), now),
@@ -221,7 +222,8 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			ClearDepositSlip:      orderscommand.NewClearDepositSlipHandler(tx, depositSlips, clearCheque),
 		},
 		Queries: ordersapp.Queries{
-			GetOrder:                 ordersquery.NewGetOrderHandler(orders, leadAssignments, customers, overriders, ordersquery.WithClock(now)),
+			GetOrder: ordersquery.NewGetOrderHandler(orders, leadAssignments, customers, overriders, ordersquery.WithClock(now),
+				ordersquery.WithGateFacts(ordersadapters.NewGateFacts(pool, tx))),
 			ListOrdersPage:           ordersquery.NewListOrdersPageHandler(ordersadapters.NewOrderReader(pool, tx), leadAssignments, customers, businessDay, overriders, ordersquery.WithClock(now), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			ListQuotationsPage:       ordersquery.NewListQuotationsPageHandler(ordersadapters.NewQuotationReader(pool, tx), leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetQuotation:             ordersquery.NewGetQuotationHandler(quotations, leadAssignments, customers),

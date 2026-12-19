@@ -116,11 +116,13 @@ func (h RequestDiscountApprovalHandler) Handle(ctx context.Context, cmd RequestD
 		if err != nil {
 			return fmt.Errorf("read policy: %w", err)
 		}
+		// policy-reads: approvals.discount_limit_bps.default approvals.discount_limit_bps.team_lead approvals.discount_limit_bps.manager approvals.discount_limit_bps.senior_manager
 		most, limit := int64(quotation.MaxDiscountBps(tip.Items)), int64(p.Policy.DiscountLimitBps(cmd.Requester.Rank))
 		// Above the company's rules as they are now (the switch off, or above the cap) nobody may
 		// decide it (the Administrator limit is the cap): refuse rather than raise a request that
 		// would wait forever (APR-M3).
 		if most > limit {
+			// policy-reads: pricing.discount_enabled pricing.discount_max_bps
 			if err := quotation.CheckDiscountPolicy(tip.Items, p.Policy.Pricing.DiscountEnabled, p.Policy.Pricing.DiscountMaxBps); err != nil {
 				return err
 			}
@@ -212,6 +214,7 @@ func (h PostWriteOffHandler) Handle(ctx context.Context, cmd PostWriteOffCommand
 		if err != nil {
 			return fmt.Errorf("read policy: %w", err)
 		}
+		// policy-reads: approvals.write_off_limit_paise.default approvals.write_off_limit_paise.team_lead approvals.write_off_limit_paise.manager approvals.write_off_limit_paise.senior_manager
 		limit := p.Policy.WriteOffLimit(cmd.PostedBy.Rank)
 		now := h.now().UTC()
 		if limit.Covers(cmd.AmountPaise) {

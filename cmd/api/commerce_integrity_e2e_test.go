@@ -78,6 +78,7 @@ func ordersConfirmedOrder(t *testing.T, f e2eFixture, tok string) string {
 	if resp.status != http.StatusOK {
 		t.Fatalf("confirm: status %d body %s", resp.status, resp.body)
 	}
+	ensureStockHeld(t, f, tok, orderPath)
 	return orderPath
 }
 

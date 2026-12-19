@@ -43,10 +43,24 @@ func listLead(lead string) (pgtype.UUID, error) {
 	return pgconv.PgUUID(id), nil
 }
 
-// listPageParams binds a list read: every filter field, the keyset cursor and the page size. The order
-// and quotation lists share it (their filters and their statements' parameters have the same fields;
-// the quotation reader converts both). Customer is not bound: the handler resolves the name to lead ids,
-// which reach the statement as RestrictToLeads + LeadIDs.
+// quotationPageParams binds the quotation list read: the order list's binding without the order-only fields.
+func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) (db.ListQuotationsPageParams, error) {
+	p, err := listPageParams(tenantID, query.OrderListFilter{
+		State: f.State, CustomerLeadID: f.CustomerLeadID, Customer: f.Customer, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
+		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
+	}, cursor, limit)
+	if err != nil {
+		return db.ListQuotationsPageParams{}, err
+	}
+	return db.ListQuotationsPageParams{
+		TenantID: p.TenantID, State: p.State, CustomerLeadID: p.CustomerLeadID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds,
+		PlacedFrom: p.PlacedFrom, PlacedTo: p.PlacedTo, CursorCreatedAt: p.CursorCreatedAt, CursorID: p.CursorID, RowLimit: p.RowLimit,
+	}, nil
+}
+
+// listPageParams binds a list read: every filter field, the keyset cursor and the page size. The quotation
+// list binds through it too ([quotationPageParams]). Customer is not bound: the handler resolves the name to
+// lead ids, which reach the statement as RestrictToLeads + LeadIDs.
 func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) (db.ListOrdersPageParams, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
@@ -71,6 +85,7 @@ func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor paginati
 		CustomerLeadID:  lead,
 		RestrictLeads:   f.RestrictToLeads,
 		LeadIds:         leadIDs,
+		StockShort:      f.StockShort,
 		PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
 		PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
 		CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
@@ -137,13 +152,13 @@ var _ query.QuotationReader = (*QuotationReader)(nil)
 
 // ListQuotations satisfies [query.QuotationReader]; it plans custom as [OrderReader.ListOrders] does.
 func (r *QuotationReader) ListQuotations(ctx context.Context, tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) ([]query.QuotationView, error) {
-	params, err := listPageParams(tenantID, query.OrderListFilter(f), cursor, limit)
+	params, err := quotationPageParams(tenantID, f, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
 	out := []query.QuotationView{}
 	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, db.ListQuotationsPageParams(params))
+		rows, qerr := r.q.WithTx(tx).ListQuotationsPage(ctx, params)
 		if qerr != nil {
 			return fmt.Errorf("orders list: query quotations: %w", qerr)
 		}

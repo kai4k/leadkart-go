@@ -22,6 +22,8 @@ const (
 	errCodeCustomerAccountNotFound = "customer_account_not_found"
 	errCodeVersionConflict         = "version_conflict"
 	errCodeCreditHold              = "credit_hold"
+	errCodeAdvanceNotMet           = "advance_not_met"
+	errCodeBelowAdvance            = "below_advance"
 	errCodeTermsNeedManage         = "credit_terms_need_manage"
 	errCodeCreditOverrideDenied    = "credit_override_denied"
 )

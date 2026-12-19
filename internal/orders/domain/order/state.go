@@ -9,6 +9,7 @@ import "fmt"
 //	quotation_draft → quotation_approved → token_paid → confirmed →
 //	  packed → invoiced → dispatching → dispatched → delivered → complete (terminal)
 //	dispatching → invoiced (the dispatch saga compensation: Inventory refused)
+//	quotation_approved → confirmed (a credit sale: no advance due, or waived)
 //	(any non-terminal) → cancelled (terminal)
 //
 // Terminal states refuse transitions; self-transitions are idempotent no-ops.
@@ -68,7 +69,7 @@ func canAdvance(cur, target State) bool {
 	case StateQuotationDraft:
 		return target == StateQuotationApproved
 	case StateQuotationApproved:
-		return target == StateTokenPaid
+		return target == StateTokenPaid || target == StateConfirmed
 	case StateTokenPaid:
 		return target == StateConfirmed
 	case StateConfirmed:

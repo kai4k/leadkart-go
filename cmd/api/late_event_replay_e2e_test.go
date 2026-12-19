@@ -149,6 +149,7 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 	}
 	pack := func(s scenario) {
 		t.Helper()
+		ensureStockHeld(t, f, tok, s.orderPath)
 		if r := f.authedJSON(t, http.MethodPost, s.orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 			t.Fatalf("pack: %d %s", r.status, r.body)
 		}
@@ -202,7 +203,9 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 		base := deadLetters(reserve)
 		confirm(&s, "LATE-2")
 		waitFor(t, "the reserve is dead-lettered", func() bool { return deadLetters(reserve) == base+1 })
-		pack(s) // the known gap before round G5: an order with no hold can still be packed
+		// Orders is told the goods are held while Inventory holds nothing: Inventory's own refusal is the second guard.
+		recordStockHeld(t, f, tok, s.orderPath)
+		pack(s)
 		g.set(true, reserve)
 		waitFor(t, "the order is invoiced", func() bool { return look(s).state == "invoiced" })
 		var noteID string

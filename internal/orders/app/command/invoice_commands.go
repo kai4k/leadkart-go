@@ -95,6 +95,15 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 	if cmd.TenantID == "" {
 		return InvoiceOrderResult{}, errors.New("orders invoice_order: tenant id required")
 	}
+	// An order whose stock is not held is refused before any other module is asked; check repeats it under the lock.
+	// Pack already requires held stock, so this is defence in depth: a packed order without it is never billed.
+	current, err := h.orders.GetByID(ctx, cmd.TenantID, cmd.OrderID)
+	if err != nil {
+		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: %w", err)
+	}
+	if current.State() == order.StatePacked && current.StockState() != order.StockHeld {
+		return InvoiceOrderResult{}, fmt.Errorf("orders invoice_order: %w", order.ErrStockNotHeld)
+	}
 	// Identity reads on a connection of its own: asked before the transaction takes one.
 	seller, err := h.parties.Seller(ctx, cmd.TenantID)
 	if err != nil {
@@ -173,6 +182,9 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 // end between the question and the commit; a consume that ran before the expiry has drained the hold,
 // so its invoice still passes.
 func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand, seller quotation.Seller, o *order.Order) error {
+	if o.State() == order.StatePacked && o.StockState() != order.StockHeld {
+		return order.ErrStockNotHeld
+	}
 	buyer, err := h.parties.Buyer(ctx, cmd.TenantID, string(o.CustomerLeadID()))
 	if err != nil {
 		return fmt.Errorf("read the customer: %w", err)

@@ -317,7 +317,7 @@ func TestReleaseOnReopen_BeforeTheReserveVoidsItOnTheLedger(t *testing.T) {
 	done, err := rig.requests.GetByID(rig.ctx, rig.tid, stockrequest.ID(r2.String()))
 	require.NoError(t, err)
 	require.Equal(t, stockrequest.OutcomeDone, done.Outcome())
-	require.JSONEq(t, `{}`, string(done.Answer()))
+	require.Contains(t, string(done.Answer()), r2.String(), "the held answer, kept to be sent again")
 
 	l2 := uuid.New()
 	reopen(l2, r2)

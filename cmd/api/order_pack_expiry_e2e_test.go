@@ -159,7 +159,7 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 	dispatchRequests := ordersadapters.NewDispatchRequestRepository(pool, tx)
 	dispatchOutbox := ordersadapters.NewOutboxEnqueuer()
 	ordersSaga := orderssubscribers.NewDispatchSagaSubscriber(
-		orderscommand.NewStartDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
+		orderscommand.NewStartDispatchHandler(tx, orderRepo, dispatchRequests, ordersadapters.NewCustomerAccountRepository(pool, tx), ordersadapters.NewGateFacts(pool, tx), dispatchOutbox, time.Now),
 		orderscommand.NewConfirmDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now),
 		orderscommand.NewReverseDispatchHandler(tx, orderRepo, dispatchRequests, dispatchOutbox, time.Now))
 
@@ -177,6 +177,9 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens)))...)
 	// An order sent back to quotation waits for Inventory's release of its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(orderRepo)))...)
+	handlers = append(handlers, orderssubscribers.StockAnswersHandlers(orderssubscribers.NewStockAnswersSubscriber(
+		orderscommand.NewStockReservedHandler(tx, orderRepo, ordersadapters.NewBatchAllocations(pool, tx), time.Now),
+		orderscommand.NewStockShortHandler(orderRepo, time.Now)))...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(chequeToken)...)
 	// The invoice's money step: an issued invoice opens its receivable under the customer's money lock (apply credit plan 2
@@ -230,6 +233,20 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 			tokenSagaPools.Store(pool, true)
 			t.Cleanup(func() { tokenSagaPools.Delete(pool) })
 		}
+	}
+	carried := map[string]bool{}
+	for _, h := range handlers {
+		carried[h.HandlerName()] = true
+	}
+	if carried[inventorysubscribers.HandlerReserveStock] {
+		// ensureStockHeld forges "held" on a stack that does not reserve: one that reserves must hear the answer too, or
+		// a mis-wired stack would pass by forging it
+		if !carried[orderssubscribers.HandlerStockReserved] {
+			t.Fatalf("the stack carries %s without %s", inventorysubscribers.HandlerReserveStock, orderssubscribers.HandlerStockReserved)
+		}
+		// a stack that reserves and hears the answer: ensureStockHeld waits for it on the pool
+		stockAnswerPools.Store(pool, true)
+		t.Cleanup(func() { stockAnswerPools.Delete(pool) })
 	}
 	// The replayer is built from the handlers as registered, before a test wraps any.
 	replayer := messaging.NewDeadLetterReplayer(pool, log, messaging.ReplaySafeHandlerNames(handlers))
@@ -326,6 +343,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 		return err
 	})
 
+	ensureStockHeld(t, f, tok, orderPath)
 	pack := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500})
 	if pack.status != http.StatusConflict || errorCode(t, pack.body) != "order_stock_expired" {
 		t.Fatalf("pack: %d %s; want 409 order_stock_expired", pack.status, pack.body)
@@ -405,6 +423,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 	waitFor(t, "the confirmed order reserves 10 units", func() bool { _, r := stock(); return r == 10 })
 
 	// The pack is valid today, but its events are not delivered: the forwarder is stopped.
+	ensureStockHeld(t, f, tok, orderPath)
 	stack.pause()
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)
@@ -481,6 +500,7 @@ func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testin
 		r, _ := b["quantity_reserved"].(float64)
 		return r == 10
 	})
+	ensureStockHeld(t, f, tok, orderPath)
 	stack.pause() // nothing invoices on its own: the manual route is the one under test
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); r.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", r.status, r.body)

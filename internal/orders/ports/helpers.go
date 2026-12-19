@@ -442,6 +442,39 @@ func mapPricing(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// writeAdvanceNotMet answers a confirm whose advance is not paid (409 advance_not_met with the amounts due and paid)
+// and reports whether err was that.
+func writeAdvanceNotMet(w http.ResponseWriter, err error) bool {
+	short, ok := errors.AsType[*order.AdvanceNotMetError](err)
+	if !ok {
+		return false
+	}
+	httpanswer.WriteJSON(w, http.StatusConflict, AdvanceNotMetProblem{
+		Problem:       httpanswer.NewProblem(http.StatusConflict, errCodeAdvanceNotMet, "the advance this order needs is not paid"),
+		RequiredPaise: short.RequiredPaise, PaidPaise: short.PaidPaise,
+	})
+	return true
+}
+
+// writeStockRefusal answers a write the order's stock refuses, and reports whether err was one.
+func writeStockRefusal(w http.ResponseWriter, err error) bool {
+	var code, detail string
+	switch {
+	case errors.Is(err, order.ErrStockExpired):
+		code, detail = errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it"
+	case errors.Is(err, order.ErrStockReleasePending):
+		code, detail = errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment"
+	case errors.Is(err, order.ErrStockNotHeld):
+		code, detail = errCodeOrderStockNotHeld, "the order's stock is not held; wait for the reservation, or ask for the stock again once goods are in"
+	case errors.Is(err, order.ErrStockNotShort):
+		code, detail = errCodeOrderStockNotShort, "only a confirmed order that is short of stock can ask for it again"
+	default:
+		return false
+	}
+	httpanswer.WriteProblem(w, http.StatusConflict, code, detail)
+	return true
+}
+
 // mapOrderMutation maps a failed order write (err is never nil).
 func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, err error, op string) {
 	var hold *command.CreditHoldError
@@ -462,18 +495,16 @@ func mapOrderMutation(w http.ResponseWriter, log *slog.Logger, r *http.Request, 
 			},
 			Reasons: reasons, ExposurePaise: hold.ExposurePaise, LimitPaise: hold.LimitPaise, CreditToApplyPaise: hold.CreditToApplyPaise,
 		})
+	case writeAdvanceNotMet(w, err):
 	case errors.Is(err, command.ErrTermsNeedManage):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeTermsNeedManage, err.Error())
 	case errors.Is(err, command.ErrCreditOverrideDenied):
 		httpanswer.WriteProblem(w, http.StatusForbidden, errCodeCreditOverrideDenied, err.Error())
 	case errors.Is(err, order.ErrNotFound):
 		httpanswer.WriteProblem(w, http.StatusNotFound, errCodeOrderNotFound, "")
-	case errors.Is(err, order.ErrStockExpired):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeStockExpired, "the order holds stock past its printed expiry; cancel the order, or return the expired batch to the maker, instead of packing it")
+	case writeStockRefusal(w, err):
 	case errors.Is(err, order.ErrDispatchInProgress):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderDispatchInProgress, "the order is being dispatched; it can be cancelled once the dispatch has settled")
-	case errors.Is(err, order.ErrStockReleasePending):
-		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderStockReleasePending, "the order's stock is still being released after it went back to quotation; try again in a moment")
 	case errors.Is(err, order.ErrTokenWithdrawn):
 		httpanswer.WriteProblem(w, http.StatusConflict, errCodeOrderTokenWithdrawn, "the money that paid the order's token was taken away; the order cannot be confirmed until a token is in place again or the order is changed")
 	case errors.Is(err, order.ErrInvalidTransition):
@@ -582,7 +613,19 @@ func orderToDto(v query.OrderView) OrderDto {
 	if v.CreditOverrideAt != nil {
 		override = &CreditOverrideDto{ByMembershipID: v.CreditOverrideBy, ByName: v.CreditOverrideByName, Reason: v.CreditOverrideReason, At: *v.CreditOverrideAt}
 	}
+	var advance *OrderAdvanceDto
+	if a := v.Advance; a != nil {
+		dto := OrderAdvanceDto(*a)
+		advance = &dto
+	}
+	var gate *OrderDispatchGateDto
+	if g := v.DispatchGate; g != nil {
+		dto := OrderDispatchGateDto(*g)
+		gate = &dto
+	}
 	return OrderDto{
+		StockState: v.StockState, Stock: stockToDto(v.Stock),
+		Advance: advance, DispatchGate: gate,
 		CreditTermsDays: v.CreditTermsDays, CreditOverride: override,
 		ID: v.ID, TenantID: v.TenantID, NumberDisplay: v.NumberDisplay, ApprovedQuotationID: v.ApprovedQuotationID,
 		CustomerLeadID: v.CustomerLeadID, CustomerName: v.CustomerName, CustomerPhoneE164: v.CustomerPhoneE164,
@@ -593,6 +636,22 @@ func orderToDto(v query.OrderView) OrderDto {
 		DispatchedAt: v.DispatchedAt, DeliveredAt: v.DeliveredAt, CompletedAt: v.CompletedAt,
 		CancelledAt: v.CancelledAt, CancellationReason: v.CancellationReason, CreatedAt: v.CreatedAt,
 	}
+}
+
+// stockToDto maps the single read's stock record; nil on the list.
+func stockToDto(v *query.StockView) *OrderStockDto {
+	if v == nil {
+		return nil
+	}
+	out := &OrderStockDto{State: v.State, RequestedAt: v.RequestedAt, Stalled: v.Stalled, Shortfalls: make([]StockShortfallDto, len(v.Shortfalls))}
+	for i, s := range v.Shortfalls {
+		out.Shortfalls[i] = StockShortfallDto(s)
+	}
+	if v.Gap != nil {
+		gap := StockGapDto(*v.Gap)
+		out.Gap = &gap
+	}
+	return out
 }
 
 func invoiceToDto(v query.InvoiceView) InvoiceDto {

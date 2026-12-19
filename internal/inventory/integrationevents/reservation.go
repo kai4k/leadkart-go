@@ -15,6 +15,14 @@ type ReservationShortfall struct {
 	AvailableQuantity int64     `json:"available_quantity"`
 }
 
+// ReservationGap is the batch whose missing field stopped a reservation: its units are on the
+// shelf but are not offered until the field is filled.
+type ReservationGap struct {
+	BatchID     uuid.UUID `json:"batch_id"`
+	BatchNumber string    `json:"batch_number"`
+	Field       string    `json:"field"`
+}
+
 // StockReservationFailedV1 — a confirmed order could not be fully stock-reserved
 // under the true-hold model (ADR 0063 §4). Reservation is all-or-nothing, so
 // NOTHING was reserved; ops must intervene (restock, split the order, or
@@ -28,6 +36,11 @@ type StockReservationFailedV1 struct {
 	TenantIDClaim uuid.UUID              `json:"tenant_id"`
 	Shortfalls    []ReservationShortfall `json:"shortfalls"`
 	FailedAtUTC   time.Time              `json:"failed_at_utc"`
+	// ReservationRequestID is the confirm's reservation request this answers.
+	ReservationRequestID uuid.UUID `json:"reservation_request_id,omitzero"`
+	// Gap names a batch that would serve the order once its field is filled; absent when the
+	// stock is simply not there.
+	Gap *ReservationGap `json:"gap,omitzero"`
 }
 
 // Topic returns the canonical wire alias.

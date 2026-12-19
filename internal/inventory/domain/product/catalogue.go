@@ -144,6 +144,7 @@ func rateOf(p commercepolicy.Policy, c CatalogueChoice, m Mode) (rate *commercep
 
 // scheduleOf is the drug schedule class the choice names ("" for none), or the refusal code.
 func scheduleOf(p commercepolicy.Policy, c CatalogueChoice, m Mode) (id, code string) {
+	// policy-reads: drug_schedule.mode
 	mode := p.DrugSchedule.Mode
 	switch {
 	case c.ScheduleGiven && c.Schedule != "":

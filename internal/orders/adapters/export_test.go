@@ -12,6 +12,7 @@ import (
 // gates (the shipped statements planned with the values the readers bind).
 var (
 	ListPageParams        = listPageParams
+	QuotationPageParams   = quotationPageParams
 	ReceivablesPageParams = receivablesPageParams
 )
 
