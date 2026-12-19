@@ -18,10 +18,7 @@ import (
 // arch-test:no-negative-fixture (the plant is in TestAuditModuleGate_NamesItsPlant, which runs this same check)
 func TestArch_EveryWriteRouteHasAnAuditModule(t *testing.T) {
 	t.Parallel()
-	sql, err := os.ReadFile(filepath.Join(repoRoot(t), "migrations", "20261231010001_identity_audit_module_record_ids.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	sql := latestAuditModuleSQL(t, filepath.Join(repoRoot(t), "migrations"))
 	var writes []routeKey
 	routes, _ := scanAllRoutes(t)
 	for _, r := range routes {
@@ -32,7 +29,7 @@ func TestArch_EveryWriteRouteHasAnAuditModule(t *testing.T) {
 	if len(writes) == 0 {
 		t.Fatal("no write route scanned")
 	}
-	for _, w := range writeRoutesWithoutAuditModule(string(sql), writes) {
+	for _, w := range writeRoutesWithoutAuditModule(sql, writes) {
 		t.Errorf("%s %s: common.audit_module gives its first segment no module of audit.Modules", w.method, w.path)
 	}
 }
@@ -44,6 +41,47 @@ func TestAuditModuleGate_NamesItsPlant(t *testing.T) {
 	if !slices.Equal(got, []routeKey{unlisted}) {
 		t.Fatalf("refused %v, want only %v", got, unlisted)
 	}
+}
+
+// A later migration that redefines the function is the one read; its Down section, which puts the old one back, is not.
+func TestAuditModuleGate_ReadsTheLatestDefinition(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, sql := range map[string]string{
+		"1_first.sql": "-- +goose Up\nCREATE FUNCTION common.audit_module(a text) -- first",
+		"2_later.sql": "-- +goose Up\nCREATE OR REPLACE FUNCTION common.audit_module(a text) -- later\n-- +goose Down\nCREATE OR REPLACE FUNCTION common.audit_module(a text) -- restored",
+		"3_other.sql": "-- +goose Up\nSELECT common.audit_module(a) -- uses it",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := latestAuditModuleSQL(t, dir); !strings.Contains(got, "-- later") || strings.Contains(got, "-- restored") {
+		t.Fatalf("read %q, want the later definition's Up section", got)
+	}
+}
+
+// latestAuditModuleSQL is the Up section of the last migration in dir, by name, that defines common.audit_module.
+func latestAuditModuleSQL(t *testing.T, dir string) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defines := regexp.MustCompile(`FUNCTION\s+common\.audit_module\s*\(`)
+	slices.Sort(files)
+	for _, file := range slices.Backward(files) {
+		sql, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(sql), "-- +goose Down")
+		if defines.MatchString(up) {
+			return up
+		}
+	}
+	t.Fatalf("no migration in %s defines common.audit_module", dir)
+	return ""
 }
 
 type routeKey struct{ method, path string }
