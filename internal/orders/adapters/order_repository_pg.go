@@ -255,6 +255,10 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		s := ask.PriorState.String()
 		askPriorState, askAt = &s, &ask.ReopenedAt
 	}
+	shortfalls, gap, err := stockDocs(o)
+	if err != nil {
+		return db.UpdateOrderParams{}, err
+	}
 	return db.UpdateOrderParams{
 		ID:                                 pgconv.PgUUID(oid),
 		State:                              o.State().String(),
@@ -291,6 +295,11 @@ func updateOrderParams(o *order.Order) (db.UpdateOrderParams, error) {
 		StockReleaseReopenedByMembershipID: pgUUIDFromStringOrNull(ask.By.String()),
 		AdvanceRequiredPaise:               o.AdvanceRequiredPaise(),
 		AdvanceWaived:                      o.AdvanceWaived(),
+		StockState:                         string(o.StockState()),
+		StockRequestedAt:                   pgconv.PgTimestampPtr(o.StockRequestedAt()),
+		StockRequestedByMembershipID:       pgUUIDFromStringOrNull(o.StockRequestedBy().String()),
+		StockShortfalls:                    shortfalls,
+		StockGap:                           gap,
 	}, nil
 }
 
@@ -370,6 +379,10 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 	}
 	basis, totals := salesTax(quotation.TaxBasis{CompanyState: row.CompanyStateCode, PlaceOfSupply: row.PlaceOfSupply, RoundOff: row.RoundOffRule}, row.SubtotalPaise,
 		row.CgstPaise, row.SgstPaise, row.IgstPaise, row.RoundOffPaise, row.GrandTotalPaise)
+	shortfalls, gap, err := stockFromDocs(row.StockShortfalls, row.StockGap)
+	if err != nil {
+		return nil, err
+	}
 	return order.UnmarshalFromDB(order.Snapshot{
 		TaxBasis:              basis,
 		Totals:                totals,
@@ -400,6 +413,11 @@ func orderRowToAggregate(row db.OrdersOrder) (*order.Order, error) {
 		TokenRef:              tokenRefFromPg(row.TokenReceiptID, row.TokenPaymentID),
 		AdvanceRequiredPaise:  row.AdvanceRequiredPaise,
 		AdvanceWaived:         row.AdvanceWaived,
+		StockState:            order.StockState(row.StockState),
+		StockRequestedAt:      pgconv.TimePtrFromPg(row.StockRequestedAt),
+		StockRequestedBy:      membership.ID(stringFromPgUUID(row.StockRequestedByMembershipID)),
+		StockShortfalls:       shortfalls,
+		StockGap:              gap,
 
 		ReservationRequestID:    stringFromPgUUID(row.ReservationRequestID),
 		StockReleaseRequestID:   stringFromPgUUID(row.StockReleaseRequestID),

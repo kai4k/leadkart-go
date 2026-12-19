@@ -141,6 +141,8 @@ type Order struct {
 	// advance, under the credit override.
 	advanceRequiredPaise *int64
 	advanceWaived        bool
+	// stock is what Inventory answered about the reservation asked at confirm (stock.go).
+	stock orderStock
 
 	// reservationRequestID is the request the confirm asked Inventory to reserve the order's stock under ("" before a
 	// confirm, and after a return to quotation). stockReleaseRequestID is the release a return to quotation asked for,
@@ -262,6 +264,7 @@ func New(in NewInput) (*Order, error) {
 		approvedQuotationID:   in.ApprovedQuotationID,
 		customerLeadID:        in.CustomerLeadID,
 		state:                 StateQuotationApproved,
+		stock:                 orderStock{state: StockNone},
 		confirmedItems:        itemsCopy,
 		taxBasis:              in.TaxBasis,
 		totals:                totals,
@@ -319,6 +322,12 @@ type Snapshot struct {
 	// AdvanceRequiredPaise and AdvanceWaived are the advance judged at confirm (nil / false before).
 	AdvanceRequiredPaise *int64
 	AdvanceWaived        bool
+	// StockState and the rest are Inventory's answer about the reservation ('' reads as none).
+	StockState       StockState
+	StockRequestedAt *time.Time
+	StockRequestedBy membership.ID
+	StockShortfalls  []Shortfall
+	StockGap         *StockGap
 	// ReservationRequestID, StockReleaseRequestID and StockReleaseRequestedAt are the stock requests of the order ("" / nil
 	// for none).
 	ReservationRequestID    string
@@ -364,6 +373,7 @@ func UnmarshalFromDB(s Snapshot) *Order {
 		tokenRef:              s.TokenRef,
 		advanceRequiredPaise:  s.AdvanceRequiredPaise,
 		advanceWaived:         s.AdvanceWaived,
+		stock:                 stockFromSnapshot(s),
 
 		reservationRequestID:    s.ReservationRequestID,
 		stockReleaseRequestID:   s.StockReleaseRequestID,
@@ -503,6 +513,7 @@ func (o *Order) enterConfirmed(in ConfirmInput, waived bool) error {
 	}
 	o.reservationRequestID, o.confirmedAt = in.ReservationRequestID, &in.Now
 	o.advanceRequiredPaise, o.advanceWaived = &in.AdvanceRequiredPaise, waived
+	o.askStock(in.Actor, in.Now)
 	return nil
 }
 
@@ -708,6 +719,7 @@ func (o *Order) Cancel(reason string, money MoneyChoice, refund *RefundInstructi
 	o.cancellationReason = reason
 	o.cancelledAt = &now
 	o.cancelMoney = money
+	o.forgetStock()
 	o.recordEvent(o.cancelledEvent())
 	return nil
 }

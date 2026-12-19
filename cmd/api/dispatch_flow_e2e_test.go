@@ -137,6 +137,7 @@ var orderEventRecorders sync.Map
 func orderEventStackHandler(name string) bool {
 	return slices.Contains([]string{
 		inventorysubscribers.HandlerReserveStock, inventorysubscribers.HandlerReleaseStock,
+		orderssubscribers.HandlerStockReserved, orderssubscribers.HandlerStockReservationFailed,
 		inventorysubscribers.HandlerOrderDispatchStarted,
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
 		dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,

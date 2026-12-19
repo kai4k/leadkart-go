@@ -177,6 +177,9 @@ func startFulfilmentStackWith(t *testing.T, pool *pgxpool.Pool, opts fulfilmentO
 		dispatchcommand.NewWithdrawForReopenHandler(tx, dispatchRepo, dispatchLock, dispatchReopens)))...)
 	// An order sent back to quotation waits for Inventory's release of its stock (apply credit plan 2 T8).
 	handlers = append(handlers, orderssubscribers.StockReleasedHandlers(orderssubscribers.NewStockReleasedSubscriber(orderscommand.NewStockReleasedHandler(orderRepo)))...)
+	handlers = append(handlers, orderssubscribers.StockAnswersHandlers(orderssubscribers.NewStockAnswersSubscriber(
+		orderscommand.NewStockReservedHandler(tx, orderRepo, ordersadapters.NewBatchAllocations(pool, tx), time.Now),
+		orderscommand.NewStockShortHandler(orderRepo, time.Now)))...)
 	handlers = append(handlers, orderssubscribers.DispatchSagaHandlers(ordersSaga)...)
 	handlers = append(handlers, orderssubscribers.ChequeTokenHandlers(chequeToken)...)
 	// The invoice's money step: an issued invoice opens its receivable under the customer's money lock (apply credit plan 2

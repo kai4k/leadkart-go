@@ -37,6 +37,7 @@ var privilegeRevokingMigrations = []string{
 	"20261227010006_orders_receipt_effect_dismissals_kept.sql",
 	"20261229010002_crm_lead_purchase_links_kept.sql",
 	"20261229010005_platform_contact_uploads_kept.sql",
+	"20261229010013_orders_order_batch_allocations.sql",
 }
 
 // PrivilegeRevokingMigrations are the migrations, in order, that take privileges away again after
@@ -129,6 +130,8 @@ func TablePrivilegeExceptions() map[string][]string {
 		"orders.receipt_order_effects": {"SELECT", "INSERT"},
 		// A dismissal of a failed order step is written once, never changed or deleted (AC3b, ADR 0071).
 		"orders.receipt_effect_dismissals": {"SELECT", "INSERT"},
+		// An order's batch allocations are superseded, never deleted (sales rules W1).
+		"orders.order_batch_allocations": {"SELECT", "INSERT", "UPDATE"},
 		// Dispatch's record of an order's latest reopen is moved forward, never deleted; an order cancelled before its note
 		// existed is recorded once, never changed or deleted (apply credit plan 2 T8).
 		"dispatch.order_reopens":       {"SELECT", "INSERT", "UPDATE"},

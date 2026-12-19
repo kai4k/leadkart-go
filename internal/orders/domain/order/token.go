@@ -131,6 +131,7 @@ func (o *Order) ReturnToQuotation(ref TokenRef, releaseRequestID string, actor m
 	o.stockReleaseRequestID, o.stockReleaseRequestedAt = releaseRequestID, &now
 	o.stockReleaseAsk = StockReleaseAsk{PriorState: prior, ReservationRequestID: reserved, ReopenedAt: now, By: actor}
 	o.reservationRequestID = ""
+	o.forgetStock()
 	o.confirmedAt, o.packedAt = nil, nil
 	o.creditTermsDays = nil
 	o.advanceRequiredPaise, o.advanceWaived = nil, false
