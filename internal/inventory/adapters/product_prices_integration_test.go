@@ -75,7 +75,7 @@ func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
 // column>" at 1 / n_distinct(tenant_id) of the table, here ~60 products and ~300 batches, never a big
 // company's 2,000 and 10,000, so a company-led index looks as cheap as the quote's keys and then reads
 // the whole company (a generic plan walked idx_products_tenant_created_keyset with the ids as a filter;
-// a custom plan ANDed each product's batches with idx_batches_tenant_expiry, the company's 6,000 sellable
+// a custom plan ANDed each product's batches with idx_inventory_batches_tenant_expiry, the company's 6,000 sellable
 // batches per line). So every products read is a unique-key probe of a quote id (pgtest.RequireProbes:
 // the key is a property, products_pkey and uq_products_id_tenant tie on B-tree height), each product's
 // batches come through idx_batches_product (product, then the expiry bound) and no other index, never a

@@ -808,7 +808,7 @@ type ListProductPricesRow struct {
 // Every read is keyed by the quote, never by the company, so its cost is the quote's, whatever the
 // company's size: the products are the quote's ids, one product key probe each (ListProductFacts), and the
 // batches are found by product alone (a custom plan once ANDed each product's batches with
-// idx_batches_tenant_expiry, the company's sellable batches, through `sb.tenant_id = p.tenant_id`):
+// idx_inventory_batches_tenant_expiry, the company's sellable batches, through `sb.tenant_id = p.tenant_id`):
 // fk_batches_product_same_tenant makes every batch of the product the product's company's. Row
 // security still confines both reads. One row per id the company has (the caller sends distinct ids;
 // a repeated id would answer twice).

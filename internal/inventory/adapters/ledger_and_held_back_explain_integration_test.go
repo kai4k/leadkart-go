@@ -65,7 +65,7 @@ func requirePlans(t *testing.T, tenantID uuid.UUID, st pgtest.Statement, args []
 
 // ledgerIndexes: the product's own keyset index, and each line's batch read by its key or by the
 // product (the join names both, and the planner prices the batch's equivalent keys alike, so any of
-// them is the statement's own), never a walk of the company's batches (idx_batches_tenant_expiry).
+// them is the statement's own), never a walk of the company's batches (idx_inventory_batches_tenant_expiry).
 func ledgerIndexes(t *testing.T, mode string, got []string) {
 	t.Helper()
 	require.Len(t, got, 2, "%s plan: %v", mode, got)

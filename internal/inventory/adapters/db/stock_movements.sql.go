@@ -352,7 +352,7 @@ type ListMovementsByProductPageRow struct {
 // one) its source key. The batch is read per line by its key, a LATERAL lookup on the composite key the
 // ledger's own foreign key uses: the LIMIT keeps the subquery from being flattened into a join, so the
 // planner never derives the company and product parameters on the batch side and never walks the
-// company's batches (G5 review gate: the join walked idx_batches_tenant_expiry; a generic plan ANDed it
+// company's batches (G5 review gate: the join walked idx_inventory_batches_tenant_expiry; a generic plan ANDed it
 // with the product's batches once the statistics saw many companies). The lookup also names the product,
 // so a line never takes the name of another product's batch. At most row_limit lookups.
 // type ” = every type. Served by idx_movements_product_keyset (tenant, product, occurred_at, id).
