@@ -116,6 +116,51 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  # ---- Documents (ADR 0091): object storage and the PDF renderer -----------
+  # MinIO stands in for the production S3 bucket; minio-init creates it with Object Lock.
+  minio:
+    image: cgr.dev/chainguard/minio:latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a
+    container_name: leadkart-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
+      MINIO_ROOT_PASSWORD: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - leadkart_minio_data:/data
+    restart: unless-stopped
+
+  minio-init:
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:630579e75353dd901970a740eadc7980492cefd513a1a58841916c6fc9f96e03
+    environment:
+      S3_USER: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
+      S3_PASSWORD: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
+      S3_BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:-leadkart-dev}"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        until mc alias set local http://minio:9000 "$$S3_USER" "$$S3_PASSWORD"; do sleep 1; done;
+        mc mb --with-lock --ignore-existing "local/$$S3_BUCKET"
+    depends_on:
+      - minio
+    restart: "no"
+
+  # JavaScript off and only the request's own files readable: a template never needs more.
+  gotenberg:
+    image: gotenberg/gotenberg:8-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
+    container_name: leadkart-gotenberg
+    command:
+      - gotenberg
+      - --chromium-disable-javascript=true
+      - --chromium-allow-list=^file:///tmp/.*
+      - --api-timeout=30s
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+
   # ---- API + outbox forwarder ----------------------------------------------
   # Profile-gated; depends on migrate completing successfully so RLS-enabled
   # schemas exist before the leadkart_app role tries to query them.
@@ -171,6 +216,9 @@ services:
       # BULK_IMPORT counts per COMPANY: every bulk import chunk (dry run or commit, any kind) spends one.
       LEADKART_RATE_LIMIT__BULK_IMPORT__BURST: "${LEADKART_RATE_LIMIT__BULK_IMPORT__BURST:-60}"
       LEADKART_RATE_LIMIT__BULK_IMPORT__PER_MINUTE: "${LEADKART_RATE_LIMIT__BULK_IMPORT__PER_MINUTE:-30}"
+      # SHARED_DOCUMENT counts per client: the one document read that needs no sign-in (ADR 0091).
+      LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST:-10}"
+      LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE:-30}"
       LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL: "${LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL:-24h}"
       # Staff two-step sign-in: optional here (only the enrolled are asked); production runs required.
       # The dev keyring is a fixed throwaway key, never a production one: outside LEADKART_ENV
@@ -200,6 +248,14 @@ services:
       # explicit ${VAR:?...} substitution gives compose-up its own
       # immediate failure mode at apply-time rather than at runtime.
       LEADKART_JWT__SIGNING_KEY: "${LEADKART_JWT__SIGNING_KEY:?missing JWT signing key; set in .env}"
+      # Documents (ADR 0091): the local MinIO bucket and renderer of this file.
+      LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:-minio:9000}"
+      LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:-us-east-1}"
+      LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:-leadkart-dev}"
+      LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
+      LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
+      LEADKART_OBJECT_STORE__USE_TLS: "${LEADKART_OBJECT_STORE__USE_TLS:-false}"
+      LEADKART_DOCUMENTS__GOTENBERG_URL: "${LEADKART_DOCUMENTS__GOTENBERG_URL:-http://gotenberg:3000}"
     healthcheck:
       test: ["CMD", "/api", "-healthcheck"]
       interval: 30s
@@ -207,6 +263,10 @@ services:
       retries: 3
       start_period: 10s
     depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      gotenberg:
+        condition: service_started
       postgres:
         condition: service_healthy
       redis:
@@ -249,6 +309,14 @@ services:
       # (it also keys the phantom-login counter); the same values as the api.
       LEADKART_JWT__KEY_ID: "${LEADKART_JWT__KEY_ID:?missing JWT key id; set in .env}"
       LEADKART_JWT__SIGNING_KEY: "${LEADKART_JWT__SIGNING_KEY:?missing JWT signing key; set in .env}"
+      # Documents (ADR 0091): the local MinIO bucket and renderer of this file.
+      LEADKART_OBJECT_STORE__ENDPOINT: "${LEADKART_OBJECT_STORE__ENDPOINT:-minio:9000}"
+      LEADKART_OBJECT_STORE__REGION: "${LEADKART_OBJECT_STORE__REGION:-us-east-1}"
+      LEADKART_OBJECT_STORE__BUCKET: "${LEADKART_OBJECT_STORE__BUCKET:-leadkart-dev}"
+      LEADKART_OBJECT_STORE__ACCESS_KEY_ID: "${LEADKART_OBJECT_STORE__ACCESS_KEY_ID:-leadkart-local}"
+      LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY: "${LEADKART_OBJECT_STORE__SECRET_ACCESS_KEY:-leadkart-local-object-store-0001}"
+      LEADKART_OBJECT_STORE__USE_TLS: "${LEADKART_OBJECT_STORE__USE_TLS:-false}"
+      LEADKART_DOCUMENTS__GOTENBERG_URL: "${LEADKART_DOCUMENTS__GOTENBERG_URL:-http://gotenberg:3000}"
     healthcheck:
       # The binary is its own probe (distroless, no shell): GET /alive on :9091.
       test: ["CMD", "/worker", "-healthcheck"]
@@ -257,6 +325,10 @@ services:
       retries: 3
       start_period: 15s
     depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      gotenberg:
+        condition: service_started
       postgres:
         condition: service_healthy
       redis:
@@ -272,3 +344,4 @@ services:
 volumes:
   leadkart_pg_data:
   leadkart_redis_data:
+  leadkart_minio_data:

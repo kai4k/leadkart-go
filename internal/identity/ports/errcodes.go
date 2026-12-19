@@ -559,15 +559,20 @@ const (
 	// the field-level errors map. Emitted by writeValidationError.
 	ErrCodeValidationFailed = "validation_failed"
 
+	ErrCodeDrugLicenceNotFound        = "drug_licence_not_found"
+	ErrCodeDrugLicenceDuplicate       = "drug_licence_duplicate"
+	ErrCodeDrugLicenceLimit           = "drug_licence_limit"
+	ErrCodeDrugLicenceVersionConflict = "drug_licence_version_conflict"
+
 	// Field codes: the values of the `errors{field: [code]}` map of a 422
 	// validation_failed answer. Each is one snake_case token, never a sentence, so
 	// a client translates or matches it. The value-object ones sit beside the
 	// shared humantext codes (required, too_long, invalid_characters) and the
 	// password rule codes.
-	FieldCodeInvalidGSTIN       = "invalid_gstin"
-	FieldCodeInvalidPAN         = "invalid_pan"
-	FieldCodeInvalidDrugLicence = "invalid_drug_licence"
-	FieldCodeInvalidPhone       = "invalid_phone"
+	FieldCodeInvalidGSTIN = "invalid_gstin"
+	FieldCodeInvalidPAN   = "invalid_pan"
+
+	FieldCodeInvalidPhone = "invalid_phone"
 	// FieldCodeInvalidAddress is the whole-address fallback under `address`; a
 	// postal refusal names its part (`address.pincode`, ...) with postaladdress's
 	// own codes (required, too_long, invalid_pincode, invalid_city).

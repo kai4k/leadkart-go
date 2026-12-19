@@ -17,7 +17,25 @@ const DefaultInFlightWait = 12 * time.Second
 // Option tunes [MiddlewareWithOversize].
 type Option func(*settings)
 
-type settings struct{ inFlightWait time.Duration }
+type settings struct {
+	inFlightWait time.Duration
+	bodyLimits   map[string]int64
+	replay       replayFields
+}
+
+// WithRouteBodyLimits raises the body cap of the named "METHOD /path" routes above [MaxBodyBytes]
+// (an upload); every other route keeps it.
+func WithRouteBodyLimits(limits map[string]int64) Option {
+	return func(s *settings) { s.bodyLimits = limits }
+}
+
+// limitOf is the body cap of r.
+func (s settings) limitOf(r *http.Request) int64 {
+	if limit, ok := s.bodyLimits[r.Method+" "+r.URL.Path]; ok {
+		return limit
+	}
+	return MaxBodyBytes
+}
 
 // WithInFlightWait sets how long a second request with the same command id waits for the first (default
 // [DefaultInFlightWait]).

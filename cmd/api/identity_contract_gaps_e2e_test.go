@@ -628,7 +628,7 @@ func TestE2E_GSTPANMismatchNamesItsField(t *testing.T) {
 	path := "/api/v1/tenants/" + owner.TenantID + "/statutory"
 	save := func(gstin, pan string) httpResp {
 		return f.authedJSON(t, http.MethodPatch, path, owner.AccessToken,
-			map[string]any{"gst_number": gstin, "pan_number": pan, "drug_licence_number": ""})
+			map[string]any{"gst_number": gstin, "pan_number": pan})
 	}
 	if r := save("29ABCPE1234F1Z5", "ABCPE1234F"); r.status != http.StatusOK {
 		t.Fatalf("matching GSTIN and PAN: %d %s, want 200", r.status, r.body)

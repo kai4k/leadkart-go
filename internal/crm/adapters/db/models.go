@@ -111,6 +111,29 @@ type CompanysettingsCommercePolicy struct {
 	UpdatedByMembershipID pgtype.UUID
 }
 
+type CompanysettingsDocumentSetting struct {
+	TenantID                  pgtype.UUID
+	LogoFileID                pgtype.UUID
+	Phone                     string
+	Email                     string
+	Website                   string
+	SignatoryName             string
+	SignatoryTitle            string
+	SignatureFileID           pgtype.UUID
+	PrintBankAccountID        pgtype.UUID
+	UpiID                     string
+	ShowUpiQr                 bool
+	InvoiceTerms              string
+	Declaration               string
+	Jurisdiction              string
+	CopyLabels                []byte
+	Version                   int64
+	UpdatedAt                 pgtype.Timestamptz
+	CreatedByMembershipID     pgtype.UUID
+	UpdatedByMembershipID     pgtype.UUID
+	UpdatedByOperatorPersonID pgtype.UUID
+}
+
 // The company's own GST rate list. Starts empty. Deactivated, never deleted.
 type CompanysettingsGstRate struct {
 	ID                    pgtype.UUID
@@ -379,12 +402,82 @@ type DispatchOrderReopen struct {
 	CreatedByMembershipID pgtype.UUID
 }
 
+type DocumentsFile struct {
+	TenantID                  pgtype.UUID
+	ID                        pgtype.UUID
+	Purpose                   string
+	ContentType               string
+	SizeBytes                 int64
+	Width                     int32
+	Height                    int32
+	Sha256                    []byte
+	ObjectKey                 string
+	OriginalName              string
+	CreatedByMembershipID     pgtype.UUID
+	CreatedByOperatorPersonID pgtype.UUID
+	CreatedAt                 pgtype.Timestamptz
+}
+
+type DocumentsRendition struct {
+	TenantID                  pgtype.UUID
+	ID                        pgtype.UUID
+	Kind                      string
+	SourceID                  pgtype.UUID
+	SourceVersion             int32
+	Variant                   string
+	ParamsKey                 string
+	Number                    string
+	TemplateVersion           int32
+	ObjectKey                 string
+	Sha256                    []byte
+	SizeBytes                 int64
+	PageCount                 int32
+	Trigger                   string
+	RenderedAt                pgtype.Timestamptz
+	CreatedByMembershipID     pgtype.UUID
+	CreatedByOperatorPersonID pgtype.UUID
+}
+
+type DocumentsShareLink struct {
+	TenantID                  pgtype.UUID
+	ID                        pgtype.UUID
+	RenditionID               pgtype.UUID
+	Variant                   string
+	Kind                      string
+	SourceID                  pgtype.UUID
+	TokenSha256               []byte
+	ExpiresAt                 pgtype.Timestamptz
+	CreatedAt                 pgtype.Timestamptz
+	CreatedByMembershipID     pgtype.UUID
+	CreatedByOperatorPersonID pgtype.UUID
+	RevokedAt                 pgtype.Timestamptz
+	RevokeReason              string
+	RevokedByMembershipID     pgtype.UUID
+	RevokedByOperatorPersonID pgtype.UUID
+}
+
 // Cross-tenant email→tenant index for login. NOT RLS-scoped (intentional — login flow predates tenant context). Maintained via Watermill events.
 type IdentityAuthRouting struct {
 	Email          string
 	PersonID       pgtype.UUID
 	ActiveTenantID pgtype.UUID
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type IdentityCompanyDrugLicence struct {
+	TenantID                  pgtype.UUID
+	ID                        pgtype.UUID
+	Forms                     []string
+	Number                    string
+	IssuingStateCode          string
+	ValidFrom                 pgtype.Date
+	ValidTo                   pgtype.Date
+	Active                    bool
+	Version                   int64
+	CreatedAt                 pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	CreatedByMembershipID     pgtype.UUID
+	CreatedByOperatorPersonID pgtype.UUID
 }
 
 // ADR 0078. A member's request to change their sign-in email, and its decision. Never deleted: the application role holds no DELETE.
@@ -720,7 +813,6 @@ type IdentityTenant struct {
 	SuspendedAt               pgtype.Timestamptz
 	GstNumber                 string
 	PanNumber                 string
-	DrugLicenceNumber         string
 	AdminPhone                string
 	AdminAddressStreet        string
 	AdminAddressCity          string

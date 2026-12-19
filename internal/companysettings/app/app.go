@@ -34,6 +34,9 @@ type Commands struct {
 	CreateBankAccount    command.CreateBankAccountHandler
 	UpdateBankAccount    command.UpdateBankAccountHandler
 	SetBankAccountActive command.SetBankAccountActiveHandler
+
+	// What the company prints on its documents.
+	SaveDocumentSettings command.SaveDocumentSettingsHandler
 }
 
 // Queries aggregates all companysettings query handlers.
@@ -46,4 +49,10 @@ type Queries struct {
 
 	ListBankAccounts query.ListBankAccountsHandler
 	GetBankAccount   query.GetBankAccountHandler
+
+	GetDocumentSettings query.GetDocumentSettingsHandler
+	// PrintSettings and CopyLabels answer the documents module.
+	PrintSettings    query.PrintSettingsHandler
+	PrintBankAccount query.PrintBankAccountHandler
+	CopyLabels       query.CopyLabelsHandler
 }

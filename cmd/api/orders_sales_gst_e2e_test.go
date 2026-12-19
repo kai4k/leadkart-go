@@ -78,7 +78,7 @@ func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
 	pune := newLead("Pune Medicos", "+919800000021", "27")
 	refused(post(pune), "company", "gstin", "")
 	if x := f.authedJSON(t, http.MethodPatch, "/api/v1/tenants/"+owner.TenantID+"/statutory", tok,
-		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}); x.status != http.StatusOK {
+		map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F"}); x.status != http.StatusOK {
 		t.Fatalf("company statutory: %d %s", x.status, x.body)
 	}
 

@@ -66,6 +66,9 @@ func handleCreateLead(log *slog.Logger, a app.Application) http.Handler {
 				ContactName: req.ContactName, PhoneE164: strings.TrimSpace(req.PhoneE164),
 				City: req.City, District: req.District, StateCode: req.StateCode, Pincode: strings.TrimSpace(req.Pincode),
 				BusinessType: crmlead.BusinessType(req.BusinessType), MedicineSystem: crmlead.MedicineSystem(req.MedicineSystem),
+				GSTIN: req.GSTIN, AddressLine1: req.AddressLine1, AddressLine2: req.AddressLine2,
+				DrugLicenceNumbers: req.DrugLicenceNumbers, ContactPerson: req.ContactPerson,
+				Extra: crmlead.ExtraProfile{Email: req.Email, PanNumber: req.PanNumber},
 			},
 			CreatedByMembershipID: c.MembershipID,
 			AssigneeMembershipID:  assignee,
@@ -138,6 +141,7 @@ func (q UpdateLeadRequest) patch() crmlead.ProfilePatch {
 		StateCode: q.StateCode, Pincode: q.Pincode,
 		GSTIN: q.GSTIN, AddressLine1: q.AddressLine1, AddressLine2: q.AddressLine2,
 		DrugLicenceNumbers: q.DrugLicenceNumbers, ContactPerson: q.ContactPerson,
+		Email: q.Email, PanNumber: q.PanNumber,
 	}
 	if q.PhoneE164 != nil {
 		trimmed := strings.TrimSpace(*q.PhoneE164)
@@ -173,6 +177,8 @@ func writeLeadEditError(w http.ResponseWriter, r *http.Request, ls leadscope.Sco
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, errCodeAssigneeNotEligible, "the new assignee must be a current member (not one who has left) inside your scope")
 	case errors.Is(err, textlimit.ErrInvalid):
 		writeTooLong(w, err)
+	case billingField(err) != "":
+		writeBillingRefusal(w, err)
 	case errors.Is(err, crmlead.ErrInvalid):
 		httpanswer.WriteProblem(w, http.StatusUnprocessableEntity, profileErrorCode(err), err.Error())
 	default:
@@ -217,4 +223,35 @@ func writeDuplicatePhone(w http.ResponseWriter, r *http.Request, ls leadscope.Sc
 		body.ExistingLeadID = dup.ExistingLeadID.String()
 	}
 	httpanswer.WriteJSON(w, http.StatusConflict, body)
+}
+
+// billingRefusals are the billing-block refusals answered with the field at fault.
+var billingRefusals = []struct {
+	err         error
+	field, code string
+}{
+	{crmlead.ErrGSTINStateMismatch, "state_code", "gstin_state_mismatch"},
+	{crmlead.ErrGSTINPANMismatch, "pan_number", "gstin_pan_mismatch"},
+	{crmlead.ErrPANInvalid, "pan_number", "invalid"},
+	{crmlead.ErrEmailInvalid, "email", "invalid"},
+}
+
+// billingField is the body field err refuses, "" when it is no billing refusal.
+func billingField(err error) string {
+	for _, b := range billingRefusals {
+		if errors.Is(err, b.err) {
+			return b.field
+		}
+	}
+	return ""
+}
+
+func writeBillingRefusal(w http.ResponseWriter, err error) {
+	for _, b := range billingRefusals {
+		if errors.Is(err, b.err) {
+			httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, httpanswer.ErrCodeValidationFailed, err.Error(),
+				map[string][]string{b.field: {b.code}})
+			return
+		}
+	}
 }

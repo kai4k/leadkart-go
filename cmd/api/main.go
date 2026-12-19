@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -55,6 +56,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/idempotency"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	documentsports "github.com/leadkart/leadkart-go/internal/documents/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
@@ -193,7 +195,6 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 		return err
 	}
 	logger.InfoContext(ctx, "postgres connected")
-
 	// Redis client is the single broker for the HybridCache L2 layer
 	// (SecurityStamp + future per-resource facades) AND will host the
 	// JWT blacklist + impersonation session store + idempotency inbox
@@ -280,21 +281,26 @@ func run(ctx context.Context, stdout *os.File, _ []string) error {
 	// ADR 0087: the audit trail over the live route table; the writes the chain refuses before routing
 	// are audited too (decision 5), over the same writer.
 	auditWriter, routes := audit.NewWriter(pool, logger, time.Now), &routeIndex{}
+	// ADR 0091: production does not start on a bucket that would not keep the documents.
+	documents, err := wireAPIDocuments(ctx, cfg, deps)
+	if err != nil {
+		return err
+	}
 	mwChain, err := buildPublicChain(cfg, logger, idempotency.NewPostgresStore(pool), wiring.Issuer, time.Now,
 		newRefusalAudit(auditWriter, logger, otel.GetMeterProvider().Meter("leadkart/api"), wiring.Issuer, wiring.StampValidator, routes, time.Now))
 	if err != nil {
 		return err
 	}
-	publicHandler := otelhttp.NewHandler(
+	publicHandler := servedHandler(otelhttp.NewHandler(
 		mwChain(newServer(logger, wiring.App, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps), wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), wiring.Issuer, wiring.StampValidator,
 			withAudit(auditWriter, logger, otel.GetMeterProvider(), time.Now), withRouteIndex(routes),
 			withStepUpWindow(staffMfaRequired(cfg), wiring.StampValidator.HoldsSecondFactor),
 			withHome(wireHome(deps)),
 			withPurchase(importing.Purchase),
 			withImports(importing.Imports),
+			withDocuments(documents),
 			withBulkImports(wiring.BulkImport))),
-		"leadkart-api",
-	)
+		"leadkart-api"))
 	srv := &http.Server{
 		Addr:              cfg.Listen.API,
 		Handler:           publicHandler,
@@ -395,8 +401,17 @@ func buildPublicChain(cfg config.AppConfig, logger *slog.Logger, store idempoten
 		AccountKeyer:        httpmw.JSONEmailAccount(email.NewPseudonymizer(secret, accountLimitKeyLabel)),
 		PersonLimitedRoutes: tokenLimitedRoutes,
 		IdempotencyKeyer:    authn.IdempotencyCallerKeyer(verifier),
-		IdempotencyOversize: bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes())),
+		IdempotencyOversize: answerOversized(documentsports.AnswerOversized, bulkimporthttp.AnswerOversized(bulkimporthttp.Paths(bulkRoutes()))),
+		RouteBodyLimits:     map[string]int64{documentsports.UploadRoute: documentsports.UploadBodyLimit},
+		ReplayFields:        replayFields(),
 		MemberKey:           authn.MemberKey(verifier),
 		RefusalAudit:        refusals,
 	})), nil
+}
+
+// answerOversized is the first of the routes' own answers to an oversized body.
+func answerOversized(answers ...idempotency.OversizeAnswer) idempotency.OversizeAnswer {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		return slices.ContainsFunc(answers, func(answer idempotency.OversizeAnswer) bool { return answer(w, r) })
+	}
 }

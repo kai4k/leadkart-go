@@ -40,6 +40,10 @@ func TestRateLimiter_AllowsUpToBurst_Then429(t *testing.T) {
 	if !strings.Contains(body, `"rate_limited"`) {
 		t.Fatalf("body missing rate_limited code: %q", body)
 	}
+	// RFC 6585 §4: a 429 must not be stored by a cache, and the URL may hold a secret.
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("429 Cache-Control = %q, want no-store", got)
+	}
 }
 
 func TestRateLimiter_DistinctIPs_HaveSeparateBuckets(t *testing.T) {

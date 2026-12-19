@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	identityquery "github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -40,11 +41,11 @@ func TestCompanyGaps_AreTheTenantsMissingFields(t *testing.T) {
 	repo := tenanttest.NewFakeRepository()
 	tn := newTenant(t)
 	require.NoError(t, repo.Add(t.Context(), tn))
-	b := bridges.CompanyGaps{Query: identityquery.NewCompanyGapsHandler(repo)}
+	b := bridges.CompanyGaps{Query: identityquery.NewCompanyGapsHandler(repo, companylicencetest.NewFakeRepository(), time.Now)}
 
 	got, err := b.CompanyGaps(t.Context(), tenancy.ID(tn.ID().String()))
 	require.NoError(t, err)
-	require.Equal(t, tn.MissingFields(), got)
+	require.Equal(t, tn.MissingFields(false), got)
 	require.Equal(t, completeness.GapOf(completeness.KindCompany, tenant.FieldGSTIN), got[0])
 
 	_, err = b.CompanyGaps(t.Context(), tenancy.ID("0190a000-0000-7000-8000-00000000dead"))

@@ -82,3 +82,24 @@ func TestRouteRateLimit_BucketsFollowTheForwardedClientOnlyFromATrustedPeer(t *t
 		t.Fatalf("header rotation from an untrusted peer: %d, want 429", rec.Code)
 	}
 }
+
+func TestRouteRateLimit_AWildcardRouteHasOneBucketPerClient(t *testing.T) {
+	t.Parallel()
+	mw := httpmw.RouteRateLimit(
+		httpmw.RouteRateLimits{"GET /shared/{token}": {RatePerSecond: 0.001, Burst: 2}}, httpmw.ClientIPKeyer(nil))
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+
+	for i, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/shared/a", http.StatusOK},
+		{"HEAD", "/shared/b", http.StatusOK},
+		{"GET", "/shared/c", http.StatusTooManyRequests},
+		{"GET", "/shared", http.StatusOK},
+	} {
+		if rec := do(t.Context(), h, c.method, c.path, "192.0.2.1:1", ""); rec.Code != c.want {
+			t.Fatalf("request %d, %s %s: %d, want %d", i+1, c.method, c.path, rec.Code, c.want)
+		}
+	}
+}

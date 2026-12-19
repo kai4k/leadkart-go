@@ -363,8 +363,10 @@ WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = sqlc.arg('lead_id');
 
 -- name: GetCrmLeadParty :one
--- What a sale's GST needs of a customer lead: its name and its state code (NULL when none is recorded).
-SELECT contact_name, state_code
+-- What a sale and its documents need of a customer lead: its billing block (state_code NULL when none
+-- is recorded).
+SELECT contact_name, contact_person, phone_e164, extra_profile, address_line1, address_line2, city, district,
+       state_code, pincode, gstin, drug_licence_numbers
 FROM   crm.crm_leads
 WHERE  tenant_id = sqlc.arg('tenant_id')
   AND  id = sqlc.arg('lead_id');

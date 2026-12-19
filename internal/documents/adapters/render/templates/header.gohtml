@@ -1,0 +1,19 @@
+{{define "header" -}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+body { margin: 0; width: 100%; font: 8pt "Noto Sans", "DejaVu Sans", sans-serif; }
+.running { display: flex; justify-content: space-between; margin: 0 0.4in; }
+</style>
+</head>
+<body>
+<div class="running">
+<span>{{.Data.Letterhead.DisplayName}}</span>
+<span>{{.Data.Meta.Title}} {{.Data.Meta.Number}}</span>
+<span>{{.CopyLabel}}</span>
+</div>
+</body>
+</html>
+{{end}}

@@ -58,6 +58,7 @@ var kernelLeaves = map[string]string{
 	"authorship":      "the house author pair's one shared rule; Orders and Purchase",
 	"listquery":       "list query grammar: sort, multi-value, ranges, search (ADR 0089)",
 	"reportperiod":    "report periods, return periods and report caps (ADR 0092)",
+	"amountwords":     "rupees in Indian words for printed documents and the invoice read; Documents and Orders",
 }
 
 // kernelProtocols are shared algorithms co-owned by the modules named.

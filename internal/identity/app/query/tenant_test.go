@@ -8,6 +8,7 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -21,12 +22,12 @@ func TestNewGetTenantHandler_PanicsOnNilRepo(t *testing.T) {
 			t.Error("expected panic")
 		}
 	}()
-	_ = query.NewGetTenantHandler(nil) // arch-test:ignore-err - test fixture setup
+	_ = query.NewGetTenantHandler(nil, companylicencetest.NewFakeRepository(), licenceClock) // arch-test:ignore-err - test fixture setup
 }
 
 func TestGetTenant_RejectsZeroID(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetTenantHandler(tenanttest.NewFakeRepository())
+	h := query.NewGetTenantHandler(tenanttest.NewFakeRepository(), companylicencetest.NewFakeRepository(), licenceClock)
 	_, err := h.Handle(t.Context(), query.GetTenantQuery{})
 	if err == nil {
 		t.Fatal("expected error on zero tenant id")
@@ -35,7 +36,7 @@ func TestGetTenant_RejectsZeroID(t *testing.T) {
 
 func TestGetTenant_NotFound(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetTenantHandler(tenanttest.NewFakeRepository())
+	h := query.NewGetTenantHandler(tenanttest.NewFakeRepository(), companylicencetest.NewFakeRepository(), licenceClock)
 	_, err := h.Handle(t.Context(), query.GetTenantQuery{TenantID: testTenantID})
 	if !errors.Is(err, tenant.ErrNotFound) {
 		t.Fatalf("err = %v, want tenant.ErrNotFound", err)
@@ -49,7 +50,7 @@ func TestGetTenant_HappyPath_ProjectsEveryVOField(t *testing.T) {
 	if err := repo.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
-	h := query.NewGetTenantHandler(repo)
+	h := query.NewGetTenantHandler(repo, licensedCompany(t, tn.ID()), licenceClock)
 	got, err := h.Handle(t.Context(), query.GetTenantQuery{TenantID: tn.ID()})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -75,9 +76,6 @@ func TestGetTenant_HappyPath_ProjectsEveryVOField(t *testing.T) {
 	}
 	if got.PANNumber != "ABCPE1234F" {
 		t.Errorf("PAN = %q", got.PANNumber)
-	}
-	if got.DrugLicenceNumber != "KA-MUM-2024-12345" {
-		t.Errorf("DrugLicence = %q", got.DrugLicenceNumber)
 	}
 	if got.AdminPhone != "+919999999999" {
 		t.Errorf("AdminPhone = %q", got.AdminPhone)
@@ -116,12 +114,12 @@ func TestGetTenant_DefaultZeroVOsProjectAsEmpty(t *testing.T) {
 	if err := repo.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
-	h := query.NewGetTenantHandler(repo)
+	h := query.NewGetTenantHandler(repo, companylicencetest.NewFakeRepository(), licenceClock)
 	got, err := h.Handle(t.Context(), query.GetTenantQuery{TenantID: tn.ID()})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
 	}
-	if got.GSTNumber != "" || got.PANNumber != "" || got.DrugLicenceNumber != "" {
+	if got.GSTNumber != "" || got.PANNumber != "" {
 		t.Errorf("statutory non-empty: %+v", got)
 	}
 	if got.AdminPhone != "" {
@@ -145,12 +143,12 @@ func TestNewGetTenantBySlugHandler_PanicsOnNilRepo(t *testing.T) {
 			t.Error("expected panic")
 		}
 	}()
-	_ = query.NewGetTenantBySlugHandler(nil) // arch-test:ignore-err - test fixture setup
+	_ = query.NewGetTenantBySlugHandler(nil, companylicencetest.NewFakeRepository(), licenceClock) // arch-test:ignore-err - test fixture setup
 }
 
 func TestGetTenantBySlug_RejectsZeroSlug(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetTenantBySlugHandler(tenanttest.NewFakeRepository())
+	h := query.NewGetTenantBySlugHandler(tenanttest.NewFakeRepository(), companylicencetest.NewFakeRepository(), licenceClock)
 	_, err := h.Handle(t.Context(), query.GetTenantBySlugQuery{Slug: slug.Slug{}})
 	if err == nil {
 		t.Fatal("expected error on zero slug")
@@ -159,7 +157,7 @@ func TestGetTenantBySlug_RejectsZeroSlug(t *testing.T) {
 
 func TestGetTenantBySlug_NotFound(t *testing.T) {
 	t.Parallel()
-	h := query.NewGetTenantBySlugHandler(tenanttest.NewFakeRepository())
+	h := query.NewGetTenantBySlugHandler(tenanttest.NewFakeRepository(), companylicencetest.NewFakeRepository(), licenceClock)
 	_, err := h.Handle(t.Context(), query.GetTenantBySlugQuery{Slug: mustSlug(t, "nonexistent-slug")})
 	if !errors.Is(err, tenant.ErrNotFound) {
 		t.Fatalf("err = %v, want tenant.ErrNotFound", err)
@@ -173,7 +171,7 @@ func TestGetTenantBySlug_HappyPath(t *testing.T) {
 	if err := repo.Add(t.Context(), tn); err != nil {
 		t.Fatal(err)
 	}
-	h := query.NewGetTenantBySlugHandler(repo)
+	h := query.NewGetTenantBySlugHandler(repo, companylicencetest.NewFakeRepository(), licenceClock)
 	got, err := h.Handle(t.Context(), query.GetTenantBySlugQuery{Slug: mustSlug(t, testTenantSlugStr)})
 	if err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -201,14 +199,14 @@ func TestGetTenant_FreshTenantReportsTheDefaultPasswordPolicy(t *testing.T) {
 		RequireDigit: d.RequireDigit(), RequireSymbol: d.RequireSymbol(),
 		MaxFailedAttempts: d.MaxFailedAttempts(), LockoutMinutes: d.LockoutMinutes(),
 	}
-	byID, err := query.NewGetTenantHandler(repo).Handle(t.Context(), query.GetTenantQuery{TenantID: tn.ID()})
+	byID, err := query.NewGetTenantHandler(repo, companylicencetest.NewFakeRepository(), licenceClock).Handle(t.Context(), query.GetTenantQuery{TenantID: tn.ID()})
 	if err != nil {
 		t.Fatalf("GetTenant: %v", err)
 	}
 	if diff := cmp.Diff(want, byID.PasswordPolicy); diff != "" {
 		t.Errorf("GetTenant policy (-want +got):\n%s", diff)
 	}
-	bySlug, err := query.NewGetTenantBySlugHandler(repo).Handle(t.Context(), query.GetTenantBySlugQuery{Slug: tn.Slug()})
+	bySlug, err := query.NewGetTenantBySlugHandler(repo, companylicencetest.NewFakeRepository(), licenceClock).Handle(t.Context(), query.GetTenantBySlugQuery{Slug: tn.Slug()})
 	if err != nil {
 		t.Fatalf("GetTenantBySlug: %v", err)
 	}

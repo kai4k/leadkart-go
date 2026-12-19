@@ -63,6 +63,9 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	mux.Handle("PUT /api/v1/company/bank-accounts/{accountId}", manage(handleUpdateBankAccount(log, a)))
 	mux.Handle("POST /api/v1/company/bank-accounts/{accountId}/deactivations", manage(handleSetBankAccountActive(log, a, false)))
 	mux.Handle("POST /api/v1/company/bank-accounts/{accountId}/activations", manage(handleSetBankAccountActive(log, a, true)))
+	// what the company prints on its documents.
+	mux.Handle("GET /api/v1/company/document-settings", settingsRead(handleGetDocumentSettings(log, a)))
+	mux.Handle("PUT /api/v1/company/document-settings", manage(handlePutDocumentSettings(log, a)))
 	mux.Handle("POST /api/v1/company/drug-schedule-classes/{classId}/deactivate", taxManage(handleChangeScheduleClassStatus(log, a, false)))
 	mux.Handle("POST /api/v1/company/drug-schedule-classes/{classId}/reactivate", taxManage(handleChangeScheduleClassStatus(log, a, true)))
 }

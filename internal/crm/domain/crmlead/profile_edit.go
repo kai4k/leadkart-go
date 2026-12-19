@@ -38,6 +38,8 @@ type ProfilePatch struct {
 	MedicineSystem *MedicineSystem
 	// The customer-profile columns (Ruling 11); "" clears one.
 	GSTIN, AddressLine1, AddressLine2, DrugLicenceNumbers, ContactPerson *string
+	// Email and PanNumber live in [ExtraProfile]; "" clears one.
+	Email, PanNumber *string
 }
 
 // IsEmpty reports whether the patch names no field at all.
@@ -49,6 +51,14 @@ func (p ProfilePatch) IsEmpty() bool { return p == ProfilePatch{} }
 func NewManual(id ID, tenantID tenant.ID, p Profile, createdByMembershipID string, now time.Time) (*CrmLead, error) {
 	if !pincodePattern.MatchString(p.Pincode) {
 		return nil, fmt.Errorf("%w: %w: pincode %q must match %s", ErrInvalid, ErrPincodeInvalid, p.Pincode, pincodeRegex)
+	}
+	p = p.trimmed()
+	p.Extra.HasPan = p.Extra.PanNumber != ""
+	if err := validateBilling(p, true, true); err != nil {
+		return nil, err
+	}
+	if err := fixByGSTIN(&p, true, true); err != nil {
+		return nil, err
 	}
 	l, err := build(id, tenantID, p, createdByMembershipID, now)
 	if err != nil {
@@ -78,12 +88,16 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 		{&next.District, patch.District}, {&next.StateCode, patch.StateCode}, {&next.Pincode, patch.Pincode},
 		{&next.GSTIN, patch.GSTIN}, {&next.AddressLine1, patch.AddressLine1}, {&next.AddressLine2, patch.AddressLine2},
 		{&next.DrugLicenceNumbers, patch.DrugLicenceNumbers}, {&next.ContactPerson, patch.ContactPerson},
+		{&next.Extra.Email, patch.Email}, {&next.Extra.PanNumber, patch.PanNumber},
 	} {
 		if f.in != nil {
 			*f.dst = *f.in
 		}
 	}
 	next = next.trimmed() // the one normalisation of New and the edit (trim; GSTIN upper case)
+	if err := settleBilling(&next, patch); err != nil {
+		return false, err
+	}
 	if err := validateProfile(next, l.phonePolicyOf()); err != nil {
 		return false, err
 	}
@@ -105,13 +119,29 @@ func (l *CrmLead) UpdateProfile(patch ProfilePatch, by string, now time.Time) (b
 	return true, nil
 }
 
+// settleBilling checks the billing fields patch names and makes next's state and PAN agree with its
+// GSTIN, when the patch touches any of the three.
+func settleBilling(next *Profile, patch ProfilePatch) error {
+	if patch.PanNumber != nil {
+		next.Extra.HasPan = next.Extra.PanNumber != ""
+	}
+	if err := validateBilling(*next, patch.PanNumber != nil, patch.Email != nil); err != nil {
+		return err
+	}
+	if patch.GSTIN == nil && patch.StateCode == nil && patch.PanNumber == nil {
+		return nil
+	}
+	return fixByGSTIN(next, patch.StateCode != nil, patch.PanNumber != nil)
+}
+
 // sameProfile compares the fields a patch can touch.
 func sameProfile(a, b Profile) bool {
 	return a.ContactName == b.ContactName && a.PhoneE164 == b.PhoneE164 && a.City == b.City &&
 		a.District == b.District && a.StateCode == b.StateCode && a.Pincode == b.Pincode &&
 		a.BusinessType == b.BusinessType && a.MedicineSystem == b.MedicineSystem &&
 		a.GSTIN == b.GSTIN && a.AddressLine1 == b.AddressLine1 && a.AddressLine2 == b.AddressLine2 &&
-		a.DrugLicenceNumbers == b.DrugLicenceNumbers && a.ContactPerson == b.ContactPerson
+		a.DrugLicenceNumbers == b.DrugLicenceNumbers && a.ContactPerson == b.ContactPerson &&
+		a.Extra.Email == b.Extra.Email && a.Extra.PanNumber == b.Extra.PanNumber
 }
 
 // ProfileUpdatedAt is when the contact or profile was last edited by hand; zero when never.

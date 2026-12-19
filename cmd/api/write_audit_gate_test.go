@@ -22,7 +22,9 @@ import (
 
 	"github.com/leadkart/leadkart-go/api"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
+	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
+	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 )
 
@@ -109,6 +111,24 @@ func unauditedWrites(t *testing.T, h http.Handler, rows func() []audit.Entry, ro
 	return bad
 }
 
+// fullAuditedServer is the whole tree main serves, built as main builds it (every module, Home,
+// Purchase, the import log and the bulk routes), with its route index; its audit rows go to rows.
+func fullAuditedServer(t *testing.T, rows *syncWriterFake) (http.Handler, *routeIndex) {
+	t.Helper()
+	deps := lazyHostDeps(t)
+	importing := wireImporting(deps)
+	routes := &routeIndex{}
+	documents, err := wireDocuments(config.DocumentsConfig{}, deps, documentsadapters.UnconfiguredObjectStore{})
+	if err != nil {
+		t.Fatalf("wireDocuments: %v", err)
+	}
+	srv := newServer(silentLogger(), app.Application{}, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps),
+		wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), noVerifier{}, noStamp{},
+		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now), withRouteIndex(routes),
+		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}), withDocuments(documents))
+	return srv, routes
+}
+
 // ADR 0087 fitness function: every write route the API serves passes through the write audit. The
 // whole tree main serves (every module, Home, Purchase, the import log and the bulk routes) is built
 // as main builds it, and each write operation of the spec, sent with no session, leaves exactly one
@@ -116,14 +136,8 @@ func unauditedWrites(t *testing.T, h http.Handler, rows func() []audit.Entry, ro
 // none.
 func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	t.Parallel()
-	deps := lazyHostDeps(t)
-	importing := wireImporting(deps)
 	rows := &syncWriterFake{}
-	routes := &routeIndex{}
-	srv := newServer(silentLogger(), app.Application{}, wirePlatform(deps), importing.Inventory, wireCrm(deps), wireTasks(deps),
-		wireDispatch(deps), importing.Orders, wireNotifications(deps), wireCompanySettings(deps), noVerifier{}, noStamp{},
-		withAudit(rows, silentLogger(), noop.NewMeterProvider(), time.Now), withRouteIndex(routes),
-		withHome(wireHome(deps)), withPurchase(importing.Purchase), withImports(importing.Imports), withBulkImports(allowEveryChunk{}))
+	srv, routes := fullAuditedServer(t, rows)
 	// the public routes run their handlers, over an identity module with nothing wired: a panic is
 	// still a write the audit records (500), and the recover layer of the public chain answers it
 	h := httpmw.Recover(silentLogger())(srv)

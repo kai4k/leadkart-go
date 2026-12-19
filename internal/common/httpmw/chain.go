@@ -89,6 +89,15 @@ type PublicChainConfig struct {
 	// never runs.
 	IdempotencyOversize idempotency.OversizeAnswer
 
+	// ReplayFields names the routes whose 2xx body carries a secret: of their answer the
+	// idempotency store keeps only these fields ([idempotency.WithReplayFields]).
+	ReplayFields map[string][]string
+
+	// RouteBodyLimits raises the request-body cap of the named "METHOD /path" routes above
+	// [DefaultMaxBodyBytes] (an upload); it holds for the body limit and for idempotency, which
+	// hashes the body. Every other route keeps the default.
+	RouteBodyLimits map[string]int64
+
 	// LimiterNow is the clock of the limiters' sweeps and refills. Nil means
 	// time.Now; tests inject a fixed or stepped clock.
 	LimiterNow func() time.Time
@@ -192,7 +201,7 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 		SecurityHeaders(),
 		RequestLog(cfg.Logger, cfg.TrustedProxies),
 		Recover(cfg.Logger),
-		BodyLimit(DefaultMaxBodyBytes),
+		BodyLimit(DefaultMaxBodyBytes, cfg.RouteBodyLimits),
 		ClientAddress(cfg.Logger, cfg.TrustedProxies),
 		nameMember(cfg.MemberKey),
 	}
@@ -219,7 +228,8 @@ func PublicChain(cfg PublicChainConfig) Middleware {
 	// After the rate limiters (a flood of bad queries is still counted), before
 	// anything that reads the query.
 	mws = append(mws, RefuseUnreadableQuery())
-	mws = append(mws, idempotency.MiddlewareWithOversize(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger, cfg.IdempotencyOversize))
+	mws = append(mws, idempotency.MiddlewareWithOversize(cfg.IdempotencyStore, cfg.Now, cfg.IdempotencyTTL, idemKeyer, cfg.Logger, cfg.IdempotencyOversize,
+		idempotency.WithRouteBodyLimits(cfg.RouteBodyLimits), idempotency.WithReplayFields(cfg.ReplayFields)))
 	return Chain(mws...)
 }
 

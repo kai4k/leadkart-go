@@ -14,6 +14,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/slug"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
 	"github.com/leadkart/leadkart-go/internal/identity/app/query"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence/companylicencetest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant/tenanttest"
 )
@@ -42,7 +43,7 @@ func TestPlatformTenantResolver_ReadsTheTenantWithThePlatformSlug(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	resolve := NewPlatformTenantResolver(slog.New(slog.NewTextHandler(io.Discard, nil)), app.Application{Queries: app.Queries{GetTenantBySlug: query.NewGetTenantBySlugHandler(repo)}})
+	resolve := NewPlatformTenantResolver(slog.New(slog.NewTextHandler(io.Discard, nil)), app.Application{Queries: app.Queries{GetTenantBySlug: query.NewGetTenantBySlugHandler(repo, companylicencetest.NewFakeRepository(), licenceClock)}})
 
 	add("acme", "11111111-1111-1111-1111-111111111111")
 	if got := resolve(t.Context()); got != "" {
@@ -77,7 +78,7 @@ func TestPlatformTenantResolver_LogsALookupFailure(t *testing.T) {
 	} {
 		var buf bytes.Buffer
 		log := slog.New(slog.NewTextHandler(&buf, nil))
-		resolve := NewPlatformTenantResolver(log, app.Application{Queries: app.Queries{GetTenantBySlug: query.NewGetTenantBySlugHandler(failingTenants{err: tc.err})}})
+		resolve := NewPlatformTenantResolver(log, app.Application{Queries: app.Queries{GetTenantBySlug: query.NewGetTenantBySlugHandler(failingTenants{err: tc.err}, companylicencetest.NewFakeRepository(), licenceClock)}})
 		if got := resolve(t.Context()); got != "" {
 			t.Errorf("%s: id = %q, want empty", name, got)
 		}
@@ -86,3 +87,6 @@ func TestPlatformTenantResolver_LogsALookupFailure(t *testing.T) {
 		}
 	}
 }
+
+// licenceClock is the clock of the port tests that read a company.
+func licenceClock() time.Time { return time.Date(2026, 12, 19, 6, 0, 0, 0, time.UTC) }

@@ -20,6 +20,7 @@ Each module is `internal/<module>/{domain,app,ports,adapters}` with its own Post
 | Tasks | `tasks` | workitem | 7 | overdue scan |
 | Notifications | `notifications` | notification | — (consumer only) | — |
 | Imports | `imports` | importlog, inbox | 1 | — |
+| Documents | `documents` | — | — | — |
 | Home | — (reads only) | — | — | — |
 
 Shared building blocks live in `internal/common/` (commerce policy registry, `expiry` business day, GST tax, money, pagination, outbox and messaging, Transactor and RLS, VOs such as GSTIN, PAN, drug licence, postal address). `shared.product_category_gst_defaults` is the one shared reference table.
@@ -71,6 +72,10 @@ The in-app inbox. Subscribers decide who hears about what (approvals, receivable
 ## Imports (`internal/imports`, ADR 0080, 0081, 0084)
 
 The import log and the Import inbox for workbook imports (people, customers, suppliers, products and batches, customer accounts, opening receivables and payables). Each module owns its kind's rows and source keys and its retry command; Imports is fed only by each kind's chunk events. Tables: `import_log`, `import_chunks`, `inbox_rows`, `claimed_keys`.
+
+## Documents (`internal/documents`, ADR 0091)
+
+The paper the system issues: uploaded letterhead images, A4 renditions archived once in S3 compatible storage (Object Lock in production) and expiring share links. It owns no business data.
 
 ## Home (`internal/home`)
 

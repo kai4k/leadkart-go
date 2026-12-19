@@ -64,7 +64,7 @@ func TestE2E_TenantSections_OptimisticConcurrency(t *testing.T) {
 
 	// every other section checks the same version
 	for section, body := range map[string]map[string]any{
-		"statutory":           {"gst_number": "", "pan_number": "", "drug_licence_number": ""},
+		"statutory":           {"gst_number": "", "pan_number": ""},
 		"display-preferences": {"locale": "en-IN", "time_zone": "Asia/Kolkata", "date_format": "DD/MM/YYYY", "currency": "INR"},
 	} {
 		body["expected_version"] = 0

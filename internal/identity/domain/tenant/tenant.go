@@ -65,7 +65,7 @@ type Tenant struct {
 	legalName          string
 	displayName        string
 	status             Status
-	statutory          Statutory          // optional Indian statutory IDs (GST/PAN/DrugLicence)
+	statutory          Statutory          // optional Indian statutory IDs (GST/PAN)
 	adminContact       AdminContact       // optional admin phone + postal address
 	settings           Settings           // password policy + future operational settings
 	displayPreferences DisplayPreferences // locale / time zone / date format / currency

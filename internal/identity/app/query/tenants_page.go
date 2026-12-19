@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/companylicence"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -32,15 +34,17 @@ type TenantsPageView struct {
 
 // ListTenantsPageHandler runs the operator's companies list.
 type ListTenantsPageHandler struct {
-	tenants CompanyPageReadModel
+	licensed LicenceReadModel
+	now      func() time.Time
+	tenants  CompanyPageReadModel
 }
 
 // NewListTenantsPageHandler wires the handler.
-func NewListTenantsPageHandler(t CompanyPageReadModel) ListTenantsPageHandler {
-	if t == nil {
-		panic("query: NewListTenantsPageHandler tenants repository required")
+func NewListTenantsPageHandler(t CompanyPageReadModel, licensed LicenceReadModel, now func() time.Time) ListTenantsPageHandler {
+	if t == nil || licensed == nil || now == nil {
+		panic("query: NewListTenantsPageHandler tenants, licensed and now required")
 	}
-	return ListTenantsPageHandler{tenants: t}
+	return ListTenantsPageHandler{tenants: t, licensed: licensed, now: now}
 }
 
 // Handle returns the page, newest company first, with the platform company at the head of the FIRST page
@@ -57,9 +61,13 @@ func (h ListTenantsPageHandler) Handle(ctx context.Context, q ListTenantsPageQue
 	if err != nil {
 		return TenantsPageView{}, fmt.Errorf("list_tenants_page: %w", err)
 	}
+	licensed, err := h.licensedAmong(ctx, rows)
+	if err != nil {
+		return TenantsPageView{}, err
+	}
 	views := make([]TenantView, 0, len(rows))
 	for _, t := range rows {
-		views = append(views, projectTenant(t))
+		views = append(views, projectTenant(t, licensed[t.ID()]))
 	}
 	page, err := pagination.BuildPage(views, size, pagination.BindPlatform(pagination.ListIdentityTenants), func(v TenantView) pagination.Cursor {
 		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
@@ -106,5 +114,25 @@ func (h ListTenantsPageHandler) platformTenant(ctx context.Context, q ListTenant
 	if q.Query != "" && !strings.Contains(strings.ToLower(t.Slug().String()+" "+t.LegalName()+" "+t.DisplayName()), strings.ToLower(q.Query)) {
 		return TenantView{}, false, nil
 	}
-	return projectTenant(t), true, nil
+	licensed, err := h.licensedAmong(ctx, []*tenant.Tenant{t})
+	if err != nil {
+		return TenantView{}, false, err
+	}
+	return projectTenant(t, licensed[t.ID()]), true, nil
+}
+
+// licensedAmong answers, in one read, which of the companies hold a licence in force today.
+func (h ListTenantsPageHandler) licensedAmong(ctx context.Context, rows []*tenant.Tenant) (map[tenant.ID]bool, error) {
+	if len(rows) == 0 {
+		return map[tenant.ID]bool{}, nil
+	}
+	ids := make([]tenant.ID, len(rows))
+	for i, t := range rows {
+		ids[i] = t.ID()
+	}
+	licensed, err := h.licensed.LicensedCompanies(ctx, ids, companylicence.BusinessDay(h.now()))
+	if err != nil {
+		return nil, fmt.Errorf("list_tenants_page: licences: %w", err)
+	}
+	return licensed, nil
 }

@@ -232,6 +232,8 @@ tags:
     description: Company commerce settings - the versioned policy, its history and the company own GST rate list (ADR 0070)
   - name: home
     description: The Home screen summary, one call per Home, composed from the facts each module states about its own data (web contract A-1)
+  - name: documents
+    description: Documents - the printed letterhead images and, later, the documents rendered and shared from them (ADR 0091)
   - name: imports
     description: The import log - one line per bulk import of a company (who, which file, how many created and failed, running, done or stopped), fed by each kind's chunk events (ADR 0080)
 
@@ -1388,14 +1390,14 @@ paths:
   /api/v1/tenants/{tenantId}/statutory:
     patch:
       tags: [tenants]
-      summary: Update tenant statutory IDs (GST / PAN / drug licence)
+      summary: Update tenant statutory IDs (GST / PAN)
       description: |
         Empty strings clear the corresponding declaration; the aggregate
         accepts a zero Statutory VO for tenants that haven't yet
         onboarded their compliance IDs.
-        A malformed GST, PAN or drug-licence number is 422 `validation_failed` with an
-        `errors` entry under `gst_number` (`["invalid_gstin"]`), `pan_number` (`["invalid_pan"]`) or
-        `drug_licence_number` (`["invalid_drug_licence"]`). Each value is a stable code, never a sentence.
+        A malformed GST or PAN number is 422 `validation_failed` with an
+        `errors` entry under `gst_number` (`["invalid_gstin"]`) or `pan_number` (`["invalid_pan"]`).
+        Each value is a stable code, never a sentence. Drug licences are not statutory IDs: see `/drug-licences`.
         When both a GSTIN and a PAN are sent, the PAN must be the one embedded in the GSTIN
         (characters 3 to 12); otherwise the answer is 422 `tenant_invalid` with
         `errors{pan_number: ["gstin_pan_mismatch"]}`, nothing is written and the message echoes
@@ -1423,6 +1425,144 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '409': { description: "Conflict with the current state of the resource (see the `error` code)", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences:
+    get:
+      tags: [tenants]
+      summary: List the company's drug licences
+      description: |
+        Every licence the company keeps, active and inactive (at most 20, so one page holds them all and `has_more` is false).
+        A licence is never deleted, only made inactive.
+        Requires `identity.tenants.view` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.view]
+      parameters:
+        - { $ref: '#/components/parameters/TenantId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [tenants]
+      summary: Record a drug licence
+      description: |
+        A company with no licence in force has the `drug_licence` gap, which blocks invoicing.
+        Refusals: 422 `validation_failed` with `errors{forms: required|invalid|duplicate, number: required|invalid,
+        issuing_state_code: required|invalid, valid_from: required|invalid_date, valid_to: invalid_date|before_valid_from}`;
+        409 `drug_licence_duplicate` (the company keeps the number already, active or not); 422 `drug_licence_limit`
+        (the company keeps 20 licences already).
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddDrugLicenceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedDrugLicenceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '409': { description: "`drug_licence_duplicate`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences/{licenceId}:
+    put:
+      tags: [tenants]
+      summary: Replace a drug licence
+      description: |
+        Full replace of the licence's values, against the version the form was loaded at
+        (409 `drug_licence_version_conflict`). Field refusals are those of the create; 409
+        `drug_licence_duplicate`; 404 `drug_licence_not_found`.
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - { name: licenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditDrugLicenceRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licence, as the list shows it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '409': { description: "`drug_licence_version_conflict` or `drug_licence_duplicate`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/deactivations:
+    post:
+      tags: [tenants]
+      summary: Make a drug licence inactive
+      description: |
+        No body. An inactive licence stays in the list and no longer counts for the `drug_licence` gap.
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - { name: licenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licence, as the list shows it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`drug_licence_version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+
+  /api/v1/tenants/{tenantId}/drug-licences/{licenceId}/activations:
+    post:
+      tags: [tenants]
+      summary: Make a drug licence active again
+      description: |
+        No body.
+        Requires `identity.tenants.update` (satisfied by `tenant.admin` in the caller's own tenant, or by `platform.*` equivalents for platform operators; ADR 0068).
+      x-required-permissions: [identity.tenants.update]
+      parameters:
+        - $ref: '#/components/parameters/XCommandId'
+        - { $ref: '#/components/parameters/TenantId' }
+        - { name: licenceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The licence, as the list shows it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugLicenceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`drug_licence_version_conflict`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
 
   /api/v1/tenants/{tenantId}/admin-contact:
     patch:
@@ -3495,10 +3635,17 @@ paths:
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '201':
-          description: Session opened
+          description: Session opened. A replayed open (same `X-Command-Id`) answers the `session_id` alone, the access token is never stored; open another session (new `X-Command-Id`) if the token was lost.
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of the first open: it then holds the session_id alone."
+              schema: { type: string }
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CreateImpersonationSessionResponse' }
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CreateImpersonationSessionResponse'
+                  - $ref: '#/components/schemas/ReplayedImpersonationSessionResponse'
         '403':
           description: '`forbidden`, or `step_up_required`: the operator holds a second factor (or the staff mode is required) and their last step-up is over 5 minutes old; step up (`POST /auth/step-up`) and retry. Asked last, after the target and reason checks.'
           content:
@@ -6133,7 +6280,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.state_code` `gstin_state_mismatch`, `errors.pan_number` `gstin_pan_mismatch` or `invalid`, `errors.email` `invalid`; else `phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, `gstin_invalid`, `assignee_not_eligible`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       x-list-key: crm.leads
@@ -6326,7 +6473,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
-        '422': { description: "`phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`, nor \"\"), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed` with `errors.state_code` `gstin_state_mismatch`, `errors.pan_number` `gstin_pan_mismatch` or `invalid`, `errors.email` `invalid`; else `gstin_invalid`, `phone_invalid`, `pincode_invalid`, `state_code_invalid` (not a code of `GstStateCode`, nor \"\"), `contact_name_required`, `business_type_invalid`, `medicine_system_invalid`, or `<field>_too_long` / `<field>_invalid_characters`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
     get:
       tags: [crm]
       summary: Get one CRM lead by ID
@@ -8147,7 +8294,7 @@ paths:
 
         `company.missing`: the company profile's own gaps (its `missing_fields`), blocking first:
         `gstin` blocks quoting, invoicing and purchasing; `state` (the admin address's state) blocks
-        invoicing; `pan`, `drug_licence`, `phone`, `address` are only shown.
+        invoicing; `drug_licence` (no licence in force) blocks invoicing; `pan`, `phone`, `address` are only shown.
 
         Each module's counts are one bounded read in one tenant transaction (the product counts and the
         company's schedule policy they depend on in the same one); the modules are read concurrently, so
@@ -11786,6 +11933,59 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/company/document-settings:
+    get:
+      tags: [company]
+      summary: Read what the company prints on its documents
+      description: |
+        Letterhead images and contacts, signatory, the bank account and UPI id money is paid to, terms and
+        the labels of each copy. A company that has saved none reads the defaults at version 0. The bank
+        account number is masked. Requires `company_settings.read`.
+      x-required-permissions: [company_settings.read]
+      parameters:
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentSettingsDto' }
+        '400': { $ref: '#/components/responses/TenantScopeInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+    put:
+      tags: [company]
+      summary: Save what the company prints on its documents
+      description: |
+        Requires `company_settings.manage`. Replaces every setting; `expected_version` is the version read
+        (409 `document_settings_version_conflict` when it moved on). `logo_file_id` and
+        `signature_file_id` are uploaded images of purpose `letterhead_logo` and `signature`;
+        `print_bank_account_id` is an active company bank account; `phone` is an Indian mobile number.
+        A refused field is named in `errors`.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveDocumentSettingsRequest' }
+      responses:
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200':
+          description: The settings as saved (`204` when the caller may not read them)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DocumentSettingsDto' }
+        '204': { description: Saved; the caller may not read the settings }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/company/drug-schedule-classes:
     get:
       tags: [company]
@@ -13938,6 +14138,244 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/files:
+    post:
+      tags: [documents]
+      summary: Upload a letterhead image
+      description: |
+        Keeps one picture for the printed letterhead: `purpose` `letterhead_logo` or `signature`. `file` is a
+        PNG or JPEG of at most 1 MB and 4096 px a side. It is re-encoded as PNG (its metadata is dropped) and
+        archived; it is never changed or deleted. Requires `company_settings.manage`. The body may be 1 MB
+        plus 64 KB of multipart envelope; every other route keeps the 1 MiB cap. An `X-Command-Id` replay is
+        matched on the raw body, so a retry must send the same bytes, multipart boundary included.
+      x-required-permissions: [company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [purpose, file]
+              properties:
+                purpose: { type: string, enum: [letterhead_logo, signature] }
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: The new file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '413': { description: "`file_too_large`: the picture, or its PNG copy, is over 1 MB", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.purpose` is `invalid`; `errors.file` is `required`, `unsupported_type`, `too_many_pixels` or `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/files/{fileId}:
+    get:
+      tags: [documents]
+      summary: One uploaded image's metadata
+      description: Requires `company_settings.read` or `company_settings.manage`.
+      x-required-permissions: [company_settings.read, company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/FileId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`file_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/files/{fileId}/contents:
+    get:
+      tags: [documents]
+      summary: One uploaded image's bytes
+      description: |
+        The PNG itself (`Cache-Control: private, max-age=0`). Requires `company_settings.read` or
+        `company_settings.manage`.
+      x-required-permissions: [company_settings.read, company_settings.manage]
+      parameters:
+        - { $ref: '#/components/parameters/FileId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The picture
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`file_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/documents/{kindId}/{sourceId}:
+    get:
+      tags: [documents]
+      summary: Print one business document as a PDF
+      description: |
+        The archived A4 PDF of one business document. The first print renders it and keeps it; every later
+        print of the same source version serves that file, even while the renderer is down. `variant=print`
+        is every copy the company prints of this kind, joined; `variant=share` is the first copy alone. A
+        kind with one copy serves the same file for both. `from` and `to` narrow a kind printed for a period
+        and are ignored otherwise. Requires the kind's own read permission; a kind that follows leads also
+        answers `document_not_found` for a document outside the caller's lead scope.
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] }, description: "The document kind" }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: variant, in: query, required: false, schema: { type: string, enum: [print, share], default: print } }
+        - { name: disposition, in: query, required: false, schema: { type: string, enum: [inline, attachment], default: inline } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The PDF, `Cache-Control private, no-store`, named after the document's number
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found`: unknown kind, no such document, or outside the caller's lead scope", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`document_not_ready`: the document is not in a state that is printed", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.variant`, `errors.disposition`, `errors.from` or `errors.to` is `invalid`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '503':
+          description: "`renderer_unavailable`: nothing is archived yet and the renderer cannot be reached"
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/shared-documents/{shareTokenId}:
+    get:
+      tags: [documents]
+      summary: Open a shared document
+      description: |
+        Public: the share token is the credential. Answers the PDF the link was made for. An unknown,
+        expired or revoked link and a file that is gone all answer the same 404. Limited per client
+        address (30 a minute, bursts of 10). Never cached; the token is kept out of logs and traces.
+      security: []
+      parameters:
+        - { name: shareTokenId, in: path, required: true, schema: { type: string }, description: The share token }
+      responses:
+        '200': { description: The document, content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '404': { description: shared_document_not_found, content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/v1/documents/{kindId}/{sourceId}/share-links:
+    post:
+      tags: [documents]
+      summary: Create an expiring share link for one document
+      description: |
+        Prints the document (or reuses its archived copy) and makes a link that opens that file for
+        `expires_in_days`. The token is answered once, here; only its SHA-256 is kept. Requires the kind's
+        own read permission and, for a kind that follows leads, the document in the caller's lead scope.
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] } }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                variant: { type: string, enum: [print, share], default: share }
+                expires_in_days: { type: integer, minimum: 1, maximum: 30, default: 7 }
+                from: { type: string, format: date }
+                to: { type: string, format: date }
+      responses:
+        '201':
+          description: The link and its token. A replayed create (same `X-Command-Id`) answers the id alone, the token is never stored; create another link (new `X-Command-Id`) if the token was lost.
+          headers:
+            X-Idempotent-Replay:
+              description: "`true` when the answer is the stored one of the first create: it then holds the id alone."
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CreatedShareLinkDto'
+                  - $ref: '#/components/schemas/ReplayedShareLinkDto'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`document_not_ready`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.expires_in_days` (`out_of_range`), `errors.variant`, `errors.from` or `errors.to`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+        '503': { description: "`renderer_unavailable`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+    get:
+      tags: [documents]
+      summary: List a document's share links
+      description: The document's links, newest first, at most 100. No token is ever listed.
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] } }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200': { description: The links, content: { application/json: { schema: { $ref: '#/components/schemas/ShareLinkListDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/documents/{kindId}/{sourceId}/share-links/{linkId}/revocations:
+    post:
+      tags: [documents]
+      summary: Revoke a share link
+      parameters:
+        - { name: kindId, in: path, required: true, schema: { type: string, enum: [purchase-order, debit-note, job-work-challan, deposit-slip] } }
+        - { name: sourceId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: linkId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/XTenantId'
+        - $ref: '#/components/parameters/XCommandId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200': { description: The revoked link, content: { application/json: { schema: { $ref: '#/components/schemas/ShareLinkDto' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { description: "`document_not_found` or `share_link_not_found`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '409': { description: "`already_revoked`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "`validation_failed`: `errors.reason`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
 components:
   securitySchemes:
     BearerAuth:
@@ -13966,6 +14404,12 @@ components:
         ends it). On a login it is trusted on, the browser counts its wrong passwords and codes on its own
         row, so a stranger's wrong guesses never lock it; on every other login it counts on the login.
       schema: { type: string }
+
+    FileId:
+      name: fileId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
 
     XCommandId:
       name: X-Command-Id
@@ -14524,6 +14968,61 @@ components:
         - type: object
           properties:
             max_rows: { type: integer, description: 'Only on `report_too_large` and `export_too_large`.' }
+
+    FileCreated:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    CreatedShareLinkDto:
+      type: object
+      required: [id, token, path, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        token: { type: string, description: Answered once; a secret }
+        path: { type: string, description: "The web app's path for the token" }
+        expires_at: { type: string, format: date-time }
+
+    ReplayedShareLinkDto:
+      type: object
+      description: A replayed share-link create. The token is shown once and never stored.
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    ShareLinkDto:
+      type: object
+      required: [id, variant, expires_at, created_at, created_by_name]
+      properties:
+        id: { type: string, format: uuid }
+        variant: { type: string, enum: [print, share] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        created_by_name: { type: string }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        revoke_reason: { type: string }
+        revoked_by_name: { type: string }
+
+    ShareLinkListDto:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ShareLinkDto' } }
+        has_more: { type: boolean, description: older links exist beyond the newest 50 }
+
+    FileDto:
+      type: object
+      required: [id, purpose, content_type, size_bytes, width, height, sha256, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        purpose: { type: string, enum: [letterhead_logo, signature] }
+        content_type: { type: string, enum: [image/png] }
+        size_bytes: { type: integer, format: int64 }
+        width: { type: integer }
+        height: { type: integer }
+        sha256: { type: string, description: hex }
+        created_at: { type: string, format: date-time }
 
     # ===== Errors ======================================================
     StatusCounts:
@@ -15546,7 +16045,6 @@ components:
         suspended_at: { type: string, format: date-time }
         gst_number:           { type: string }
         pan_number:           { type: string }
-        drug_licence_number:  { type: string }
         admin_phone:          { type: string }
         admin_address: { $ref: '#/components/schemas/AdminAddressDto' }
         password_policy: { $ref: '#/components/schemas/PasswordPolicyDto' }
@@ -15556,7 +16054,7 @@ components:
         currency:    { type: string }
         missing_fields:
           type: array
-          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` blocks quoting, invoicing and purchasing; no `state` blocks invoicing; the rest are shown); always present, empty when complete.'
+          description: 'The company''s own gaps (gstin, state, pan, drug_licence, phone, address), each with the actions it blocks (no `gstin` blocks quoting, invoicing and purchasing; no `state` blocks invoicing; `drug_licence`, meaning no licence in force, blocks invoicing; the rest are shown); always present, empty when complete.'
           items: { $ref: '#/components/schemas/MissingFieldGap' }
         incomplete:  { type: boolean, description: '`missing_fields` is not empty.' }
 
@@ -15620,12 +16118,60 @@ components:
     UpdateTenantStatutoryRequest:
       type: object
       description: Full replace. Every field is required (an empty string clears that declaration); a body that omits one is 400 `invalid_body` and nothing is changed.
-      required: [gst_number, pan_number, drug_licence_number]
+      required: [gst_number, pan_number]
       properties:
         gst_number:           { type: string }
         pan_number:           { type: string, description: "When `gst_number` is also sent, must equal the PAN embedded in it (characters 3 to 12), else 422 `tenant_invalid` with `errors{pan_number: [\"gstin_pan_mismatch\"]}`." }
-        drug_licence_number:  { type: string }
         expected_version:     { type: integer, format: int64, minimum: 0, description: "Optional: see `UpdateTenantProfileRequest.expected_version`." }
+
+    DrugLicenceDto:
+      type: object
+      required: [id, forms, number, issuing_state_code, valid_from, active, status, version]
+      properties:
+        id:                 { type: string, format: uuid }
+        forms:              { type: array, items: { type: string }, description: 'The drug licence forms the licence is granted on (e.g. `20B`, `21B`).' }
+        number:             { type: string }
+        issuing_state_code: { type: string, description: 'GST state code of the licensing authority.' }
+        valid_from:         { type: string, format: date }
+        valid_to:           { type: string, format: date, description: 'Absent: no end date.' }
+        active:             { type: boolean }
+        status:             { type: string, enum: [active, expired, inactive], description: '`expired`: active but past `valid_to`.' }
+        version:            { type: integer, format: int64, minimum: 1 }
+
+    DrugLicenceListResponse:
+      type: object
+      required: [items, has_more]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DrugLicenceDto' } }
+        has_more: { type: boolean, description: 'Always false: a company keeps at most 20 licences and the list is whole.' }
+
+    CreatedDrugLicenceResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+
+    AddDrugLicenceRequest:
+      type: object
+      required: [forms, number, issuing_state_code, valid_from]
+      properties:
+        forms:              { type: array, items: { type: string } }
+        number:             { type: string }
+        issuing_state_code: { type: string }
+        valid_from:         { type: string, format: date }
+        valid_to:           { type: string, format: date, description: 'Absent or empty: no end date.' }
+
+    EditDrugLicenceRequest:
+      type: object
+      description: Full replace; an absent `valid_to` clears the end date.
+      required: [forms, number, issuing_state_code, valid_from, expected_version]
+      properties:
+        forms:              { type: array, items: { type: string } }
+        number:             { type: string }
+        issuing_state_code: { type: string }
+        valid_from:         { type: string, format: date }
+        valid_to:           { type: string, format: date }
+        expected_version:   { type: integer, format: int64, minimum: 1 }
 
     UpdateTenantAdminContactRequest:
       type: object
@@ -16694,6 +17240,13 @@ components:
         access_token_expires_at_utc: { type: string, format: date-time }
         token_type:                  { type: string, enum: [Bearer] }
 
+    ReplayedImpersonationSessionResponse:
+      type: object
+      description: A replayed impersonation session open. The access token is answered once and never stored.
+      required: [session_id]
+      properties:
+        session_id: { type: string, format: uuid }
+
     ImpersonationSessionDto:
       type: object
       required: [session_id, operator_id, target_tenant_id, tenant_display_name, reason, created_at, expires_at]
@@ -16960,6 +17513,8 @@ components:
         address_line2:               { type: string, maxLength: 200 }
         drug_licence_numbers:        { type: string, maxLength: 200, description: 'The drug licence numbers as one text (as the workbook had them).' }
         contact_person:              { type: string, maxLength: 200 }
+        email:                       { type: string, maxLength: 254, description: 'The customer billing email; absent when none.' }
+        pan_number:                  { type: string, description: 'The customer PAN; absent when none.' }
         extra_profile:
           type: object
           additionalProperties: true
@@ -17009,6 +17564,13 @@ components:
         business_type:          { type: string, enum: [PCD, ThirdParty] }
         medicine_system:        { type: string, enum: [Allopathic, Ayurvedic] }
         assignee_membership_id: { type: string, format: uuid, description: 'defaults to the creator' }
+        gstin:                  { type: string, description: '15 characters (a valid GSTIN, stored upper case; else 422 `gstin_invalid`). Its first two digits fill `state_code` when that is empty (else 422 `errors.state_code` `gstin_state_mismatch`); its PAN fills `pan_number` when that is empty (else 422 `errors.pan_number` `gstin_pan_mismatch`).' }
+        address_line1:          { type: string, maxLength: 200 }
+        address_line2:          { type: string, maxLength: 200 }
+        drug_licence_numbers:   { type: string, maxLength: 200 }
+        contact_person:         { type: string, maxLength: 200 }
+        email:                  { type: string, maxLength: 254, description: 'One `@` with text on both sides (else 422 `errors.email` `invalid`).' }
+        pan_number:             { type: string, description: 'Stored upper case; 422 `errors.pan_number` `invalid` when not a PAN.' }
 
     CreateLeadResponse:
       type: object
@@ -17038,6 +17600,8 @@ components:
         address_line2:   { type: string, maxLength: 200 }
         drug_licence_numbers: { type: string, maxLength: 200 }
         contact_person:  { type: string, maxLength: 200 }
+        email:           { type: string, maxLength: 254, description: 'One `@` with text on both sides (else 422 `errors.email` `invalid`); "" clears it.' }
+        pan_number:      { type: string, description: 'Stored upper case (422 `errors.pan_number` `invalid` when not a PAN, `gstin_pan_mismatch` when not the PAN of the GSTIN); "" clears it, and a lead with a GSTIN takes the GSTIN PAN again.' }
 
     ListLeadsResponse:
       type: object
@@ -20300,6 +20864,57 @@ components:
         branch: { type: string, maxLength: 100 }
         ifsc: { type: string, pattern: '^[A-Za-z]{4}0[A-Za-z0-9]{6}$' }
         account_number: { type: string, pattern: '^[0-9]{6,20}$' }
+
+    DocumentSettingsFields:
+      type: object
+      properties:
+        logo_file_id: { type: string, description: 'Empty for none; else a file of purpose `letterhead_logo`.' }
+        signature_file_id: { type: string, description: 'Empty for none; else a file of purpose `signature`.' }
+        phone: { type: string, description: 'Indian mobile number, stored as +91…' }
+        email: { type: string, maxLength: 254 }
+        website: { type: string, maxLength: 200, description: 'An http or https address.' }
+        signatory_name: { type: string, maxLength: 100 }
+        signatory_title: { type: string, maxLength: 60 }
+        print_bank_account_id: { type: string, description: 'Empty for none; else an active company bank account.' }
+        upi_id: { type: string, maxLength: 255 }
+        show_upi_qr: { type: boolean, description: 'Needs `upi_id`.' }
+        invoice_terms: { type: string, maxLength: 2000 }
+        declaration: { type: string, maxLength: 1000 }
+        jurisdiction: { type: string, maxLength: 100 }
+        copy_labels:
+          type: object
+          description: |
+            Labels per document kind (invoice, credit-note, debit-note, job-work-challan, packing-slip);
+            a kind left out keeps its default, an empty list prints one unlabelled copy.
+          additionalProperties: { type: array, maxItems: 3, items: { type: string, maxLength: 40 } }
+
+    PrintBankAccountDto:
+      type: object
+      required: [id, label, bank, branch, ifsc, account_number_masked]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+        bank: { type: string }
+        branch: { type: string }
+        ifsc: { type: string }
+        account_number_masked: { type: string }
+
+    DocumentSettingsDto:
+      allOf:
+        - $ref: '#/components/schemas/DocumentSettingsFields'
+        - type: object
+          required: [version]
+          properties:
+            print_bank_account: { $ref: '#/components/schemas/PrintBankAccountDto' }
+            version: { type: integer, format: int64, description: '0 until first saved.' }
+
+    SaveDocumentSettingsRequest:
+      allOf:
+        - $ref: '#/components/schemas/DocumentSettingsFields'
+        - type: object
+          required: [expected_version]
+          properties:
+            expected_version: { type: integer, format: int64, minimum: 0 }
 
     ChequeAllocationDto:
       type: object

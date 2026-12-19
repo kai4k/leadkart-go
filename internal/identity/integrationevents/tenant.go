@@ -93,31 +93,29 @@ func (TenantSuspendedV1) Topic() string { return "identity.tenant_suspended.v1" 
 // OccurredAt returns the domain timestamp.
 func (e TenantSuspendedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
 
-// TenantStatutoryUpdatedV1 — tenant changed its declared Indian
-// statutory IDs (GST/PAN/DrugLicence). Subscribers (audit, search-
+// TenantStatutoryUpdatedV2 — tenant changed its declared Indian
+// statutory IDs (GST/PAN). Subscribers (audit, search-
 // index reindex, compliance reporting) consume the OLD/NEW pair to
 // render diffs.
 //
 // Empty-string fields mean "not declared" — first-time declaration
 // has empty old_*; full clear has empty new_*.
-type TenantStatutoryUpdatedV1 struct {
+type TenantStatutoryUpdatedV2 struct {
 	platformMarker
 
-	TenantID       uuid.UUID `json:"tenant_id"`
-	OldGST         string    `json:"old_gst"`
-	OldPAN         string    `json:"old_pan"`
-	OldDrugLicence string    `json:"old_drug_licence"`
-	NewGST         string    `json:"new_gst"`
-	NewPAN         string    `json:"new_pan"`
-	NewDrugLicence string    `json:"new_drug_licence"`
-	OccurredAtUTC  time.Time `json:"occurred_at_utc"`
+	TenantID      uuid.UUID `json:"tenant_id"`
+	OldGST        string    `json:"old_gst"`
+	OldPAN        string    `json:"old_pan"`
+	NewGST        string    `json:"new_gst"`
+	NewPAN        string    `json:"new_pan"`
+	OccurredAtUTC time.Time `json:"occurred_at_utc"`
 }
 
 // Topic returns the canonical wire alias.
-func (TenantStatutoryUpdatedV1) Topic() string { return "identity.tenant_statutory_updated.v1" }
+func (TenantStatutoryUpdatedV2) Topic() string { return "identity.tenant_statutory_updated.v2" }
 
 // OccurredAt returns the domain timestamp.
-func (e TenantStatutoryUpdatedV1) OccurredAt() time.Time { return e.OccurredAtUTC }
+func (e TenantStatutoryUpdatedV2) OccurredAt() time.Time { return e.OccurredAtUTC }
 
 // TenantAdminContactUpdatedV1 — tenant changed its admin phone or
 // postal address. Fields flatten the AdminContact composite to wire-
@@ -217,7 +215,7 @@ var (
 	_ Platform = TenantRegisteredV1{}
 	_ Platform = TenantActivatedV1{}
 	_ Platform = TenantProfileUpdatedV1{}
-	_ Platform = TenantStatutoryUpdatedV1{}
+	_ Platform = TenantStatutoryUpdatedV2{}
 	_ Platform = TenantAdminContactUpdatedV1{}
 	_ Platform = TenantSettingsUpdatedV1{}
 	_ Platform = TenantDisplayPreferencesUpdatedV1{}
@@ -226,7 +224,7 @@ var (
 	_ = register(TenantRegisteredV1{})
 	_ = register(TenantActivatedV1{})
 	_ = register(TenantProfileUpdatedV1{})
-	_ = register(TenantStatutoryUpdatedV1{})
+	_ = register(TenantStatutoryUpdatedV2{})
 	_ = register(TenantAdminContactUpdatedV1{})
 	_ = register(TenantSettingsUpdatedV1{})
 	_ = register(TenantDisplayPreferencesUpdatedV1{})

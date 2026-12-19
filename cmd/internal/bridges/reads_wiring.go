@@ -31,7 +31,8 @@ func NewApprovers(tx *pg.Transactor, tree *identityadapters.ReportingTreePG) App
 
 // NewCompanyGaps binds the Home's company profile gaps to Identity's tenant.
 func NewCompanyGaps(tx *pg.Transactor) CompanyGaps {
-	return CompanyGaps{Query: identityquery.NewCompanyGapsHandler(identityadapters.NewTenantRepository(tx.Pool(), tx))}
+	return CompanyGaps{Query: identityquery.NewCompanyGapsHandler(
+		identityadapters.NewTenantRepository(tx.Pool(), tx), identityadapters.NewCompanyLicenceRepository(tx), time.Now)}
 }
 
 // NewCompanyName binds the Home's company name to Identity's tenant.

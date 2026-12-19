@@ -37,7 +37,7 @@ func TestE2E_FullReplaceBodies_OmittedFieldIsRejectedAndNothingChanges(t *testin
 		{"tenant profile", http.MethodPatch, tenantPath + "/profile",
 			map[string]any{"legal_name": "Fullrep Legal Pvt Ltd", "display_name": "Fullrep Display"}, "display_name", "display_name"},
 		{"tenant statutory", http.MethodPatch, tenantPath + "/statutory",
-			map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F", "drug_licence_number": "KA-W-22B-12345"}, "pan_number", "pan_number"},
+			map[string]any{"gst_number": "29ABCPE1234F1Z5", "pan_number": "ABCPE1234F"}, "pan_number", "pan_number"},
 		{"tenant admin contact (phone)", http.MethodPatch, tenantPath + "/admin-contact",
 			map[string]any{"phone": "+919876543210", "address": address}, "phone", "phone"},
 		{"tenant admin contact (address)", http.MethodPatch, tenantPath + "/admin-contact",

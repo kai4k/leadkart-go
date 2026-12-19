@@ -53,6 +53,9 @@ type Commands struct {
 	// Tenant management.
 	UpdateTenantProfile            command.UpdateTenantProfileHandler
 	UpdateTenantStatutory          command.UpdateTenantStatutoryHandler
+	AddDrugLicence                 command.AddDrugLicenceHandler
+	EditDrugLicence                command.EditDrugLicenceHandler
+	SetDrugLicenceActive           command.SetDrugLicenceActiveHandler
 	UpdateTenantAdminContact       command.UpdateTenantAdminContactHandler
 	UpdateTenantSettings           command.UpdateTenantSettingsHandler
 	UpdateTenantDisplayPreferences command.UpdateTenantDisplayPreferencesHandler
@@ -176,7 +179,10 @@ type Queries struct {
 	// What other modules ask Identity (design 4.1, 4.5): the answers and the rules stay here.
 	CompanyGST                  query.CompanyGSTHandler
 	CompanyName                 query.CompanyNameHandler
+	CompanyProfile              query.CompanyProfileHandler
 	CompanyGaps                 query.CompanyGapsHandler
+	CompanyLicences             query.CompanyLicencesHandler
+	ValidLicences               query.ValidLicencesHandler
 	IsCurrentMember             query.IsCurrentMemberHandler
 	Ancestors                   query.AncestorsHandler
 	RankedHolders               query.RankedHoldersHandler

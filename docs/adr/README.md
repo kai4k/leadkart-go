@@ -78,6 +78,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0088 | Staff two-step sign-in: one TOTP factor per person (sealed, recovery codes as HMACs), asked after the password and before the company choice, enrolment forced for staff in `required`; step-up (5 min impersonation, 8 h every request into another company); wrong codes signed in are 403; support reset; no replay capture | Accepted |
 | 0089 | List sort and filter: `sort=key:dir` from a closed per-list set, one statement and index per sort, nulls a cursor state, cursor v2, the shared `listquery` grammar and error codes, prefix search over stored keys, `Scope.Narrow`, `pgtest.SortGate`, one list-key registry (amends 0038, 0040) | Accepted |
 | 0090 | The lead marketplace: purchase saga, lead account and allowance, `lead_sold_out` opacity exception, catalogue and tiers, checkout, distribution rules, allowance alerts (amends 0065) | Accepted |
+| 0091 | The documents module: A4 renditions archived once, S3 storage with Object Lock, expiring share links, locked-down Gotenberg renderer | Accepted |
 | 0092 | Exports and reports are audited reads: a `/export` route is recorded as `api.export`, own company only, probe then stream; the report envelope v0; report and export permissions (amends 0087, 0051) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
