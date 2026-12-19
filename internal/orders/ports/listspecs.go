@@ -14,7 +14,29 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec}
+}
+
+// receivableSorts are the Due list's sorts; the first is the default.
+var receivableSorts = []listquery.SortOption{
+	{Sort: listquery.Sort{Key: query.ReceivableSortDue, Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	{Sort: listquery.Sort{Key: query.ReceivableSortOutstanding, Dir: listquery.Desc}, Kind: pagination.ValueNum},
+	{Sort: listquery.Sort{Key: query.ReceivableSortOutstanding, Dir: listquery.Asc}, Kind: pagination.ValueNum},
+	{Sort: listquery.Sort{Key: query.ReceivableSortIssued, Dir: listquery.Desc}, Kind: pagination.ValueTime},
+}
+
+// receivablesSpec is GET /orders/receivables, the Due list (ADR 0089): filtered by due status and ageing bucket, the
+// opening bills without a number, owner or team, issue date, outstanding, a cheque in hand, one customer, the
+// customer's name and the invoice number.
+var receivablesSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersReceivables,
+	Route: "GET /api/v1/orders/receivables",
+	Sorts: receivableSorts,
+	Filters: []string{
+		"status", "bucket", "missing", "owner", "team", "issued_from", "issued_to", "outstanding_min", "outstanding_max",
+		"cheque_in_hand", "customer", "number", "customer_lead_id",
+	},
+	PageKeys: []string{"owner", "team"},
 }
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its

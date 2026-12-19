@@ -251,7 +251,7 @@ func wireOrders(deps hostDeps) ordersapp.Application {
 			ListWriteOffsByOrder:     ordersquery.NewListWriteOffsByOrderHandler(orders, writeOffs, leadAssignments),
 			GetTargets:               ordersquery.NewGetTargetsHandler(targetReader, people, products, policyReplica, now),
 			GetTargetHistory:         ordersquery.NewGetTargetHistoryHandler(targetReader, people, products),
-			ListReceivables:          ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
+			ListReceivables:          ordersquery.NewListReceivablesPageHandler(receivables, leadAssignments, customers, businessDay, ordersquery.WithTeam(team), ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),
 			GetReceivable:            ordersquery.NewGetReceivableHandler(receivables, leadAssignments, customers, businessDay),
 			GetOpeningReceivable:     ordersquery.NewGetOpeningReceivableHandler(openingReceivables, receivables, leadAssignments, customers, businessDay),
 			ListCheques:              ordersquery.NewListChequesPageHandler(cheques, leadAssignments, customers, businessDay, ordersquery.WithListMeasure(otel.Meter("leadkart.orders"), slog.Default())),

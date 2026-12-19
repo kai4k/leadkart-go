@@ -9,6 +9,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/leadcontact"
 	"github.com/leadkart/leadkart-go/internal/common/leadscope"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -79,6 +80,16 @@ type ReminderView struct {
 	RemindedAt time.Time
 }
 
+// The sort keys of the Due list: the due date (the default, oldest first), the stored outstanding and the issue instant.
+const (
+	ReceivableSortDue         = "due"
+	ReceivableSortOutstanding = "outstanding"
+	ReceivableSortIssued      = "issued"
+)
+
+// defaultReceivableSort is what the zero Sort reads as.
+var defaultReceivableSort = listquery.Sort{Key: ReceivableSortDue, Dir: listquery.Asc}
+
 // ReceivableFilter narrows the open receivables. Every field is off at its zero value.
 type ReceivableFilter struct {
 	CustomerLeadID string
@@ -90,12 +101,22 @@ type ReceivableFilter struct {
 	LeadIDs         []string
 	// MissingBillNumber narrows to the opening bills imported without a number (?missing=bill_number).
 	MissingBillNumber bool
+	// IssuedFrom / IssuedTo bound issued_at, [from, to); nil = unbounded.
+	IssuedFrom, IssuedTo *time.Time
+	// OutstandingMin / OutstandingMax bound the stored outstanding, both inclusive; nil = unbounded.
+	OutstandingMin, OutstandingMax *int64
+	// ChequeInHand narrows to the documents a cheque in hand or at the bank stands against.
+	ChequeInHand bool
+	// NumberPrefix is a case-blind starts-with match on the invoice number ("" = every number).
+	NumberPrefix string
+	// Sort orders the page; the zero Sort is due date, oldest first.
+	Sort listquery.Sort
 }
 
 // ReceivableReader is the read side of the receivables projection, declared with its consumer.
 type ReceivableReader interface {
 	// ListOpen returns open receivables (stored outstanding > 0: net of the credit applied), invoices and
-	// opening receivables, by (due_on, document_id) after cursor, at most limit.
+	// opening receivables, in filter.Sort's order (ties by document_id) after cursor, at most limit.
 	ListOpen(ctx context.Context, tenantID tenant.ID, filter ReceivableFilter, cursor pagination.Cursor, limit int) ([]ReceivableView, error)
 	// Get returns one receivable, paid or open, or [ErrReceivableNotFound].
 	Get(ctx context.Context, tenantID tenant.ID, invoiceID string) (ReceivableView, error)
@@ -148,13 +169,24 @@ type ListReceivablesPageQuery struct {
 	// Missing narrows to the rows with that gap ("" = every row): bill_number, the opening bills imported
 	// without a number, the only gap a receivable has. Another value is [ErrInvalidMissingFilter].
 	Missing string
+	// Sort is one of the list's offered sorts (zero = due date, oldest first).
+	Sort listquery.Sort
+	// Issued bounds the issue date, in the company's business days.
+	Issued listquery.DateRange
+	// Outstanding bounds what is still owed on the document.
+	Outstanding  listquery.AmountRange
+	ChequeInHand bool
+	// Number is a starts-with match on the invoice number.
+	Number string
+	// Owners narrows to the customers of those members or of a team, inside Scope.
+	Owners listquery.OwnerQuery
 }
 
 // ErrInvalidMissingFilter is a ?missing= value that names no gap of a receivable (HTTP 400
 // invalid_missing_filter, the code every module's ?missing= answers).
 var ErrInvalidMissingFilter = errors.New("orders query: invalid missing filter")
 
-// ListReceivablesPageHandler returns a keyset page of open receivables, oldest due date first.
+// ListReceivablesPageHandler returns a keyset page of open receivables, oldest due date first by default.
 type ListReceivablesPageHandler struct {
 	rows      ReceivableReader
 	leads     LeadSource
@@ -162,6 +194,7 @@ type ListReceivablesPageHandler struct {
 	customers customerNames
 	policy    PolicyReader
 	now       func() time.Time
+	team      TeamReader
 }
 
 // NewListReceivablesPageHandler wires the handler. The policy option is required: the business
@@ -174,7 +207,7 @@ func NewListReceivablesPageHandler(rows ReceivableReader, leads LeadSource, opts
 	if st.policy == nil {
 		panic("query: NewListReceivablesPageHandler needs WithPolicy")
 	}
-	return ListReceivablesPageHandler{rows: rows, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, now: st.now}
+	return ListReceivablesPageHandler{rows: rows, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, now: st.now, team: st.team}
 }
 
 // Handle reads one page (one row more than the page holds, for HasMore).
@@ -201,7 +234,11 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		return pagination.Page[ReceivableView]{Items: []ReceivableView{}}, nil
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Customer, q.Scope, h.leads, MaxCustomerMatches)
+	issuedFrom, issuedTo, err := placedRange(ctx, h.policy, q.TenantID, PlacedDays{From: q.Issued.From, To: q.Issued.To})
+	if err != nil {
+		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
+	}
+	leadIDs, restricted, err := h.customers.ownedLeads(ctx, q.TenantID, q.Customer, q.Owners, q.Scope, h.team, h.leads)
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
@@ -210,9 +247,16 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		return pagination.Page[ReceivableView]{Items: []ReceivableView{}}, nil
 	}
 	size := pagination.ClampPageSize(q.PageSize)
+	sort := q.Sort
+	if sort == (listquery.Sort{}) {
+		sort = defaultReceivableSort
+	}
 	rows, err := h.rows.ListOpen(ctx, q.TenantID, ReceivableFilter{
 		CustomerLeadID: q.CustomerLeadID, DueFrom: from, DueTo: to, RestrictToLeads: restricted, LeadIDs: leadIDs,
 		MissingBillNumber: q.Missing == openingreceivable.FieldBillNumber,
+		IssuedFrom:        issuedFrom, IssuedTo: issuedTo,
+		OutstandingMin: q.Outstanding.Min, OutstandingMax: q.Outstanding.Max,
+		ChequeInHand: q.ChequeInHand, NumberPrefix: q.Number, Sort: sort,
 	}, q.Cursor, size+1)
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
@@ -225,7 +269,7 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		return pagination.Page[ReceivableView]{}, fmt.Errorf("orders list_receivables: %w", err)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersReceivables, q.TenantID), func(v ReceivableView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.DueOn, ID: v.DocumentID}
+		return receivableCursor(sort, v)
 	})
 	if err != nil {
 		return pagination.Page[ReceivableView]{}, err
@@ -234,6 +278,20 @@ func (h ListReceivablesPageHandler) Handle(ctx context.Context, q ListReceivable
 		page.Items = []ReceivableView{}
 	}
 	return page, nil
+}
+
+// receivableCursor is the position after v in sort's order.
+func receivableCursor(sort listquery.Sort, v ReceivableView) pagination.Cursor {
+	c := pagination.Cursor{Key: sort.String(), ID: v.DocumentID}
+	switch sort.Key {
+	case ReceivableSortOutstanding:
+		c.Num = &v.OutstandingPaise
+	case ReceivableSortIssued:
+		c.SortValue = v.IssuedAt
+	default:
+		c.SortValue = v.DueOn
+	}
+	return c
 }
 
 func fillReceivableCustomers(ctx context.Context, c customerNames, tid tenant.ID, rows []ReceivableView) error {

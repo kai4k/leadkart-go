@@ -8360,15 +8360,25 @@ paths:
   /api/v1/orders/receivables:
     get:
       tags: [orders]
-      summary: What customers owe, oldest due date first (cursor-paginated)
+      summary: What customers owe, sorted and filtered (cursor-paginated)
       description: |
         Open receivables (outstanding above zero), one row per invoice or opening receivable (what a
         customer owed at the cut-over to LeadKart, `document_kind: opening`), with the due date and the
         due status derived on the company's business date (`expiry.business_day_utc_offset_minutes`):
         `not_due`, `due_soon` (within `credit.due_soon_days`), `due_today`, `overdue`. Only `overdue`
         is red. `bucket` is the ageing bucket in days PAST due: `not_due`, `1-30`, `31-60`, `61-90`,
-        `90+`. Ordered by `(due_on, document_id)`; keyset. Follows the caller's orders lead scope
-        (ADR 0075); the `customer_lead_id` filter cannot reach past it. Filters (all optional):
+        `90+`. Follows the caller's orders lead scope
+        (ADR 0075); no filter can reach past it.
+
+        `sort` (ADR 0089): `due:asc` (the default, oldest due date first), `outstanding:desc`,
+        `outstanding:asc` or `issued:desc`, then document id; the answer names the sort applied. A cursor
+        belongs to its sort: sent with another it is 400 `invalid_cursor`. `owner` (member ids, repeatable)
+        and `team` narrow to those members' customers inside the caller's scope. `issued_from` and
+        `issued_to` (business days, inclusive; 400 `invalid_issued_from`, `invalid_issued_to`,
+        `invalid_issued_range`), `outstanding_min` and `outstanding_max` (paise, inclusive; 400
+        `invalid_outstanding_min`, `invalid_outstanding_max`, `invalid_outstanding_range`),
+        `cheque_in_hand=true` (a cheque in hand or at the bank stands against the document) and `number`
+        (the start of the invoice number, any case). Other filters (all optional):
         `status` (400 `invalid_status_filter`), `bucket` (400 `invalid_bucket_filter`),
         `customer_lead_id` (400 `invalid_customer_lead_id`), `customer` (starts-with, same rules as the
         order list). A credit (an advance received, an opening credit, an overpaid invoice) is never listed, and it covers
@@ -8376,11 +8386,28 @@ paths:
         `missing=bill_number` narrows to the opening bills imported without a number (Complete your data;
         the `opening_receivable` count of `GET /data-completeness` is exactly these rows); any other value
         is 400 `invalid_missing_filter`. Gate `orders.payments.read`.
+      x-list-key: orders.receivables
       x-required-permissions: [orders.payments.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['due:asc', 'outstanding:desc', 'outstanding:asc', 'issued:desc']
+            default: 'due:asc'
+        - { name: owner, in: query, required: false, schema: { type: array, items: { type: string, format: uuid } } }
+        - { name: team, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: issued_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: issued_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: outstanding_min, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: outstanding_max, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: cheque_in_hand, in: query, required: false, schema: { type: boolean } }
+        - { name: number, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 20 } }
         - { name: status, in: query, required: false, schema: { type: string, enum: [not_due, due_soon, due_today, overdue] } }
         - { name: missing, in: query, required: false, schema: { type: string, enum: [bill_number] }, description: 'Only the opening bills without a number.' }
         - { name: bucket, in: query, required: false, schema: { type: string, enum: [not_due, 1-30, 31-60, 61-90, 90+] } }
@@ -8393,7 +8420,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListReceivablesResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -20810,11 +20837,12 @@ components:
 
     ListReceivablesResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/ReceivableDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { $ref: '#/components/schemas/ListSort' }
 
     ConfirmOrderRequest:
       type: object

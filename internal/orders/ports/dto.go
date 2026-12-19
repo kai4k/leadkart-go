@@ -637,11 +637,13 @@ type ReceivableDetailDto struct {
 	Reminders []PaymentReminderDto `json:"reminders"`
 }
 
-// ListReceivablesResponse is a keyset page of open receivables, oldest due date first.
+// ListReceivablesResponse is a keyset page of open receivables, oldest due date first by default.
 type ListReceivablesResponse struct {
 	Items      []ReceivableDto `json:"items"`
 	HasMore    bool            `json:"has_more"`
 	NextCursor string          `json:"next_cursor"`
+	// Sort is the applied sort, `key:dir`.
+	Sort string `json:"sort"`
 }
 
 // ChangeDueDateRequest is the body of POST /orders/invoices/{invoiceId}/due-date.
