@@ -4874,14 +4874,14 @@ paths:
           schema: { type: array, maxItems: 25, items: { type: string } }
           style: form
           explode: true
-          description: 'Exact match on `dosage_form`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`).'
+          description: 'Exact match on `dosage_form`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`). Too long: 400 `invalid_query` naming it `too_long`.'
         - name: manufacturer
           in: query
           required: false
           schema: { type: array, maxItems: 25, items: { type: string } }
           style: form
           explode: true
-          description: 'Exact match on `manufacturer`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`).'
+          description: 'Exact match on `manufacturer`, case-insensitive, trimmed. Repeat the parameter for several values (at most 25, `too_many_values`). Too long: 400 `invalid_query` naming it `too_long`.'
         - name: search
           in: query
           required: false

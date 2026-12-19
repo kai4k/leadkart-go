@@ -70,7 +70,7 @@ func productFieldErrors(category *string, reorderLevel, thresholdDays *int) map[
 	return errs
 }
 
-// productStockFilters checks the product list's `category` values and reads
+// productStockFilters checks the length of the product list's `category`, `dosage_form` and `manufacturer` values and reads
 // `low_stock`, `quarantined` and `expiring_within_days` into filter. A value the server cannot
 // read is refused by name, never ignored: a list that silently dropped
 // `low_stock=yes` would show every product as if it were low on stock.
@@ -78,9 +78,18 @@ func productFieldErrors(category *string, reorderLevel, thresholdDays *int) map[
 func productStockFilters(q url.Values, filter *query.ProductListFilter) map[string][]string {
 	errs := fieldErrors{}
 
-	for _, v := range q["category"] {
-		category := strings.TrimSpace(v)
-		errs.text("category", &category, product.ProductCategoryMaxLength)
+	for _, f := range []struct {
+		name string
+		max  int
+	}{
+		{"category", product.ProductCategoryMaxLength},
+		{"dosage_form", product.DosageFormMaxLength},
+		{"manufacturer", product.ManufacturerMaxLen},
+	} {
+		for _, v := range q[f.name] {
+			value := strings.TrimSpace(v)
+			errs.text(f.name, &value, f.max)
+		}
 	}
 
 	switch q.Get("low_stock") {

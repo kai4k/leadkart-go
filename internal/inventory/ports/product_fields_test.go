@@ -70,6 +70,8 @@ func TestProductStockFilters(t *testing.T) {
 		{"days over the limit", "expiring_within_days=36501", want{days: 36501, errs: map[string][]string{"expiring_within_days": {"too_large"}}}},
 		{"category too long", "category=" + strings.Repeat("c", 65), want{days: -1, errs: map[string][]string{"category": {"too_long"}}}},
 		{"category with NUL", "category=a%00b", want{days: -1, errs: map[string][]string{"category": {"invalid_characters"}}}},
+		{"dosage form too long", "dosage_form=" + strings.Repeat("c", 51), want{days: -1, errs: map[string][]string{"dosage_form": {"too_long"}}}},
+		{"a later manufacturer too long", "manufacturer=ok&manufacturer=" + strings.Repeat("c", 201), want{days: -1, errs: map[string][]string{"manufacturer": {"too_long"}}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
