@@ -83,3 +83,56 @@ func TestParseQuotationList_W3(t *testing.T) {
 		require.Equal(t, want, body.Error, query)
 	}
 }
+
+// The order list reads the quotation list's grammar, plus invoiced, dispatched and short stock.
+func TestParseOrderList_W3(t *testing.T) {
+	t.Parallel()
+	tid := tenant.ID(uuid.NewString())
+	var got query.OrderListFilter
+	a := app.Application{Leads: unusedLeadSource{}, LeadTeam: noTeam{},
+		Queries: app.Queries{ListOrdersPage: query.NewListOrdersPageHandler(capturingOrders{&got}, unusedLeadSource{})}}
+	const base = "/api/v1/orders/orders"
+	perms := permission.IdentityPermissions.Orders.Orders
+	call := func(target string) (int, listAnswer) {
+		t.Helper()
+		rec := routedAs(t, a, tid, []string{perms.Read, perms.ReadAll}, http.MethodGet, target, "")
+		var body listAnswer
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
+		return rec.Code, body
+	}
+
+	code, body := call(base)
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "placed:desc", body.Sort)
+	require.Equal(t, listquery.Sort{Key: "placed", Dir: listquery.Desc}, got.Sort)
+
+	code, body = call(base + "?sort=amount:desc&status=confirmed&status=packed&amount_min=100&amount_max=200&invoiced=true&dispatched=true&stock=short&number=SO-0042")
+	require.Equal(t, http.StatusOK, code, body.Error)
+	require.Equal(t, "amount:desc", body.Sort)
+	require.Equal(t, []string{"confirmed", "packed"}, got.Statuses)
+	require.EqualValues(t, 100, *got.AmountMin)
+	require.EqualValues(t, 200, *got.AmountMax)
+	require.True(t, got.Invoiced)
+	require.True(t, got.Dispatched)
+	require.True(t, got.StockShort)
+	require.EqualValues(t, 42, *got.NumberSeq)
+
+	for query, want := range map[string]string{
+		"sort=state:asc":   "invalid_sort",
+		"status=shipped":   "invalid_status_filter",
+		"invoiced=yes":     "invalid_filter",
+		"dispatched=1":     "invalid_filter",
+		"stock=plenty":     "invalid_filter",
+		"number=abc":       "invalid_filter",
+		"owner=none":       "invalid_filter",
+		"amount_min=x":     "invalid_amount_min",
+		"cursor=nonsense":  "invalid_cursor",
+		"customer=ab":      "customer_query_too_short",
+		"placed_to=junk":   "invalid_placed_to",
+		"team=not-an-uuid": "invalid_filter",
+	} {
+		code, body = call(base + "?" + query)
+		require.Equal(t, http.StatusBadRequest, code, query)
+		require.Equal(t, want, body.Error, query)
+	}
+}

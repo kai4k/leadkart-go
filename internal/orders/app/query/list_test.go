@@ -67,8 +67,7 @@ func TestListOrdersPageHandler_PeeksOneExtraRowAndBuildsCursor(t *testing.T) {
 	require.Equal(t, tenant.ID("t1"), r.gotTID)
 	require.Len(t, page.Items, 2)
 	require.True(t, page.HasMore)
-	cur, err := pagination.Decode(page.NextCursor, pagination.BindTenant(pagination.ListOrdersOrders, "t1"))
-	require.NoError(t, err)
+	cur := bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersOrders, "t1"), "placed:desc", pagination.ValueTime)
 	require.Equal(t, "0190a000-0000-7000-8000-000000000001", cur.ID)
 }
 
@@ -105,7 +104,7 @@ func TestListOrdersPageHandler_ReaderErrorWrapped(t *testing.T) {
 func TestListOrdersPageHandler_PassesFilter(t *testing.T) {
 	t.Parallel()
 	r := &fakeOrderReader{}
-	f := query.OrderListFilter{State: "packed", CustomerLeadID: "lead-1"} // the placed instants come from Placed
+	f := query.OrderListFilter{Statuses: []string{"packed"}, CustomerLeadID: "lead-1"} // the placed instants come from Placed
 	_, err := query.NewListOrdersPageHandler(r, noLeads).Handle(t.Context(), query.ListOrdersPageQuery{TenantID: "t1", Filter: f, Scope: leadscope.All()})
 	require.NoError(t, err)
 	require.Equal(t, f, r.gotF)
@@ -162,7 +161,7 @@ func TestListQuotationsPageHandler_PeeksAndFilters(t *testing.T) {
 	require.Equal(t, []string{"draft"}, r.gotF.Statuses)
 	require.Len(t, page.Items, 1)
 	require.True(t, page.HasMore)
-	bindtest.Opens(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersQuotations, "t1"))
+	bindtest.OpensFor(t, page.NextCursor, pagination.BindTenant(pagination.ListOrdersQuotations, "t1"), "placed:desc", pagination.ValueTime)
 }
 
 func TestListQuotationsPageHandler_RequiresTenant(t *testing.T) {

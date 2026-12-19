@@ -19,8 +19,18 @@ import (
 
 // OrderListFilter narrows the order list. Every field is off at its zero value.
 type OrderListFilter struct {
-	// State is an exact order state ("" = every state). The port validates it.
-	State string
+	// Statuses are the order states asked for (none = every state). The port validates them.
+	Statuses []string
+	// Sort is the list's order (the zero value = newest placed first).
+	Sort listquery.Sort
+	// AmountMin / AmountMax bound the order total in paise, both inclusive; nil = unbounded.
+	AmountMin *int64
+	AmountMax *int64
+	// Invoiced / Dispatched limit the list to orders that have an invoice, or have been dispatched.
+	Invoiced   bool
+	Dispatched bool
+	// NumberSeq is the order number asked for (SO-0042 is 42); nil = every number.
+	NumberSeq *int64
 	// StockShort limits the list to orders whose stock Inventory could not hold.
 	StockShort bool
 	// CustomerLeadID is the canonical id of the customer lead ("" = every customer).
@@ -110,6 +120,8 @@ type ListOrdersPageQuery struct {
 	Cursor   pagination.Cursor
 	PageSize int
 	Filter   OrderListFilter
+	// Owners is the owner and team filter, narrowed by Scope.
+	Owners listquery.OwnerQuery
 	// Placed is the placed-date filter in business days; it sets Filter.PlacedFrom / PlacedTo.
 	Placed PlacedDays
 	// Scope is the caller's lead scope (ADR 0075); the zero Scope sees nothing.
@@ -200,6 +212,7 @@ type ListOrdersPageHandler struct {
 	customers customerNames
 	policy    PolicyReader
 	members   MemberNameReader
+	team      TeamReader
 }
 
 // NewListOrdersPageHandler wires the handler. leads answers which leads belong to a scope.
@@ -211,7 +224,7 @@ func NewListOrdersPageHandler(orders OrderReader, leads LeadSource, opts ...Opti
 		panic("query: NewListOrdersPageHandler leads required")
 	}
 	st := newSettings(opts)
-	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, members: st.members}
+	return ListOrdersPageHandler{orders: orders, leads: leads, measure: st.scopedListLog, customers: customerNames{st.customers}, policy: st.policy, members: st.members, team: st.team}
 }
 
 // Handle asks the reader for one row more than the page holds;
@@ -226,7 +239,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	started := h.measure.start()
-	leadIDs, restricted, err := h.customers.leadFilter(ctx, q.TenantID, q.Filter.Customer, q.Scope, h.leads, MaxCustomerMatches)
+	leadIDs, restricted, err := h.customers.ownedLeads(ctx, q.TenantID, q.Filter.Customer, q.Owners, q.Scope, h.team, h.leads)
 	if err != nil {
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
@@ -249,7 +262,7 @@ func (h ListOrdersPageHandler) Handle(ctx context.Context, q ListOrdersPageQuery
 		return pagination.Page[OrderView]{}, fmt.Errorf("orders list_orders: %w", err)
 	}
 	page, err := pagination.BuildPage(rows, size, pagination.BindTenant(pagination.ListOrdersOrders, q.TenantID), func(v OrderView) pagination.Cursor {
-		return pagination.Cursor{SortValue: v.CreatedAt, ID: v.ID}
+		return salesCursor(q.Filter.Sort, v.ID, v.CreatedAt, v.GrandTotalPaise)
 	})
 	if err != nil {
 		return pagination.Page[OrderView]{}, err

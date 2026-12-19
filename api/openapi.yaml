@@ -10157,7 +10157,7 @@ paths:
   /api/v1/orders/orders:
     get:
       tags: [orders]
-      summary: List the company's orders, newest first (cursor-paginated)
+      summary: List the company's orders, sorted and filtered (cursor-paginated)
       description: |
         Requires `orders.orders.read` (the same permission as the single read). Lists only the
         caller's company; an operator acting in a company through `X-Tenant-Id` lists that company.
@@ -10166,20 +10166,46 @@ paths:
         `orders.orders.read_all` (the whole company); the same scope narrows the single read, which
         answers 404 outside it, and the `customer_lead_id` filter cannot reach past it.
 
-        Ordered by the placed instant (`created_at`) descending, then id. Filters (all optional):
-        `status` (an order state; anything else is 400 `invalid_status_filter`), `customer_lead_id`
+        `sort` (ADR 0089): by the placed instant (`created_at`, newest first by default) or by
+        `grand_total_paise`, then id; the answer names the sort applied. A cursor belongs to its sort:
+        sent with another it is 400 `invalid_cursor`. Filters (all optional): `status` (repeated order
+        states; anything else is 400 `invalid_status_filter`), `owner` (repeated member ids) and `team`
+        (one member id), which narrow the caller's lead scope and never widen it (outside it: an empty
+        page; `owner=none` is 400 `invalid_filter`), `amount_min` and `amount_max` (paise on the grand
+        total, inclusive; 400 `invalid_amount_min`, `invalid_amount_max`, `invalid_amount_range`),
+        `invoiced=true` (has an invoice), `dispatched=true` (has been dispatched), `number` (the sequence
+        digits or the printed number; anything else is 400 `invalid_filter`), `customer_lead_id`
         (a UUID; 400 `invalid_customer_lead_id`), `placed_from` and `placed_to` (calendar days,
         `YYYY-MM-DD`, of the company's business day: its UTC offset in the commerce policy,
         `expiry.business_day_utc_offset_minutes`, +05:30 by default; each inclusive of its day; 400
         `invalid_placed_from`, `invalid_placed_to`, or `invalid_placed_range` when from is after to).
         A bad `cursor` is 400 `invalid_cursor`, a `page_size` that is not a positive integer 400
         `invalid_page_size`. Each item is the same shape as `GET /orders/orders/{orderId}`.
+      x-list-key: orders.orders
       x-required-permissions: [orders.orders.read]
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/PageSize'
         - $ref: '#/components/parameters/XTenantId'
-        - { name: status, in: query, required: false, schema: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatching, dispatched, delivered, complete, cancelled] } }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['placed:desc', 'placed:asc', 'amount:desc', 'amount:asc']
+            default: 'placed:desc'
+        - name: status
+          in: query
+          required: false
+          schema: { type: array, maxItems: 25, items: { type: string, enum: [quotation_draft, quotation_approved, token_paid, confirmed, packed, invoiced, dispatching, dispatched, delivered, complete, cancelled] } }
+        - { name: owner, in: query, required: false, style: form, explode: true, schema: { type: array, maxItems: 25, items: { type: string, format: uuid } } }
+        - { name: team, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: amount_min, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: amount_max, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: invoiced, in: query, required: false, schema: { type: boolean } }
+        - { name: dispatched, in: query, required: false, schema: { type: boolean } }
+        - { name: number, in: query, required: false, schema: { type: string } }
         - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 }, description: "LB-10: orders whose customer's name STARTS with this text; same rules and errors as on the quotation list." }
         - { name: placed_from, in: query, required: false, schema: { type: string, format: date } }
@@ -10192,7 +10218,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListOrdersResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '500': { $ref: '#/components/responses/InternalServerError' }
@@ -19384,13 +19410,14 @@ components:
 
     ListOrdersResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/OrderDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string, description: 'Present when has_more is true; pass it back as `cursor`.' }
+        sort:        { type: string, description: 'The sort the list applied (ADR 0089).' }
 
     QuotationDto:
       type: object

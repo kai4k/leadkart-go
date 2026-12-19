@@ -103,8 +103,8 @@ func TestOrderReader_ListOrders(t *testing.T) {
 		require.Equal(t, []string{o3.ID().String(), o1.ID().String()}, ids(got))
 	})
 	t.Run("state filter", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
-		require.Len(t, list(tidA, query.OrderListFilter{State: "quotation_approved"}, pagination.Cursor{}, 50), 3)
-		require.Empty(t, list(tidA, query.OrderListFilter{State: "cancelled"}, pagination.Cursor{}, 50))
+		require.Len(t, list(tidA, query.OrderListFilter{Statuses: []string{"quotation_approved"}}, pagination.Cursor{}, 50), 3)
+		require.Empty(t, list(tidA, query.OrderListFilter{Statuses: []string{"cancelled"}}, pagination.Cursor{}, 50))
 	})
 	t.Run("placed range is [from, to)", func(t *testing.T) { // arch-test:serial — shares one seeded tenant and one pooled connection
 		from, to := day(2), day(3)

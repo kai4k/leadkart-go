@@ -13,7 +13,9 @@ import (
 // one unexported package var here, answered as the same pointer on every call: the registry seals it
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
-func ListSpecs() []*listquery.ListSpec { return []*listquery.ListSpec{receiptsSpec, quotationsSpec} }
+func ListSpecs() []*listquery.ListSpec {
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec}
+}
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its
 // amount, each both ways. The customer's name is no sort: it lives in CRM, so no index of Orders can serve it. Filters:
@@ -49,6 +51,19 @@ var quotationsSpec = &listquery.ListSpec{
 	Sorts: salesSorts,
 	Filters: []string{
 		"status", "owner", "team", "amount_min", "amount_max", "needs_approval", "customer", "number",
+		"customer_lead_id", "placed_from", "placed_to",
+	},
+	PageKeys: []string{"owner", "team"},
+}
+
+// ordersSpec is GET /orders/orders (ADR 0089): the quotation list's sorts and member, amount, customer and number
+// filters, plus invoiced, dispatched and short stock.
+var ordersSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersOrders,
+	Route: "GET /api/v1/orders/orders",
+	Sorts: salesSorts,
+	Filters: []string{
+		"status", "owner", "team", "amount_min", "amount_max", "invoiced", "dispatched", "stock", "customer", "number",
 		"customer_lead_id", "placed_from", "placed_to",
 	},
 	PageKeys: []string{"owner", "team"},

@@ -418,6 +418,8 @@ type ListOrdersResponse struct {
 	Items      []OrderDto `json:"items"`
 	HasMore    bool       `json:"has_more"`
 	NextCursor string     `json:"next_cursor,omitempty"`
+	// Sort is the sort the list applied (ADR 0089).
+	Sort string `json:"sort"`
 }
 
 // ListQuotationsResponse is the wire shape returned by GET /orders/quotations.

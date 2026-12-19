@@ -68,10 +68,10 @@ func salesKeyset(sort listquery.Sort, c pagination.Cursor) (at time.Time, num in
 // db.ListQuotationsPageParams (placed:desc), ListQuotationsByPlacedAscParams, ListQuotationsByAmountDescParams and
 // ListQuotationsByAmountAscParams. Customer is not bound (see [listPageParams]).
 func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor pagination.Cursor, limit int) (any, error) {
-	p, err := listPageParams(tenantID, query.OrderListFilter{
+	p, err := orderParams(tenantID, query.OrderListFilter{
 		CustomerLeadID: f.CustomerLeadID, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
 		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
-	}, pagination.Cursor{}, limit)
+	}, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -79,13 +79,7 @@ func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor
 	if err != nil {
 		return nil, err
 	}
-	// one asked state binds `state`, so the (tenant, state, created) walk stays ordered; two or more bind the array
-	state, states := "", []string{}
-	if len(f.Statuses) == 1 {
-		state = f.Statuses[0]
-	} else if len(f.Statuses) > 1 {
-		states = f.Statuses
-	}
+	state, states := statusBinds(f.Statuses)
 	if f.Sort.Key == query.SalesSortAmount {
 		bound := db.ListQuotationsByAmountDescParams{
 			TenantID: p.TenantID, State: state, States: states, CustomerLeadID: p.CustomerLeadID,
@@ -110,17 +104,13 @@ func quotationPageParams(tenantID tenant.ID, f query.QuotationListFilter, cursor
 	return bound, nil
 }
 
-// listPageParams binds a list read: every filter field, the keyset cursor and the page size. The quotation
-// list binds through it too ([quotationPageParams]). Customer is not bound: the handler resolves the name to
-// lead ids, which reach the statement as RestrictToLeads + LeadIDs.
-func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) (db.ListOrdersPageParams, error) {
+// orderParams binds the filters of an order list read: the params of the newest-first statement with no sort, state or
+// cursor bound. The quotation list takes its shared filters from it ([quotationPageParams]). Customer is not bound: the
+// handler resolves the name to lead ids, which reach the statement as RestrictToLeads + LeadIDs.
+func orderParams(tenantID tenant.ID, f query.OrderListFilter, limit int) (db.ListOrdersPageParams, error) {
 	tid, err := uuid.Parse(tenantID.String())
 	if err != nil {
 		return db.ListOrdersPageParams{}, fmt.Errorf("orders list: parse tenant id: %w", err)
-	}
-	curAt, curID, err := listCursor(cursor)
-	if err != nil {
-		return db.ListOrdersPageParams{}, err
 	}
 	lead, err := listLead(f.CustomerLeadID)
 	if err != nil {
@@ -131,20 +121,83 @@ func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor paginati
 	if err != nil {
 		return db.ListOrdersPageParams{}, err
 	}
+	state, states := statusBinds(f.Statuses)
 	return db.ListOrdersPageParams{
-		TenantID:        pgconv.PgUUID(tid),
-		State:           f.State,
-		CustomerLeadID:  lead,
-		RestrictLeads:   f.RestrictToLeads,
-		LeadIds:         leadIDs,
-		StockShort:      f.StockShort,
-		PlacedFrom:      pgconv.PgTimestampPtr(f.PlacedFrom),
-		PlacedTo:        pgconv.PgTimestampPtr(f.PlacedTo),
-		CursorCreatedAt: pgconv.PgRequiredTimestamp(curAt),
-		CursorID:        pgconv.PgUUID(curID),
+		TenantID:       pgconv.PgUUID(tid),
+		State:          state,
+		States:         states,
+		CustomerLeadID: lead,
+		RestrictLeads:  f.RestrictToLeads,
+		LeadIds:        leadIDs,
+		StockShort:     f.StockShort,
+		PlacedFrom:     pgconv.PgTimestampPtr(f.PlacedFrom),
+		PlacedTo:       pgconv.PgTimestampPtr(f.PlacedTo),
+		AmountMin:      f.AmountMin,
+		AmountMax:      f.AmountMax,
+		Invoiced:       f.Invoiced,
+		Dispatched:     f.Dispatched,
+		NumberSeq:      f.NumberSeq,
 		//nolint:gosec // limit is a clamped page size + 1 (at most 201)
 		RowLimit: int32(limit),
 	}, nil
+}
+
+// statusBinds binds the asked states: one binds `state`, so the (tenant, state, created) walk stays ordered; two or
+// more bind the array.
+func statusBinds(statuses []string) (state string, states []string) {
+	if len(statuses) == 1 {
+		return statuses[0], []string{}
+	}
+	if len(statuses) == 0 {
+		return "", []string{}
+	}
+	return "", statuses
+}
+
+// listPageParams binds the order list read: the params of the statement of the filter's sort, one of
+// db.ListOrdersPageParams (placed:desc), ListOrdersByPlacedAscParams, ListOrdersByAmountDescParams and
+// ListOrdersByAmountAscParams.
+func listPageParams(tenantID tenant.ID, f query.OrderListFilter, cursor pagination.Cursor, limit int) (any, error) {
+	p, err := orderParams(tenantID, f, limit)
+	if err != nil {
+		return nil, err
+	}
+	at, num, id, err := salesKeyset(f.Sort, cursor)
+	if err != nil {
+		return nil, err
+	}
+	p.CursorCreatedAt, p.CursorID = pgconv.PgRequiredTimestamp(at), pgconv.PgUUID(id)
+	if f.Sort.Key != query.SalesSortAmount {
+		if f.Sort.Dir == listquery.Asc {
+			return db.ListOrdersByPlacedAscParams(p), nil
+		}
+		return p, nil
+	}
+	bound := db.ListOrdersByAmountDescParams{
+		TenantID: p.TenantID, State: p.State, States: p.States, CustomerLeadID: p.CustomerLeadID,
+		RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, StockShort: p.StockShort, PlacedFrom: p.PlacedFrom,
+		PlacedTo: p.PlacedTo, AmountMin: p.AmountMin, AmountMax: p.AmountMax, Invoiced: p.Invoiced,
+		Dispatched: p.Dispatched, NumberSeq: p.NumberSeq, CursorAmount: num, CursorID: p.CursorID, RowLimit: p.RowLimit,
+	}
+	if f.Sort.Dir == listquery.Asc {
+		return db.ListOrdersByAmountAscParams(bound), nil
+	}
+	return bound, nil
+}
+
+// orderRows runs the order list statement the params belong to.
+func orderRows(ctx context.Context, q *db.Queries, params any) ([]db.OrdersOrder, error) {
+	switch p := params.(type) {
+	case db.ListOrdersPageParams:
+		return q.ListOrdersPage(ctx, p)
+	case db.ListOrdersByPlacedAscParams:
+		return q.ListOrdersByPlacedAsc(ctx, p)
+	case db.ListOrdersByAmountDescParams:
+		return q.ListOrdersByAmountDesc(ctx, p)
+	case db.ListOrdersByAmountAscParams:
+		return q.ListOrdersByAmountAsc(ctx, p)
+	}
+	return nil, fmt.Errorf("orders list: no order statement for %T", params)
 }
 
 // OrderReader is the pgx/sqlc-backed [query.OrderReader]. Tenant-scoped twice:
@@ -170,7 +223,7 @@ func (r *OrderReader) ListOrders(ctx context.Context, tenantID tenant.ID, f quer
 	}
 	out := []query.OrderView{}
 	err = r.tx.JoinTxPgxTenantCustomPlans(ctx, tenantID.String(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, qerr := r.q.WithTx(tx).ListOrdersPage(ctx, params)
+		rows, qerr := orderRows(ctx, r.q.WithTx(tx), params)
 		if qerr != nil {
 			return fmt.Errorf("orders list: query orders: %w", qerr)
 		}

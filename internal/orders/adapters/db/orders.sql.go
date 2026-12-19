@@ -432,6 +432,462 @@ func (q *Queries) ListOrderNumbersByIDs(ctx context.Context, arg ListOrderNumber
 	return items, nil
 }
 
+const listOrdersByAmountAsc = `-- name: ListOrdersByAmountAsc :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at,
+       stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR state = $2)
+AND    (cardinality($3::text[]) = 0 OR state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR customer_lead_id = $4)
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+AND    ($7::boolean IS FALSE OR stock_state = 'short')
+AND    ($8::timestamptz IS NULL OR created_at >= $8)
+AND    ($9::timestamptz IS NULL OR created_at < $9)
+AND    ($10::bigint IS NULL OR grand_total_paise >= $10::bigint)
+AND    ($11::bigint IS NULL OR grand_total_paise <= $11::bigint)
+AND    (NOT $12::boolean OR invoice_id IS NOT NULL)
+AND    (NOT $13::boolean OR dispatched_at IS NOT NULL)
+AND    ($14::bigint IS NULL OR number_seq = $14::bigint)
+AND    (grand_total_paise, id) > ($15::bigint, $16::uuid)
+ORDER  BY grand_total_paise ASC, id ASC
+LIMIT  $17
+`
+
+type ListOrdersByAmountAscParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	States         []string
+	CustomerLeadID pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	StockShort     bool
+	PlacedFrom     pgtype.Timestamptz
+	PlacedTo       pgtype.Timestamptz
+	AmountMin      *int64
+	AmountMax      *int64
+	Invoiced       bool
+	Dispatched     bool
+	NumberSeq      *int64
+	CursorAmount   int64
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+func (q *Queries) ListOrdersByAmountAsc(ctx context.Context, arg ListOrdersByAmountAscParams) ([]OrdersOrder, error) {
+	rows, err := q.db.Query(ctx, listOrdersByAmountAsc,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.StockShort,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.Invoiced,
+		arg.Dispatched,
+		arg.NumberSeq,
+		arg.CursorAmount,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersOrder
+	for rows.Next() {
+		var i OrdersOrder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ApprovedQuotationID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.ConfirmedItems,
+			&i.SubtotalPaise,
+			&i.TaxPaise,
+			&i.GrandTotalPaise,
+			&i.InvoiceID,
+			&i.ConsignmentNoteID,
+			&i.ConfirmedAt,
+			&i.PackedAt,
+			&i.InvoicedAt,
+			&i.DispatchedAt,
+			&i.DeliveredAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.SellerMembershipID,
+			&i.CreditTermsDays,
+			&i.CreditOverrideByMembershipID,
+			&i.CreditOverrideReason,
+			&i.CreditOverrideAt,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.RoundOffRule,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.TokenReceiptID,
+			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
+			&i.CancelMoney,
+			&i.CancelPriorState,
+			&i.CancelRefundMethod,
+			&i.CancelRefundReference,
+			&i.CancelRefundOn,
+			&i.CancelledByMembershipID,
+			&i.CancelledByOperatorPersonID,
+			&i.CancelRequestedAt,
+			&i.StockReleasePriorState,
+			&i.StockReleaseReservationRequestID,
+			&i.StockReleaseReopenedAt,
+			&i.StockReleaseReopenedByMembershipID,
+			&i.AdvanceRequiredPaise,
+			&i.AdvanceWaived,
+			&i.StockState,
+			&i.StockRequestedAt,
+			&i.StockRequestedByMembershipID,
+			&i.StockShortfalls,
+			&i.StockGap,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrdersByAmountDesc = `-- name: ListOrdersByAmountDesc :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at,
+       stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR state = $2)
+AND    (cardinality($3::text[]) = 0 OR state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR customer_lead_id = $4)
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+AND    ($7::boolean IS FALSE OR stock_state = 'short')
+AND    ($8::timestamptz IS NULL OR created_at >= $8)
+AND    ($9::timestamptz IS NULL OR created_at < $9)
+AND    ($10::bigint IS NULL OR grand_total_paise >= $10::bigint)
+AND    ($11::bigint IS NULL OR grand_total_paise <= $11::bigint)
+AND    (NOT $12::boolean OR invoice_id IS NOT NULL)
+AND    (NOT $13::boolean OR dispatched_at IS NOT NULL)
+AND    ($14::bigint IS NULL OR number_seq = $14::bigint)
+AND    (grand_total_paise, id) < ($15::bigint, $16::uuid)
+ORDER  BY grand_total_paise DESC, id DESC
+LIMIT  $17
+`
+
+type ListOrdersByAmountDescParams struct {
+	TenantID       pgtype.UUID
+	State          string
+	States         []string
+	CustomerLeadID pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	StockShort     bool
+	PlacedFrom     pgtype.Timestamptz
+	PlacedTo       pgtype.Timestamptz
+	AmountMin      *int64
+	AmountMax      *int64
+	Invoiced       bool
+	Dispatched     bool
+	NumberSeq      *int64
+	CursorAmount   int64
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+func (q *Queries) ListOrdersByAmountDesc(ctx context.Context, arg ListOrdersByAmountDescParams) ([]OrdersOrder, error) {
+	rows, err := q.db.Query(ctx, listOrdersByAmountDesc,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.StockShort,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.Invoiced,
+		arg.Dispatched,
+		arg.NumberSeq,
+		arg.CursorAmount,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersOrder
+	for rows.Next() {
+		var i OrdersOrder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ApprovedQuotationID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.ConfirmedItems,
+			&i.SubtotalPaise,
+			&i.TaxPaise,
+			&i.GrandTotalPaise,
+			&i.InvoiceID,
+			&i.ConsignmentNoteID,
+			&i.ConfirmedAt,
+			&i.PackedAt,
+			&i.InvoicedAt,
+			&i.DispatchedAt,
+			&i.DeliveredAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.SellerMembershipID,
+			&i.CreditTermsDays,
+			&i.CreditOverrideByMembershipID,
+			&i.CreditOverrideReason,
+			&i.CreditOverrideAt,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.RoundOffRule,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.TokenReceiptID,
+			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
+			&i.CancelMoney,
+			&i.CancelPriorState,
+			&i.CancelRefundMethod,
+			&i.CancelRefundReference,
+			&i.CancelRefundOn,
+			&i.CancelledByMembershipID,
+			&i.CancelledByOperatorPersonID,
+			&i.CancelRequestedAt,
+			&i.StockReleasePriorState,
+			&i.StockReleaseReservationRequestID,
+			&i.StockReleaseReopenedAt,
+			&i.StockReleaseReopenedByMembershipID,
+			&i.AdvanceRequiredPaise,
+			&i.AdvanceWaived,
+			&i.StockState,
+			&i.StockRequestedAt,
+			&i.StockRequestedByMembershipID,
+			&i.StockShortfalls,
+			&i.StockGap,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrdersByPlacedAsc = `-- name: ListOrdersByPlacedAsc :many
+SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
+       confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
+       invoice_id, consignment_note_id,
+       confirmed_at, packed_at, invoiced_at, dispatched_at, delivered_at,
+       completed_at, cancelled_at, cancellation_reason,
+       created_at, created_by_membership_id, number_seq, seller_membership_id,
+       credit_terms_days, credit_override_by_membership_id, credit_override_reason, credit_override_at,
+       company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
+       token_receipt_id, token_payment_id,
+       reservation_request_id, stock_release_request_id, stock_release_requested_at, cancel_money,
+       cancel_prior_state, cancel_refund_method, cancel_refund_reference, cancel_refund_on, cancelled_by_membership_id,
+       cancelled_by_operator_person_id, cancel_requested_at,
+       stock_release_prior_state, stock_release_reservation_request_id, stock_release_reopened_at,
+       stock_release_reopened_by_membership_id,
+       advance_required_paise, advance_waived, stock_state, stock_requested_at, stock_requested_by_membership_id, stock_shortfalls, stock_gap
+FROM   orders.orders
+WHERE  tenant_id = $1
+AND    ($2::text = '' OR state = $2)
+AND    (cardinality($3::text[]) = 0 OR state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR customer_lead_id = $4)
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+AND    ($7::boolean IS FALSE OR stock_state = 'short')
+AND    ($8::timestamptz IS NULL OR created_at >= $8)
+AND    ($9::timestamptz IS NULL OR created_at < $9)
+AND    ($10::bigint IS NULL OR grand_total_paise >= $10::bigint)
+AND    ($11::bigint IS NULL OR grand_total_paise <= $11::bigint)
+AND    (NOT $12::boolean OR invoice_id IS NOT NULL)
+AND    (NOT $13::boolean OR dispatched_at IS NOT NULL)
+AND    ($14::bigint IS NULL OR number_seq = $14::bigint)
+AND    (created_at, id) > ($15::timestamptz, $16::uuid)
+ORDER  BY created_at ASC, id ASC
+LIMIT  $17
+`
+
+type ListOrdersByPlacedAscParams struct {
+	TenantID        pgtype.UUID
+	State           string
+	States          []string
+	CustomerLeadID  pgtype.UUID
+	RestrictLeads   bool
+	LeadIds         []pgtype.UUID
+	StockShort      bool
+	PlacedFrom      pgtype.Timestamptz
+	PlacedTo        pgtype.Timestamptz
+	AmountMin       *int64
+	AmountMax       *int64
+	Invoiced        bool
+	Dispatched      bool
+	NumberSeq       *int64
+	CursorCreatedAt pgtype.Timestamptz
+	CursorID        pgtype.UUID
+	RowLimit        int32
+}
+
+func (q *Queries) ListOrdersByPlacedAsc(ctx context.Context, arg ListOrdersByPlacedAscParams) ([]OrdersOrder, error) {
+	rows, err := q.db.Query(ctx, listOrdersByPlacedAsc,
+		arg.TenantID,
+		arg.State,
+		arg.States,
+		arg.CustomerLeadID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.StockShort,
+		arg.PlacedFrom,
+		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.Invoiced,
+		arg.Dispatched,
+		arg.NumberSeq,
+		arg.CursorCreatedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrdersOrder
+	for rows.Next() {
+		var i OrdersOrder
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ApprovedQuotationID,
+			&i.CustomerLeadID,
+			&i.State,
+			&i.ConfirmedItems,
+			&i.SubtotalPaise,
+			&i.TaxPaise,
+			&i.GrandTotalPaise,
+			&i.InvoiceID,
+			&i.ConsignmentNoteID,
+			&i.ConfirmedAt,
+			&i.PackedAt,
+			&i.InvoicedAt,
+			&i.DispatchedAt,
+			&i.DeliveredAt,
+			&i.CompletedAt,
+			&i.CancelledAt,
+			&i.CancellationReason,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.NumberSeq,
+			&i.SellerMembershipID,
+			&i.CreditTermsDays,
+			&i.CreditOverrideByMembershipID,
+			&i.CreditOverrideReason,
+			&i.CreditOverrideAt,
+			&i.CompanyStateCode,
+			&i.PlaceOfSupply,
+			&i.RoundOffRule,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.TokenReceiptID,
+			&i.TokenPaymentID,
+			&i.ReservationRequestID,
+			&i.StockReleaseRequestID,
+			&i.StockReleaseRequestedAt,
+			&i.CancelMoney,
+			&i.CancelPriorState,
+			&i.CancelRefundMethod,
+			&i.CancelRefundReference,
+			&i.CancelRefundOn,
+			&i.CancelledByMembershipID,
+			&i.CancelledByOperatorPersonID,
+			&i.CancelRequestedAt,
+			&i.StockReleasePriorState,
+			&i.StockReleaseReservationRequestID,
+			&i.StockReleaseReopenedAt,
+			&i.StockReleaseReopenedByMembershipID,
+			&i.AdvanceRequiredPaise,
+			&i.AdvanceWaived,
+			&i.StockState,
+			&i.StockRequestedAt,
+			&i.StockRequestedByMembershipID,
+			&i.StockShortfalls,
+			&i.StockGap,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrdersPage = `-- name: ListOrdersPage :many
 SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
        confirmed_items, subtotal_paise, tax_paise, grand_total_paise,
@@ -451,48 +907,67 @@ SELECT id, tenant_id, approved_quotation_id, customer_lead_id, state,
 FROM   orders.orders
 WHERE  tenant_id = $1
 AND    ($2::text = '' OR state = $2)
-AND    ($3::uuid IS NULL OR customer_lead_id = $3)
-AND    (NOT $4::boolean OR customer_lead_id = ANY($5::uuid[]))
-AND    ($6::boolean IS FALSE OR stock_state = 'short')
-AND    ($7::timestamptz IS NULL OR created_at >= $7)
-AND    ($8::timestamptz IS NULL OR created_at < $8)
-AND    (created_at, id) < ($9::timestamptz, $10::uuid)
+AND    (cardinality($3::text[]) = 0 OR state = ANY($3::text[]))
+AND    ($4::uuid IS NULL OR customer_lead_id = $4)
+AND    (NOT $5::boolean OR customer_lead_id = ANY($6::uuid[]))
+AND    ($7::boolean IS FALSE OR stock_state = 'short')
+AND    ($8::timestamptz IS NULL OR created_at >= $8)
+AND    ($9::timestamptz IS NULL OR created_at < $9)
+AND    ($10::bigint IS NULL OR grand_total_paise >= $10::bigint)
+AND    ($11::bigint IS NULL OR grand_total_paise <= $11::bigint)
+AND    (NOT $12::boolean OR invoice_id IS NOT NULL)
+AND    (NOT $13::boolean OR dispatched_at IS NOT NULL)
+AND    ($14::bigint IS NULL OR number_seq = $14::bigint)
+AND    (created_at, id) < ($15::timestamptz, $16::uuid)
 ORDER  BY created_at DESC, id DESC
-LIMIT  $11
+LIMIT  $17
 `
 
 type ListOrdersPageParams struct {
 	TenantID        pgtype.UUID
 	State           string
+	States          []string
 	CustomerLeadID  pgtype.UUID
 	RestrictLeads   bool
 	LeadIds         []pgtype.UUID
 	StockShort      bool
 	PlacedFrom      pgtype.Timestamptz
 	PlacedTo        pgtype.Timestamptz
+	AmountMin       *int64
+	AmountMax       *int64
+	Invoiced        bool
+	Dispatched      bool
+	NumberSeq       *int64
 	CursorCreatedAt pgtype.Timestamptz
 	CursorID        pgtype.UUID
 	RowLimit        int32
 }
 
-// Read model for the order list. Keyset on (created_at, id) DESC per ADR 0038.
-// Filters are off at their neutral value: state ” = every state; a NULL
-// customer_lead_id / placed_from / placed_to = unbounded. created_at is the
-// order's placed instant: created_at >= placed_from AND created_at < placed_to.
-// The filters are catch-all arms, so the reader plans it custom (pg.Transactor.JoinTxPgxTenantCustomPlans):
-// a custom plan folds the neutral arms and reads the filter's own index (the whole company, a placed range:
-// idx_orders_orders_tenant_created; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
-// EXPLAIN-gated per filter shape.
+// Read model for the order list, newest placed first (sort placed:desc); the other sorts are the twins below, one
+// statement each (ADR 0089). Keyset on (sort column, id). A filter is off at its neutral value: state ” and states {}
+// = every state (one asked status binds `state`, so the (tenant, state, created) walk stays ordered; two or more bind
+// `states`); a NULL customer_lead_id / placed_* / amount_* / number_seq = unbounded; a false flag = off. created_at is
+// the order's placed instant: created_at >= placed_from AND created_at < placed_to. The filters are catch-all arms, so
+// the reader plans them custom (pg.Transactor.JoinTxPgxTenantCustomPlans): a custom plan folds the neutral arms and
+// reads the filter's own index (the whole company, a placed range: idx_orders_orders_tenant_created, or
+// _tenant_amount for the amount sorts; a state: _tenant_state_created; a customer or a scope: _tenant_lead_created).
+// EXPLAIN-gated per sort and filter shape.
 func (q *Queries) ListOrdersPage(ctx context.Context, arg ListOrdersPageParams) ([]OrdersOrder, error) {
 	rows, err := q.db.Query(ctx, listOrdersPage,
 		arg.TenantID,
 		arg.State,
+		arg.States,
 		arg.CustomerLeadID,
 		arg.RestrictLeads,
 		arg.LeadIds,
 		arg.StockShort,
 		arg.PlacedFrom,
 		arg.PlacedTo,
+		arg.AmountMin,
+		arg.AmountMax,
+		arg.Invoiced,
+		arg.Dispatched,
+		arg.NumberSeq,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.RowLimit,

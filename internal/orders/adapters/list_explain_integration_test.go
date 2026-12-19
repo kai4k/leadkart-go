@@ -158,7 +158,7 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 		}{
 			{"the list as it opens", query.OrderListFilter{}, pagination.Cursor{}, "tenant_created", false},
 			{"a later page", query.OrderListFilter{}, later, "tenant_created", false},
-			{"one state", query.OrderListFilter{State: l.state}, pagination.Cursor{}, "tenant_state_created", false},
+			{"one state", query.OrderListFilter{Statuses: []string{l.state}}, pagination.Cursor{}, "tenant_state_created", false},
 			{"one customer", query.OrderListFilter{CustomerLeadID: big}, pagination.Cursor{}, "tenant_lead_created", true},
 			{"a placed range", query.OrderListFilter{PlacedFrom: &from, PlacedTo: &to}, pagination.Cursor{}, "tenant_created", false},
 			{"a rep's scope", query.OrderListFilter{RestrictToLeads: true, LeadIDs: scope}, pagination.Cursor{}, "tenant_lead_created", true},
@@ -185,11 +185,8 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 // quotationFilterOf is the quotation list's filter of the same shape as an order list's.
 func quotationFilterOf(f query.OrderListFilter) query.QuotationListFilter {
 	out := query.QuotationListFilter{
-		CustomerLeadID: f.CustomerLeadID, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
+		Statuses: f.Statuses, CustomerLeadID: f.CustomerLeadID, PlacedFrom: f.PlacedFrom, PlacedTo: f.PlacedTo,
 		RestrictToLeads: f.RestrictToLeads, LeadIDs: f.LeadIDs,
-	}
-	if f.State != "" {
-		out.Statuses = []string{f.State}
 	}
 	return out
 }
