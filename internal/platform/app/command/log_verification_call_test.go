@@ -117,7 +117,7 @@ func TestLogVerificationCall_RefusedWhileMarkedInEveryState(t *testing.T) {
 			return c.StartCall(nowFunc())
 		},
 		"rejected": func(c *unverifiedcontact.UnverifiedContact, by unverifiedcontact.MembershipID) error {
-			return c.MarkRejected("wrong number", by, nowFunc())
+			return c.MarkRejected(unverifiedcontact.ReasonOther, "wrong number", by, nowFunc())
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -141,6 +141,36 @@ func TestLogVerificationCall_RefusedWhileMarkedInEveryState(t *testing.T) {
 			_, err = h.Handle(t.Context(), command.LogVerificationCallCommand{ContactID: cID, Outcome: verificationcall.OutcomeNoAnswer, LoggedBy: agentID})
 			if !errors.Is(err, unverifiedcontact.ErrDoNotContact) {
 				t.Errorf("a call on a marked %s contact = %v, want ErrDoNotContact", name, err)
+			}
+		})
+	}
+}
+
+// A call may carry the answer to the one consent question; one that did not ask keeps none.
+func TestLogCall_RecordsConsentAnswer(t *testing.T) {
+	t.Parallel()
+	yes, no := true, false
+	for name, tc := range map[string]struct {
+		given *bool
+		want  *bool
+	}{"not asked": {nil, nil}, "agreed": {&yes, &yes}, "declined": {&no, &no}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			contacts := platformtest.NewFakeUnverifiedContactRepository()
+			calls := platformtest.NewFakeVerificationCallRepository()
+			cID, agentID := seedNewContact(t, contacts)
+			h := command.NewLogVerificationCallHandler(platformtest.NewFakeUnitOfWork(contacts), calls, contacts, nowFunc,
+				func() verificationcall.ID { return verificationcall.ID(ids.NewV7().String()) })
+			out, err := h.Handle(t.Context(), command.LogVerificationCallCommand{ContactID: cID, Outcome: verificationcall.OutcomeNoAnswer, LoggedBy: agentID, ConsentGiven: tc.given})
+			if err != nil {
+				t.Fatalf("handle: %v", err)
+			}
+			got := calls.Store[0]
+			if got.ID() != out.CallID {
+				t.Fatalf("stored call %s, want %s", got.ID(), out.CallID)
+			}
+			if (got.ConsentGiven() == nil) != (tc.want == nil) || (tc.want != nil && *got.ConsentGiven() != *tc.want) {
+				t.Errorf("consent = %v, want %v", got.ConsentGiven(), tc.want)
 			}
 		})
 	}

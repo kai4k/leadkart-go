@@ -177,6 +177,9 @@ func (r *FakeRepository) UpdateByID(_ context.Context, tenantID tenant.ID, id cr
 	}
 	if persist {
 		r.EmittedEventsByLead[id] = append(r.EmittedEventsByLead[id], cp.PullEvents()...)
+		for _, link := range cp.PullPurchaseLinks() {
+			r.ByPurchase[link.PurchaseID] = id
+		}
 		*l = cp
 	}
 	return nil

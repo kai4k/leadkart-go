@@ -305,6 +305,7 @@ func TestArch_TenantEntitiesCarryTenantID(t *testing.T) {
 		"rolehierarchy":     true, // join-table aggregate carries tenant_id via composite FK; struct name differs
 		"unverifiedcontact": true, // platform-only acquisition surface
 		"donotcontact":      true, // platform-wide register keyed by the canonical mobile number: the mark belongs to the number, not to a company
+		"contactupload":     true, // platform-only: the staff console's bulk contact uploads
 		"verificationcall":  true, // platform-only call log
 		"platformlead":      true, // platform-owned lead listing (cross-tenant marketplace)
 		"stockmovement":     true, // append-only ledger; tenant_id derived from parent Batch (composite FK)
@@ -435,6 +436,7 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		// heuristic green without needing the allow-list entry.
 		"internal/platform/adapters/unverified_contact_repository_pg.go",
 		"internal/platform/adapters/do_not_contact_repository_pg.go", // platform-only table (dnc_platform_only RLS) — every read and write under TxScopePlatform
+		"internal/platform/adapters/contact_upload_repository_pg.go", // platform-only table (cu_platform_only RLS) — every write under TxScopePlatform
 		"internal/platform/adapters/unverified_contact_reader_pg.go", // platform-only table (uvc_platform_only RLS) — reads under TxScopePlatform
 		"internal/platform/adapters/verification_call_repository_pg.go",
 		"internal/platform/adapters/platform_lead_reader_pg.go",

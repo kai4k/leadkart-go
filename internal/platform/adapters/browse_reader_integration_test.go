@@ -365,3 +365,31 @@ func TestLeadDetail_ShowsTheCallsWithoutNotes(t *testing.T) {
 		t.Fatal("a call note reached the detail")
 	}
 }
+
+// The light existence probe agrees with the detail read: a listed lead is visible, an unlisted one is not (to a company that does not
+// hold it), a sold-out one is visible only to its buyer, and an id that names nothing is not.
+func TestBrowse_TheVisibilityProbeAgreesWithTheDetailRead(t *testing.T) {
+	f := newBrowseFixture(t)
+	listed, _ := f.seed(seedSpec{})
+	pub := platformleadtest.Publish()
+	pub.SaleLimit = 1
+	soldOut, _ := f.seed(seedSpec{pub: pub})
+	buyer, other := newTenant(), newTenant()
+	f.buy(soldOut, buyer)
+	for name, c := range map[string]struct {
+		tenant platformlead.TenantID
+		id     platformlead.ID
+		want   bool
+	}{
+		"listed, anyone":       {other, listed, true},
+		"sold out, its buyer":  {buyer, soldOut, true},
+		"sold out, a stranger": {other, soldOut, false},
+		"no such lead":         {other, platformlead.ID(ids.NewV7().String()), false},
+		"not a uuid":           {other, "nope", false},
+	} {
+		got, err := f.reader.MarketplaceLeadVisible(t.Context(), c.tenant, c.id)
+		if err != nil || got != c.want {
+			t.Fatalf("%s: visible = %v, %v; want %v", name, got, err, c.want)
+		}
+	}
+}

@@ -238,3 +238,7 @@ SELECT logged_at, outcome_code
 FROM   platform.verification_calls
 WHERE  contact_id = $1
 ORDER  BY logged_at ASC, id ASC;
+
+-- name: MarketplaceLeadVisible :one
+-- Whether the company may see the lead at all, read under its own scope (row level security): an existence probe, no lead column.
+SELECT EXISTS (SELECT 1 FROM platform.platform_leads WHERE id = sqlc.arg(id)::uuid)::boolean AS visible;

@@ -576,3 +576,55 @@ func TestPurchaseCount_IsTheNonFailedPurchasesAfterEveryTransition(t *testing.T)
 	mustDo(t, l.RequestPurchase(purchaseP2, tenantB, memberB, now))
 	check(t, l, "a request after a failure")
 }
+
+const crmLeadX = "01900000-0000-7000-8000-0000000000c1"
+
+func TestLinkCrmLead_RecordsTheLeadOnceAndAReplayIsANoOp(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	_, err := l.ConfirmPurchase(purchaseP1, "complimentary", 0, now)
+	mustDo(t, err)
+	l.PullChangedPurchases()
+
+	changed, err := l.LinkCrmLead(purchaseP1, crmLeadX, true)
+	if err != nil || !changed {
+		t.Fatalf("link: changed=%v err=%v, want the link recorded", changed, err)
+	}
+	p, _ := l.Purchase(purchaseP1)
+	if p.CRMLeadID() != crmLeadX || !p.CRMLinkedExisting() {
+		t.Errorf("purchase links %q existing=%v, want %q and true", p.CRMLeadID(), p.CRMLinkedExisting(), crmLeadX)
+	}
+	if got := l.PullChangedPurchases(); len(got) != 1 {
+		t.Errorf("changed purchases = %d, want the linked one", len(got))
+	}
+	// the same report again, and a different one: the first link stands, nothing is written
+	for _, again := range []string{crmLeadX, "01900000-0000-7000-8000-0000000000c2"} {
+		if changed, err := l.LinkCrmLead(purchaseP1, again, false); err != nil || changed {
+			t.Errorf("link %s again: changed=%v err=%v, want a no-op", again, changed, err)
+		}
+	}
+	if p.CRMLeadID() != crmLeadX || !p.CRMLinkedExisting() {
+		t.Errorf("a later report changed the link to %q existing=%v", p.CRMLeadID(), p.CRMLinkedExisting())
+	}
+	if len(l.PullChangedPurchases()) != 0 {
+		t.Error("a no-op link must leave nothing to write")
+	}
+}
+
+func TestLinkCrmLead_RefusesWhatIsNotLinkable(t *testing.T) {
+	t.Parallel()
+	l := newLead(t)
+	mustDo(t, l.RequestPurchase(purchaseP1, tenantA, memberA, now))
+	if _, err := l.LinkCrmLead(purchaseP1, crmLeadX, false); !errors.Is(err, platformlead.ErrPurchaseNotConfirmed) {
+		t.Errorf("link a pending purchase: %v, want ErrPurchaseNotConfirmed", err)
+	}
+	if _, err := l.LinkCrmLead("01900000-0000-7000-8000-0000000009ff", crmLeadX, false); !errors.Is(err, platformlead.ErrPurchaseNotFound) {
+		t.Errorf("link an unknown purchase: %v, want ErrPurchaseNotFound", err)
+	}
+	_, err := l.ConfirmPurchase(purchaseP1, "complimentary", 0, now)
+	mustDo(t, err)
+	if _, err := l.LinkCrmLead(purchaseP1, "not-a-uuid", false); !errors.Is(err, platformlead.ErrInvalid) {
+		t.Errorf("link a malformed CRM lead id: %v, want ErrInvalid", err)
+	}
+}

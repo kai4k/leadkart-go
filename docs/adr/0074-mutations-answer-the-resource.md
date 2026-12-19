@@ -34,10 +34,12 @@ After a command returned success, a failed follow-up read is logged at ERROR and
 ### 4. The routes that stay 204, and why
 
 * `POST /auth/logout`, `/auth/change-password`, `/auth/request-password-reset`, `/auth/reset-password`, `/auth/request-email-change`, `/auth/confirm-email-change`, `DELETE /auth/sessions` and `/auth/sessions/{familyId}`: there is no resource to answer (a session ends; a password is never returned).
-* `DELETE /platform/impersonation/sessions/{sessionId}`, `POST /platform/unverified-contacts/{id}/reject`: the resource is gone or is not exposed after the action.
+* `DELETE /platform/impersonation/sessions/{sessionId}`: the resource is gone after the action. (`POST /platform/unverified-contacts/{id}/reject` and `/verify` left this list in the marketplace wave: a rejected or verified contact is still readable, so both answer `200` with the contact.)
 * `POST /crm/reminders/{id}/sent|cancel`, `POST /notifications/{id}/read|dismiss`, `POST /notifications/read-all`: no single-resource read exists for them (reminders and notifications are read as lists).
 * Creates that answer their own envelope (`POST /crm/leads/{id}/calls`, `/reminders`, `POST /tasks/work-items`, `POST /orders/quotations`, `/payments`, `/credit-notes`, `POST /inventory/products`, `/batches`, `/movements`, `POST /dispatch/consignment-notes`, `POST /permission-requests`): they return the new id and facts the create alone knows (an `already_existed` flag, warnings), not the resource. `POST /orders/quotations/{id}/approve` answers the new order's id.
 * Bulk calls that answer their own envelope (ADR 0076): `POST /users/{userId}/reports/transfer` returns who moved and who was skipped with a code (`{ moved, skipped }`); the lead and task bulk transfers of Phase B answer `{ batch_id, assigned, skipped, remaining }`. There is no single resource to read back.
+* `POST /platform/unverified-contacts/bulk` answers the bulk import envelope of every kind (per-row verdicts), and `POST /platform/contact-uploads/{id}/approvals` answers `200` with the upload as its `GET` reads it.
+* `POST /marketplace/checkouts` answers `200 { lines }` (a result for every lead of the cart: `requested` with its `purchase_id`, or why not): the cart is no resource, each line is its own purchase request and one line's refusal never undoes another.
 
 ### 5. Idempotency replay
 

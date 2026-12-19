@@ -22,27 +22,14 @@ import (
 // PlatformLeadRepository is the pgx/sqlc implementation of
 // [platformlead.Repository].
 type PlatformLeadRepository struct {
-	pool  *pgxpool.Pool
-	tx    *pg.Transactor
-	q     *db.Queries
-	phone PhoneKeyer
-}
-
-// PlatformLeadOption configures the repository.
-type PlatformLeadOption func(*PlatformLeadRepository)
-
-// WithPhoneKeyer sets the keyer of the lead's phone stand-in (the column stays NULL without one).
-func WithPhoneKeyer(k PhoneKeyer) PlatformLeadOption {
-	return func(r *PlatformLeadRepository) { r.phone = k }
+	pool *pgxpool.Pool
+	tx   *pg.Transactor
+	q    *db.Queries
 }
 
 // NewPlatformLeadRepository wires the repository.
-func NewPlatformLeadRepository(pool *pgxpool.Pool, tx *pg.Transactor, opts ...PlatformLeadOption) *PlatformLeadRepository {
-	r := &PlatformLeadRepository{pool: pool, tx: tx, q: db.New(pool)}
-	for _, o := range opts {
-		o(r)
-	}
-	return r
+func NewPlatformLeadRepository(pool *pgxpool.Pool, tx *pg.Transactor) *PlatformLeadRepository {
+	return &PlatformLeadRepository{pool: pool, tx: tx, q: db.New(pool)}
 }
 
 // Add satisfies [platformlead.Repository].
@@ -151,19 +138,25 @@ func loadPlatformLeadForUpdate(ctx context.Context, q *db.Queries, id platformle
 }
 
 func purchaseFromRow(p db.ListLeadPurchasesRow) *platformlead.LeadPurchase {
+	var assignTo unverifiedcontact.MembershipID
+	if p.AssignToMembershipID.Valid {
+		assignTo = unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.AssignToMembershipID).String())
+	}
 	s := platformlead.PurchaseSnapshot{
-		ID:             platformlead.PurchaseID(pgconv.UUIDFromPg(p.ID).String()),
-		LeadID:         platformlead.ID(pgconv.UUIDFromPg(p.LeadID).String()),
-		TenantID:       platformlead.TenantID(pgconv.UUIDFromPg(p.TenantID).String()),
-		MembershipID:   unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.CreatedByMembershipID).String()),
-		ListPricePaisa: p.ListPricePaisa,
-		AmountPaisa:    p.AmountPaisa,
-		State:          platformlead.PurchaseState(p.State),
-		FailureCode:    p.FailureCode,
-		PurchasedAt:    pgconv.TimeFromPg(p.PurchasedAt),
-		RequestedAt:    pgconv.TimeFromPg(p.RequestedAt),
-		ConfirmedAt:    pgconv.TimePtrFromPg(p.ConfirmedAt),
-		FailedAt:       pgconv.TimePtrFromPg(p.FailedAt),
+		ID:                platformlead.PurchaseID(pgconv.UUIDFromPg(p.ID).String()),
+		LeadID:            platformlead.ID(pgconv.UUIDFromPg(p.LeadID).String()),
+		TenantID:          platformlead.TenantID(pgconv.UUIDFromPg(p.TenantID).String()),
+		MembershipID:      unverifiedcontact.MembershipID(pgconv.UUIDFromPg(p.CreatedByMembershipID).String()),
+		ListPricePaisa:    p.ListPricePaisa,
+		AmountPaisa:       p.AmountPaisa,
+		State:             platformlead.PurchaseState(p.State),
+		FailureCode:       p.FailureCode,
+		CrmLinkedExisting: p.CrmLinkedExisting,
+		AssignTo:          assignTo,
+		PurchasedAt:       pgconv.TimeFromPg(p.PurchasedAt),
+		RequestedAt:       pgconv.TimeFromPg(p.RequestedAt),
+		ConfirmedAt:       pgconv.TimePtrFromPg(p.ConfirmedAt),
+		FailedAt:          pgconv.TimePtrFromPg(p.FailedAt),
 	}
 	if p.CrmLeadID.Valid {
 		s.CrmLeadID = pgconv.UUIDFromPg(p.CrmLeadID).String()
@@ -192,7 +185,7 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 		return err
 	}
 	f, li := l.Form(), l.Listing()
-	err = q.InsertPlatformLead(ctx, db.InsertPlatformLeadParams{
+	added, err := q.InsertPlatformLead(ctx, db.InsertPlatformLeadParams{
 		ID:                     pgconv.PgUUID(id),
 		SourceContactID:        pgconv.PgUUID(srcID),
 		Tier:                   l.Tier().String(),
@@ -231,7 +224,6 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 		ConsentAt:              consentAt,
 		ConsentAskedBy:         consentBy,
 		PublicNote:             li.PublicNote,
-		PhoneKey:               r.phone.Key(f.MobileE164()),
 		MaskedName:             platformlead.MaskName(f.ContactName()),
 		MaskedPincode:          platformlead.MaskPincode(f.Pincode()),
 		SearchTokens:           l.SearchTokens(),
@@ -241,6 +233,9 @@ func (r *PlatformLeadRepository) insertPlatformLeadRow(ctx context.Context, q *d
 	})
 	if err != nil {
 		return fmt.Errorf("platform lead repo: insert: %w", err)
+	}
+	if added == 0 {
+		return platformlead.ErrExists
 	}
 	return nil
 }
@@ -306,10 +301,15 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 		if err != nil {
 			return err
 		}
+		assignee, err := optionalUUID("assignee membership id", s.AssignTo.String())
+		if err != nil {
+			return err
+		}
 		err = q.InsertLeadPurchase(ctx, db.InsertLeadPurchaseParams{
 			ID: pgconv.PgUUID(pid), LeadID: pgconv.PgUUID(leadID), TenantID: pgconv.PgUUID(tenantID),
 			CreatedByMembershipID: pgconv.PgUUID(membershipID), PurchasedAt: pgconv.PgRequiredTimestamp(s.PurchasedAt),
 			State: string(platformlead.PurchasePending), ListPricePaisa: s.ListPricePaisa,
+			AssignToMembershipID: assignee,
 		})
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -328,10 +328,19 @@ func writePurchases(ctx context.Context, q *db.Queries, l *platformlead.Platform
 		if s.PricingMode != "" {
 			mode = &s.PricingMode
 		}
+		var crmLeadPg pgtype.UUID
+		if s.CrmLeadID != "" {
+			cid, err := uuid.Parse(s.CrmLeadID)
+			if err != nil {
+				return fmt.Errorf("platform lead repo: parse crm lead id: %w", err)
+			}
+			crmLeadPg = pgconv.PgUUID(cid)
+		}
 		err = q.UpdateLeadPurchase(ctx, db.UpdateLeadPurchaseParams{
 			ID: pgconv.PgUUID(pid), State: string(s.State), PricingMode: mode, AmountPaisa: s.AmountPaisa,
 			FailureCode: s.FailureCode, ConfirmedAt: pgconv.PgTimestampPtr(s.ConfirmedAt), FailedAt: pgconv.PgTimestampPtr(s.FailedAt),
 			RequestedAt: pgconv.PgRequiredTimestamp(s.RequestedAt),
+			CrmLeadID:   crmLeadPg, CrmLinkedExisting: s.CrmLinkedExisting,
 		})
 		if err != nil {
 			return fmt.Errorf("platform lead repo: update purchase: %w", err)
@@ -455,4 +464,41 @@ func (r *PlatformLeadRepository) LeadIDsByMobile(ctx context.Context, mobile str
 		return nil, fmt.Errorf("platform lead repo: lead ids by mobile: %w", err)
 	}
 	return out, nil
+}
+
+// LeadIDByPurchase answers the lead a purchase is of, or [platformlead.ErrNotFound]: how a CRM event that names only the purchase
+// finds its lead. It reads in its own platform transaction.
+func (r *PlatformLeadRepository) LeadIDByPurchase(ctx context.Context, id platformlead.PurchaseID) (platformlead.ID, error) {
+	pid, err := uuid.Parse(id.String())
+	if err != nil {
+		return "", platformlead.ErrNotFound
+	}
+	var out platformlead.ID
+	err = r.tx.WithinTxPgx(ctx, pg.TxScopePlatform, func(ctx context.Context, tx pgx.Tx) error {
+		lead, err := r.q.WithTx(tx).GetLeadIDByPurchase(ctx, pgconv.PgUUID(pid))
+		if err != nil {
+			return err
+		}
+		out = platformlead.ID(uuidStringIfValid(lead))
+		return nil
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", platformlead.ErrNotFound
+	case err != nil:
+		return "", fmt.Errorf("platform lead repo: lead by purchase: %w", err)
+	}
+	return out, nil
+}
+
+// optionalUUID is a UUID column's value for a possibly empty id: empty is NULL.
+func optionalUUID(what, s string) (pgtype.UUID, error) {
+	if s == "" {
+		return pgtype.UUID{}, nil
+	}
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return pgtype.UUID{}, fmt.Errorf("platform lead repo: parse %s: %w", what, err)
+	}
+	return pgconv.PgUUID(id), nil
 }

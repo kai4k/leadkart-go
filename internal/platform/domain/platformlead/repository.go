@@ -27,3 +27,9 @@ type MobileFinder interface {
 	// LeadIDsByMobile answers the ids of every lead holding the number, oldest first.
 	LeadIDsByMobile(ctx context.Context, mobile string) ([]ID, error)
 }
+
+// PurchaseLeadFinder finds the lead a purchase is of: how an event that names only the purchase reaches the lead that owns it.
+type PurchaseLeadFinder interface {
+	// LeadIDByPurchase answers the lead of the purchase, or [ErrNotFound] when no purchase has the id.
+	LeadIDByPurchase(ctx context.Context, id PurchaseID) (ID, error)
+}

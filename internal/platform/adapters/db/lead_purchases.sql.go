@@ -11,6 +11,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPendingPurchases = `-- name: CountPendingPurchases :one
+SELECT count(*)::bigint
+FROM   platform.lead_purchases lp
+WHERE  lp.tenant_id = $1::uuid
+AND    lp.state = 'pending'
+AND    NOT EXISTS (SELECT 1 FROM platform.lead_account_entries e WHERE e.purchase_id = lp.id)
+`
+
+// The company's purchases requested that its account has not answered: each will take one of its allowance and of its day.
+// A charged or declined one is left out, though the lead may not have recorded the answer yet.
+func (q *Queries) CountPendingPurchases(ctx context.Context, tenantID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countPendingPurchases, tenantID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const getLeadIDByPurchase = `-- name: GetLeadIDByPurchase :one
+SELECT lead_id FROM platform.lead_purchases WHERE id = $1
+`
+
+// The lead a purchase is of (platform scope): how a CRM event that names only the purchase finds the lead to link it on.
+func (q *Queries) GetLeadIDByPurchase(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getLeadIDByPurchase, id)
+	var lead_id pgtype.UUID
+	err := row.Scan(&lead_id)
+	return lead_id, err
+}
+
 const getLeadPurchase = `-- name: GetLeadPurchase :one
 SELECT lp.id, lp.lead_id, lp.tenant_id, lp.created_by_membership_id, lp.state, lp.pricing_mode, lp.list_price_paisa,
        lp.amount_paisa, lp.failure_code, lp.purchased_at, lp.requested_at, lp.confirmed_at, lp.failed_at, lp.crm_lead_id, lp.crm_linked_existing,
@@ -98,9 +127,9 @@ const insertLeadPurchase = `-- name: InsertLeadPurchase :exec
 
 INSERT INTO platform.lead_purchases (
     id, lead_id, tenant_id, created_by_membership_id, purchased_at, requested_at, state,
-    list_price_paisa
+    list_price_paisa, assign_to_membership_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $5, $6, $7
+    $1, $2, $3, $4, $5, $5, $6, $7, $8
 )
 `
 
@@ -112,6 +141,7 @@ type InsertLeadPurchaseParams struct {
 	PurchasedAt           pgtype.Timestamptz
 	State                 string
 	ListPricePaisa        int64
+	AssignToMembershipID  pgtype.UUID
 }
 
 // Platform module — marketplace purchase + tier queries. Per ADR 0065 and the purchase saga (ADR 0086).
@@ -126,13 +156,14 @@ func (q *Queries) InsertLeadPurchase(ctx context.Context, arg InsertLeadPurchase
 		arg.PurchasedAt,
 		arg.State,
 		arg.ListPricePaisa,
+		arg.AssignToMembershipID,
 	)
 	return err
 }
 
 const listLeadPurchases = `-- name: ListLeadPurchases :many
 SELECT id, lead_id, tenant_id, created_by_membership_id, state, pricing_mode, list_price_paisa, amount_paisa,
-       failure_code, assign_to_membership_id, confirm_in_crm, purchased_at, requested_at, crm_lead_id, confirmed_at, failed_at
+       failure_code, assign_to_membership_id, purchased_at, requested_at, crm_lead_id, crm_linked_existing, confirmed_at, failed_at
 FROM   platform.lead_purchases
 WHERE  lead_id = $1
 ORDER  BY purchased_at ASC, id ASC
@@ -149,10 +180,10 @@ type ListLeadPurchasesRow struct {
 	AmountPaisa           *int64
 	FailureCode           string
 	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 	PurchasedAt           pgtype.Timestamptz
 	RequestedAt           pgtype.Timestamptz
 	CrmLeadID             pgtype.UUID
+	CrmLinkedExisting     bool
 	ConfirmedAt           pgtype.Timestamptz
 	FailedAt              pgtype.Timestamptz
 }
@@ -179,10 +210,10 @@ func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]
 			&i.AmountPaisa,
 			&i.FailureCode,
 			&i.AssignToMembershipID,
-			&i.ConfirmInCrm,
 			&i.PurchasedAt,
 			&i.RequestedAt,
 			&i.CrmLeadID,
+			&i.CrmLinkedExisting,
 			&i.ConfirmedAt,
 			&i.FailedAt,
 		); err != nil {
@@ -198,23 +229,26 @@ func (q *Queries) ListLeadPurchases(ctx context.Context, leadID pgtype.UUID) ([]
 
 const updateLeadPurchase = `-- name: UpdateLeadPurchase :exec
 UPDATE platform.lead_purchases SET
-    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7, requested_at = $8
+    state = $2, pricing_mode = $3, amount_paisa = $4, failure_code = $5, confirmed_at = $6, failed_at = $7, requested_at = $8,
+    crm_lead_id = $9, crm_linked_existing = $10
 WHERE id = $1
 `
 
 type UpdateLeadPurchaseParams struct {
-	ID          pgtype.UUID
-	State       string
-	PricingMode *string
-	AmountPaisa *int64
-	FailureCode string
-	ConfirmedAt pgtype.Timestamptz
-	FailedAt    pgtype.Timestamptz
-	RequestedAt pgtype.Timestamptz
+	ID                pgtype.UUID
+	State             string
+	PricingMode       *string
+	AmountPaisa       *int64
+	FailureCode       string
+	ConfirmedAt       pgtype.Timestamptz
+	FailedAt          pgtype.Timestamptz
+	RequestedAt       pgtype.Timestamptz
+	CrmLeadID         pgtype.UUID
+	CrmLinkedExisting bool
 }
 
-// A purchase that changed: the account's answer (confirmed with mode and amount, or failed with the code), or a Try again (the
-// request time restarts).
+// A purchase that changed: the account's answer (confirmed with mode and amount, or failed with the code), a Try again (the
+// request time restarts), or the CRM lead the confirmed purchase landed on.
 func (q *Queries) UpdateLeadPurchase(ctx context.Context, arg UpdateLeadPurchaseParams) error {
 	_, err := q.db.Exec(ctx, updateLeadPurchase,
 		arg.ID,
@@ -225,6 +259,8 @@ func (q *Queries) UpdateLeadPurchase(ctx context.Context, arg UpdateLeadPurchase
 		arg.ConfirmedAt,
 		arg.FailedAt,
 		arg.RequestedAt,
+		arg.CrmLeadID,
+		arg.CrmLinkedExisting,
 	)
 	return err
 }

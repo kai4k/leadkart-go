@@ -121,6 +121,7 @@ func newConformanceRig(t *testing.T, opts conformanceOpts) *conformanceRig {
 		inventorysubscribers.MakerRelinkHandlers(inventorysubscribers.NewMakerRelinkSubscriber(countingLinker{apps.Inventory.Commands.LinkMakers, &rig.relinks}, silentLogger())),
 		crmsubscribers.HeldRowsReleasedHandlers(crmsubscribers.NewHeldRowsReleasedSubscriber(*crm.Commands.ImportCustomers, silentLogger()).WithLeads(*crm.Commands.ImportLeads).WithFollowUps(*crm.Commands.ImportFollowUps)),
 		crmsubscribers.LeadProjectionHandlers(crmsubscribers.NewLeadProjectionSubscriber(crmadapters.NewLeadProjectionPG(importPool, pg.NewTransactor(importPool)))),
+		newDistributionHandlers(importPool),
 		crmsubscribers.ImportedLeadStepsHandlers(newImportedLeadSteps(importPool)),                // the lead's note and reminder, as the worker runs them
 		ownerRelinkHandlers(newOwnerRelink(importPool), opts.ownerChunksOnly, &rig.ownerRelinked), // lane OW, as the worker runs it
 		orderssubscribers.Handlers(nil, nil, nil, nil, nil, orderssubscribers.NewHeldRowsReleasedSubscriber(orders.Commands.ImportCustomerAccounts, orders.Commands.ImportOpeningReceivables, silentLogger())),

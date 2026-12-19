@@ -19,6 +19,8 @@ type RequestPurchaseCommand struct {
 	PlatformLeadID platformlead.ID
 	TenantID       platformlead.TenantID
 	MembershipID   unverifiedcontact.MembershipID
+	// AssignToMembershipID is the member who receives the lead in the CRM once bought (empty: the company's pool). The port has judged the buyer may hand it to them.
+	AssignToMembershipID unverifiedcontact.MembershipID
 }
 
 // RequestPurchaseResult is the new, pending purchase.
@@ -50,9 +52,13 @@ func NewRequestPurchaseHandler(leads platformlead.Repository, now func() time.Ti
 // ErrPurchasePending, ErrUnlisted); an unknown lead is [ErrLeadNotFound].
 func (h RequestPurchaseHandler) Handle(ctx context.Context, cmd RequestPurchaseCommand) (RequestPurchaseResult, error) {
 	id := h.newPurchaseID()
+	var opts []platformlead.PurchaseOption
+	if cmd.AssignToMembershipID != "" {
+		opts = append(opts, platformlead.AssignTo(cmd.AssignToMembershipID))
+	}
 	now := h.now()
 	err := h.leads.UpdateByID(ctx, cmd.PlatformLeadID, func(l *platformlead.PlatformLead) (bool, error) {
-		return true, l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now)
+		return true, l.RequestPurchase(id, cmd.TenantID, cmd.MembershipID, now, opts...)
 	})
 	switch {
 	case errors.Is(err, platformlead.ErrNotFound):

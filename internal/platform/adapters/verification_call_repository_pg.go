@@ -100,6 +100,7 @@ func insertVerificationCallRow(ctx context.Context, q *db.Queries, c *verificati
 		CallbackWindowEndAt:   pgconv.PgTimestamp(c.CallbackWindowEndAt()),
 		LoggedAt:              pgconv.PgRequiredTimestamp(c.LoggedAt()),
 		LoggedByMembershipID:  pgconv.PgUUID(loggedBy),
+		ConsentGiven:          c.ConsentGiven(),
 	})
 	if err != nil {
 		return fmt.Errorf("verification call repo: insert: %w", err)
@@ -117,5 +118,6 @@ func rowToVerificationCall(row db.PlatformVerificationCall) *verificationcall.Ve
 		CallbackWindowEndAt:   pgconv.TimeFromPg(row.CallbackWindowEndAt),
 		LoggedAt:              pgconv.TimeFromPg(row.LoggedAt),
 		LoggedByMembershipID:  unverifiedcontact.MembershipID(pgconv.UUIDFromPg(row.LoggedByMembershipID).String()),
+		ConsentGiven:          row.ConsentGiven,
 	})
 }

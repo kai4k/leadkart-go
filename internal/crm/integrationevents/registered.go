@@ -12,6 +12,8 @@ type RegisteredLead struct {
 	Stage  string    `json:"stage"`
 	// Assignee is empty at registration: an assignment follows as crm.lead_assigned.v1 in the same write.
 	Assignee uuid.UUID `json:"assignee,omitzero"`
+	// PurchaseID is the purchase a bought lead came from; zero for any other source.
+	PurchaseID uuid.UUID `json:"purchase_id,omitzero"`
 }
 
 // LeadsRegisteredV1 — leads were registered: one event per write, whatever made them (design 2026-12-12

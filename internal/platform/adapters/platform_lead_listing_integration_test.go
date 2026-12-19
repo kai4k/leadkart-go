@@ -13,6 +13,7 @@ package adapters_test
 
 import (
 	"context"
+	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func newLeadFixture(t *testing.T) leadFixture {
 	sharedPG.TruncateAll(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
-	repo := adapters.NewPlatformLeadRepository(pool, tx, adapters.WithPhoneKeyer(adapters.NewPhoneKeyer([]byte("test-secret"))))
+	repo := adapters.NewPlatformLeadRepository(pool, tx)
 	id := seedPlatformLead(t, repo, adapters.NewUnverifiedContactRepository(pool, tx), tx)
 	return leadFixture{t: t, tx: tx, repo: repo, id: id}
 }
@@ -74,16 +75,15 @@ func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
 		t.Errorf("rank = %d", got.OrderValueRank())
 	}
 	var tokens []string
-	var keyLen int
 	err = f.tx.WithinTx(t.Context(), pg.TxScopePlatform, func(ctx context.Context) error {
 		p, _ := pg.TxFromContext(ctx)
-		return p.QueryRow(ctx, `SELECT search_tokens, coalesce(length(phone_key), 0) FROM platform.platform_leads WHERE id = $1`, f.id.String()).Scan(&tokens, &keyLen)
+		return p.QueryRow(ctx, `SELECT search_tokens FROM platform.platform_leads WHERE id = $1`, f.id.String()).Scan(&tokens)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tokens) != 3 || tokens[0] != "antibiotics" || keyLen != 32 {
-		t.Errorf("search tokens %v phone key length %d, want the lower-cased city, district, state and ranges and a 32-byte key", tokens, keyLen)
+	if len(tokens) != 3 || tokens[0] != "antibiotics" {
+		t.Errorf("search tokens %v, want the lower-cased city, district, state and ranges", tokens)
 	}
 }
 
@@ -238,4 +238,34 @@ func requireCountIsNonFailedRows(t *testing.T, after string) {
 	if count != rows {
 		t.Errorf("after %s: purchase_count %d, non-failed purchases %d", after, count, rows)
 	}
+}
+
+// The member a buyer named and the buyer's confirmation survive the round trip: the confirm step reloads the purchase from the row and
+// the purchased event carries what the row held.
+func TestPlatformLeadRepository_PurchaseKeepsItsAssignee(t *testing.T) {
+	// arch-test:no-parallel — uses TruncateAll
+	f := newLeadFixture(t)
+	tenant := platformlead.TenantID(ids.NewV7().String())
+	member := unverifiedcontact.MembershipID(ids.NewV7().String())
+	rep := unverifiedcontact.MembershipID(ids.NewV7().String())
+	pid := platformlead.PurchaseID(ids.NewV7().String())
+	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
+		return l.RequestPurchase(pid, tenant, member, nowUTC(), platformlead.AssignTo(rep))
+	}))
+	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
+		p, ok := l.Purchase(pid)
+		require.True(t, ok)
+		require.Equal(t, rep, p.AssignToMembershipID())
+		return nil
+	}))
+	// a purchase that named nobody reads back as none
+	other := platformlead.PurchaseID(ids.NewV7().String())
+	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
+		return l.RequestPurchase(other, platformlead.TenantID(ids.NewV7().String()), member, nowUTC())
+	}))
+	require.NoError(t, f.update(func(l *platformlead.PlatformLead) error {
+		p, _ := l.Purchase(other)
+		require.Empty(t, p.AssignToMembershipID())
+		return nil
+	}))
 }

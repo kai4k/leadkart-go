@@ -77,7 +77,7 @@ func (h RetryPurchaseHandler) Handle(ctx context.Context, cmd RetryPurchaseComma
 			}
 			requested := integrationevents.LeadPurchaseRequestedV1{
 				PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(),
-				RequestedByMembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(),
+				RequestedByMembershipID: p.MembershipID().String(), ListPricePaisa: p.ListPricePaisa(), AssignToMembershipID: p.AssignToMembershipID().String(),
 				OccurredAtUTC: now.UTC(),
 			}
 			ev = requested

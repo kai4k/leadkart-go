@@ -1,5 +1,6 @@
 //go:build integration
 
+// arch-test:raw-sql-justified — the assign walk counts a colleague's notices: no route lists another member's inbox.
 // arch-test:no-timeout-needed — newPlatformE2E → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
 
@@ -9,15 +10,24 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
@@ -62,7 +72,7 @@ func TestE2E_Marketplace_PurchaseRefusedWhileImpersonating(t *testing.T) {
 	target := f.registerAndLogin(t, "mkimp")
 	_, sess := f.openImpersonation(t, target.TenantID)
 	f.requireImpersonationRefused(t, "marketplace purchase", http.MethodPost, "/api/v1/marketplace/purchases", sess.AccessToken,
-		platformports.RequestPurchaseBody{LeadID: unknownTenantID})
+		platformports.RequestPurchaseBody{LeadID: unknownTenantID, AssignToMembershipID: unknownTenantID})
 }
 
 // TestE2E_Marketplace_BrowseUnderOperatorScopeIsARead: an operator's X-Tenant-Id reads the scoped
@@ -260,4 +270,329 @@ func TestE2E_Entitlement_SetCreatesTheMissingAccount(t *testing.T) {
 	if missing.status != http.StatusNotFound {
 		t.Errorf("PUT for a company that does not exist: %d %s, want 404", missing.status, missing.body)
 	}
+}
+
+// inCrmBuyer registers a company whose member browses, buys and keeps a CRM, with an allowance of three.
+func (f platformE2E) inCrmBuyer(t *testing.T, slug string) registeredTenant {
+	t.Helper()
+	b := f.id.registerAndLogin(t, slug)
+	b.AccessToken = f.mintBuyerTokenWith(t, b,
+		permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Crm.Leads.Read, permission.IdentityPermissions.Crm.Leads.Manage)
+	f.seedAllowance(t, b.TenantID, 3)
+	return b
+}
+
+// TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead (Task 13p): a bought lead the company did not hold becomes one CRM lead,
+// and the purchase names it, not as an existing one.
+func TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	lead := f.verifiedLead(t, op, "Link Pharma")
+	b := f.inCrmBuyer(t, "linkbuyer")
+
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+	var dto platformports.PurchaseDto
+	waitFor(t, "the purchase to name its CRM lead", func() bool {
+		_, dto = f.purchase(t, b, id)
+		return dto.CrmLeadID != nil
+	})
+	created, err := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool)).GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+	if err != nil || created.ID().String() != *dto.CrmLeadID || dto.CrmLinkedExisting {
+		t.Errorf("purchase crm_lead_id=%v existing=%v, the lead the purchase created %v (%v); want them the same, not an existing one", *dto.CrmLeadID, dto.CrmLinkedExisting, created, err)
+	}
+}
+
+// TestE2E_Marketplace_BuyingAHeldNumberAttaches (Task 13p, review I3): a company that holds the number buys it like any other: no
+// flag, no confirmation. The CRM attaches the purchase to its own lead (still one lead, still its owner) and the purchase says so.
+func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	const mobile = "+919876500888"
+	lead := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
+		ContactName: "Held Twice", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	b := f.inCrmBuyer(t, "attachbuyer")
+	typed := f.id.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", b.AccessToken, crmports.CreateLeadRequest{ContactName: "Typed In", PhoneE164: mobile, City: "Pune", Pincode: "411001", BusinessType: "PCD"})
+	var held crmports.CreateLeadResponse
+	if typed.status != http.StatusCreated || json.Unmarshal(typed.body, &held) != nil {
+		t.Fatalf("create the CRM lead: %d %s", typed.status, typed.body)
+	}
+	repo := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool))
+	before, err := repo.GetByID(t.Context(), tenant.ID(b.TenantID), crmlead.ID(held.ID))
+	if err != nil {
+		t.Fatalf("read the held lead: %v", err)
+	}
+
+	id := createdID(t, f.requestPurchase(t, b, lead))
+	f.waitPurchase(t, b, id, "confirmed")
+	var dto platformports.PurchaseDto
+	waitFor(t, "the purchase to be linked to the lead the company held", func() bool {
+		_, dto = f.purchase(t, b, id)
+		return dto.CrmLeadID != nil
+	})
+	if *dto.CrmLeadID != held.ID || !dto.CrmLinkedExisting {
+		t.Errorf("purchase crm_lead_id=%s existing=%v, want the held lead %s and true", *dto.CrmLeadID, dto.CrmLinkedExisting, held.ID)
+	}
+	// the purchase is attached to the held lead (the CRM finds it by its link): no second lead exists for it, and it keeps its owner
+	l, err := repo.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+	if err != nil || l.ID().String() != held.ID {
+		t.Fatalf("the CRM lead of the purchase is %v (%v), want the lead the company held, %s", l, err, held.ID)
+	}
+	if l.AssigneeMembershipID() != before.AssigneeMembershipID() {
+		t.Errorf("the held lead's owner changed from %q to %q", before.AssigneeMembershipID(), l.AssigneeMembershipID())
+	}
+}
+
+// TestE2E_Marketplace_BrowseAndCheckoutDoNotTellWhatTheCrmHolds (review I3, owner: no hint before buying): a buyer whose CRM holds
+// the number and one whose CRM does not get the same fields from browse, the lead's page and the purchase, and the same answer to
+// buying; hide_in_crm filters nothing.
+func TestE2E_Marketplace_BrowseAndCheckoutDoNotTellWhatTheCrmHolds(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	const mobile = "+919876500999"
+	lead := f.verifiedLeadOf(t, op, platformports.CreateUnverifiedContactRequest{
+		ContactName: "Same To Both", MobileE164: mobile, Pincode: "411001", City: "Pune", District: "Pune", State: "Maharashtra",
+		HasDrugLicence: true, BusinessType: "PCD", MedicineSystem: "Allopathic", ProductRanges: []string{"Antibiotics"}, DosageForms: []string{"Tablet"}, OrderValue: "Upto25000", BuyTimeline: "Within15Days",
+	})
+	holder, stranger := f.inCrmBuyer(t, "holdbuyer"), f.inCrmBuyer(t, "strangerbuyer")
+	if r := f.id.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", holder.AccessToken, crmports.CreateLeadRequest{ContactName: "Typed In", PhoneE164: mobile, City: "Pune", Pincode: "411001", BusinessType: "PCD"}); r.status != http.StatusCreated {
+		t.Fatalf("create the CRM lead: %d %s", r.status, r.body)
+	}
+
+	keysOf := func(raw []byte) string {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil {
+			t.Fatalf("not an object: %s", raw)
+		}
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		return strings.Join(keys, ",")
+	}
+	itemKeys := func(b registeredTenant) string {
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads", b.AccessToken, nil)
+		var page struct {
+			Items []json.RawMessage `json:"items"`
+		}
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+			t.Fatalf("browse: %d %s", r.status, r.body)
+		}
+		for _, it := range page.Items {
+			var id struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(it, &id) == nil && id.ID == lead {
+				return keysOf(it)
+			}
+		}
+		t.Fatalf("the lead is not in %s's browse: %s", b.TenantID, r.body)
+		return ""
+	}
+	hk, sk := itemKeys(holder), itemKeys(stranger)
+	if hk != sk || strings.Contains(hk, "in_crm") {
+		t.Errorf("browse fields differ by what the CRM holds:\n holder   %s\n stranger %s", hk, sk)
+	}
+	detail := func(b registeredTenant) string {
+		r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads/"+lead, b.AccessToken, nil)
+		if r.status != http.StatusOK {
+			t.Fatalf("lead page: %d %s", r.status, r.body)
+		}
+		return keysOf(r.body)
+	}
+	if dh, ds := detail(holder), detail(stranger); dh != ds || strings.Contains(dh, "in_crm") {
+		t.Errorf("lead page fields differ by what the CRM holds:\n holder   %s\n stranger %s", dh, ds)
+	}
+	if r := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/leads?hide_in_crm=true", holder.AccessToken, nil); r.status != http.StatusOK || !strings.Contains(string(r.body), lead) {
+		t.Errorf("hide_in_crm filters nothing any more: %d %s, want the lead still listed", r.status, r.body)
+	}
+	hp, sp := f.requestPurchase(t, holder, lead), f.requestPurchase(t, stranger, lead)
+	if hp.status != http.StatusCreated || sp.status != http.StatusCreated || keysOf(hp.body) != keysOf(sp.body) {
+		t.Errorf("buying: holder %d %s, stranger %d %s; want the same answer", hp.status, keysOf(hp.body), sp.status, keysOf(sp.body))
+	}
+}
+
+// assigningBuyer is inCrmBuyer who may also hand a bought lead to a colleague: the CRM's assign permission over the whole company.
+func (f platformE2E) assigningBuyer(t *testing.T, slug string) (b registeredTenant, rep, leaver createdMember) {
+	t.Helper()
+	b = f.id.registerAndLogin(t, slug)
+	// with the admin sign-in, before it is traded for the buyer's narrower token
+	rep = f.id.createMember(t, b, "rep")
+	leaver = f.id.createMember(t, b, "leaver")
+	if r := f.id.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver.membershipID+"/departures", b.AccessToken, ports.MarkUserLeftRequest{Reason: "left"}); r.status != http.StatusOK {
+		t.Fatalf("mark the leaver: %d %s", r.status, r.body)
+	}
+	b.AccessToken = f.mintBuyerTokenWith(t, b,
+		permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase,
+		permission.IdentityPermissions.Crm.Leads.Read, permission.IdentityPermissions.Crm.Leads.Manage,
+		permission.IdentityPermissions.Crm.Leads.Assign, permission.IdentityPermissions.Crm.Leads.ReadAll,
+		permission.IdentityPermissions.Marketplace.Wallet.Read, permission.IdentityPermissions.Marketplace.Purchases.Read)
+	f.seedAllowance(t, b.TenantID, 3)
+	return b, rep, leaver
+}
+
+// TestE2E_Marketplace_BuyAndAssign (Task 14, 2.8): the buyer names a colleague at checkout; the bought lead lands in the CRM
+// assigned to them, by the buyer, and the colleague is told. A leaver, or a member of another company, is refused before any charge:
+// the wallet and the purchases show nothing.
+func TestE2E_Marketplace_BuyAndAssign(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	b, rep, leaver := f.assigningBuyer(t, "assignbuyer")
+	other := f.id.registerAndLogin(t, "assignother")
+
+	lead := f.verifiedLead(t, op, "Assign Pharma")
+	// someone who is not a member of the company is refused with nothing spent
+	r := f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: other.MembershipID})
+	if r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.body), "assignee_not_eligible") {
+		t.Fatalf("assigning to another company's member: %d %s, want 422 assignee_not_eligible", r.status, r.body)
+	}
+	// a member who has left gets the same answer
+	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: leaver.membershipID})
+	if r.status != http.StatusUnprocessableEntity || !strings.Contains(string(r.body), "assignee_not_eligible") {
+		t.Fatalf("assigning to a member who has left: %d %s, want 422 assignee_not_eligible", r.status, r.body)
+	}
+	// and neither refusal charged or took a slot
+	var wallet platformports.LeadWalletResponse
+	if w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil); w.status != http.StatusOK || json.Unmarshal(w.body, &wallet) != nil || wallet.AllowanceUsed != 0 {
+		t.Fatalf("wallet after the refusals: %d %s, want nothing used", w.status, w.body)
+	}
+	if p := f.id.authedJSON(t, http.MethodGet, "/api/v1/marketplace/purchases", b.AccessToken, nil); p.status != http.StatusOK || !strings.Contains(string(p.body), `"items":[]`) {
+		t.Fatalf("purchases after the refusals: %d %s, want none", p.status, p.body)
+	}
+
+	r = f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: rep.membershipID})
+	id := createdID(t, r)
+	f.waitPurchase(t, b, id, "confirmed")
+
+	repo := crmadapters.NewCrmLeadRepository(f.Pool, pg.NewTransactor(f.Pool))
+	var assigned string
+	waitFor(t, "the bought lead to land with the colleague", func() bool {
+		l, err := repo.GetBySourcePurchaseID(t.Context(), tenant.ID(b.TenantID), id)
+		if err != nil {
+			return false
+		}
+		assigned = l.AssigneeMembershipID()
+		return assigned != ""
+	})
+	if assigned != rep.membershipID {
+		t.Errorf("the bought lead is assigned to %s, want the colleague %s", assigned, rep.membershipID)
+	}
+	waitFor(t, "the colleague to be told", func() bool {
+		var n int
+		err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), b.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM notifications.notifications WHERE recipient_membership_id = $1 AND category = 'lead_assigned'`, rep.membershipID).Scan(&n)
+		})
+		return err == nil && n == 1
+	})
+}
+
+// The same X-Command-Id replays the stored answer of a purchase that names a colleague: one purchase, one use of the allowance, one lead.
+func TestE2E_Marketplace_BuyAndAssignReplayWritesOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	b, rep, _ := f.assigningBuyer(t, "assignreplay")
+	lead := f.verifiedLead(t, op, "Assign Replay Pharma")
+	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-00000000a551"}
+	body := platformports.RequestPurchaseBody{LeadID: lead, AssignToMembershipID: rep.membershipID}
+	first := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, body, hdr)
+	second := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, body, hdr)
+	if first.status != http.StatusCreated || second.status != http.StatusCreated || createdID(t, first) != createdID(t, second) {
+		t.Fatalf("first %d %s, replay %d %s: want the same purchase twice", first.status, first.body, second.status, second.body)
+	}
+	f.waitPurchase(t, b, createdID(t, first), "confirmed")
+	var wallet platformports.LeadWalletResponse
+	if w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil); json.Unmarshal(w.body, &wallet) != nil || wallet.AllowanceUsed != 1 {
+		t.Errorf("wallet %s: allowance used %d, want 1", w.body, wallet.AllowanceUsed)
+	}
+}
+
+// ----- Checkout of a cart (design call 2.13) ---------------------------------
+
+func (f platformE2E) checkout(t *testing.T, b registeredTenant, body platformports.CheckoutBody, hdr map[string]string) (int, platformports.CheckoutResponse, []byte) {
+	t.Helper()
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", b.AccessToken, body, hdr)
+	var out platformports.CheckoutResponse
+	if r.status == http.StatusOK && json.Unmarshal(r.body, &out) != nil {
+		t.Fatalf("checkout answer: %s", r.body)
+	}
+	return r.status, out, r.body
+}
+
+// A cart buys each lead on its own: the first two are requested and settle, the unknown one is a line of its own, and a replay of
+// the command writes once.
+func TestE2E_Marketplace_CheckoutReplayWritesOnce(t *testing.T) {
+	f := newPlatformE2E(t)
+	startLeadPurchaseStack(t, f.Pool)
+	op := f.mintPlatformOperatorToken(t)
+	one, two := f.verifiedLead(t, op, "Cart Pharmacy One"), f.verifiedLead(t, op, "Cart Pharmacy Two")
+	b := f.buyerWithAllowance(t, "cartbuyer", 5)
+	body := platformports.CheckoutBody{LeadIDs: []string{one, unknownTenantID, two}}
+	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-00000000c0df"}
+
+	st, first, raw := f.checkout(t, b, body, hdr)
+	if st != http.StatusOK || len(first.Lines) != 3 {
+		t.Fatalf("checkout: %d %s", st, raw)
+	}
+	if first.Lines[0].Result != "requested" || first.Lines[1].Result != "lead_not_found" || first.Lines[2].Result != "requested" || first.Lines[0].PurchaseID == "" || first.Lines[1].PurchaseID != "" {
+		t.Fatalf("lines = %+v", first.Lines)
+	}
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", b.AccessToken, body, hdr)
+	if r.status != http.StatusOK || r.header.Get("X-Idempotent-Replay") != "true" || string(r.body) != string(raw) {
+		t.Fatalf("replay: %d %s (replay header %q)", r.status, r.body, r.header.Get("X-Idempotent-Replay"))
+	}
+	f.waitPurchase(t, b, first.Lines[0].PurchaseID, "confirmed")
+	f.waitPurchase(t, b, first.Lines[2].PurchaseID, "confirmed")
+	w := f.id.authedJSON(t, http.MethodGet, "/api/v1/lead-wallet", b.AccessToken, nil)
+	var wallet platformports.LeadWalletResponse
+	if err := json.Unmarshal(w.body, &wallet); err != nil || wallet.AllowanceUsed != 2 {
+		t.Errorf("wallet %s: allowance used %d, want 2 (a replayed checkout writes once)", w.body, wallet.AllowanceUsed)
+	}
+	// the same cart again is what each line says it is: both leads are the company's already
+	st, again, raw := f.checkout(t, b, body, nil)
+	if st != http.StatusOK || again.Lines[0].Result != "already_owned" || again.Lines[2].Result != "already_owned" {
+		t.Errorf("a second checkout = %d %s, want already_owned lines", st, raw)
+	}
+}
+
+// A cart that is none, too long or repeats a lead is refused before anything is bought.
+func TestE2E_Marketplace_CheckoutRefusesABadCart(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.buyerWithAllowance(t, "badcart", 5)
+	repeat := platformports.CheckoutBody{LeadIDs: []string{unknownTenantID, unknownTenantID}}
+	none := platformports.CheckoutBody{LeadIDs: []string{}}
+	for name, body := range map[string]platformports.CheckoutBody{"a repeated lead": repeat, "no lead": none} {
+		if st, _, raw := f.checkout(t, b, body, nil); st != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "invalid_lines") {
+			t.Errorf("%s = %d %s, want 422 invalid_lines", name, st, raw)
+		}
+	}
+}
+
+// A checkout spends the buyer's own allowance, so an operator's X-Tenant-Id is refused.
+func TestE2E_Marketplace_CheckoutRefusesOperatorScope(t *testing.T) {
+	f := newPlatformE2E(t)
+	b := f.id.registerAndLogin(t, "mkcartscope")
+	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
+	r := f.id.doWithHeaders(t, http.MethodPost, "/api/v1/marketplace/checkouts", op,
+		platformports.CheckoutBody{LeadIDs: []string{unknownTenantID}}, scopeHdr(b.TenantID))
+	if r.status != http.StatusForbidden || decodeErrorCode(t, r.body) != "tenant_scope_not_supported" {
+		t.Fatalf("checkout under scope: %d %s", r.status, r.body)
+	}
+}
+
+// An impersonation session never buys, a cart included.
+func TestE2E_Marketplace_CheckoutRefusedWhileImpersonating(t *testing.T) {
+	f := newE2EFixture(t)
+	target := f.registerAndLogin(t, "mkcartimp")
+	_, sess := f.openImpersonation(t, target.TenantID)
+	f.requireImpersonationRefused(t, "marketplace checkout", http.MethodPost, "/api/v1/marketplace/checkouts", sess.AccessToken,
+		platformports.CheckoutBody{LeadIDs: []string{unknownTenantID}})
 }

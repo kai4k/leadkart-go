@@ -9,10 +9,11 @@ import (
 	"github.com/leadkart/leadkart-go/internal/platform/domain/unverifiedcontact"
 )
 
-// RejectUnverifiedContactCommand is the Lead Agent "this contact is
-// unusable" terminal-reject input.
+// RejectUnverifiedContactCommand is the staff "this contact is unusable" terminal-reject input: a reason from the closed set and
+// the words staff typed.
 type RejectUnverifiedContactCommand struct {
 	ContactID  unverifiedcontact.ID
+	ReasonCode unverifiedcontact.ReasonCode
 	Reason     string
 	RejectedBy unverifiedcontact.MembershipID
 }
@@ -44,7 +45,7 @@ func (h RejectUnverifiedContactHandler) Handle(
 	err := h.contacts.UpdateByID(ctx, cmd.ContactID, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
 		// A reject needs no call: it fires from New when the form alone is clearly unusable, and a do-not-contact mark does not
 		// block it (it contacts nobody).
-		return true, c.MarkRejected(cmd.Reason, cmd.RejectedBy, now)
+		return true, c.MarkRejected(cmd.ReasonCode, cmd.Reason, cmd.RejectedBy, now)
 	})
 	if err != nil {
 		if errors.Is(err, unverifiedcontact.ErrNotFound) {

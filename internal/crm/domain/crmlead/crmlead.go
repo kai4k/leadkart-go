@@ -198,6 +198,8 @@ type CrmLead struct {
 	// subscriber. Manual-import paths (slice 2+) leave these zero.
 	sourcePurchaseID     string // platform.lead-purchased.v1 PurchaseID; UNIQUE on the table
 	sourcePlatformLeadID string // platform_leads.id
+	// purchaseLinks are the purchases attached since the lead was loaded ([CrmLead.AttachPurchase]), drained by the repository.
+	purchaseLinks []PurchaseLink
 	// origin is the import and the row key a workbook import landed the lead under (a customer, [NewImported]); nil
 	// for a lead entered by hand or bought.
 	origin *bulkimport.Origin
@@ -298,6 +300,9 @@ type PurchaseSnapshot struct {
 	PurchaseID              string
 	PlatformLeadID          string
 	PurchasedByMembershipID string
+	// AssignTo is the member the buyer named to receive the lead; empty leaves it unassigned, in the company's pool. The caller
+	// has judged the member still with the company (ADR 0076 W5).
+	AssignTo string
 
 	// All BRD §5 lead form fields — wire-stable strings matching the
 	// platform.lead-purchased.v1 contract.
@@ -395,6 +400,9 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 	if err := validateProfile(p, phoneRequired); err != nil {
 		return nil, err
 	}
+	if err := validateOptionalUUID("snapshot assignee membership id", s.AssignTo); err != nil {
+		return nil, err
+	}
 	if now.IsZero() {
 		return nil, fmt.Errorf("%w: now required", ErrInvalid)
 	}
@@ -409,7 +417,13 @@ func NewFromPurchaseSnapshot(id ID, tenantID tenant.ID, s PurchaseSnapshot, now 
 		createdAt:             now,
 		createdByMembershipID: s.PurchasedByMembershipID,
 	}
-	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredPurchased, Stage: l.stage, At: now})
+	l.record(Registered{LeadID: id, TenantID: tenantID, Source: RegisteredPurchased, Stage: l.stage, Assignee: s.AssignTo, PurchaseID: s.PurchaseID, At: now})
+	if s.AssignTo != "" {
+		// the buyer handed it over at checkout: the registration names the owner and the assignment follows, by the buyer
+		if err := l.assign(s.AssignTo, s.PurchasedByMembershipID, "", "", "", false, now); err != nil {
+			return nil, err
+		}
+	}
 	return l, nil
 }
 

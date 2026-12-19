@@ -222,7 +222,7 @@ func (q *Queries) GetPlatformLeadByIDForUpdate(ctx context.Context, id pgtype.UU
 	return i, err
 }
 
-const insertPlatformLead = `-- name: InsertPlatformLead :exec
+const insertPlatformLead = `-- name: InsertPlatformLead :execrows
 
 INSERT INTO platform.platform_leads (
     id, source_contact_id, tier, sale_limit,
@@ -233,7 +233,7 @@ INSERT INTO platform.platform_leads (
     verified_at, verified_by_membership_id, created_at,
     listing_state, base_price_paisa, price_override_paisa, purchase_count, current_price_paisa,
     order_value_rank, last_verified_at, verified_via, consent_at, consent_asked_by, public_note,
-    phone_key, search_tokens, version, masked_name, masked_pincode,
+    search_tokens, version, masked_name, masked_pincode,
     dnc_version, dnc_on
 ) VALUES (
     $1, $2, $3, $4,
@@ -244,9 +244,10 @@ INSERT INTO platform.platform_leads (
     $25, $26, $27,
     $28, $29, $30, $31, $32,
     $33, $34, $35, $36, $37, $38,
-    $39, $40, $41, $42, $43,
-    $44, $45
+    $39, $40, $41, $42,
+    $43, $44
 )
+ON CONFLICT DO NOTHING
 `
 
 type InsertPlatformLeadParams struct {
@@ -288,7 +289,6 @@ type InsertPlatformLeadParams struct {
 	ConsentAt              pgtype.Timestamptz
 	ConsentAskedBy         pgtype.UUID
 	PublicNote             string
-	PhoneKey               []byte
 	SearchTokens           []string
 	Version                int64
 	MaskedName             string
@@ -298,8 +298,10 @@ type InsertPlatformLeadParams struct {
 }
 
 // Platform module — PlatformLead queries. Per ADR 0059 + ADR 0065 (multi-buyer).
-func (q *Queries) InsertPlatformLead(ctx context.Context, arg InsertPlatformLeadParams) error {
-	_, err := q.db.Exec(ctx, insertPlatformLead,
+// A conflict (the id, or the contact the lead is published from: uq_pl_source_contact) writes nothing and answers 0 rows: the
+// publish of a contact is a replay (platformlead.ErrExists).
+func (q *Queries) InsertPlatformLead(ctx context.Context, arg InsertPlatformLeadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPlatformLead,
 		arg.ID,
 		arg.SourceContactID,
 		arg.Tier,
@@ -338,7 +340,6 @@ func (q *Queries) InsertPlatformLead(ctx context.Context, arg InsertPlatformLead
 		arg.ConsentAt,
 		arg.ConsentAskedBy,
 		arg.PublicNote,
-		arg.PhoneKey,
 		arg.SearchTokens,
 		arg.Version,
 		arg.MaskedName,
@@ -346,7 +347,22 @@ func (q *Queries) InsertPlatformLead(ctx context.Context, arg InsertPlatformLead
 		arg.DncVersion,
 		arg.DncOn,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const platformLeadExists = `-- name: PlatformLeadExists :one
+SELECT EXISTS (SELECT 1 FROM platform.platform_leads WHERE id = $1)
+`
+
+// Whether the lead a verified contact was given exists yet: the contact is "publishing" until the subscriber writes it.
+func (q *Queries) PlatformLeadExists(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, platformLeadExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const updatePlatformLeadListing = `-- name: UpdatePlatformLeadListing :exec

@@ -125,7 +125,7 @@ func purchasedEvent(l *platformlead.PlatformLead, p *platformlead.LeadPurchase, 
 	ev := integrationevents.LeadPurchasedV1{
 		PurchaseID: p.ID().String(), TenantIDClaim: tenant, PlatformLeadID: l.ID().String(), PurchasedAt: at.UTC(),
 		PurchasedByMembershipID: p.MembershipID().String(), AmountPaisa: amountPaisa, Tier: l.Tier().String(),
-		PricingMode: mode, ListPricePaisa: p.ListPricePaisa(), LeadSnapshot: integrationevents.SnapshotFromForm(l.Form()),
+		PricingMode: mode, ListPricePaisa: p.ListPricePaisa(), AssignToMembershipID: p.AssignToMembershipID().String(), LeadSnapshot: integrationevents.SnapshotFromForm(l.Form()),
 	}
 	return ev, nil
 }

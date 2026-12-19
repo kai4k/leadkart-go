@@ -205,6 +205,12 @@ func NewManualReminder(
 		TypeManual, dueAt, notes, now)
 }
 
+// NewFirstCallReminder is the factory of the reminder the company's distribution rules raise when a lead is assigned (design call 23):
+// call it by dueAt. System-created: no creator.
+func NewFirstCallReminder(id ID, tenantID tenant.ID, leadID crmlead.ID, assignedTo string, dueAt time.Time, notes string, now time.Time) (*Reminder, error) {
+	return newReminder(id, tenantID, leadID, assignedTo, "", "", TypeFirstCall, dueAt, notes, now)
+}
+
 // newReminder is the shared invariant gate behind every public factory.
 // Returns a [*Reminder] in [StatePending] that has emitted a single
 // [CreatedEvent] (drained by the repository on Add).

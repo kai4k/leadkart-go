@@ -50,6 +50,7 @@ func (h *PurchasedLeadIngestor) Handle(ctx context.Context, evt *platformevents.
 		TenantID:                tenant.ID(evt.TenantIDClaim.String()),
 		PlatformLeadID:          evt.PlatformLeadID,
 		PurchasedByMembershipID: evt.PurchasedByMembershipID,
+		AssignToMembershipID:    evt.AssignToMembershipID,
 		Snapshot:                snapshotFromV1(*evt),
 	})
 	if err != nil {

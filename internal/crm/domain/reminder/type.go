@@ -30,6 +30,10 @@ const (
 	// TypeManual denotes a reminder created directly by a user from
 	// the HTTP surface.
 	TypeManual Type = "manual"
+
+	// TypeFirstCall denotes the reminder the company's distribution rules raise when a lead is assigned: call it within the hours
+	// they name (design call 23).
+	TypeFirstCall Type = "first_call"
 )
 
 // String returns the wire form.
@@ -38,7 +42,7 @@ func (t Type) String() string { return string(t) }
 // IsValid reports whether t is a known catalogue entry.
 func (t Type) IsValid() bool {
 	switch t {
-	case TypeCallback, TypeMatureLead, TypeManual:
+	case TypeCallback, TypeMatureLead, TypeManual, TypeFirstCall:
 		return true
 	}
 	return false

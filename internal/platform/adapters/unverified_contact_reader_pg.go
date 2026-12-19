@@ -325,6 +325,17 @@ func (r *UnverifiedContactReader) GetContact(ctx context.Context, id unverifiedc
 				Kind: unverifiedcontact.HolderKind(h.Kind), ID: uuidStringIfValid(h.ID), State: h.State, At: pgconv.TimeFromPg(h.At),
 			})
 		}
+		if d.PlatformLeadID != "" {
+			leadID, err := uuid.Parse(d.PlatformLeadID)
+			if err != nil {
+				return fmt.Errorf("parse platform lead id: %w", err)
+			}
+			published, err := q.PlatformLeadExists(ctx, pgconv.PgUUID(leadID))
+			if err != nil {
+				return err
+			}
+			d.Publishing = !published
+		}
 		n, err := q.CountContactCalls(ctx, pgconv.PgUUID(uid))
 		d.CallsCount = int(n)
 		return err
@@ -373,7 +384,7 @@ func (r *UnverifiedContactReader) ListContactCalls(
 			out = append(out, query.ContactCall{
 				ID: uuidStringIfValid(c.ID), Outcome: c.OutcomeCode, Notes: c.Notes,
 				CallbackStartAt: pgconv.TimePtrFromPg(c.CallbackWindowStartAt), CallbackEndAt: pgconv.TimePtrFromPg(c.CallbackWindowEndAt),
-				LoggedAt: pgconv.TimeFromPg(c.LoggedAt), LoggedByMembership: uuidStringIfValid(c.LoggedByMembershipID),
+				LoggedAt: pgconv.TimeFromPg(c.LoggedAt), LoggedByMembership: uuidStringIfValid(c.LoggedByMembershipID), ConsentGiven: c.ConsentGiven,
 			})
 		}
 		return nil
@@ -397,7 +408,7 @@ func contactView(row db.PlatformUnverifiedContact) query.UnverifiedContactView {
 
 func contactDetail(row db.PlatformUnverifiedContact) query.ContactDetail {
 	return query.ContactDetail{
-		UnverifiedContactView: contactView(row), RejectionReason: row.RejectionReason, Email: row.Email, Pincode: row.Pincode,
+		UnverifiedContactView: contactView(row), RejectionReason: row.RejectionReason, RejectionReasonCode: row.RejectionReasonCode, Email: row.Email, Pincode: row.Pincode,
 		District: row.District, Street: row.Street, HasDrugLicence: row.HasDrugLicence, HasGst: row.HasGst, GstNumber: row.GstNumber,
 		HasPan: row.HasPan, PanNumber: row.PanNumber, BusinessType: row.BusinessType, MedicineSystem: row.MedicineSystem,
 		ProductRanges: row.ProductRanges, DosageForms: row.DosageForms, OrderValue: row.OrderValue, BuyTimeline: row.BuyTimeline,

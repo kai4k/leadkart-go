@@ -885,6 +885,9 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"platform.lead_credits":         "retired by migration 20261226010001 (the lead account replaces it); its creating migrations stay on main",
 		"platform.lead_accounts":        "per-company account created by the registration event (no human author); staff entitlement changes carry entitlement_set_by_person_id and the audit log",
 		"platform.lead_account_entries": "append-only ledger written by the purchase saga (the purchase is the author)",
+		"crm.lead_purchase_links":       "append-only link written by the purchase ingest (the purchase is the author; the lead it joins carries the actor)",
+		"crm.distribution_rules":        "one versioned row per company; the author of every version is updated_by_membership_id and the audit log",
+		"crm.distribution_picks":        "append-only log of what the rules decided for a lead (system-made; the rules' author is on crm.distribution_rules)",
 		"platform.unverified_contacts":  "platform-only Lead Agent queue (already carries created_by_membership_id NOT NULL)",
 		// Orders append-only ledgers (ADR 0063) — carry actor columns under
 		// document-specific names; orders.orders + orders.quotations carry

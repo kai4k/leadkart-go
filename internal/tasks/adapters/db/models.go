@@ -239,6 +239,27 @@ type CrmCrmLead struct {
 	ImportedAssigneeMembershipID pgtype.UUID
 }
 
+// What the distribution rules decided for a lead (marketplace 2.11): written once, so a replayed routing step finds it. Append-only. Tenant-scoped FORCE RLS.
+type CrmDistributionPick struct {
+	TenantID  pgtype.UUID
+	LeadID    pgtype.UUID
+	Member    pgtype.UUID
+	RuleIndex *int32
+	PickedAt  pgtype.Timestamptz
+}
+
+// A company's lead distribution rules (marketplace 2.11): one row, written by staff of the company, never deleted. Tenant-scoped FORCE RLS.
+type CrmDistributionRule struct {
+	TenantID              pgtype.UUID
+	Rules                 []byte
+	CapOpenLeads          *int32
+	FallbackMembershipID  pgtype.UUID
+	FirstCallHours        *int32
+	Version               int64
+	UpdatedAt             pgtype.Timestamptz
+	UpdatedByMembershipID pgtype.UUID
+}
+
 // LeadNote aggregate (W3 lists 3b). Append-only: written once, never edited or removed. Tenant-scoped FORCE RLS.
 type CrmLeadNote struct {
 	ID                    pgtype.UUID
@@ -250,6 +271,15 @@ type CrmLeadNote struct {
 	ImportID              pgtype.UUID
 	SourceKey             *string
 	CreatedAt             pgtype.Timestamptz
+}
+
+// A purchase attached to the lead that already held its number (marketplace 13c). Append-only. Tenant-scoped FORCE RLS.
+type CrmLeadPurchaseLink struct {
+	PurchaseID     pgtype.UUID
+	TenantID       pgtype.UUID
+	LeadID         pgtype.UUID
+	PlatformLeadID pgtype.UUID
+	LinkedAt       pgtype.Timestamptz
 }
 
 // Reminder aggregate per BRD §4.5/§4.6/§4.7 + slice A.2. Notification surface — pending → sent | cancelled state machine. Auto-created by the CallLogged subscriber (callback type) + mature-lead daily scan (mature_lead type); manual type via HTTP.
@@ -1525,6 +1555,22 @@ type OrdersWriteOff struct {
 	IssuedAt              pgtype.Timestamptz
 }
 
+// A bulk upload of raw contacts: the import log (file, who, when, rows) and its one approval. Platform-only. Never deleted (ADR 0071).
+type PlatformContactUpload struct {
+	ID                         pgtype.UUID
+	FileName                   string
+	RowCount                   int32
+	CreatedCount               int32
+	UploadedByMembershipID     pgtype.UUID
+	UploadedAt                 pgtype.Timestamptz
+	ApprovalTier               *string
+	ApprovalSaleLimit          *int32
+	ApprovalPriceOverridePaisa *int64
+	ApprovalReason             *string
+	ApprovedByMembershipID     pgtype.UUID
+	ApprovedAt                 pgtype.Timestamptz
+}
+
 // The do-not-contact register: one row per phone number that was ever marked, the only holder of the mark. Platform-only. Never deleted (ADR 0071): a lift sets marked to false and moves the version.
 type PlatformDoNotContactNumber struct {
 	MobileE164 string
@@ -1583,7 +1629,6 @@ type PlatformLeadPurchase struct {
 	ListPricePaisa        int64
 	FailureCode           string
 	AssignToMembershipID  pgtype.UUID
-	ConfirmInCrm          bool
 	CrmLeadID             pgtype.UUID
 	CrmLinkedExisting     bool
 	ConfirmedAt           pgtype.Timestamptz
@@ -1597,6 +1642,8 @@ type PlatformLeadTier struct {
 	DefaultSaleLimit int32
 	BasePricePaisa   int64
 	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	UpdatedBy        pgtype.UUID
 }
 
 // Verified leads in the marketplace, resold to multiple tenants up to a sale limit (ADR 0065). RLS: platform, or you hold a lead_purchases row, or the lead is still openly listed (purchases < effective sale limit).
@@ -1641,7 +1688,6 @@ type PlatformPlatformLead struct {
 	ConsentAskedBy         pgtype.UUID
 	PublicNote             string
 	UnlistedReason         string
-	PhoneKey               []byte
 	SearchTokens           []string
 	Version                int64
 	MaskedName             string
@@ -1686,6 +1732,8 @@ type PlatformUnverifiedContact struct {
 	RejectedByMembershipID pgtype.UUID
 	ContactNameKey         *string
 	CityKey                *string
+	RejectionReasonCode    string
+	UploadID               pgtype.UUID
 }
 
 // Append-only call log. Each row immutable post-insert. Callback window populated when outcome=busy (auto-creates a Reminder downstream in Phase 2.2).
@@ -1698,6 +1746,7 @@ type PlatformVerificationCall struct {
 	CallbackWindowEndAt   pgtype.Timestamptz
 	LoggedAt              pgtype.Timestamptz
 	LoggedByMembershipID  pgtype.UUID
+	ConsentGiven          *bool
 }
 
 type PurchaseAlertEmission struct {

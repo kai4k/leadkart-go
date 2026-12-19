@@ -267,6 +267,9 @@ func TestArch_RoutesUsePluralNouns(t *testing.T) {
 		"docs":           true,
 		"inbox":          true, // the company's one Import inbox (ADR 0081): a singleton namespace over its rows, like /home
 		"lead-wallet":    true, // the company's one lead wallet (marketplace design call 3): a singleton namespace over its entries, like /company
+		"catalogue":      true, // the staff catalogue of every lead (marketplace design call 12): a singleton namespace over its leads and tiers, like /lead-wallet
+		"unlist":         true, // the act of taking a catalogue lead off the marketplace (POST …/unlist), a verb-as-resource like /lift
+		"relist":         true, // the act of putting it back (POST …/relist)
 
 		// Action / verb endpoints.
 		"audit":             true,
