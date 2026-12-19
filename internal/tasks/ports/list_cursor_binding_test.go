@@ -29,7 +29,7 @@ func TestHandleListWorkItems_RefusesACursorOfAnotherTenantOrList(t *testing.T) {
 	bindtest.ForTenant(t, pagination.ListTasksWorkItems, c.TenantID,
 		nil, // the cursor is minted by the Postgres reader: see bindtest.Page1
 		func(t *testing.T, b pagination.Binding) string {
-			token, err := pagination.Encode(pagination.Cursor{SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
+			token, err := pagination.Encode(pagination.Cursor{Key: "due:asc", SortValue: time.Date(2026, 3, 4, 0, 0, 0, 0, time.UTC), ID: uuid.NewString()}, b)
 			require.NoError(t, err)
 			return token
 		},

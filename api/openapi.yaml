@@ -7002,6 +7002,7 @@ paths:
     get:
       tags: [tasks]
       summary: List work items (cursor-paginated, filterable)
+      x-list-key: tasks.work_items
       description: |
         Cursor-paginated list, scoped by permission (ADR 0076 section 2.3). Own (no
         scope permission): the tasks assigned to the caller plus the ones the caller assigned
@@ -7013,13 +7014,25 @@ paths:
         `lead_id` keeps the tasks raised for one CRM lead and `open=true` keeps only the tasks that are
         not finished (pending, in progress or overdue). Both only narrow: they never widen what the
         caller's scope shows (a task on the lead assigned outside the scope stays hidden), and both
-        are served by an index with the keyset order (`due_at`, `id`, newest first) unchanged, so a
-        handover page never receives pages of finished tasks. A `lead_id` that is not a UUID or an
+        keep the list's sort. A `lead_id` that is not a UUID or an
         `open` that is not `true` or `false` is 400. A `page_size` that is not a positive integer is
         400 `invalid_page_size`.
+
+        `sort` is `due:asc` (default, soonest due first), `created:desc` or `priority:desc` (urgent first; within a
+        priority the latest due first). The page answers it, and `cursor` belongs to it (another sort's cursor is 400
+        `invalid_cursor`). A read that stops at its scan budget answers a short, even empty, page with `has_more`:
+        keep loading.
       parameters:
         - { $ref: '#/components/parameters/Cursor' }
         - { $ref: '#/components/parameters/PageSize' }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['due:asc', 'created:desc', 'priority:desc']
+            default: 'due:asc'
         - name: lead_id
           in: query
           required: false
@@ -7029,21 +7042,14 @@ paths:
           required: false
           description: "`true` keeps only open tasks (pending, in_progress, overdue)."
           schema: { type: boolean }
-        - name: state
+        - { name: state, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [pending, in_progress, completed, overdue, cancelled] } } }
+        - { name: type, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [manual, follow_up, custom] } } }
+        - { name: priority, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, enum: [low, medium, high, urgent] } } }
+        - { name: assignee, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string, format: uuid } } }
+        - name: team
           in: query
           required: false
-          schema: { type: string, enum: [pending, in_progress, completed, overdue, cancelled] }
-        - name: type
-          in: query
-          required: false
-          schema: { type: string, enum: [manual, follow_up, custom] }
-        - name: priority
-          in: query
-          required: false
-          schema: { type: string, enum: [low, medium, high, urgent] }
-        - name: assignee
-          in: query
-          required: false
+          description: "A member and everyone under them, cut to the caller's scope; adds to `assignee`."
           schema: { type: string, format: uuid }
         - name: batch_id
           in: query
@@ -7057,6 +7063,8 @@ paths:
           in: query
           required: false
           schema: { type: string, format: date-time }
+        - { name: due_from, in: query, required: false, description: "First business day due, inclusive.", schema: { type: string, format: date } }
+        - { name: due_to, in: query, required: false, description: "Last business day due, inclusive.", schema: { type: string, format: date } }
         - $ref: '#/components/parameters/XTenantId'
       responses:
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -7065,7 +7073,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ListWorkItemsResponse' }
-        '400': { $ref: '#/components/responses/BadRequest' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/TenantScopeForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -18323,13 +18331,14 @@ components:
 
     ListWorkItemsResponse:
       type: object
-      required: [items, has_more]
+      required: [items, has_more, sort]
       properties:
         items:
           type: array
           items: { $ref: '#/components/schemas/WorkItemDto' }
         has_more:    { type: boolean }
         next_cursor: { type: string }
+        sort:        { type: string, enum: ['due:asc', 'created:desc', 'priority:desc'] }
 
     CreateWorkItemRequest:
       type: object

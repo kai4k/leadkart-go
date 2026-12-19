@@ -1825,6 +1825,10 @@ OpenAPI is the contract; this is what the web must do:
 
 `GET /api/v1/tenants/{tenantId}/audit/events` takes `module` (repeated; one of the areas in the OpenAPI enum), `record_id` (repeated, at most 20 ids; history of a lead and its merged losers) and `sort=created:desc` (the only one). The response adds `sort`. `record_id` matches a row whose request path names that id (first or second id of the route), so creates, whose path holds no id, are not in a record's history. A page may be short or empty with `has_more` true (module or actor filter over a long trail): keep loading. Cursors issued before this release are refused (`400 invalid_cursor`): restart from page 1. Refusals: `400 invalid_sort`, `invalid_filter`, `too_many_values`.
 
+## 5bu. Tasks: filters and three orders (branch `feat/w3-lists-5-e`, 2026-12-19; W3 lists plan 5, E4)
+
+`GET /api/v1/tasks/work-items` takes `state`, `type`, `priority` and `assignee` (each repeated), `team` (one membership id: that member and everyone under them, added to any `assignee`), `due_from` / `due_to` (dates, business days, inclusive) and `sort=due:asc` (default), `created:desc` or `priority:desc` (within a priority the latest due first). `lead_id`, `open`, `batch_id`, `due_before`, `due_after` stay. The response adds `sort`. **The default order changed from latest due first to soonest due first**, and cursors issued before this release are refused (`400 invalid_cursor`): restart from page 1. A page may be short or empty with `has_more` true: keep loading. An `assignee` outside the caller's scope is still 403; a `team` outside it reads nothing. Refusals: `400 invalid_sort`, `invalid_filter`, `too_many_values`, `invalid_cursor`.
+
 ## 5. Not decided yet (do not build around these)
 
 **Privacy erasure** (DPDP Act 2023, GDPR) is not decided and not built (ADR 0071); do not build an erase or anonymise screen.

@@ -2111,7 +2111,8 @@ type TasksWorkItem struct {
 	IsDeleted              bool
 	DeletedAt              pgtype.Timestamptz
 	// The CRM lead this task is about (crm.crm_leads.id; soft reference). Set by the auto-create paths; the open tasks of a reassigned lead follow it (ADR 0076 W7). NULL = no lead.
-	LeadID pgtype.UUID
+	LeadID       pgtype.UUID
+	PriorityRank int64
 }
 
 // ADR 0076 A1. Append-only: one row per reassignment of a task (previous, new, by, reason, batch, when). Never updated, never deleted.
