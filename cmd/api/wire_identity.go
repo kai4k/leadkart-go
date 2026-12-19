@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/listregistry"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
@@ -33,6 +34,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/rolehierarchy"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/savedview"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
@@ -100,6 +102,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 	emailChangeRequests := adapters.NewEmailChangeRequestRepository(pool, tx)
 	authorityReads := command.NewAuthorityReads(memberships, roles, persons)
 	reportingTree := adapters.NewReportingTreePG(tx, slog.Default(), otel.Meter(adapters.ReportingTreeMeterName))
+	savedViews := adapters.NewSavedViewRepository(tx)
 	permissionHolders := adapters.NewPermissionHolderReader(pool, tx)
 	emailChanges := command.NewEmailChangeRequestHandlers(personChangeGuard, tx, authorityLock, memberships, roles, persons, logins, families, emailChangeRequests, now,
 		func() emailchange.ID { return emailchange.ID(ids.NewV7().String()) }, func() person.ID { return person.ID(ids.NewV7().String()) })
@@ -355,6 +358,8 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				DecideEmailChangeRequest:        emailChanges.Decide,
 				StaffDecideEmailChangeRequest:   emailChanges.DecideAsStaff,
 				AuthorizeEmailChangeRequestView: emailChanges.Authorize,
+				SavedViews: command.NewSavedViewCommands(tx, savedViews, savedViews, savedViews.Defaults(), reportingTree, savedViewLists,
+					func() savedview.ID { return savedview.ID(ids.NewV7().String()) }, now),
 			},
 			Queries: app.Queries{
 				ListSessions:   query.NewListSessionsHandler(families),
@@ -424,6 +429,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				TargetPeople:                query.NewTargetPeopleHandler(adapters.NewMemberRolesPG(pool, tx)),
 				EmailChangeApprovers:        query.NewEmailChangeApproversHandler(adapters.NewEmailChangeApproverFacts(permissionHolders, tenants)),
 				SignedInElsewhereRecipients: query.NewSignedInElsewhereRecipientsHandler(adapters.NewSignedInElsewhereFacts(permissionHolders, memberships, persons)),
+				SavedViews:                  query.NewSavedViewsHandler(savedViews, savedViews.Defaults(), reportingTree, savedViewLists),
 			},
 		},
 	}, nil
@@ -475,4 +481,14 @@ func mfaAttemptLimit(rl config.RateLimitConfig) adapters.MfaAttemptLimit {
 		l = config.Defaults().RateLimit.Mfa
 	}
 	return adapters.MfaAttemptLimit{PerMinute: l.PerMinute, Burst: l.Burst}
+}
+
+// savedViewLists is the closed set of lists a saved view may name, each with its page keys. It is
+// read per call: the lists are sealed after the modules are wired.
+func savedViewLists() (savedview.Lists, error) {
+	keys, err := listregistry.PageKeys()
+	if err != nil {
+		return nil, fmt.Errorf("saved view lists: %w", err)
+	}
+	return savedview.Lists(keys), nil
 }

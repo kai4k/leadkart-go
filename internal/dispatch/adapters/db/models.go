@@ -711,6 +711,29 @@ type IdentityRoleHierarchyEdge struct {
 	RemovalReason             *string
 }
 
+// SavedView aggregate (W3 lists 5). Archived, never deleted. Tenant-scoped FORCE RLS.
+type IdentitySavedView struct {
+	ID                    pgtype.UUID
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ListKey               string
+	Name                  string
+	Visibility            string
+	Payload               []byte
+	ArchivedAt            pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+}
+
+// Which saved view a member opens a list with. view_id NULL: cleared. Tenant-scoped FORCE RLS.
+type IdentitySavedViewDefault struct {
+	TenantID              pgtype.UUID
+	CreatedByMembershipID pgtype.UUID
+	ListKey               string
+	ViewID                pgtype.UUID
+	UpdatedAt             pgtype.Timestamptz
+}
+
 // Tenant aggregate root. Each row IS a tenant; not tenant-scoped (no RLS).
 type IdentityTenant struct {
 	ID                        pgtype.UUID
