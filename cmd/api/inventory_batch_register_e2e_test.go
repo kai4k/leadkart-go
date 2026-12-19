@@ -56,7 +56,7 @@ func TestE2E_BatchRegister(t *testing.T) {
 		t.Fatalf("row without product_name: %v", row)
 	}
 	cursor, _ := body["next_cursor"].(string)
-	ids, body = get("page_size=1&cursor=" + cursor)
+	ids, _ = get("page_size=1&cursor=" + cursor)
 	want("second page", ids, late)
 
 	ids, _ = get("sort=quantity:desc")
