@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+
+	"github.com/leadkart/leadkart-go/internal/documents/app/printdoc"
 )
 
 // Errors of the object store.
@@ -26,4 +28,15 @@ type ObjectStore interface {
 	// CheckRetention fails unless the bucket's default retention is Object Lock in compliance mode
 	// for at least minYears (ErrRetentionNotConfigured).
 	CheckRetention(ctx context.Context, minYears int) error
+}
+
+// ErrRendererUnavailable means the renderer could not be reached, took too long or failed on its side.
+var ErrRendererUnavailable = errors.New("documents: the renderer is unavailable")
+
+// PDFRenderer prints rendered pages.
+type PDFRenderer interface {
+	// Convert prints one page as a PDF (ErrRendererUnavailable).
+	Convert(ctx context.Context, p printdoc.Page) ([]byte, error)
+	// Merge joins PDFs in the given order (ErrRendererUnavailable).
+	Merge(ctx context.Context, pdfs [][]byte) ([]byte, error)
 }

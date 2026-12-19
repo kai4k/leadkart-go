@@ -1,0 +1,14 @@
+{{define "content" -}}
+{{template "letterhead" .Data.Letterhead}}
+<div class="parties">
+{{range .Data.Parties}}{{template "party" .}}
+{{end -}}
+</div>
+{{template "lines" .Data.Lines}}
+{{template "taxSummary" .Data.Tax}}
+{{template "totals" .Data.Totals}}
+{{template "payment" .Data.Payment}}
+{{template "terms" .Data.Terms}}
+{{template "signature" .Data.Letterhead}}
+{{template "einvoice"}}{{template "eway"}}
+{{- end}}

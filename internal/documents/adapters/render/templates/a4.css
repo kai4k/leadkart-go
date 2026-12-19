@@ -1,0 +1,30 @@
+@page { size: A4; }
+
+* { box-sizing: border-box; }
+body { margin: 0; font: 9.5pt/1.35 "Noto Sans", "DejaVu Sans", sans-serif; color: #111; }
+h1 { font-size: 14pt; margin: 0; }
+h2 { font-size: 9.5pt; margin: 0 0 2pt; text-transform: uppercase; }
+img { max-width: 100%; }
+
+.letterhead { display: flex; gap: 10pt; border-bottom: 1pt solid #111; padding-bottom: 6pt; margin-bottom: 8pt; }
+.logo { max-height: 60pt; max-width: 120pt; object-fit: contain; }
+.parties { display: flex; gap: 12pt; margin-bottom: 8pt; }
+.parties > * { flex: 1; }
+.party .name { font-weight: 700; }
+
+table { width: 100%; border-collapse: collapse; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { border: 0.5pt solid #666; padding: 2pt 3pt; text-align: left; vertical-align: top; }
+.num { text-align: right; white-space: nowrap; }
+
+.lines, .tax { margin-bottom: 8pt; font-size: 8.5pt; }
+.totals { break-inside: avoid; margin-bottom: 8pt; }
+.totals table { width: 50%; margin-left: auto; }
+.totals .grand { font-weight: 700; }
+.words { margin-top: 3pt; font-weight: 700; }
+.payment { display: flex; justify-content: space-between; break-inside: avoid; margin-bottom: 8pt; }
+.qr { width: 80pt; height: 80pt; }
+.terms { font-size: 8pt; margin-bottom: 8pt; }
+.signature { break-inside: avoid; margin-left: auto; width: max-content; text-align: center; }
+.signature img { max-height: 45pt; max-width: 140pt; }

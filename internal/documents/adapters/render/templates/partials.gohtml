@@ -1,0 +1,122 @@
+{{define "letterhead" -}}
+<header class="letterhead">
+{{with .Logo}}<img class="logo" src="logo.png" alt="">{{end}}
+<div>
+<h1>{{.LegalName}}</h1>
+{{range .AddressLines}}<div>{{.}}</div>
+{{end -}}
+{{with .StateName}}<div>State: {{.}} ({{$.StateCode}})</div>{{end}}
+{{with .GSTIN}}<div>GSTIN: {{.}}</div>{{end}}
+{{with .PAN}}<div>PAN: {{.}}</div>{{end}}
+{{range .Licences}}<div>Drug licence {{range $i, $f := .Forms}}{{if $i}}, {{end}}{{$f}}{{end}}: {{.Number}}{{with .ValidTo}} (valid to {{date .}}){{end}}</div>
+{{end -}}
+{{with .Phone}}<div>Phone: {{.}}</div>{{end}}
+{{with .Email}}<div>Email: {{.}}</div>{{end}}
+{{with .Website}}<div>{{.}}</div>{{end}}
+</div>
+</header>
+{{- end}}
+
+{{define "party" -}}
+<section class="party">
+<h2>{{.Title}}</h2>
+<div class="name">{{.Name}}</div>
+{{with .ContactPerson}}<div>Attn: {{.}}</div>{{end}}
+{{range .AddressLines}}<div>{{.}}</div>
+{{end -}}
+{{with .StateCode}}<div>State: {{stateName .}} ({{.}})</div>{{end}}
+{{with .GSTIN}}<div>GSTIN: {{.}}</div>{{end}}
+{{with .PAN}}<div>PAN: {{.}}</div>{{end}}
+{{with .DrugLicences}}<div>Drug licences: {{.}}</div>{{end}}
+{{with .Phone}}<div>Phone: {{.}}</div>{{end}}
+{{with .Email}}<div>Email: {{.}}</div>{{end}}
+</section>
+{{- end}}
+
+{{define "lines" -}}
+<table class="lines">
+<thead>
+<tr><th>#</th><th>Item</th><th>HSN</th><th>Batch</th><th>Exp.</th><th class="num">Qty</th><th class="num">MRP</th><th class="num">Rate</th><th class="num">Disc.</th><th class="num">GST</th><th class="num">Taxable</th><th class="num">Amount</th></tr>
+</thead>
+<tbody>
+{{range . -}}
+<tr>
+<td>{{.No}}</td>
+<td>{{.Description}}</td>
+<td>{{.HSN}}</td>
+<td>{{range .Batches}}<div>{{.Number}}</div>{{end}}</td>
+<td>{{range .Batches}}<div>{{month .ExpiryMonth}}</div>{{end}}</td>
+<td class="num">{{.Quantity}} {{.Unit}}</td>
+<td class="num">{{money .UnitMRPPaise}}</td>
+<td class="num">{{money .RatePaise}}</td>
+<td class="num">{{bps .DiscountBps}}</td>
+<td class="num">{{bps .GSTRateBps}}</td>
+<td class="num">{{money .TaxablePaise}}</td>
+<td class="num">{{money .AmountPaise}}</td>
+</tr>
+{{end -}}
+</tbody>
+</table>
+{{- end}}
+
+{{define "taxSummary" -}}
+<table class="tax">
+<thead>
+<tr><th>HSN</th><th class="num">Rate</th><th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th><th class="num">Tax</th></tr>
+</thead>
+<tbody>
+{{range . -}}
+<tr><td>{{.HSN}}</td><td class="num">{{bps .RateBps}}</td><td class="num">{{money .TaxablePaise}}</td><td class="num">{{money .CGSTPaise}}</td><td class="num">{{money .SGSTPaise}}</td><td class="num">{{money .IGSTPaise}}</td><td class="num">{{money .TaxPaise}}</td></tr>
+{{end -}}
+</tbody>
+</table>
+{{- end}}
+
+{{define "totals" -}}
+<section class="totals">
+<table>
+<tr><th>Subtotal</th><td class="num">{{money .SubtotalPaise}}</td></tr>
+{{if .CGSTPaise}}<tr><th>CGST</th><td class="num">{{money .CGSTPaise}}</td></tr>{{end}}
+{{if .SGSTPaise}}<tr><th>SGST</th><td class="num">{{money .SGSTPaise}}</td></tr>{{end}}
+{{if .IGSTPaise}}<tr><th>IGST</th><td class="num">{{money .IGSTPaise}}</td></tr>{{end}}
+{{if .RoundOffPaise}}<tr><th>Round off</th><td class="num">{{money .RoundOffPaise}}</td></tr>{{end}}
+<tr class="grand"><th>Total</th><td class="num">{{money .GrandTotalPaise}}</td></tr>
+</table>
+<div class="words">{{words .GrandTotalPaise}}</div>
+</section>
+{{- end}}
+
+{{define "payment" -}}
+{{with . -}}
+<section class="payment">
+<div>
+{{range .BankLines}}<div>{{.}}</div>
+{{end -}}
+{{with .UPIID}}<div>UPI: {{.}}</div>{{end}}
+</div>
+{{if .UPIQR}}<img class="qr" src="upi-qr.png" alt="UPI QR code">{{end}}
+</section>
+{{- end}}
+{{- end}}
+
+{{define "terms" -}}
+<section class="terms">
+{{range .Lines}}<div>{{.}}</div>
+{{end -}}
+{{with .Declaration}}<div>{{.}}</div>{{end}}
+{{with .Jurisdiction}}<div>Subject to {{.}} jurisdiction.</div>{{end}}
+</section>
+{{- end}}
+
+{{define "signature" -}}
+<section class="signature">
+<div>For {{.LegalName}}</div>
+{{with .Signature}}<img src="signature.png" alt="">{{end}}
+{{with .SignatoryName}}<div>{{.}}</div>{{end}}
+<div>{{.SignatoryTitle}}</div>
+</section>
+{{- end}}
+
+{{/* Empty named blocks that later features fill. */ -}}
+{{define "einvoice"}}{{end}}
+{{define "eway"}}{{end}}
