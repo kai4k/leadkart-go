@@ -28,7 +28,7 @@ func TestPurchaseHTTP_ListCursorIsBoundToTheFilters(t *testing.T) {
 	perms := []string{pu.Suppliers.Read, pu.Orders.Read, pu.Bills.Read, pu.Payments.Read, pu.Materials.Read, pu.JobWork.Read}
 	mux := http.NewServeMux()
 	ports.AddRoutes(mux, slog.New(slog.NewTextHandler(io.Discard, nil)), app.Application{Now: func() time.Time { return creditNow }},
-		permVerifier{perms: perms}, stubStampValidator{})
+		permVerifier{perms: perms}, stubStampValidator{}, testExporter())
 
 	challans := func(worker, due string) pagination.Binding {
 		f, err := query.ListChallansQuery{JobWorker: worker, ReturnDue: due, Today: creditNow}.Filter()
