@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a few short statements.
 // arch-test:sql-contract — the Home read of dispatch (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+// arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
 // arch-test:parallel-safe — the State tests mint FRESH tenant_ids on an RLS-scoped table and assert
 //   no plan; the plan gate is serial (it changes the shared statistics) and so runs before them.

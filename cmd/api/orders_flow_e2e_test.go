@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // plants the catalogue the order flow starts from (a priced product, a batch
+// with its printed expiry and stock position); the product and stock routes write these one step at a time
+// and at rates and dates the flow must fix exactly.
 // arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
 

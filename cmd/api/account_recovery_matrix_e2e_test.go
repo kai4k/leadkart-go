@@ -7,7 +7,7 @@
 // arch-test:no-synctest — HTTP round trips and Postgres; the races are real concurrency, and
 // the notices travel command -> outbox -> forwarder -> router -> subscriber.
 //
-// arch-test:raw-sql-justified — reads a request's stored state where no route shows it (a
+// arch-test:raw-sql-reason — reads a request's stored state where no route shows it (a
 // cancelled or a non-decider's request), seeds a pending request in a company the person left
 // (a state no route can leave behind any more), and counts the holders of an address after a
 // race; all in a platform-scope transaction.

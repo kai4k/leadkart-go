@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — the assign walk counts a colleague's notices: no route lists another member's inbox.
+// arch-test:raw-sql-reason — the assign walk counts a colleague's notices: no route lists another member's inbox.
 // arch-test:no-timeout-needed — newPlatformE2E → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
 

@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // puts a row on the dead-letter table directly — the state the replay job under
+// test consumes, which only a failed delivery produces.
 // arch-test:no-timeout-needed — every wait below is bounded by its own deadline.
 //
 // arch-test:no-synctest — the outbox, the dead-letter table and the inbox are read

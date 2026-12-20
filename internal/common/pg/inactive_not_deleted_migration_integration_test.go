@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds soft-deleted rows that share a SKU or a role name with live ones, which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds soft-deleted rows that share a SKU or a role name with live ones, which no typed helper can produce.
 package pg_test
 
 import (

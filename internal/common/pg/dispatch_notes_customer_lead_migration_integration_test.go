@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: writes consignment notes straight into the table to prove the column's constraint, which no typed helper can do without the column.
+// arch-test:raw-sql-reason — goose migration test: writes consignment notes straight into the table to prove the column's constraint, which no typed helper can do without the column.
 package pg_test
 
 import (

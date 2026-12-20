@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped txs.
-// arch-test:raw-sql-justified — seeds a few orders as the schema owner (FK triggers off): an invoiced or dispatched
+// arch-test:raw-sql-reason — seeds a few orders as the schema owner (FK triggers off): an invoiced or dispatched
 // order otherwise takes the whole fulfilment flow.
 
 package adapters_test

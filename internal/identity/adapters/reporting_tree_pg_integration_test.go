@@ -7,7 +7,7 @@
 // arch-test:no-synctest — the second trigger writer blocks on a real Postgres advisory lock across the wire protocol,
 // which a virtual clock cannot advance.
 //
-// arch-test:raw-sql-justified — seeds members and persons in bulk (up to 5,000), sets a member's status and
+// arch-test:raw-sql-reason — seeds members and persons in bulk (up to 5,000), sets a member's status and
 // rewires reports_to with the trigger on or off, as the schema owner; the repositories create one member at a
 // time and refuse by design the cycles and the over-deep chains this file must plant to prove the guards.
 //

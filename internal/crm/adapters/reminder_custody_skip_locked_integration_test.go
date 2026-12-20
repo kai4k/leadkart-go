@@ -2,7 +2,7 @@
 
 // arch-test:no-synctest — the busy row is a real Postgres row lock held by another connection, which a virtual
 // clock cannot advance.
-// arch-test:raw-sql-justified — takes a row lock the way an in-flight assignment does, which no repository
+// arch-test:raw-sql-reason — takes a row lock the way an in-flight assignment does, which no repository
 // method exposes.
 
 package adapters_test

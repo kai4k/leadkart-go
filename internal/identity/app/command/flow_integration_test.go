@@ -11,7 +11,7 @@
 //   runs cannot see each others state. Brandur "Postgres at scale" +
 //   TDL Wild Workouts canon.
 //
-// arch-test:raw-sql-justified — TestFlow_RegisterDuplicateActiveEmail_
+// arch-test:raw-sql-reason — TestFlow_RegisterDuplicateActiveEmail_
 //   Blocked intentionally bypasses the adapter with a direct SELECT
 //   to assert the pg.UnitOfWork ROLLED BACK after the second register
 //   failed (no tenant B row in identity.tenants). Per ADR 0062 §6 the

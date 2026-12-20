@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — plants rows that no aggregate can produce (a history row naming another
+// arch-test:raw-sql-reason — plants rows that no aggregate can produce (a history row naming another
 // company's reminder) to prove the database refuses them.
 
 package adapters_test

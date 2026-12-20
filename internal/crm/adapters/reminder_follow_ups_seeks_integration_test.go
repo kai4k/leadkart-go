@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — sets responsible_membership_id (the stand-in an assignee's leaver gets, written by the leaver
+// arch-test:raw-sql-reason — sets responsible_membership_id (the stand-in an assignee's leaver gets, written by the leaver
 // flow in another test) directly on stored reminders.
 
 package adapters_test

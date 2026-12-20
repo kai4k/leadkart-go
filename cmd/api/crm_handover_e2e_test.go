@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // plants a lead in the unassigned pool and a lead assigned to a leaver — states
+// the CRM routes refuse to write, and the handover queue only ever reads.
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).

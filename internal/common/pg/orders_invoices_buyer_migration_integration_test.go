@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: a raw insert is the only way to put an invoice row under
+// arch-test:raw-sql-reason — goose schema-migration test: a raw insert is the only way to put an invoice row under
 // the Down guard under test.
 package pg_test
 

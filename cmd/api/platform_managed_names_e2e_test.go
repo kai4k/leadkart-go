@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — one test over newE2EFixture, which bounds its own startup; per-request
 // HTTP uses t.Context().
 
-// arch-test:raw-sql-justified — plants STALE data (a managed name on a role and on an override) that the routes now refuse to write (G2m S1a); no typed helper can produce it.
+// arch-test:raw-sql-reason — plants STALE data (a managed name on a role and on an override) that the routes now refuse to write (G2m S1a); no typed helper can produce it.
 
 // G2m S1 (ADR 0073 addendum): identity.roles.create/update/manage mean nothing outside the platform
 // tenant, so nobody (LeadKart included) may put them on a company role or a company member's override,

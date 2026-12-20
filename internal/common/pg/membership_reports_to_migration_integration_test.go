@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds a PRE-migration self-loop (reports_to = id) that no typed helper can produce any more, then asserts the post-Up rows and the constraint.
+// arch-test:raw-sql-reason — goose data-migration test: seeds a PRE-migration self-loop (reports_to = id) that no typed helper can produce any more, then asserts the post-Up rows and the constraint.
 package pg_test
 
 import (

@@ -4,7 +4,7 @@
 // is bounded in TestMain.
 // arch-test:sql-contract — receipts, advance refunds and the receivable refresh's transfer out on real Postgres under
 // RLS: every column round trips, writes are refused without the customer's money lock, the earmark reads.
-// arch-test:raw-sql-justified — reads a receivable's columns as the schema owner (no repository reads applied_in or
+// arch-test:raw-sql-reason — reads a receivable's columns as the schema owner (no repository reads applied_in or
 // received), and the plan gate seeds 30,000 receipts in one statement as the schema owner (foreign keys off: the plan,
 // not the order graph, is under test) and plans the SHIPPED statement text.
 

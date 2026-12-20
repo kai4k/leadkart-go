@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixtureAt → startWiredPostgresForHTTP uses context.WithTimeout(90s) internally;
 // per-request HTTP uses t.Context(), and every wait below is bounded by waitFor.
 //
-// arch-test:raw-sql-justified — the order's reservation request id is on no route (it is a saga key), and the note's
+// arch-test:raw-sql-reason — the order's reservation request id is on no route (it is a saga key), and the note's
 // carrier, withdrawal and count per order are read straight from dispatch.consignment_notes, as the dispatch saga's
 // proofs read their rows (txRig.scalar).
 //

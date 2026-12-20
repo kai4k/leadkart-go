@@ -9,7 +9,7 @@
 // httptest.NewServer over the real public chain (newE2EChainFixtureOf); only its password sign-in is
 // answered in-process (operatorSignIn), every other request crosses the full middleware chain.
 //
-// arch-test:raw-sql-justified — which openings the receivable scan stamped is read off Orders' own
+// arch-test:raw-sql-reason — which openings the receivable scan stamped is read off Orders' own
 // tables as the database owner: no API answers an alert stamp by the opening's kind.
 
 package main

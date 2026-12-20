@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: writes source keys straight into the table to prove its kind CHECK, which no typed helper can do across the migration's Down.
+// arch-test:raw-sql-reason — goose migration test: writes source keys straight into the table to prove its kind CHECK, which no typed helper can do across the migration's Down.
 package pg_test
 
 import (

@@ -4,7 +4,7 @@
 // it writes carries that tenant's id, and every read filters on it. The plan gate is serial (it
 // changes the shared statistics) and gives its rows back.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
-// arch-test:raw-sql-justified — the feed's rows are written by the audit middleware in production;
+// arch-test:raw-sql-reason — the feed's rows are written by the audit middleware in production;
 // the test inserts them directly with chosen actors, actions and times, which no repository can.
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 A3, 5.1): the company feed filtered by actor (a membership, active

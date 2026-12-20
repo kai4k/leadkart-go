@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — the harness is under test: database names, roles and grants are read from the server itself.
+// arch-test:raw-sql-reason — the harness is under test: database names, roles and grants are read from the server itself.
 
 package pgtest_test
 

@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every request carries t.Context().
 //
-// arch-test:raw-sql-justified — counting the refresh families of a person and
+// arch-test:raw-sql-reason — counting the refresh families of a person and
 //   reading the stored reset-attempt counter have no HTTP surface.
 
 // Fix round 13, item 1: a globally suspended person is "no account" on every path

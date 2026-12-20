@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-justified — builds the template tables a tail copies, then reads the copy back: the copy is under test.
+// arch-test:raw-sql-reason — builds the template tables a tail copies, then reads the copy back: the copy is under test.
 
 package pgtest_test
 

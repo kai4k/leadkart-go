@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — startWiredPostgresForHTTP uses context.WithTimeout(90s)
 //   internally; per-request HTTP uses t.Context().
 //
-// arch-test:raw-sql-justified — the account kinds a login can meet (deactivated,
+// arch-test:raw-sql-reason — the account kinds a login can meet (deactivated,
 //   suspended) have no HTTP path in this module; seedLoginKinds sets them by UPDATE.
 
 // Web contract A-3 through the real public chain: a refused sign-in says how many

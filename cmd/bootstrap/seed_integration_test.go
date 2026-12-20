@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // reads the seeded identities and the audit payload straight from the tables:
+// what the seed wrote is the subject, and no route returns it.
 // arch-test:no-synctest — the revoke-race test waits on a real Postgres advisory lock held by
 // another transaction; no virtual clock reaches it.
 

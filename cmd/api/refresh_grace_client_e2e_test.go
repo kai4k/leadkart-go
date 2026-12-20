@@ -7,7 +7,7 @@
 // (a frozen, manually advanced instant), and the races cross the HTTP transport
 // and Postgres, which a virtual clock cannot model.
 //
-// arch-test:raw-sql-justified — the client binding and the replay counter of a
+// arch-test:raw-sql-reason — the client binding and the replay counter of a
 //   consumed token, and the revocation reason of a family, have no HTTP surface;
 //   one test nulls a binding to prove a token that predates the migration is strict.
 

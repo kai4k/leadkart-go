@@ -2,7 +2,7 @@
 
 // arch-test:no-synctest — pure unit tests of the plan-gate helpers; no goroutines, no time, no DB.
 // arch-test:no-timeout-needed — no I/O: the helpers run on fakes and literal EXPLAIN JSON.
-// arch-test:raw-sql-justified — unit tests of the SQL-text helpers: the statements are the input under
+// arch-test:raw-sql-reason — unit tests of the SQL-text helpers: the statements are the input under
 // test, numbered or recorded by a fake, never run.
 
 package pgtest

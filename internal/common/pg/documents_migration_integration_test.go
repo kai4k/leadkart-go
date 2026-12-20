@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the constraints, row policies and
+// arch-test:raw-sql-reason — goose schema-migration test: the constraints, row policies and
 // privileges of the documents schema are asserted against the SQL itself.
 package pg_test
 

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — a bulk seed of thousands of pending permission requests is only
+// arch-test:raw-sql-reason — a bulk seed of thousands of pending permission requests is only
 // practical as set-based SQL; the rows are written as the owner, past the foreign keys, exactly like
 // the other realistic-company seeds of the Home perf test.
 

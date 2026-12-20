@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds a ledger row of the type the migration under test adds, which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds a ledger row of the type the migration under test adds, which no typed helper can produce.
 package pg_test
 
 import (

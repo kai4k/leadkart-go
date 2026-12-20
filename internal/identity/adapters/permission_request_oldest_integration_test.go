@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — uses the shared pgtest container (per-package); package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
 //
-// arch-test:raw-sql-justified — the plan gate bulk-seeds a realistic queue (thousands of rows) as the
+// arch-test:raw-sql-reason — the plan gate bulk-seeds a realistic queue (thousands of rows) as the
 //   schema owner, set-based, and gathers its statistics as the owner does.
 // arch-test:serial — the subtest reads the rows the test seeded.
 //

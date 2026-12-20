@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — probes pg_catalog privileges of the application role; there is no typed helper for catalog introspection.
+// arch-test:raw-sql-reason — probes pg_catalog privileges of the application role; there is no typed helper for catalog introspection.
 
 package jobs_test
 

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to prove an existing lead
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to prove an existing lead
 // and its purchase carry over, and that the database itself refuses a purchase the domain already refuses.
 package pg_test
 

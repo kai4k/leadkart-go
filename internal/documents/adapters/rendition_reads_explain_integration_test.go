@@ -4,7 +4,7 @@
 //
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
 // is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gate seeds 3,000 renditions in one statement as the schema owner, plans the
+// arch-test:raw-sql-reason — the plan gate seeds 3,000 renditions in one statement as the schema owner, plans the
 // SHIPPED statement text, and gives every row back.
 
 package adapters_test

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to prove the
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to prove the
 // database itself refuses a rate the domain already refuses.
 package pg_test
 

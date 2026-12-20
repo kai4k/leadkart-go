@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — test bounded by the go test binary timeout.
-// arch-test:raw-sql-justified — the customer is assigned by a direct update: the list reads scope from the assignee.
+// arch-test:raw-sql-reason — the customer is assigned by a direct update: the list reads scope from the assignee.
 
 package main
 

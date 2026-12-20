@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the Home reads of orders (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds ten thousand orders with their invoices, payments and
+// arch-test:raw-sql-reason — the plan gate seeds ten thousand orders with their invoices, payments and
 // receivables in four statements as the schema owner (the repositories insert one aggregate at a time, which
 // cannot make a company of the size the planner needs) and deletes them again in t.Cleanup.
 

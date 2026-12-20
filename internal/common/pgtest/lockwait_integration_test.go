@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-justified — takes advisory locks on owner connections: the lock waits under test.
+// arch-test:raw-sql-reason — takes advisory locks on owner connections: the lock waits under test.
 
 package pgtest_test
 

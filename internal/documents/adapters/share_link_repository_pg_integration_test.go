@@ -5,7 +5,7 @@
 //
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer, whose startup
 // is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gate seeds 3,000 links for five companies and one each for 5,000 more (a
+// arch-test:raw-sql-reason — the plan gate seeds 3,000 links for five companies and one each for 5,000 more (a
 // copied row would repeat its token, which is unique across companies) as the schema owner, plans the
 // SHIPPED statement text, and gives every row back.
 

@@ -4,7 +4,7 @@
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context(); the lock waits are bounded
 // by the deadlock detector (1 s) and an explicit 10 s deadline.
 //
-// arch-test:raw-sql-justified — the tests hold a login row's lock exactly as a stranger's registration
+// arch-test:raw-sql-reason — the tests hold a login row's lock exactly as a stranger's registration
 // does, and drop one trust row; which locks a session takes, and in which order, is the contract and no
 // adapter exposes it.
 

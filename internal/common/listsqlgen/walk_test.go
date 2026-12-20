@@ -1,4 +1,4 @@
-// arch-test:raw-sql-justified — the walk template's own test: the strings are the SQL fragments the generator must render, compared as text, never run.
+// arch-test:raw-sql-reason — the walk template's own test: the strings are the SQL fragments the generator must render, compared as text, never run.
 
 package listsqlgen_test
 

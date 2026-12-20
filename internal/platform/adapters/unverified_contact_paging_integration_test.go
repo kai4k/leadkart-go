@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-justified — seeds thousands of contacts in a statement as the schema owner (ties in created_at, a state mix, busy
+// arch-test:raw-sql-reason — seeds thousands of contacts in a statement as the schema owner (ties in created_at, a state mix, busy
 //   callbacks, the holders of one number) and reads the whole list in one statement as the reference; the repository writes one contact at a time.
 
 package adapters_test

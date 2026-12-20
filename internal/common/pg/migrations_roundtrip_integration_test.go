@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // the goose round-trip test reads the catalogue: the schemas a down-migration
+// leaves behind are the subject.
+
 package pg_test
 
 import (

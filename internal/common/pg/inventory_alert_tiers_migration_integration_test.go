@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds rows under the schema of the migration under test (two tiers of one batch on one date), which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds rows under the schema of the migration under test (two tiers of one batch on one date), which no typed helper can produce.
 package pg_test
 
 import (

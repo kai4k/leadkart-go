@@ -4,7 +4,7 @@
 // arch-test:sql-contract — the Home reads of inventory (home_facts.sql), run on real Postgres under RLS.
 // arch-test:parallel-safe — every test mints a FRESH tenant and the tables are RLS-scoped; the plan
 //   gate is serial (it changes the shared statistics) and so runs before the parallel ones.
-// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+// arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test

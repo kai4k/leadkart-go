@@ -4,7 +4,7 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — the plan gate seeds rows in the table later gates read statistics of.
-// arch-test:raw-sql-justified — seeds 30,000 handovers in one statement as the schema owner and reads the plans
+// arch-test:raw-sql-reason — seeds 30,000 handovers in one statement as the schema owner and reads the plans
 // of the SHIPPED statement text (read out of the sqlc file); the repositories insert one aggregate at a time.
 //
 // SQL-CONTRACT COVERAGE (ADR 0077): the member list's "Work waiting" flag reads the latest handover of a

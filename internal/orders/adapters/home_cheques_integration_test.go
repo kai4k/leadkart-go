@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; one bounded seed statement and short reads.
 // arch-test:sql-contract — the Home's cheque counters and first rows on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds 100,000 cheques and 4,000 returns as the schema owner (FK triggers off: the plan, not the
+// arch-test:raw-sql-reason — seeds 100,000 cheques and 4,000 returns as the schema owner (FK triggers off: the plan, not the
 // register graph, is under test) and plans the SHIPPED statements.
 
 package adapters_test

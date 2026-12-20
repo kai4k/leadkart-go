@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — the author CHECK (chk_purchase_supplier_payments_one_author) is the database's own guard behind the domain: payment.New refuses both authors or neither before any typed repository path reaches SQL, so only a raw INSERT can prove the constraint itself.
+// arch-test:raw-sql-reason — the author CHECK (chk_purchase_supplier_payments_one_author) is the database's own guard behind the domain: payment.New refuses both authors or neither before any typed repository path reaches SQL, so only a raw INSERT can prove the constraint itself.
 //
 // arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped statements.
 

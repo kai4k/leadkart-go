@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request HTTP uses
 // t.Context().
 //
-// arch-test:raw-sql-justified — clears and restores the customer lead's address and pincode as the
+// arch-test:raw-sql-reason — clears and restores the customer lead's address and pincode as the
 // company (an imported customer may have neither; the CRM PATCH fills a gap but never clears one).
 
 package main

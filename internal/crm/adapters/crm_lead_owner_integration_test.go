@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — writes rows the domain would refuse (a pending owner on an owned customer,
+// arch-test:raw-sql-reason — writes rows the domain would refuse (a pending owner on an owned customer,
 // a malformed key) to prove the CHECKs, and reads the partial indexes' definitions (their predicates are
 // the contract under test), and reads pg_stat_activity (the race test waits for the
 // database's own report that a statement waits on a row lock, never a sleep).

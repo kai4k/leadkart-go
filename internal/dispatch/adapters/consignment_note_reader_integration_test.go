@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; package-level
 // `task ci:test:int -timeout=15m` bounds execution.
-// arch-test:raw-sql-justified — seeds 60,000 notes in one statement as the schema owner and reads the
+// arch-test:raw-sql-reason — seeds 60,000 notes in one statement as the schema owner and reads the
 // plans of the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate
 // at a time.
 

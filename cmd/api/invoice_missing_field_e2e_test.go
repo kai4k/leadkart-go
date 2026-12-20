@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request HTTP uses
 // t.Context().
 //
-// arch-test:raw-sql-justified — clears and restores the company's address and the customer lead's
+// arch-test:raw-sql-reason — clears and restores the company's address and the customer lead's
 // state as the company (a company or a customer imported without them; the profile routes fill a
 // gap but the fixture must first make one).
 

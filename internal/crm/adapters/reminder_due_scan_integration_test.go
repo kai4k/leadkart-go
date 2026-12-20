@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — reads one reminder's stored notice marker back, and seeds 60,000 reminders as the schema
+// arch-test:raw-sql-reason — reads one reminder's stored notice marker back, and seeds 60,000 reminders as the schema
 // owner for the all-companies scan's plan gate.
 
 package adapters_test

@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // plants leads assigned up and down the reporting tree — the assignment route
+// cannot place a lead under another member.
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).

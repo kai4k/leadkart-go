@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gates seed thousands of documents and applications in one statement each as
+// arch-test:raw-sql-reason — the plan gates seed thousands of documents and applications in one statement each as
 // the schema owner (foreign keys off: the plan, not the document graph, is under test), plan the SHIPPED statement
 // text, and read the shipped body of purchase.supplier_on_account_paise from the catalogue to plan it.
 

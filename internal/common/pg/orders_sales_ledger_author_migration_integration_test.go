@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put sales-ledger rows under the
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put sales-ledger rows under the
 // author CHECK under test.
 package pg_test
 

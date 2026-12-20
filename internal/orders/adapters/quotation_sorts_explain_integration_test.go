@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
-// arch-test:raw-sql-justified — seeds 116,000 quotations and their pending requests as the schema owner (FK triggers
+// arch-test:raw-sql-reason — seeds 116,000 quotations and their pending requests as the schema owner (FK triggers
 // off: the plan, not the quotation graph, is under test) for realistic statistics.
 
 package adapters_test

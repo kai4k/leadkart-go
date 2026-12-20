@@ -6,7 +6,7 @@
 //
 // arch-test:no-synctest — real Postgres transactions; no time-dependent logic.
 //
-// arch-test:raw-sql-justified — the table's own CHECKs are proved by writing what the
+// arch-test:raw-sql-reason — the table's own CHECKs are proved by writing what the
 // aggregate never would (a decided row with no decider, a deny without its reason), and
 // the application role's privilege by the catalog (has_table_privilege).
 //

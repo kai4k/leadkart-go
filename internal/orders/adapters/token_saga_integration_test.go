@@ -4,7 +4,7 @@
 // arch-test:sql-contract — the token saga on real Postgres: a receipt recorded for an order, the order's answer in its
 // own transaction, the money side's hold or release under the customer's money lock, and the held token applied to the
 // invoice by the invoice's money step.
-// arch-test:raw-sql-justified — reads orders.customer_credit_to_apply_paise, the one statement of what stands to a
+// arch-test:raw-sql-reason — reads orders.customer_credit_to_apply_paise, the one statement of what stands to a
 // customer's credit, which no repository exposes yet (Task 11 reads it for the routes).
 
 package adapters_test

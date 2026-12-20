@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: reads the role's table privileges from the catalog
+// arch-test:raw-sql-reason — goose migration test: reads the role's table privileges from the catalog
 // across Up, Down and Up of the migration that revokes DELETE, which no typed helper does.
 package pg_test
 

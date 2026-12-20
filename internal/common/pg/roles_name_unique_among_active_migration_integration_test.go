@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds an inactive and an active role that share a name, which no typed helper can produce.
+// arch-test:raw-sql-reason — goose data-migration test: seeds an inactive and an active role that share a name, which no typed helper can produce.
 package pg_test
 
 import (

@@ -6,7 +6,7 @@
 // arch-test:no-synctest — the proofs run the real outbox forwarder, router and adapters against a real
 // Postgres; virtual time cannot model that.
 //
-// arch-test:raw-sql-justified — the proofs read the requests Inventory decided and age a request past the
+// arch-test:raw-sql-reason — the proofs read the requests Inventory decided and age a request past the
 // stall clock: no API lists the ledger, and none moves a document's request time.
 
 // The receipt and return sagas of Purchase end to end (design X4E §3, §4, §6): a goods receipt and a debit note

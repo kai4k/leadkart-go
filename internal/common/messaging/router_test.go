@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // counts the inbox and audit rows the subscriber itself committed: that commit
+// is the subject, and no query handler exposes the count.
 // arch-test:no-timeout-needed — Tests use bounded deadlines via runRouter()
 // (context.WithCancel + 5s done-channel timeout) + tight per-step time.After
 // guards. testcontainers spin-up timeout lives in shared inbox_test.go fixture.

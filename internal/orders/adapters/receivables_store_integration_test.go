@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables list, the due-date extension and the reminder log on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
+// arch-test:raw-sql-reason — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
 // invoice graph, is under test) for the list's plan gate.
 
 package adapters_test

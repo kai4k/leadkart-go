@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — reads the definition of the phone index from pg_indexes (the predicate is
+// arch-test:raw-sql-reason — reads the definition of the phone index from pg_indexes (the predicate is
 // the contract under test, preflight m7), seeds 60,000 leads in one statement as the schema owner and
 // plans the SHIPPED statement text, and writes a row the domain would refuse to prove the CHECK.
 

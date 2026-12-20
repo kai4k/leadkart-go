@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` already bound execution.
 //
-// arch-test:raw-sql-justified — the visibility tests read the lead table as a company would, bypassing the repository,
+// arch-test:raw-sql-reason — the visibility tests read the lead table as a company would, bypassing the repository,
 //   to count the rows its scope shows.
 //
 // SQL-contract coverage (ADR 0062): the listing columns a lead keeps, who sees a lead (RLS: listed with a slot left,

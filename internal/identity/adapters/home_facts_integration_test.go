@@ -5,7 +5,7 @@
 //   statistics) and so runs before it.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 // arch-test:sql-contract — the Home reads of identity (home_facts.sql), run on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+// arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test

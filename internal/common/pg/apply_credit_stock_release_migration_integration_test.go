@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: writes notes, reopens and ledger rows straight into the tables to
+// arch-test:raw-sql-reason — goose migration test: writes notes, reopens and ledger rows straight into the tables to
 // prove the fill, the constraints and the Down guards, which no typed helper can do across migrations.
 package pg_test
 

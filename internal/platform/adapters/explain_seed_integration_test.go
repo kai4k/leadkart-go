@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-justified — bulk seeds for the plan gates, copied from one real row each as the schema owner, for
+// arch-test:raw-sql-reason — bulk seeds for the plan gates, copied from one real row each as the schema owner, for
 //   realistic statistics; the repositories write one row at a time.
 
 package adapters_test

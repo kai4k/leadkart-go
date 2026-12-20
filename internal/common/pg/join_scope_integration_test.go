@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call carries t.Context().
-// arch-test:raw-sql-justified — reads back the settings an entry point binds for its transaction
+// arch-test:raw-sql-reason — reads back the settings an entry point binds for its transaction
 //   (plan_cache_mode, app.tenant_id); no typed helper reads a server setting.
 
 package pg_test

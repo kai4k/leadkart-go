@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EChainFixtureOf → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
-// arch-test:raw-sql-justified — reads the stored call-log window and counts a lead's work items.
+// arch-test:raw-sql-reason — reads the stored call-log window and counts a lead's work items.
 
 package main
 

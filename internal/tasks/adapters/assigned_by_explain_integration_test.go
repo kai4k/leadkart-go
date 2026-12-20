@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 20,000 rows in one statement as the schema owner and reads the plan of the shipped
+// arch-test:raw-sql-reason — seeds 20,000 rows in one statement as the schema owner and reads the plan of the shipped
 // list predicate; the repository inserts one aggregate at a time.
 
 package adapters_test

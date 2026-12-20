@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
 // arch-test:sql-contract — customer accounts, the credit exposure read and the credit gate on real Postgres under RLS.
-// arch-test:raw-sql-justified — counts the append-only history and plans the SHIPPED exposure statement as the schema owner.
+// arch-test:raw-sql-reason — counts the append-only history and plans the SHIPPED exposure statement as the schema owner.
 
 package adapters_test
 

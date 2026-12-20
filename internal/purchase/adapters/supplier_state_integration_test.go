@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — the GSTIN-implies-state CHECK is proved by writing the row past the domain,
+// arch-test:raw-sql-reason — the GSTIN-implies-state CHECK is proved by writing the row past the domain,
 // which never writes it (a raw UPDATE as the application role, rolled back).
 
 package adapters_test

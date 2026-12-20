@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; each case is a few short statements.
 //
-// arch-test:raw-sql-justified — the CHECK-constraint case must insert a value the repository's own
+// arch-test:raw-sql-reason — the CHECK-constraint case must insert a value the repository's own
 // types can never produce, so it goes around the repository on purpose.
 //
 // SQL-CONTRACT COVERAGE: one row per person (PK), add-then-update round trip, a lost first-save

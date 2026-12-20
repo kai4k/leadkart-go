@@ -9,7 +9,7 @@
 // httptest.NewServer over the real public chain (newE2EChainFixtureOf); only its password sign-in is
 // answered in-process (operatorSignIn), every other request crosses the full middleware chain.
 //
-// arch-test:raw-sql-justified — "nothing is posted twice" is read off the books themselves as the
+// arch-test:raw-sql-reason — "nothing is posted twice" is read off the books themselves as the
 // database owner: the company's stock movements and on-hand stock (Inventory), opening receivables
 // (Orders), opening payables (Purchase) and source-key claims (imports), four modules' rows no single
 // read of the API sums.

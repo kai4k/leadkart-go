@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the dropped indexes and the
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the dropped indexes and the
 // new columns can be read from.
 package pg_test
 

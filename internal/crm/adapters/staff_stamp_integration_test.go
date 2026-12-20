@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — the table CHECK is a database rule: the test inserts rows that violate it as
+// arch-test:raw-sql-reason — the table CHECK is a database rule: the test inserts rows that violate it as
 // the schema owner, which the aggregates never build.
 
 package adapters_test

@@ -3,7 +3,7 @@
 // arch-test:no-synctest — the proofs run against a real Postgres; there is no clock-only seam to fake.
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-parallel — the fixtures truncate the shared database.
-// arch-test:raw-sql-justified — the explain gate seeds thousands of upload rows as the schema owner in one statement, copied from
+// arch-test:raw-sql-reason — the explain gate seeds thousands of upload rows as the schema owner in one statement, copied from
 //   one real row, for realistic statistics; the repository writes one row at a time.
 
 package adapters_test

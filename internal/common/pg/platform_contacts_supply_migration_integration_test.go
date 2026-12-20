@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the new columns, the check and
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the new columns, the check and
 // the indexes can be read from.
 package pg_test
 

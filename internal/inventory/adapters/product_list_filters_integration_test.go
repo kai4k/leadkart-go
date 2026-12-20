@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped reads over a few seeded rows.
 // arch-test:parallel-safe — a fresh tenant id, RLS isolation.
-// arch-test:raw-sql-justified — own_brand has no write path on the product repository; the owner sets it on one seeded row.
+// arch-test:raw-sql-reason — own_brand has no write path on the product repository; the owner sets it on one seeded row.
 
 package adapters_test
 

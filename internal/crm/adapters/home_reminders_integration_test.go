@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a few short tenant-scoped txs.
 // arch-test:sql-contract — the Home read of the caller's reminders (home_reminders.sql), on real Postgres under RLS.
-// arch-test:raw-sql-justified — the plan gate seeds a realistic company in bulk as the schema owner
+// arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
 
 package adapters_test

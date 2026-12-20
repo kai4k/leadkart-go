@@ -3,7 +3,7 @@
 // arch-test:parallel-safe — own small pools on the shared pgtest container, fresh
 // tenant_ids and persons, RLS isolation.
 //
-// arch-test:raw-sql-justified — the forced-error test runs `SELECT 1/0` inside the
+// arch-test:raw-sql-reason — the forced-error test runs `SELECT 1/0` inside the
 // savepoint (no repository method fails on demand) and reads the app.is_platform
 // setting directly: it is the setting, not a row, that the test is about.
 

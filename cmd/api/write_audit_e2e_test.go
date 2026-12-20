@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // reads the audit row back where no route shows it (the stored action, user,
+// tenant, failure reason) and one import edit stamp the inbox response omits.
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).

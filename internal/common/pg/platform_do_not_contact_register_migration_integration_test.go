@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the register, the dropped
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the register, the dropped
 // contact columns and the lead's follow columns can be read from.
 package pg_test
 

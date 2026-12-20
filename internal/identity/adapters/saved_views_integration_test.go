@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every test uses the shared pgtest container; the package-level test
 // timeout bounds execution and every statement carries the test's context.
 //
-// arch-test:raw-sql-justified — sets a member's reports_to and status, and seeds views in bulk for the
+// arch-test:raw-sql-reason — sets a member's reports_to and status, and seeds views in bulk for the
 // plan gate, as the schema owner.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062): the saved view repositories and their handlers against a real

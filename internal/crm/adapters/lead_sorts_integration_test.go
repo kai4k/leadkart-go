@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds leads with their projection columns (last_contacted_at,
+// arch-test:raw-sql-reason — seeds leads with their projection columns (last_contacted_at,
 // next_follow_up_at) set directly; the events that fill them in production are tested in
 // lead_projection_integration_test.go.
 

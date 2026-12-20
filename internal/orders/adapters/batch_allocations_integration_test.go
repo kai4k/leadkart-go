@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every test bounds its context with bounded(t, …), which is context.WithTimeout.
 
-// arch-test:raw-sql-justified — reads the rows the writer keeps (no query serves them yet), seeds the planner's
+// arch-test:raw-sql-reason — reads the rows the writer keeps (no query serves them yet), seeds the planner's
 // statistics and proves the application role may not delete them.
 package adapters_test
 

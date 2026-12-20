@@ -6,7 +6,7 @@
 // payments, debit notes and opening payables, with their events in the outbox, on real Postgres under RLS; applying
 // credit in one locked transaction (a second money writer of one supplier queues on its money lock; a refused line
 // writes nothing).
-// arch-test:raw-sql-justified — the plan gate seeds thousands of applications in one statement as the schema owner
+// arch-test:raw-sql-reason — the plan gate seeds thousands of applications in one statement as the schema owner
 // (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text; a
 // refused payment is proved unwritten by counting its rows directly.
 

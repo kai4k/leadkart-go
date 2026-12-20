@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses the context of openingMigrationDB, bounded at 6 minutes.
-// arch-test:raw-sql-justified — goose schema-migration test: two payments sharing a reference can only be put
+// arch-test:raw-sql-reason — goose schema-migration test: two payments sharing a reference can only be put
 // in the table before the unique index exists, by raw inserts.
 package pg_test
 

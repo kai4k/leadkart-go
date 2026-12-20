@@ -6,7 +6,7 @@
 // arch-test:no-synctest — the proofs run the real adapters against a real Postgres; virtual time cannot
 // model that.
 //
-// arch-test:raw-sql-justified — the proofs read the stock ledger and the document counters directly: no
+// arch-test:raw-sql-reason — the proofs read the stock ledger and the document counters directly: no
 // API lists the movements of a batch by reference, and none shows a counter.
 
 // The Purchase module end to end on a real Postgres: a goods receipt moves the order at once and Inventory's

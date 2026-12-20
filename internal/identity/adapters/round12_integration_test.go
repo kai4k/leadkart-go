@@ -5,7 +5,7 @@
 //
 // arch-test:parallel-safe — every test seeds its own person / tenant / family.
 //
-// arch-test:raw-sql-justified — the revoke test reads the xmin system column of
+// arch-test:raw-sql-reason — the revoke test reads the xmin system column of
 //   the token rows (a row that was rewritten gets a new xmin), and the eviction
 //   test reads the stored stamp through a second connection.
 

@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — the plan gate seeds 40,000 orders in one statement as the schema owner
+// arch-test:raw-sql-reason — the plan gate seeds 40,000 orders in one statement as the schema owner
 // and plans the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate
 // at a time.
 

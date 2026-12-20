@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — releases the run lock, as a killed run would.
+// arch-test:raw-sql-reason — releases the run lock, as a killed run would.
 
 package pgtest
 

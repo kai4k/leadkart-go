@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: it inserts one row as the schema owner (RLS and the foreign key are the owner's to
+// arch-test:raw-sql-reason — goose migration test: it inserts one row as the schema owner (RLS and the foreign key are the owner's to
 // bypass here) to prove a Down refuses while a business record exists, which no typed helper does.
 package pg_test
 

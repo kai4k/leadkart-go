@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
-// arch-test:raw-sql-justified — seeds 3,000 leads, 3,000 purchases and 2,000 ledger entries in a few statements as the
+// arch-test:raw-sql-reason — seeds 3,000 leads, 3,000 purchases and 2,000 ledger entries in a few statements as the
 //   schema owner, copied from one real row each, for realistic statistics; the repositories write one row at a time.
 
 package adapters_test

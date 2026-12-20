@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped reads over a few seeded rows.
 // arch-test:parallel-safe — a fresh tenant id, RLS isolation.
-// arch-test:raw-sql-justified — every seeded product carries the same name; the owner renames them so the name order is visible.
+// arch-test:raw-sql-reason — every seeded product carries the same name; the owner renames them so the name order is visible.
 
 package adapters_test
 

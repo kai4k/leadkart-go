@@ -6,7 +6,7 @@
 // arch-test:no-synctest — the proofs run the real routes against a real Postgres; virtual time cannot
 // model that.
 //
-// arch-test:raw-sql-justified — the proofs read purchase.credit_applications directly: the list of a source's
+// arch-test:raw-sql-reason — the proofs read purchase.credit_applications directly: the list of a source's
 // applications is a later route (Task 8), and a replay proof counts the rows a retried write left.
 
 // Applying a supplier's credit end to end (apply-credit spec 2026-12-14): a payment's money on account, an imported

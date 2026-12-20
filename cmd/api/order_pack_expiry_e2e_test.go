@@ -7,7 +7,7 @@
 // arch-test:no-synctest — the proof runs the real outbox forwarder and routers
 // against a real Postgres; virtual time cannot model that.
 
-// arch-test:raw-sql-justified — the proof ages a batch past its printed month (no API moves a batch
+// arch-test:raw-sql-reason — the proof ages a batch past its printed month (no API moves a batch
 // expiry) and reads dispatch rows (a different module's table) as the company.
 
 // Review G2b R1: an order that holds stock past its printed expiry must not be

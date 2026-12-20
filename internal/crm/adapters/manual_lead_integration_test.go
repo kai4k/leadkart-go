@@ -5,7 +5,7 @@
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:parallel-safe — the race inside TestCreateLead_ConcurrentSamePhone is INTERNAL (goroutines against
 // one fresh tenant); the test itself stays serial like every other integration test in this package.
-// arch-test:raw-sql-justified — seeds 60,000 leads in one statement as the schema owner and reads the plan of
+// arch-test:raw-sql-reason — seeds 60,000 leads in one statement as the schema owner and reads the plan of
 // the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
 package adapters_test

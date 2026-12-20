@@ -4,7 +4,7 @@
 // whose startup is bounded in TestMain.
 // arch-test:sql-contract — a debit note's date on the supplier statement is the one business-day rule
 // (company.BusinessDay), its offset passed in by Go, on real Postgres under RLS.
-// arch-test:raw-sql-justified — the offset test runs the SHIPPED SupplierStatement text (pgtest.ShippedStatement) at
+// arch-test:raw-sql-reason — the offset test runs the SHIPPED SupplierStatement text (pgtest.ShippedStatement) at
 // an offset of its own, which the repository never sends, to prove the statement reads no zone of its own.
 
 package adapters_test

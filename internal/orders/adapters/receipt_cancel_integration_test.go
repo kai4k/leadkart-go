@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
-// arch-test:raw-sql-justified — the plan gate seeds the order money tables in bulk (no typed helper writes 30,000 rows a table
+// arch-test:raw-sql-reason — the plan gate seeds the order money tables in bulk (no typed helper writes 30,000 rows a table
 // beside a 5,000-company tail) and plans the shipped statements over them.
 // arch-test:sql-contract — undoing an application, cancelling a receipt (and its order's step), refunding an advance
 // and undoing a refund on real Postgres under the customer's money lock (and the order's, for the order's step): each

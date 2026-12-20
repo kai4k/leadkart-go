@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses a context bounded in openingMigrationDB against a per-test container whose
 // startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: writes payments straight into the table to prove the guard and
+// arch-test:raw-sql-reason — goose schema-migration test: writes payments straight into the table to prove the guard and
 // the CHECK across the migration, which no typed helper can do (the domain refuses the very rows under test).
 package pg_test
 

@@ -1,3 +1,6 @@
+// arch-test:raw-sql-reason — not SQL: the string is a hostile error body an upstream
+// sent as a problem code, asserting the audit keeps no code it cannot trust.
+
 package authn_test
 
 import (

@@ -6,7 +6,7 @@
 // arch-test:no-synctest — the token saga and the receipt cancel's order step run through the real outbox forwarder and
 // routers against a real Postgres; virtual time cannot model that.
 //
-// arch-test:raw-sql-justified — no route lists a customer's opening receivables by bill number, so openingIDs reads
+// arch-test:raw-sql-reason — no route lists a customer's opening receivables by bill number, so openingIDs reads
 // them from orders.opening_receivables in the company's own transaction.
 
 // Apply credit plan 2 Task 13, through the real server: receipts (money received, with or without bills, a token for an

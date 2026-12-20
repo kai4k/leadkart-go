@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses a context bounded in openingMigrationDB against a per-test container whose
 // startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: the catalogue is the only place the dropped function and
+// arch-test:raw-sql-reason — goose schema-migration test: the catalogue is the only place the dropped function and
 // index can be looked for.
 package pg_test
 

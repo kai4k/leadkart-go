@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; a handful of short tenant txs.
-// arch-test:raw-sql-justified — an RLS proof must bypass the repository: it reads and writes the table with no WHERE clause, as the non-owner app role under each company's tenant scope.
+// arch-test:raw-sql-reason — an RLS proof must bypass the repository: it reads and writes the table with no WHERE clause, as the non-owner app role under each company's tenant scope.
 
 package adapters_test
 

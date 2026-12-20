@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — t.Context() against the package's own container, whose startup is bounded in RunMain.
-// arch-test:raw-sql-justified — builds the throwaway table and indexes the gate plans against; the gate is under test.
+// arch-test:raw-sql-reason — builds the throwaway table and indexes the gate plans against; the gate is under test.
 
 package pgtest_test
 

@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — newE2EFixture → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
-// arch-test:raw-sql-justified — a bulk seed of a realistic company (tens of thousands of rows) is only
+// arch-test:raw-sql-reason — a bulk seed of a realistic company (tens of thousands of rows) is only
 // practical as set-based SQL under the company's tenant; the domain factories write one row per call.
 
 // Latency of GET /api/v1/home/summary on a realistic company (web contract A-1, owner's

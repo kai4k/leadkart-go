@@ -4,7 +4,7 @@
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:serial — seeds rows shared by every subtest.
-// arch-test:raw-sql-justified — seeds tens of thousands of rows in a few statements as the schema owner and
+// arch-test:raw-sql-reason — seeds tens of thousands of rows in a few statements as the schema owner and
 // reads the plans of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
 // aggregate at a time.
 

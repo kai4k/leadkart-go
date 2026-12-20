@@ -5,7 +5,7 @@
 //
 // arch-test:no-synctest — real Postgres planner and statements; no time-dependent logic.
 //
-// arch-test:raw-sql-justified — the tests read and seed identity.login_device_trust and
+// arch-test:raw-sql-reason — the tests read and seed identity.login_device_trust and
 //   identity.login_device_failures directly: which rows a purge, a success clear or a trust leaves is the
 //   contract, and the adapter deliberately exposes no read of rows.
 //

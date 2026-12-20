@@ -4,7 +4,7 @@
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
 //
-// arch-test:raw-sql-justified — sets a member's status as the schema owner; the HTTP API reaches
+// arch-test:raw-sql-reason — sets a member's status as the schema owner; the HTTP API reaches
 // the left state only through the leaver flow, and this test reads the probe against each state in
 // isolation.
 

@@ -5,7 +5,7 @@
 //
 // arch-test:no-synctest — real Postgres and row locks; the factor reads the clock it is given.
 //
-// arch-test:raw-sql-justified — the at-rest check reads the stored ciphertext straight from the table:
+// arch-test:raw-sql-reason — the at-rest check reads the stored ciphertext straight from the table:
 //   no adapter ever returns it, which is the point.
 
 package adapters_test

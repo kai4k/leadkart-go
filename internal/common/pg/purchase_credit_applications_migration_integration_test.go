@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every call uses t.Context() against a per-test container whose startup is bounded in startPostgres.
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put rows
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put rows
 // under constraints, a trigger and a Down that must refuse them.
 package pg_test
 

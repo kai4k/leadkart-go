@@ -5,7 +5,7 @@
 // arch-test:no-synctest — the lifetime is measured on the injected clock (a
 // frozen, manually advanced instant); the requests cross HTTP and Postgres.
 //
-// arch-test:raw-sql-justified — the revocation reason of a family has no HTTP
+// arch-test:raw-sql-reason — the revocation reason of a family has no HTTP
 //   surface.
 
 package main

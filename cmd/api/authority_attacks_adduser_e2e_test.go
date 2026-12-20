@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — plants STALE data (an override, a role permission, a pending request) that only existed before the owner ruling of 2026-11-21 and that the routes now refuse to write; no typed helper can produce it.
+// arch-test:raw-sql-reason — plants STALE data (an override, a role permission, a pending request) that only existed before the owner ruling of 2026-11-21 and that the routes now refuse to write; no typed helper can produce it.
 
 // arch-test:no-timeout-needed — newE2EFixtureAt → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds

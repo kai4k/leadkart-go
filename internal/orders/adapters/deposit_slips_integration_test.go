@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
 // arch-test:sql-contract — deposit slips, their cheques and the one-open-slip rule on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds 100,000 slips in one statement as the schema owner (FK triggers off: the plan, not the
+// arch-test:raw-sql-reason — seeds 100,000 slips in one statement as the schema owner (FK triggers off: the plan, not the
 // slip graph, is under test) and plans the SHIPPED list statement.
 
 package adapters_test

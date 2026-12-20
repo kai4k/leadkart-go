@@ -7,7 +7,7 @@
 // arch-test:no-synctest — the proof runs the real outbox forwarder and routers
 // against a real Postgres; virtual time cannot model that.
 //
-// arch-test:raw-sql-justified — the proof ages a batch past its printed month (no API moves a
+// arch-test:raw-sql-reason — the proof ages a batch past its printed month (no API moves a
 // batch expiry) and reads dispatch rows (a different module's table) as the company.
 
 // Review G2e E1 and E2: the dispatch gate judges the order, not only its invoice. An order

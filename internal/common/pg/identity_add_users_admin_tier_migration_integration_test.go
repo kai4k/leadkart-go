@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose data-migration test: seeds the PRE-migration rows (a permission held below the tier, which no current typed helper can produce) and asserts the post-Up and post-Down rows.
+// arch-test:raw-sql-reason — goose data-migration test: seeds the PRE-migration rows (a permission held below the tier, which no current typed helper can produce) and asserts the post-Up and post-Down rows.
 package pg_test
 
 import (

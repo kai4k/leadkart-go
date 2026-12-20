@@ -4,7 +4,7 @@
 //
 // arch-test:no-synctest — HTTP round trips and Postgres on the real clock.
 //
-// arch-test:raw-sql-justified — the proofs count the rows of orders.credit_applications as the database owner: a preview
+// arch-test:raw-sql-reason — the proofs count the rows of orders.credit_applications as the database owner: a preview
 // writes nothing, a confirm writes its applications once.
 
 // Apply credit 3 through the real server: an import's credits applied oldest first for every customer, the preview

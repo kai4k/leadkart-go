@@ -5,7 +5,7 @@
 //
 // arch-test:no-synctest — HTTP round trips and Postgres on the real clock.
 //
-// arch-test:raw-sql-justified — the proofs count the rows of Orders opening receivables and the Import
+// arch-test:raw-sql-reason — the proofs count the rows of Orders opening receivables and the Import
 // inbox as the database owner: a dry run, a replay and a clash must leave the books unchanged.
 
 package main

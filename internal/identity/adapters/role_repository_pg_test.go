@@ -28,7 +28,7 @@
 //   - pgx ROLLBACK on UpdateByID closure error (real tx rollback, not
 //     fake in-memory revert).
 //
-// arch-test:raw-sql-justified — TestRoleRepository_UpdateByID_Deactivate_
+// arch-test:raw-sql-reason — TestRoleRepository_UpdateByID_Deactivate_
 //   KeepsTheRowAndDropsItFromTheResolverRead intentionally bypasses the
 //   adapter with a direct SELECT to assert the PHYSICAL row state
 //   (`is_active=false`) after Deactivate, proving nothing is deleted at

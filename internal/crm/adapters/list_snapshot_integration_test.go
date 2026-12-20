@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — moves a lead's or reminder's owner between two reads of one page, which only a
+// arch-test:raw-sql-reason — moves a lead's or reminder's owner between two reads of one page, which only a
 // concurrent writer does; the commands that change owners are tested elsewhere.
 
 package adapters_test

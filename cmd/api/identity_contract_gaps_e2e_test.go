@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — plants LEGACY stored values (a padded name, an over-cap profile field) that the routes now refuse to write, so no route or typed helper can produce them.
+// arch-test:raw-sql-reason — plants LEGACY stored values (a padded name, an over-cap profile field) that the routes now refuse to write, so no route or typed helper can produce them.
 // arch-test:no-timeout-needed — newAttackWorld → newE2EFixtureWith →
 // startWiredPostgresForHTTP uses context.WithTimeout(90s) internally; per-request
 // HTTP uses t.Context().

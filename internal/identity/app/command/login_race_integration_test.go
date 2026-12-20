@@ -8,7 +8,7 @@
 //
 // arch-test:no-synctest — real Postgres wall-clock waits (lock and barrier proofs).
 //
-// arch-test:raw-sql-justified — the lock proof reads pg_stat_activity (is the
+// arch-test:raw-sql-reason — the lock proof reads pg_stat_activity (is the
 //   share-lock read waiting?) straight from the server.
 
 package command_test

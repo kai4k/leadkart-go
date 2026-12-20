@@ -5,7 +5,7 @@
 //
 // arch-test:no-synctest — the proof runs the real outbox forwarder and router against a real Postgres.
 //
-// arch-test:raw-sql-justified — the leaver's book (leads, reminders, tasks and the tasks' lead owners) is
+// arch-test:raw-sql-reason — the leaver's book (leads, reminders, tasks and the tasks' lead owners) is
 // seeded in single statements, as rows the API has no way to create in one call (a lead purchase, a
 // reminder and a task on someone else's lead); the history rows the hand-over wrote are read back by
 // batch id, which no API answers; and the hand-over is aged as the database owner to reach its bound.

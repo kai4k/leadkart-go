@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds three leads with chosen assignees in two companies as the schema
+// arch-test:raw-sql-reason — seeds three leads with chosen assignees in two companies as the schema
 // owner; the repository's create path assigns through the assignment command, which is not under test.
 
 package adapters_test

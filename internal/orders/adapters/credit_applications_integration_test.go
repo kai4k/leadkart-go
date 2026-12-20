@@ -4,7 +4,7 @@
 // is bounded in TestMain.
 // arch-test:sql-contract — credit applications, the receivables they move and the balances an application write
 // checks, on real Postgres under RLS.
-// arch-test:raw-sql-justified — reads a receivable's columns as the schema owner (no repository reads applied_in or
+// arch-test:raw-sql-reason — reads a receivable's columns as the schema owner (no repository reads applied_in or
 // applied_out), and the plan gate seeds documents, applications and advance refunds in one statement each as the schema
 // owner (foreign keys off: the plan, not the document graph, is under test) and plans the SHIPPED statement text.
 

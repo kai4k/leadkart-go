@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
-// arch-test:raw-sql-justified — seeds pending reminders due in the past, which the create route refuses.
+// arch-test:raw-sql-reason — seeds pending reminders due in the past, which the create route refuses.
 
 package main
 

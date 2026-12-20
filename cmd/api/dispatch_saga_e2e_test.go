@@ -7,7 +7,7 @@
 // arch-test:no-synctest — the proofs run the real outbox forwarder and routers against a real
 // Postgres; virtual time cannot model that.
 //
-// arch-test:raw-sql-justified — the proofs read and age rows of three modules (batches,
+// arch-test:raw-sql-reason — the proofs read and age rows of three modules (batches,
 // movements, orders, notes) to compare the whole world before and after a dispatch; no API shows
 // the movement ledger by order, and none moves a batch expiry or a note's request time.
 

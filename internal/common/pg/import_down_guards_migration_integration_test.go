@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put rows
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put rows
 // under a Down that must refuse them.
 package pg_test
 

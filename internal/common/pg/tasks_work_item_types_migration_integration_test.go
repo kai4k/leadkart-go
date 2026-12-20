@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: seeds a work item of a retired type and reads the
+// arch-test:raw-sql-reason — goose migration test: seeds a work item of a retired type and reads the
 // constraint from the catalog around a migration that must refuse, which no typed helper does.
 // arch-test:no-synctest — the migration runs against a real Postgres container; the test waits for its lock request on the database, which synctest cannot virtualise.
 package pg_test

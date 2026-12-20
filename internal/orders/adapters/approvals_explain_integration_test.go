@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer,
 // whose startup is bounded in TestMain.
-// arch-test:raw-sql-justified — seeds 40,000 approval requests in one statement as the schema owner (FK
+// arch-test:raw-sql-reason — seeds 40,000 approval requests in one statement as the schema owner (FK
 // triggers off: the plan, not the quotation graph, is under test) and plans the SHIPPED statement text.
 
 package adapters_test

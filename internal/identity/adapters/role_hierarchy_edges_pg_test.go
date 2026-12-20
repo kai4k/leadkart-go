@@ -31,7 +31,7 @@
 //   - Recursive CTE in GetAncestorsByChild walks upward through the
 //     edge graph (Postgres-specific WITH RECURSIVE).
 //
-// arch-test:raw-sql-justified — TestEdgeRepository_GetActiveByChild_
+// arch-test:raw-sql-reason — TestEdgeRepository_GetActiveByChild_
 //   FiltersSoftDeleted intentionally bypasses the adapter with a
 //   direct SELECT to assert the PHYSICAL row state after Remove
 //   (proving soft-vs-hard delete + partial-index filter at the SQL

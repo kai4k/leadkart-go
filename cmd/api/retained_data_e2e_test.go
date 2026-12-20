@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request
 // HTTP uses t.Context() (auto-canceled on test end).
 //
-// arch-test:raw-sql-justified — the stored status of a tenant and the persons table
+// arch-test:raw-sql-reason — the stored status of a tenant and the persons table
 // have no HTTP surface that shows "the row is still there".
 
 // ADR 0071 (owner decision 2026-11-23: "We never delete any data"): the routes that

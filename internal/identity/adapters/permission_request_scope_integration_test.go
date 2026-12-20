@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
 // arch-test:parallel-safe — a fresh tenant per test on the shared container.
-// arch-test:raw-sql-justified — sets the tenant GUC on the owner connection, which RLS does not bind, to see
+// arch-test:raw-sql-reason — sets the tenant GUC on the owner connection, which RLS does not bind, to see
 // the statement's own tenant predicate.
 
 package adapters_test

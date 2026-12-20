@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — bounded by the go test -timeout of the integration run.
 // arch-test:sql-contract — the job-work return scan: which challans it reads, through which index, and the ledger's CHECK.
-// arch-test:raw-sql-justified — plan and CHECK gates: bulk, backdated and deliberately invalid rows no repository can write.
+// arch-test:raw-sql-reason — plan and CHECK gates: bulk, backdated and deliberately invalid rows no repository can write.
 
 package adapters_test
 

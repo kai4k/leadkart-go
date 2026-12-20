@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
 // arch-test:sql-contract — the invoices list's plans on real Postgres under RLS.
-// arch-test:raw-sql-justified — seeds invoices and their receivables as the schema owner (FK triggers off: the
+// arch-test:raw-sql-reason — seeds invoices and their receivables as the schema owner (FK triggers off: the
 // list's plans, not the order graph, are under test).
 
 package adapters_test

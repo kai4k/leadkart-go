@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose schema-migration test: raw inserts are the only way to put the
+// arch-test:raw-sql-reason — goose schema-migration test: raw inserts are the only way to put the
 // gap rows under the Downs that must refuse them.
 package pg_test
 

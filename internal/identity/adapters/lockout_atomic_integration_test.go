@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
 //
-// arch-test:raw-sql-justified — TestPhantomLockoutRepository_StoresNoEmailOnlyAnHMAC
+// arch-test:raw-sql-reason — TestPhantomLockoutRepository_StoresNoEmailOnlyAnHMAC
 //   and the purge test read identity.login_phantom_failures directly: what is IN
 //   the table (and that it holds no address) is the contract, and the adapter
 //   deliberately exposes no read of keys.

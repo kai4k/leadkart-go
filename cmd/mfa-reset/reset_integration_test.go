@@ -5,7 +5,7 @@
 //
 // arch-test:no-synctest — real Postgres; the command reads the real clock.
 //
-// arch-test:raw-sql-justified — the test reads the audit row and the event the command wrote.
+// arch-test:raw-sql-reason — the test reads the audit row and the event the command wrote.
 
 package main
 

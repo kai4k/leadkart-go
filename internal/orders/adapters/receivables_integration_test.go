@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables projection and the Home reads over it, on real Postgres under RLS.
-// arch-test:raw-sql-justified — the lock test takes, as a second transaction, the KEY SHARE lock a
+// arch-test:raw-sql-reason — the lock test takes, as a second transaction, the KEY SHARE lock a
 //   foreign-key insert takes; no repository statement takes it explicitly.
 
 package adapters_test

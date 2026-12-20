@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped statements.
 // arch-test:parallel-safe — fresh tenant ids, RLS isolation.
-// arch-test:raw-sql-justified — the two CHECK tests must write rows the domain can no longer produce (a batch whose held units exceed on hand, an expiry that is not a month end); only a raw UPDATE reaches the constraint.
+// arch-test:raw-sql-reason — the two CHECK tests must write rows the domain can no longer produce (a batch whose held units exceed on hand, an expiry that is not a month end); only a raw UPDATE reaches the constraint.
 
 package adapters_test
 

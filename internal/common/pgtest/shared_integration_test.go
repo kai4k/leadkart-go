@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — harness proofs: they read the catalog of the test server itself.
+// arch-test:raw-sql-reason — harness proofs: they read the catalog of the test server itself.
 package pgtest_test
 
 import (

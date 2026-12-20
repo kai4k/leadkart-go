@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
-// arch-test:raw-sql-justified — seeds 30,000 movements, their medicines and batches and a tail of 5,000 small companies in
+// arch-test:raw-sql-reason — seeds 30,000 movements, their medicines and batches and a tail of 5,000 small companies in
 // bulk statements as the schema owner (foreign keys off: the plan, not the stock graph, is under test) for realistic statistics.
 
 package adapters_test

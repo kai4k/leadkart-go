@@ -7,7 +7,7 @@
 // arch-test:no-synctest — the proof runs the real outbox forwarder and routers
 // against a real Postgres; virtual time cannot model that.
 //
-// arch-test:raw-sql-justified — the proof reads dispatch rows (a different module's table)
+// arch-test:raw-sql-reason — the proof reads dispatch rows (a different module's table)
 // as the company.
 
 // Review G2c B2: a timed-out order event, delivered again after the order moved on,

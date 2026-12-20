@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — newE2EFixtureAt → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally; per-request HTTP uses t.Context().
-// arch-test:raw-sql-justified — the write-off walk reads the receivables projection the Home reads
+// arch-test:raw-sql-reason — the write-off walk reads the receivables projection the Home reads
 // (no route answers it) to prove a write-off settles the balance.
 
 // End-to-end attack walks of the discount and write-off approvals (backlog "approvals", design

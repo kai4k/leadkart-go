@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
 //
-// arch-test:raw-sql-justified — the tests read and seed identity.login_device_failures directly:
+// arch-test:raw-sql-reason — the tests read and seed identity.login_device_failures directly:
 //   what is IN the table (a keyed digest and a count, never a device id) and which rows an admin
 //   reset or the purge leaves is the contract, and the adapter deliberately exposes no read of rows.
 //

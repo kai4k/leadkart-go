@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
-// arch-test:raw-sql-justified — seeds stale applied columns on a receivable as the schema owner (the refresh must
+// arch-test:raw-sql-reason — seeds stale applied columns on a receivable as the schema owner (the refresh must
 // recompute them from the applications), seeds a pending write-off request as the schema owner, holds a row lock with a
 // bare statement, and takes a money lock outside the MoneyLocker (the lock check must ask Postgres then).
 

@@ -5,7 +5,7 @@
 // arch-test:no-synctest — the idle lifetime is measured on the injected clock (a
 // frozen, manually advanced instant); the requests cross HTTP and Postgres.
 //
-// arch-test:raw-sql-justified — a tenant's status, the families of a tenant and
+// arch-test:raw-sql-reason — a tenant's status, the families of a tenant and
 //   their revocation reasons have no HTTP surface a member could read.
 
 // Final fix round, commit 2: the members of a suspended company cannot sign in or

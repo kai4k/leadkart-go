@@ -30,7 +30,7 @@
 //   - Composite FK fk_role_assignments_same_tenant rejects cross-tenant
 //     role IDs (declarative cross-tenant safety per ADR 0058).
 //
-// arch-test:raw-sql-justified — TestMembershipRepository_UpdateByID_
+// arch-test:raw-sql-reason — TestMembershipRepository_UpdateByID_
 //   MarkLeftRewritesStatus intentionally bypasses the adapter
 //   with a direct SELECT to assert the PHYSICAL row state
 //   (status='left') after MarkLeft, proving the UPDATE rewrote

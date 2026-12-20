@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — // asserts the stored hash maps to its family — a column the repository never
+// returns, so the row is read directly.
 // arch-test:no-timeout-needed — every test in this file uses the shared
 //   pgtest container (per-package); pgxpool internal conn timeouts +
 //   package-level `task ci:test:int -timeout=15m` already bound execution.

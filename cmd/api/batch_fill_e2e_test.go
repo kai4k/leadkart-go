@@ -4,7 +4,7 @@
 //
 // arch-test:no-synctest — HTTP round trips and Postgres on the real clock.
 //
-// arch-test:raw-sql-justified — the 409 proof installs, as the database owner, a trigger that skips
+// arch-test:raw-sql-reason — the 409 proof installs, as the database owner, a trigger that skips
 // every update of inventory.batches: the version-guarded write then changes no row, the answer the
 // repository gives a write that lost a race.
 

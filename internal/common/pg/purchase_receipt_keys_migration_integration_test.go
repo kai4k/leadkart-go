@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: reads the catalogue to prove the shape of the guard table across the migration's Down and Up.
+// arch-test:raw-sql-reason — goose migration test: reads the catalogue to prove the shape of the guard table across the migration's Down and Up.
 package pg_test
 
 import (

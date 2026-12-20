@@ -1,7 +1,7 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — one short tenant-scoped transaction on the shared pgtest container.
-// arch-test:raw-sql-justified — pins the database's own foreign-key refusal: the repository's insert reads the order
+// arch-test:raw-sql-reason — pins the database's own foreign-key refusal: the repository's insert reads the order
 // and so never reaches the constraint, only a raw insert does.
 
 package adapters_test

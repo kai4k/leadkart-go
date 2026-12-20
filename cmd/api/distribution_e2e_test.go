@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — the distribution walk counts the pick log and the reminders of a lead: no route lists them.
+// arch-test:raw-sql-reason — the distribution walk counts the pick log and the reminders of a lead: no route lists them.
 // arch-test:no-timeout-needed — newPlatformE2E → startWiredPostgresForHTTP uses context.WithTimeout(90s) internally; per-request
 // HTTP uses t.Context().
 //

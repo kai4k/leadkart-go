@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — goose migration test: seeds leads and reminders and reads the migrated column around a
+// arch-test:raw-sql-reason — goose migration test: seeds leads and reminders and reads the migrated column around a
 // migration, which no typed helper does.
 // arch-test:no-synctest — the migration runs against a real Postgres container, which synctest cannot virtualise.
 package pg_test

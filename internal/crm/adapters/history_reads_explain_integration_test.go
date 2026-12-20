@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — seeds 40,000 history rows per table in one statement as the schema owner and
+// arch-test:raw-sql-reason — seeds 40,000 history rows per table in one statement as the schema owner and
 // reads the plan of the SHIPPED statement text (read out of the sqlc file); the repositories insert one
 // aggregate at a time.
 

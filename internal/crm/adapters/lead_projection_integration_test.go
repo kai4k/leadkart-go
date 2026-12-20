@@ -2,7 +2,7 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-justified — reads the projection columns and moves a reminder between leads as the schema owner; the repositories have no read of the projections and no move.
+// arch-test:raw-sql-reason — reads the projection columns and moves a reminder between leads as the schema owner; the repositories have no read of the projections and no move.
 
 package adapters_test
 

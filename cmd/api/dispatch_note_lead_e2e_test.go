@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request HTTP uses
 // t.Context().
 //
-// arch-test:raw-sql-justified — the note's customer_lead_id is not on the wire (the DTO names the
+// arch-test:raw-sql-reason — the note's customer_lead_id is not on the wire (the DTO names the
 // customer), so the proof reads the dispatch row as the company.
 
 // Integration todo 5 (controller ruling on RG2-I2): no cross-schema foreign key (ADR 0001); the
