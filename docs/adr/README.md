@@ -80,6 +80,7 @@ One decision per file, Michael Nygard format (Context / Decision / Consequences 
 | 0090 | The lead marketplace: purchase saga, lead account and allowance, `lead_sold_out` opacity exception, catalogue and tiers, checkout, distribution rules, allowance alerts (amends 0065) | Accepted |
 | 0091 | The documents module: A4 renditions archived once, S3 storage with Object Lock, expiring share links, locked-down Gotenberg renderer | Accepted |
 | 0092 | Exports and reports are audited reads: a `/export` route is recorded as `api.export`, own company only, probe then stream; the report envelope v0; report and export permissions (amends 0087, 0051) | Accepted |
+| 0093 | Sign-in captcha: ALTCHA proof of work, checked before any account lookup, single use, `off` until the web widget ships (amends 0068 D11) | Accepted |
 
 Companion to 0068 and 0069 (not an ADR): [every API change the web BFF must handle](../BFF_API_CHANGES.md).
 

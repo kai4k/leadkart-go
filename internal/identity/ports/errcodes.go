@@ -33,6 +33,12 @@ const (
 	// the one exception, [ErrCodeTenantSuspended], and only after the password was
 	// verified.)
 	ErrCodeInvalidCredentials = "invalid_credentials" //nolint:gosec // G101: error code, not a credential
+	// ErrCodeCaptchaRequired — this deployment asks sign-in for a captcha and none was sent.
+	ErrCodeCaptchaRequired = "captcha_required"
+	// ErrCodeCaptchaInvalid — the captcha is wrong, expired or already used: solve a new one.
+	ErrCodeCaptchaInvalid = "captcha_invalid"
+	// ErrCodeCaptchaNotConfigured — no captcha key is set, so there is no challenge to solve.
+	ErrCodeCaptchaNotConfigured = "captcha_not_configured"
 	// ErrCodeAccountLocked — the attempt's counter hit the [person.MaxFailedLogins]
 	// threshold + is inside the [person.LockoutDuration] cool-off. It speaks for the BROWSER,
 	// not the person: a stranger's wrong guesses lock only browsers that never signed in (a known

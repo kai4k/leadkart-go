@@ -52,11 +52,14 @@ import (
 //	POST /api/v1/auth/login/companies      the companies a company-choice token still offers
 //	POST /api/v1/auth/login/company        exchange a company-choice token for ⟨access, refresh⟩
 //	POST /api/v1/auth/refresh              rotate refresh token + reissue access
+//	GET  /api/v1/auth/login/challenges      a sign-in captcha to solve
 //	POST /api/v1/auth/logout               revoke a refresh-token family
 //	POST /api/v1/auth/change-password      authenticated; rotate own password
 //	POST /api/v1/auth/company-switches     authenticated; move the session to another company
 func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier authn.Verifier, stampValidator authn.StampValidator) {
 	mux.Handle("POST /api/v1/auth/login", handleLogin(log, a))
+	// The sign-in captcha's challenge (ADR 0093): anonymous, limited per client address by the host.
+	mux.Handle("GET /api/v1/auth/login/challenges", handleLoginChallenge(log, a))
 	// ADR 0079: a person Active in several companies chooses one; the token in the body is the
 	// credential (no bearer), so these are credential routes like the login.
 	mux.Handle("POST /api/v1/auth/login/companies", handleLoginCompanies(log, a))
@@ -597,6 +600,26 @@ func truncateLabel(s string) string {
 	return s[:deviceLabelMaxLen]
 }
 
+// handleLoginChallenge answers a signed sign-in captcha (ADR 0093), in the ALTCHA widget's own
+// JSON. It is issued whenever a key is configured, required or not, so the web can ship the
+// widget first.
+func handleLoginChallenge(log *slog.Logger, a app.Application) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.Commands.SignInCaptcha == nil {
+			httpanswer.WriteProblem(w, http.StatusNotFound, ErrCodeCaptchaNotConfigured, "no sign-in captcha is configured")
+			return
+		}
+		ch, err := a.Commands.SignInCaptcha.Challenge()
+		if err != nil {
+			log.ErrorContext(r.Context(), "sign-in captcha challenge", slog.Any("error", err))
+			httpanswer.WriteProblem(w, http.StatusInternalServerError, ErrCodeInternalError, "")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpanswer.WriteJSON(w, http.StatusOK, ch)
+	})
+}
+
 func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req LoginRequest
@@ -618,9 +641,16 @@ func handleLogin(log *slog.Logger, a app.Application) http.Handler {
 			Password:    req.Password,
 			DeviceLabel: resolveDeviceLabel(req.DeviceLabel, r),
 			DeviceToken: deviceTokenOf(r),
+			Captcha:     req.Captcha,
 		})
 		switch {
 		case writePasswordWorkRefusal(w, err):
+			return
+		case errors.Is(err, command.ErrCaptchaRequired):
+			writeCaptchaRefusal(w, ErrCodeCaptchaRequired, "solve the captcha to sign in")
+			return
+		case errors.Is(err, command.ErrCaptchaInvalid):
+			writeCaptchaRefusal(w, ErrCodeCaptchaInvalid, "the captcha is wrong, expired or already used; solve a new one")
 			return
 		case errors.Is(err, command.ErrAccountLocked):
 			// 423 Locked per RFC 4918 §11.3 + ADR 0053. Retry-After
@@ -1036,6 +1066,11 @@ func handleRevokeAllSessions(log *slog.Logger, a app.Application) http.Handler {
 //nolint:unused // RFC 9457 infrastructure; incremental per-handler adoption in follow-up PRs
 func writeValidationError(w http.ResponseWriter, detail string, fields map[string][]string) {
 	httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, detail, fields)
+}
+
+// writeCaptchaRefusal answers a sign-in whose captcha is missing or not accepted, marking the field.
+func writeCaptchaRefusal(w http.ResponseWriter, code, detail string) {
+	httpanswer.WriteFieldProblem(w, http.StatusUnprocessableEntity, code, detail, map[string][]string{"captcha": {code}})
 }
 
 // writeBadField answers a 400 for a request field that failed its value-object

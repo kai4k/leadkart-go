@@ -250,6 +250,18 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 		NewFactorID: func() string { return ids.NewV7().String() }, Rand: crand.Reader,
 		Log: slog.Default(), RequestID: httpmw.CorrelationIDFromContext,
 	})
+	// The sign-in captcha (ADR 0093): the challenge is served whenever a key is set, and a
+	// sign-in must solve one only in `required` mode.
+	var signInCaptcha *command.SignInCaptcha
+	if cfg.Identity.CaptchaKey != "" {
+		signInCaptcha = command.NewSignInCaptcha(cfg.Identity.CaptchaKey, adapters.NewUsedCaptchas(hybridCache, slog.Default(), now), now)
+	}
+	if cfg.Identity.SignInCaptcha == config.CaptchaRequired {
+		if signInCaptcha == nil {
+			return identityWiring{}, config.ErrMissingCaptchaKey
+		}
+		login = login.WithCaptcha(signInCaptcha)
+	}
 
 	return identityWiring{
 		ArgonGate:      argonGate,
@@ -267,6 +279,7 @@ func wireIdentity(deps hostDeps, cfg config.AppConfig) (identityWiring, error) {
 				RegisterTenant: command.NewRegisterTenantHandler(tx, tenants, persons, memberships, roles, families, logins, now, newTenantID, newPersonID, newMembershipID).WithArgonGate(argonGate).WithBreachChecker(breachChecker).
 					WithTemporaryPasswordTTL(cfg.Identity.TemporaryPasswordTTL),
 				Login:         login,
+				SignInCaptcha: signInCaptcha,
 				ChooseCompany: login.NewChooseCompany(tokenAttempts.companyChoice),
 				// ADR 0079: a signed-in person moves their one session to another company, on the
 				// same per-person company_choice budget.

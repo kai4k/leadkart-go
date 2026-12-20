@@ -49,6 +49,9 @@ type LoginRequest struct {
 	// DeviceLabel is optional; when empty the handler derives it
 	// (User-Agent → RemoteAddr → "Unknown device", see resolveDeviceLabel).
 	DeviceLabel string `json:"device_label,omitzero"`
+	// Captcha is the solved sign-in challenge, as the ALTCHA widget submits it (ADR 0093).
+	// Needed only when the deployment requires one.
+	Captcha string `json:"captcha,omitzero"`
 }
 
 // LoginResponse doubles as the refresh response.

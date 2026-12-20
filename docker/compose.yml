@@ -219,12 +219,19 @@ services:
       # SHARED_DOCUMENT counts per client: the one document read that needs no sign-in (ADR 0091).
       LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST:-10}"
       LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE:-30}"
+      # CAPTCHA_CHALLENGE counts per client: the sign-in captcha challenge (ADR 0093).
+      LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__BURST: "${LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__BURST:-60}"
+      LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__PER_MINUTE: "${LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__PER_MINUTE:-120}"
       LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL: "${LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL:-24h}"
       # Staff two-step sign-in: optional here (only the enrolled are asked); production runs required.
       # The dev keyring is a fixed throwaway key, never a production one: outside LEADKART_ENV
       # development or test the api refuses it (and any key id starting "dev") at start-up.
       LEADKART_ENV: "${LEADKART_ENV:-development}"
       LEADKART_IDENTITY__STAFF_MFA: "${LEADKART_IDENTITY__STAFF_MFA:-optional}"
+      # The sign-in captcha (ADR 0093): off or required. Keep off until the web sends the solution;
+      # required needs a key (openssl rand -base64 32).
+      LEADKART_IDENTITY__SIGN_IN_CAPTCHA: "${LEADKART_IDENTITY__SIGN_IN_CAPTCHA:-off}"
+      LEADKART_IDENTITY__CAPTCHA_KEY: "${LEADKART_IDENTITY__CAPTCHA_KEY:-}"
       LEADKART_IDENTITY__MFA_KEYS: "${LEADKART_IDENTITY__MFA_KEYS:-dev1:J5x3P84gatK44lroUXdtDSISnPsPW360j3yz/TXO2wE=}"
       LEADKART_PAGINATION__CURSOR_KEYS: "${LEADKART_PAGINATION__CURSOR_KEYS:-}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST:-5}"

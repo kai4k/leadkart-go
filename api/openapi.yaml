@@ -373,6 +373,16 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: |
+            Only when the deployment requires the captcha (ADR 0093). `captcha_required`: no
+            `captcha` was sent. `captcha_invalid`: it is wrong, expired (5 minutes) or already
+            used; fetch a new challenge. Checked before the password and before the account is
+            looked up, so it says nothing about any account; no attempt is counted. `errors`
+            marks the field: `{"captcha": ["<code>"]}`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
         '423':
           description: |
             Account locked after [person.MaxFailedLogins] consecutive
@@ -414,6 +424,30 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/auth/login/challenges:
+    get:
+      tags: [auth]
+      summary: Get a sign-in captcha to solve
+      description: |
+        Public. An ALTCHA v2 proof-of-work challenge (self-hosted, no third party), signed by the
+        server, valid for 5 minutes and for one sign-in (ADR 0093). The body is exactly what the
+        ALTCHA widget reads (camelCase). Solve it and send the widget's payload as `captcha` to
+        `POST /api/v1/auth/login`. Served whenever a key is configured, whether or not sign-in
+        requires it. Limited per client address (120 a minute, bursts of 60). Never cached.
+      security: []
+      responses:
+        '200':
+          description: The challenge.
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-store] }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaptchaChallenge' }
+        '404': { description: 'captcha_not_configured: this deployment has no captcha key.', content: { application/problem+json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
 
   /api/v1/auth/login/companies:
     post:
@@ -16063,6 +16097,25 @@ components:
         reason: { type: string, maxLength: 500 }
 
     # ===== Auth ========================================================
+    CaptchaChallenge:
+      type: object
+      description: 'An ALTCHA v2 challenge; pass it to the widget unchanged.'
+      required: [parameters, signature]
+      properties:
+        parameters:
+          type: object
+          required: [algorithm, nonce, salt, cost, keyLength, keyPrefix, keySignature, expiresAt]
+          properties:
+            algorithm: { type: string, enum: [PBKDF2/SHA-256] }
+            nonce:     { type: string }
+            salt:      { type: string }
+            cost:      { type: integer }
+            keyLength: { type: integer }
+            keyPrefix: { type: string }
+            keySignature: { type: string }
+            expiresAt: { type: integer, format: int64, description: 'Unix seconds.' }
+        signature: { type: string }
+
     LoginRequest:
       type: object
       required: [email, password]
@@ -16072,6 +16125,10 @@ components:
         device_label:
           type: string
           description: 'Optional. When empty, derived from User-Agent → RemoteAddr → "Unknown device".'
+        captcha:
+          type: string
+          maxLength: 4096
+          description: 'The ALTCHA widget''s payload (base64 JSON) for a challenge from GET /api/v1/auth/login/challenges. Needed only when the deployment requires the captcha (ADR 0093).'
 
     LoginResponse:
       type: object

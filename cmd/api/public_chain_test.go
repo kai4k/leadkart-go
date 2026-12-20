@@ -51,6 +51,7 @@ func distinctBursts() config.RateLimitConfig {
 		Refresh:            slow(3),
 		TenantRegistration: slow(7),
 		SharedDocument:     slow(11),
+		CaptchaChallenge:   slow(13),
 	}
 }
 
@@ -119,24 +120,29 @@ func (c builtChain) send(t *testing.T, method, path, remote, xff, bearer, comman
 // option or a changed per-route number changes the count.
 func TestPublicChain_EachAddressLimitedRouteAdmitsExactlyItsOwnBurst(t *testing.T) {
 	t.Parallel()
-	want := map[string]int{
-		"/api/v1/tenants": 7,
+	want := map[string]struct {
+		method string
+		burst  int
+	}{
+		"/api/v1/tenants":               {http.MethodPost, 7},
+		"/api/v1/auth/login/challenges": {http.MethodGet, 13},
 	}
-	for path, burst := range want {
+	for path, route := range want {
+		method, burst := route.method, route.burst
 		t.Run(path, func(t *testing.T) {
 			t.Parallel()
 			c := newChain(t, "none", nil)
 			for i := 1; i <= burst; i++ {
-				if w := c.do(t, http.MethodPost, path, "203.0.113.5:4000", "", "", ""); w.Code != http.StatusOK {
+				if w := c.do(t, method, path, "203.0.113.5:4000", "", "", ""); w.Code != http.StatusOK {
 					t.Fatalf("request %d of %d = %d, want 200", i, burst, w.Code)
 				}
 			}
-			w := c.do(t, http.MethodPost, path, "203.0.113.5:4000", "", "", "")
+			w := c.do(t, method, path, "203.0.113.5:4000", "", "", "")
 			if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
 				t.Fatalf("request %d = %d (Retry-After %q), want 429 with Retry-After", burst+1, w.Code, w.Header().Get("Retry-After"))
 			}
 			// Another client is unaffected: the bucket is per client.
-			if w := c.do(t, http.MethodPost, path, "203.0.113.6:4000", "", "", ""); w.Code != http.StatusOK {
+			if w := c.do(t, method, path, "203.0.113.6:4000", "", "", ""); w.Code != http.StatusOK {
 				t.Fatalf("another client = %d, want 200", w.Code)
 			}
 		})

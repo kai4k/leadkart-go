@@ -30,8 +30,10 @@ type Application struct {
 type Commands struct {
 	RegisterTenant command.RegisterTenantHandler
 	Login          command.LoginHandler
-	ChooseCompany  command.ChooseCompanyHandler
-	SwitchCompany  command.SwitchCompanyHandler
+	// SignInCaptcha issues and checks the sign-in captcha; nil with no key (ADR 0093).
+	SignInCaptcha *command.SignInCaptcha
+	ChooseCompany command.ChooseCompanyHandler
+	SwitchCompany command.SwitchCompanyHandler
 	// Staff two-step sign-in (production lane Task 14).
 	MfaLogin            command.MfaLoginHandler
 	MfaEnrolment        command.MfaEnrolmentHandler

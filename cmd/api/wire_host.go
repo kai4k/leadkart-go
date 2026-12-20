@@ -110,7 +110,8 @@ func argonClientContext(trusted []netip.Prefix) httpmw.Middleware {
 // acting person in its handler ([tokenAttemptLimiters]).
 func routeRateLimits(rl config.RateLimitConfig) httpmw.RouteRateLimits {
 	return httpmw.RouteRateLimits{
-		"POST /api/v1/tenants": perSecond(rl.TenantRegistration),
+		"POST /api/v1/tenants":                                         perSecond(rl.TenantRegistration),
+		"GET /api/v1/auth/login/challenges":                            perSecond(rl.CaptchaChallenge),
 		"GET " + documentsports.SharedDocumentsPath + "{shareTokenId}": perSecond(rl.SharedDocument),
 	}
 }
