@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -59,5 +60,49 @@ func TestConfig_CaptchaChallengeLimitFitsAnOffice(t *testing.T) {
 	t.Parallel()
 	if l := config.Defaults().RateLimit.CaptchaChallenge; l.Burst < 40 || l.PerMinute < 30 {
 		t.Fatalf("captcha_challenge default = %+v", l)
+	}
+}
+
+// The captcha key is its own secret, however the other one is written.
+func TestConfig_CaptchaKeyIsNoOtherSecret(t *testing.T) {
+	t.Parallel()
+	const key = "Zk9-captcha-41fJq0aLmN7pRs2TuVwX" // 32 bytes, so it fits a keyring too
+	b64 := base64.StdEncoding.EncodeToString([]byte(key))
+	cases := map[string]func(c *config.AppConfig){
+		"the lockout key in base64": func(c *config.AppConfig) { c.Identity.LockoutKey = b64 },
+		"a previous JWT key": func(c *config.AppConfig) {
+			c.JWT.PreviousKeys = []config.PreviousSigningKey{{KeyID: "old", SigningKey: key}}
+		},
+		"a previous JWT key in base64": func(c *config.AppConfig) {
+			c.JWT.PreviousKeys = []config.PreviousSigningKey{{KeyID: "old", SigningKey: b64}}
+		},
+		"a cursor key": func(c *config.AppConfig) { c.Pagination.CursorKeys = "c1:" + b64 },
+		"an MFA key":   func(c *config.AppConfig) { c.Identity.MfaKeys = "m1:" + b64 },
+		"a second MFA key": func(c *config.AppConfig) {
+			other := base64.StdEncoding.EncodeToString([]byte("Qw7-another-ring-key-9xYbN3mKpLs"))
+			c.Identity.MfaKeys = "m1:" + other + ",m2:" + b64
+		},
+		"the object store secret": func(c *config.AppConfig) { c.ObjectStore.SecretAccessKey = key },
+	}
+	for name, set := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := validBaseConfig()
+			c.Identity.CaptchaKey = key
+			set(&c)
+			if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "Identity.CaptchaKey must differ") {
+				t.Fatalf("Validate = %v, want the captcha key refused", err)
+			}
+		})
+	}
+}
+
+// The base64 of another secret, used as the captcha key, is that secret again.
+func TestConfig_CaptchaKeyInBase64OfAnotherSecretIsRefused(t *testing.T) {
+	t.Parallel()
+	c := validBaseConfig()
+	c.Identity.CaptchaKey = base64.StdEncoding.EncodeToString([]byte(validJWTKey))
+	if err := config.Validate(c); err == nil || !strings.Contains(err.Error(), "Identity.CaptchaKey must differ") {
+		t.Fatalf("Validate = %v, want the captcha key refused", err)
 	}
 }

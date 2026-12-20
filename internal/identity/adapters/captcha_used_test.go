@@ -57,3 +57,55 @@ func TestUsedCaptchas_RedisDownStillRefusesAReplayInProcess(t *testing.T) {
 		t.Fatal("replay accepted while Redis is down")
 	}
 }
+
+// Redis down and the record full: a signature that cannot be recorded is refused, every time.
+func TestUsedCaptchas_FullAndRedisDownRefuses(t *testing.T) {
+	t.Parallel()
+	a, _, srv := newUsedCaptchas(t)
+	a.SetLocalLimitForTest(1)
+	srv.Close()
+	if !a.Claim(t.Context(), "sig-a", time.Minute) {
+		t.Fatal("first claim refused")
+	}
+	for range 2 {
+		if a.Claim(t.Context(), "sig-b", time.Minute) {
+			t.Fatal("an unrecorded signature was accepted")
+		}
+	}
+	if a.Claim(t.Context(), "sig-a", time.Minute) {
+		t.Fatal("replay accepted at the cap")
+	}
+}
+
+// A full record refuses nothing while Redis records the signature.
+func TestUsedCaptchas_FullAndRedisUpStillOnce(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newUsedCaptchas(t)
+	a.SetLocalLimitForTest(1)
+	if !a.Claim(t.Context(), "sig-a", time.Minute) || !a.Claim(t.Context(), "sig-b", time.Minute) {
+		t.Fatal("first claim refused while Redis records it")
+	}
+	if a.Claim(t.Context(), "sig-b", time.Minute) {
+		t.Fatal("replay accepted")
+	}
+}
+
+// Expired entries make room, the soonest to expire first whatever order they came in.
+func TestUsedCaptchas_ExpiredEntriesMakeRoom(t *testing.T) {
+	t.Parallel()
+	a, _, srv := newUsedCaptchas(t)
+	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	a.SetClockForTest(func() time.Time { return now })
+	a.SetLocalLimitForTest(2)
+	srv.Close()
+	if !a.Claim(t.Context(), "long", time.Hour) || !a.Claim(t.Context(), "short", time.Minute) {
+		t.Fatal("first claims refused")
+	}
+	now = now.Add(2 * time.Minute)
+	if !a.Claim(t.Context(), "next", time.Minute) {
+		t.Fatal("an expired entry kept its place")
+	}
+	if a.Claim(t.Context(), "long", time.Hour) || a.Claim(t.Context(), "over", time.Minute) {
+		t.Fatal("a live entry was dropped")
+	}
+}

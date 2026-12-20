@@ -16,3 +16,9 @@ func (r *PhantomLockoutRepository) KeyForTest(e email.Address) string { return s
 func (r *PersonRepository) ReportEvictFailureForTest(ctx context.Context, id person.ID, err error, now time.Time) {
 	r.evict.report(ctx, id, err, now)
 }
+
+// SetLocalLimitForTest shrinks the in-process record so a test can fill it.
+func (u *UsedCaptchas) SetLocalLimitForTest(n int) { u.limit = n }
+
+// SetClockForTest replaces the store's clock.
+func (u *UsedCaptchas) SetClockForTest(now func() time.Time) { u.now = now }

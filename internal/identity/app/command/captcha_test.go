@@ -101,46 +101,47 @@ func TestSignInCaptcha_Refusals(t *testing.T) {
 	cases := map[string]struct {
 		solution func(t *testing.T, c *command.SignInCaptcha) string
 		want     error
+		spends   bool // the challenge is ours, so the attempt uses it up
 	}{
 		"missing": {
 			func(*testing.T, *command.SignInCaptcha) string { return "" },
-			command.ErrCaptchaRequired,
+			command.ErrCaptchaRequired, false,
 		},
 		"not base64": {
 			func(*testing.T, *command.SignInCaptcha) string { return "%%%" },
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
 		"not json": {
 			func(*testing.T, *command.SignInCaptcha) string {
 				return base64.StdEncoding.EncodeToString([]byte("nope"))
 			},
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
 		"too long": {
 			func(*testing.T, *command.SignInCaptcha) string { return strings.Repeat("A", 5000) },
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
 		"signed with another key": {
 			func(t *testing.T, _ *command.SignInCaptcha) string {
 				other := cheapCaptcha("another-key-0123456789-abcdefghijklm", spentSignatures{}, farFuture)
 				return encodeCaptcha(t, issuedPayload(t, other))
 			},
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
 		"expired": {
 			func(t *testing.T, _ *command.SignInCaptcha) string {
 				old := cheapCaptcha(captchaTestKey, spentSignatures{}, past)
 				return encodeCaptcha(t, issuedPayload(t, old))
 			},
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
-		"tampered number": {
+		"wrong derived key": {
 			func(t *testing.T, c *command.SignInCaptcha) string {
 				p := issuedPayload(t, c)
-				p.Solution.Counter++
+				p.Solution.DerivedKey = strings.Repeat("0", 64)
 				return encodeCaptcha(t, p)
 			},
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, true,
 		},
 		"tampered expiry": {
 			func(t *testing.T, c *command.SignInCaptcha) string {
@@ -148,7 +149,7 @@ func TestSignInCaptcha_Refusals(t *testing.T) {
 				p.Challenge.Parameters.ExpiresAt += 3600
 				return encodeCaptcha(t, p)
 			},
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
 		"cheaper challenge under the old signature": {
 			func(t *testing.T, c *command.SignInCaptcha) string {
@@ -157,7 +158,7 @@ func TestSignInCaptcha_Refusals(t *testing.T) {
 				p.Solution = solveCaptcha(t, p.Challenge).Solution
 				return encodeCaptcha(t, p)
 			},
-			command.ErrCaptchaInvalid,
+			command.ErrCaptchaInvalid, false,
 		},
 	}
 	for name, tc := range cases {
@@ -168,8 +169,8 @@ func TestSignInCaptcha_Refusals(t *testing.T) {
 			if err := c.Verify(t.Context(), tc.solution(t, c)); !errors.Is(err, tc.want) {
 				t.Fatalf("Verify = %v, want %v", err, tc.want)
 			}
-			if len(used) != 0 {
-				t.Fatalf("a refused solution was spent: %v", used)
+			if got := len(used) == 1; got != tc.spends {
+				t.Fatalf("spent = %v, want %v", used, tc.spends)
 			}
 		})
 	}

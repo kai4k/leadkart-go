@@ -16072,7 +16072,7 @@ components:
       properties:
         parameters:
           type: object
-          required: [algorithm, nonce, salt, cost, keyLength, keyPrefix, expiresAt]
+          required: [algorithm, nonce, salt, cost, keyLength, keyPrefix, keySignature, expiresAt]
           properties:
             algorithm: { type: string, enum: [PBKDF2/SHA-256] }
             nonce:     { type: string }
@@ -16080,6 +16080,7 @@ components:
             cost:      { type: integer }
             keyLength: { type: integer }
             keyPrefix: { type: string }
+            keySignature: { type: string }
             expiresAt: { type: integer, format: int64, description: 'Unix seconds.' }
         signature: { type: string }
 

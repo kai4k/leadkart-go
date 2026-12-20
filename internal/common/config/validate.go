@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"crypto/subtle"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -168,29 +169,66 @@ func validateCaptcha(cfg AppConfig) error {
 	if err := validateStrongSecret(key, "Identity.CaptchaKey"); err != nil {
 		return err
 	}
-	if sameSecret(key, []byte(key), cfg.JWT.SigningKey) || key == cfg.Identity.LockoutKey {
-		return errors.New("config: Identity.CaptchaKey must differ from JWT.SigningKey and Identity.LockoutKey")
+	return validateCaptchaKeyUnshared(cfg, strings.TrimSpace(key))
+}
+
+// validateCaptchaKeyUnshared refuses a captcha key that is another configured secret, comparing
+// the key as written and as the bytes it decodes to with every form of the other.
+func validateCaptchaKeyUnshared(cfg AppConfig, key string) error {
+	type secret struct{ name, value string }
+	others := []secret{
+		{"JWT.SigningKey", cfg.JWT.SigningKey},
+		{"Identity.LockoutKey", cfg.Identity.LockoutKey},
+		{"ObjectStore.SecretAccessKey", cfg.ObjectStore.SecretAccessKey},
+	}
+	for i, p := range cfg.JWT.PreviousKeys {
+		others = append(others, secret{fmt.Sprintf("JWT.PreviousKeys[%d].SigningKey", i), p.SigningKey})
+	}
+	mfa, err := cfg.Identity.MfaKeyring()
+	if err != nil {
+		return err
+	}
+	cursors, err := cfg.Pagination.CursorKeyring()
+	if err != nil {
+		return err
+	}
+	addRing := func(name string, ring []RingKey) {
+		for _, k := range ring {
+			others = append(others, secret{name, base64.StdEncoding.EncodeToString(k.Key)})
+		}
+	}
+	addRing("Identity.MfaKeys", mfa)
+	addRing("Pagination.CursorKeys", cursors)
+
+	forms := [][]byte{[]byte(key)}
+	if decoded, ok := decodeBase64Any(key); ok && len(decoded) > 0 {
+		forms = append(forms, decoded)
+	}
+	for _, o := range others {
+		for _, form := range forms {
+			if sameSecret(key, form, o.value) {
+				return fmt.Errorf("config: Identity.CaptchaKey must differ from %s (a dedicated secret)", o.name)
+			}
+		}
 	}
 	return nil
 }
 
-// sameSecret reports whether the lockout key (as written, and as decoded bytes) is
-// the JWT signing key in ANY of the forms the signing key can be read: the string as
-// written, its UTF-8 bytes (what the issuer signs with), and, when it is itself
-// base64, the bytes it decodes to. Comparing only the strings let
+// sameSecret reports whether a key (as written, and as the bytes it is used as) is
+// another secret in ANY of the forms that one can be read: the string as written,
+// its UTF-8 bytes (what the JWT issuer signs with), and, when it is itself base64,
+// the bytes it decodes to. Comparing only the strings let
 // LOCKOUT_KEY = base64(JWT key bytes) pass as a "dedicated" secret.
-func sameSecret(lockoutRaw string, lockout []byte, jwtKey string) bool {
-	jwt := strings.TrimSpace(jwtKey)
-	if jwt == "" {
+func sameSecret(raw string, key []byte, other string) bool {
+	o := strings.TrimSpace(other)
+	if o == "" {
 		return false
 	}
-	if lockoutRaw == jwt || bytes.Equal(lockout, []byte(jwt)) {
+	if raw == o || bytes.Equal(key, []byte(o)) {
 		return true
 	}
-	if decoded, ok := decodeBase64Any(jwt); ok && len(decoded) > 0 && bytes.Equal(lockout, decoded) {
-		return true
-	}
-	return false
+	decoded, ok := decodeBase64Any(o)
+	return ok && len(decoded) > 0 && bytes.Equal(key, decoded)
 }
 
 func validateShared(cfg AppConfig) error {

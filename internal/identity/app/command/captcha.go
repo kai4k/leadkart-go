@@ -2,8 +2,11 @@ package command
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,7 +43,7 @@ var (
 	ErrCaptchaInvalid = errors.New("command: captcha invalid")
 )
 
-// CaptchaClaimer spends solved challenges: Claim reports whether signature was
+// CaptchaClaimer spends attempted challenges: Claim reports whether signature was
 // unused, and keeps it spent for ttl.
 type CaptchaClaimer interface {
 	Claim(ctx context.Context, signature string, ttl time.Duration) bool
@@ -49,6 +52,7 @@ type CaptchaClaimer interface {
 // SignInCaptcha issues and verifies sign-in challenges.
 type SignInCaptcha struct {
 	key         string
+	keySigKey   string // signs each challenge's solved key, so verifying derives nothing
 	used        CaptchaClaimer
 	now         func() time.Time
 	cost        int
@@ -67,8 +71,10 @@ func NewSignInCaptcha(key string, used CaptchaClaimer, now func() time.Time) *Si
 	if now == nil {
 		panic("command: NewSignInCaptcha now required")
 	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("altcha-key-sig"))
 	return &SignInCaptcha{
-		key: key, used: used, now: now,
+		key: key, keySigKey: hex.EncodeToString(mac.Sum(nil)), used: used, now: now,
 		cost: captchaCost, minCounter: captchaMinCounter, counterSpan: captchaCounterSpan,
 	}
 }
@@ -89,13 +95,14 @@ func (c *SignInCaptcha) Challenge() (altcha.Challenge, error) {
 	counter := c.minCounter + int(n.Int64())
 	expires := c.now().Add(CaptchaTTL)
 	ch, err := altcha.CreateChallenge(altcha.CreateChallengeOptions{
-		Algorithm:           captchaAlgorithm,
-		Cost:                c.cost,
-		KeyLength:           captchaKeyLength,
-		Counter:             &counter,
-		DeriveKey:           altcha.DeriveKeyPBKDF2(),
-		ExpiresAt:           &expires,
-		HMACSignatureSecret: c.key,
+		Algorithm:              captchaAlgorithm,
+		Cost:                   c.cost,
+		KeyLength:              captchaKeyLength,
+		Counter:                &counter,
+		DeriveKey:              altcha.DeriveKeyPBKDF2(),
+		ExpiresAt:              &expires,
+		HMACSignatureSecret:    c.key,
+		HMACKeySignatureSecret: c.keySigKey,
 	})
 	if err != nil {
 		return altcha.Challenge{}, fmt.Errorf("command: captcha challenge: %w", err)
@@ -103,9 +110,9 @@ func (c *SignInCaptcha) Challenge() (altcha.Challenge, error) {
 	return ch, nil
 }
 
-// Verify accepts the widget's payload, base64(JSON {challenge, solution}), once.
-// The signature is checked before any key derivation, so a forged challenge costs
-// next to nothing.
+// Verify accepts the widget's payload, base64(JSON {challenge, solution}). A challenge
+// we signed gets ONE attempt, right or wrong. No key is derived: the posted key is
+// checked against the signed key signature, so an attempt costs two HMACs.
 func (c *SignInCaptcha) Verify(ctx context.Context, payload string) error {
 	if payload == "" {
 		return ErrCaptchaRequired
@@ -121,18 +128,23 @@ func (c *SignInCaptcha) Verify(ctx context.Context, payload string) error {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ErrCaptchaInvalid
 	}
+	// No DeriveKey: a challenge without a key signature is refused, never derived.
 	res, err := altcha.VerifySolution(altcha.VerifySolutionOptions{
-		Challenge:           p.Challenge,
-		Solution:            p.Solution,
-		DeriveKey:           altcha.DeriveKeyPBKDF2(),
-		HMACSignatureSecret: c.key,
+		Challenge:              p.Challenge,
+		Solution:               p.Solution,
+		HMACSignatureSecret:    c.key,
+		HMACKeySignatureSecret: c.keySigKey,
 	})
-	if err != nil || !res.Verified {
+	// A forged or expired challenge stops here and is not recorded.
+	if res.InvalidSignature == nil || *res.InvalidSignature {
 		return ErrCaptchaInvalid
 	}
 	// One second past the signed expiry (whole seconds), after which the library refuses it anyway.
 	left := time.Unix(p.Challenge.Parameters.ExpiresAt+1, 0).Sub(c.now())
 	if left <= 0 || !c.used.Claim(ctx, p.Challenge.Signature, left) {
+		return ErrCaptchaInvalid
+	}
+	if err != nil || !res.Verified {
 		return ErrCaptchaInvalid
 	}
 	return nil
