@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — removes the rows a test seeded, taking the table and the predicate from the call site. It runs as
+//   the owner with FK triggers off, which no typed query can do.
+
 package pgtest
 
 import (

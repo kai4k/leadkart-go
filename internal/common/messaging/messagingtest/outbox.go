@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — reads and plants rows on the outbox, dead-letter and replay tables: those tables ARE the subject.
+//   Only the table name is interpolated, from the one constant that names it.
+
 // Package messagingtest provides integration-test helpers for asserting
 // on the transactional outbox without driving the production Watermill
 // Forwarder (which is library code, tested by watermill-sql itself).

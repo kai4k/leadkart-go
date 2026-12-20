@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — reads pg_statistic, pg_class and pg_stats to build and verify table statistics: catalog
+//   introspection is the subject.
+
 package pgtest
 
 import (

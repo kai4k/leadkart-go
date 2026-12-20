@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — the container fixture: creates the app role, truncates the shared tables and resets a connection
+//   before it goes back to the pool. Schema and session administration, not row access.
+
 package pgtest
 
 import (

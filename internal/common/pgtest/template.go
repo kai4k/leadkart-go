@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — builds, promotes, renames and drops template databases, and takes the build locks. Postgres
+//   administration for the harness.
+
 // template.go: the migrated database every test database is copied from. It is named by the content of
 // the migration files, so a permanent server migrates only when they change: not at all for the same
 // files, only the new ones when files were added after an existing template's, from nothing otherwise.

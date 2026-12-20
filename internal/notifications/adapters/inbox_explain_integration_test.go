@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:raw-sql-justified — plan gate: seeds tens of thousands of notifications straight into the
+// arch-test:raw-sql-reason — plan gate: seeds tens of thousands of notifications straight into the
 // table to give the planner realistic statistics (a recipient who dismissed nearly everything), which
 // no typed helper can do at that size.
 //

@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — generates a tenant tail by copying rows inside Postgres, in one set-based statement. The generation
+//   is the point, and no typed query writes at that size and shape.
+
 package pgtest
 
 import (

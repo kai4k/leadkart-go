@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — reads pg_catalog to answer which unique key an index covers: catalog introspection, which no
+//   generated query can express.
+
 package pgtest
 
 import (

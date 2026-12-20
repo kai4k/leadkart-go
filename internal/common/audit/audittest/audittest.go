@@ -1,3 +1,6 @@
+// arch-test:raw-sql-reason — reads the audit row the writer committed (its user, outcome, failure reason, payload): the stored
+//   row is the subject of the assertion, and no query handler exposes it.
+
 // Package audittest holds typed read-side helpers for integration
 // tests that need to assert on the common.audit_log_entry
 // state — without each test re-deriving the same raw SQL.

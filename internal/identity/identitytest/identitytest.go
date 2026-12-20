@@ -1,3 +1,6 @@
+// arch-test:raw-sql-reason — mints the login and the current session a hand-made access token has to match: a jsonb session map
+//   that no query handler writes.
+
 // Package identitytest holds typed read-side helpers for integration
 // tests that need to assert on identity-schema state without each
 // caller re-deriving the same raw SQL.

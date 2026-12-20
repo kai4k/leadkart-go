@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — counts the rows a gate's own statement returns by wrapping that statement: the statement under
+//   test is the input, so it cannot itself be a generated query.
+
 package pgtest
 
 import (

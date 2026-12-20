@@ -71,14 +71,26 @@ import (
 // Asserted exactly — a file whose count grows fails, and a file whose
 // count falls to zero must leave the list.
 //
+// **Scope: test files AND test-helper packages.** A test-helper
+// package (identitytest, rlstest, pgtest, a future crmtest) is an
+// ordinary non-test file whose whole job is to hold fixture SQL for
+// tests. It used to be skipped by path, which moved the same hole one
+// level up: SQL that left a test file to live in a helper became
+// invisible instead of counted. The scope rule is therefore
+// self-identifying and needs no list — a file is in scope when it is a
+// test file, or when its package name ends in `test`. A new helper
+// package lands inside the gate by construction, so it can never be a
+// place to hide a site.
+//
 // Also allow-listed, by path:
 //
 //   - `*_explain_integration_test.go` — EXPLAIN gates (ADR 0038)
 //     MUST be raw; sqlc doesn't emit EXPLAIN-wrapped queries.
-//   - the typed-helper packages themselves (identitytest and friends),
-//     which wrap the raw SQL by definition.
-//   - `internal/common/pg/migrations_test.go` — it tests the goose
+//   - `internal/common/pg/migrations_test.go` and the
+//     `*_migration*_integration_test.go` family — they test the goose
 //     migrations, so raw SQL IS the subject.
+//   - `internal/common/listsqlgen/` — its string literals ARE the SQL
+//     it renders; they are compared as text and never executed.
 func TestArch_NoRawSQLInTests(t *testing.T) {
 	t.Parallel()
 
@@ -95,6 +107,18 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 		got := sqlLiteralsIn(t, "multiline_literal_test.go", src)
 		require.Len(t, got, 1, "the gate must see the multi-line raw literal")
 		require.Equal(t, 19, got[0].line, "the hit is reported at the line the literal opens on")
+	})
+
+	t.Run("covers_test_helper_packages", func(t *testing.T) {
+		// A helper package is where fixture SQL is supposed to live, and
+		// where it went to stop being counted. The scope rule must bring
+		// it back in without naming it.
+		require.True(t, isTestHelperPackage("internal/crm/crmtest/crmtest.go", []byte("package crmtest\n")),
+			"a package whose name ends in `test` is test support")
+		require.False(t, isTestHelperPackage("internal/crm/adapters/repository.go", []byte("package adapters\n")),
+			"production code is not test support")
+		require.False(t, isTestHelperPackage("internal/crm/adapters/thing_test.go", []byte("package adapters_test\n")),
+			"a test file is in scope as a test file, not twice")
 	})
 
 	t.Run("passes_a_typed_query", func(t *testing.T) {
@@ -116,7 +140,10 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 
 	walkGoFiles(t, root, true, func(path string, src []byte) {
 		slash := pathToSlash(path)
-		if !isTestFile(slash) || archTestFile(slash) {
+		if archTestFile(slash) {
+			return
+		}
+		if !isTestFile(slash) && !isTestHelperPackage(slash, src) {
 			return
 		}
 		if strings.HasSuffix(slash, "_explain_integration_test.go") ||
@@ -127,14 +154,6 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 		// The SQL-text generator: its strings ARE the SQL it renders,
 		// compared as text and never executed.
 		if strings.Contains(slash, "/internal/common/listsqlgen/") {
-			return
-		}
-		// The typed-helper packages themselves.
-		if strings.Contains(slash, "/audittest/") ||
-			strings.Contains(slash, "/messagingtest/") ||
-			strings.Contains(slash, "/rlstest/") ||
-			strings.Contains(slash, "/identitytest/") ||
-			strings.Contains(slash, "/pgtest/") {
 			return
 		}
 		rel, err := filepath.Rel(root, path)
@@ -203,6 +222,20 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 // There the raw SQL is the subject: the test applies the migration and then
 // reads the catalogue, the constraints and the privileges it produced, which
 // no generated query can express.
+// isTestHelperPackage reports whether a non-test file is test support: its package name ends in
+// `test` (identitytest, rlstest, pgtest, seedtest, a future crmtest). The rule is
+// self-identifying on purpose — a list of directories would leave every package that is not on it
+// outside the gate, which is how SQL moves out of a test file and out of sight.
+func isTestHelperPackage(slash string, src []byte) bool {
+	if isTestFile(slash) {
+		return false
+	}
+	m := packageClauseRE.FindSubmatch(src)
+	return len(m) == 2 && strings.HasSuffix(string(m[1]), "test")
+}
+
+var packageClauseRE = regexp.MustCompile(`(?m)^package\s+([A-Za-z_][A-Za-z0-9_]*)`)
+
 func isMigrationTest(slash string) bool {
 	base := filepath.Base(slash)
 	return strings.Contains(base, "_migration") &&
@@ -389,6 +422,36 @@ var rawSQLInTestsAllowList = map[string]int{
 
 	// internal/tasks/adapters
 	"internal/tasks/adapters/work_item_walk_integration_test.go": 5,
+
+	// Test-helper packages — the sanctioned home for fixture SQL. These
+	// are counted like every other site, so moving SQL out of a test file
+	// and into a helper is visible in this ledger rather than a way to
+	// leave the gate behind. What each holds is administration and
+	// introspection (catalog reads, DDL for the harness, session GUCs,
+	// advisory locks) or a fixture a generated query cannot write.
+	"cmd/bootstrap/seedtest/seedtest.go":                  15,
+	"internal/common/audit/audittest/audittest.go":        2,
+	"internal/common/messaging/messagingtest/inbox.go":    1,
+	"internal/common/messaging/messagingtest/outbox.go":   7,
+	"internal/common/messaging/messagingtest/written.go":  2,
+	"internal/common/pg/rlstest/rlstest.go":               3,
+	"internal/common/pgtest/container.go":                 3,
+	"internal/common/pgtest/explain_test.go":              15,
+	"internal/common/pgtest/export_test.go":               1,
+	"internal/common/pgtest/giveback.go":                  1,
+	"internal/common/pgtest/keyprobe.go":                  1,
+	"internal/common/pgtest/pool_integration_test.go":     2,
+	"internal/common/pgtest/reads.go":                     3,
+	"internal/common/pgtest/server.go":                    4,
+	"internal/common/pgtest/server_integration_test.go":   6,
+	"internal/common/pgtest/shared_integration_test.go":   8,
+	"internal/common/pgtest/sortgate.go":                  1,
+	"internal/common/pgtest/sortgate_integration_test.go": 21,
+	"internal/common/pgtest/stats.go":                     3,
+	"internal/common/pgtest/tail.go":                      5,
+	"internal/common/pgtest/tail_integration_test.go":     8,
+	"internal/common/pgtest/template.go":                  4,
+	"internal/identity/identitytest/identitytest.go":      8,
 }
 
 // rawSQLKeywordRE matches the statement shapes that have no place in a

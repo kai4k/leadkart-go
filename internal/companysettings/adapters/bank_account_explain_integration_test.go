@@ -6,7 +6,7 @@
 // arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:raw-sql-justified — seeds 50,000 accounts as the schema owner (FK triggers off: the plan, not the tenant
+// arch-test:raw-sql-reason — seeds 50,000 accounts as the schema owner (FK triggers off: the plan, not the tenant
 //   graph, is under test) and plans the SHIPPED list statement.
 
 package adapters_test

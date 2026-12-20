@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — the test server: creates, clones, promotes and drops databases and holds the advisory locks that
+//   keep two runs apart. Directory-level Postgres administration.
+
 // server.go: one Postgres server, one database per test. Tests that need a database to themselves
 // (platform-wide counts, outbox draining, schema changes) get one without paying a container boot and
 // a full migration run each.

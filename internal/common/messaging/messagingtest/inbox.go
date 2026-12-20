@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — counts the processed_messages rows a subscriber committed itself: that commit is the subject, and
+//   no query handler exposes the count.
+
 package messagingtest
 
 import (

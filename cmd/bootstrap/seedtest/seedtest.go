@@ -1,3 +1,7 @@
+// arch-test:raw-sql-reason — reads what the bootstrap seed wrote (tenants, roles, the stored credential) straight from the
+//   tables, and deactivates a role it must then check: the seed's own rows are the subject and no
+//   route returns them.
+
 // Package seedtest holds typed read-side helpers for the bootstrap
 // integration test (cmd/bootstrap/seed_integration_test.go).
 //

@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — measures the buffer and index reads a statement causes: the pg_stat counters and the transaction
+//   settings that make the measurement repeatable ARE the subject.
+
 package pgtest
 
 import (

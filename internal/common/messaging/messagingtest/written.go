@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — installs a throwaway trigger on the outbox that records which events a test actually wrote: a
+//   database-side observer, which sqlc has no way to express.
+
 package messagingtest
 
 import (

@@ -1,3 +1,6 @@
+// arch-test:raw-sql-reason — sqlc does not model session GUCs. This package is the single place that binds app.tenant_id and
+//   app.is_platform, so no caller has to spell the wire-name again.
+
 // Package rlstest holds typed helpers for setting the Postgres
 // session GUCs that RLS policies consult (`app.tenant_id`,
 // `app.is_platform`). Tests use these helpers instead of issuing raw
