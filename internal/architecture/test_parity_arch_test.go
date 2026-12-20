@@ -324,7 +324,6 @@ var rawSQLInTestsAllowList = map[string]int{
 	"internal/crm/adapters/lead_owners_integration_test.go":          2,
 	"internal/crm/adapters/lead_pool_source_integration_test.go":     5,
 	"internal/crm/adapters/lead_projection_integration_test.go":      1,
-	"internal/crm/adapters/lead_reads_integration_test.go":           5,
 	"internal/crm/adapters/lead_sorts_integration_test.go":           1,
 	"internal/crm/adapters/lead_walk_resume_integration_test.go":     4,
 	"internal/crm/adapters/manual_lead_integration_test.go":          2,

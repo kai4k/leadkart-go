@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — every call uses t.Context() against the package's shared testcontainer.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:raw-sql-reason — seeds leads with chosen assignees, states and source keys in two
-// companies as the schema owner; the repository's create paths do not assign, and the read model is what
-// is under test.
 
 package adapters_test
 
@@ -20,9 +17,11 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
@@ -31,28 +30,27 @@ import (
 // another company is not found, its assignee not held, its key not taken.
 func TestCrmReaders_UnderRLS(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tid, other := ids.NewV7().String(), ids.NewV7().String()
-	t.Cleanup(func() {
-		_, _ = owner.Exec(context.WithoutCancel(ctx), `DELETE FROM crm.crm_leads WHERE tenant_id = ANY($1::uuid[])`, []string{tid, other})
-	})
-	rep, elsewhere := ids.NewV7().String(), ids.NewV7().String()
-	assigned, unassigned, customer, foreign := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()
-	seed := func(id, tenantID, name, phone, state, assignee, importID, key string) {
-		t.Helper()
-		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, state_code, assignee_membership_id, import_id, source_key, import_kind, operator_person_id, created_at)
-			VALUES ($1, $2, 'new', 'warm', $3, NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, NULLIF($8, ''), CASE WHEN $7 <> '' THEN 'customers' END, CASE WHEN $7 <> '' THEN gen_random_uuid() END, now())`,
-			id, tenantID, name, phone, state, assignee, importID, key)
-		require.NoError(t, err)
-	}
-	seed(assigned, tid, "Assigned Co", "+919800000001", "08", rep, "", "")
-	seed(unassigned, tid, "Unassigned Co", "+919800000002", "", "", "", "")
-	seed(customer, tid, "Imported Co", "", "27", "", ids.NewV7().String(), "C1")
-	seed(foreign, other, "Foreign Co", "+919800000003", "29", elsewhere, ids.NewV7().String(), "C1")
-
 	pool := crmRepoFixture(t)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = ANY($1::uuid[])", Args: []any{[]string{tid, other}}})
+	rep, elsewhere := ids.NewV7().String(), ids.NewV7().String()
+	assigned, unassigned := ids.NewV7().String(), ids.NewV7().String()
+	customer, foreign := ids.NewV7().String(), ids.NewV7().String()
+	importedBy := ids.NewV7().String()
+	crmtest.SeedLeads(ctx, t, pool,
+		crmtest.Lead{ID: assigned, TenantID: tid, Name: "Assigned Co", Phone: "+919800000001", StateCode: "08", Assignee: rep},
+		crmtest.Lead{ID: unassigned, TenantID: tid, Name: "Unassigned Co", Phone: "+919800000002"},
+		// An imported customer: no phone, and every detail the read model
+		// answers with was on the row the import wrote.
+		crmtest.Lead{
+			ID: customer, TenantID: tid, Name: "Imported Co", StateCode: "27", Import: importedBy, SourceKey: "C1",
+			ContactPerson: "Ravi", Email: "a@sharma.test", PAN: "AAPFU0939F", AddressLine1: "Shop 4",
+			AddressLine2: "MG Road", City: "Pune", District: "Pune", Pincode: "411001",
+			GSTIN: "27AAPFU0939F1ZV", DrugLicenceNumbers: "20B-1",
+		},
+		crmtest.Lead{ID: foreign, TenantID: other, Name: "Foreign Co", Phone: "+919800000003", StateCode: "29", Assignee: elsewhere, Import: ids.NewV7().String(), SourceKey: "C1"},
+	)
+
 	reads := adapters.NewLeadReads(pool, pg.NewTransactor(pool))
 	company := tenant.ID(tid)
 
@@ -74,10 +72,6 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 	party, err = reads.LeadParty(ctx, company, crmlead.ID(unassigned))
 	require.NoError(t, err)
 	require.Empty(t, party.StateCode, "no state recorded answers blank")
-	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET contact_person = 'Ravi', address_line1 = 'Shop 4', address_line2 = 'MG Road', city = 'Pune',
-		district = 'Pune', pincode = '411001', gstin = '27AAPFU0939F1ZV', drug_licence_numbers = '20B-1',
-		extra_profile = '{"email":"a@sharma.test","pan_number":"AAPFU0939F"}' WHERE id = $1`, customer)
-	require.NoError(t, err)
 	party, err = reads.LeadParty(ctx, company, crmlead.ID(customer))
 	require.NoError(t, err)
 	require.Equal(t, query.LeadParty{
@@ -103,21 +97,15 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 // answers are the policy's and not an empty table's.
 func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	a, b := ids.NewV7().String(), ids.NewV7().String()
-	t.Cleanup(func() {
-		_, _ = owner.Exec(context.WithoutCancel(ctx), `DELETE FROM crm.crm_leads WHERE tenant_id = ANY($1::uuid[])`, []string{a, b})
-	})
+	pool := crmRepoFixture(t)
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = ANY($1::uuid[])", Args: []any{[]string{a, b}}})
 	memberA, memberB := ids.NewV7().String(), ids.NewV7().String()
 	leadA, leadB := ids.NewV7().String(), ids.NewV7().String()
-	for _, s := range []struct{ id, tid, member, key string }{{leadA, a, memberA, "KA"}, {leadB, b, memberB, "KB"}} {
-		_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, assignee_membership_id, import_id, source_key, import_kind, operator_person_id, created_at)
-			VALUES ($1, $2, 'new', 'warm', 'Co', $3, gen_random_uuid(), $4, 'customers', gen_random_uuid(), now())`, s.id, s.tid, s.member, s.key)
-		require.NoError(t, err)
-	}
-	pool := crmRepoFixture(t)
+	crmtest.SeedLeads(ctx, t, pool,
+		crmtest.Lead{ID: leadA, TenantID: a, Name: "Co", Assignee: memberA, Import: ids.NewV7().String(), SourceKey: "KA"},
+		crmtest.Lead{ID: leadB, TenantID: b, Name: "Co", Assignee: memberB, Import: ids.NewV7().String(), SourceKey: "KB"},
+	)
 	tx := pg.NewTransactor(pool)
 	uuidOf := func(s string) pgtype.UUID {
 		var u pgtype.UUID
@@ -125,7 +113,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 		return u
 	}
 
-	err = tx.WithinTxPgxTenant(ctx, b, func(ctx context.Context, q pgx.Tx) error {
+	err := tx.WithinTxPgxTenant(ctx, b, func(ctx context.Context, q pgx.Tx) error {
 		qs := db.New(pool).WithTx(q)
 		own, qerr := qs.GetCrmLeadAssignee(ctx, db.GetCrmLeadAssigneeParams{TenantID: uuidOf(b), LeadID: uuidOf(leadB)})
 		require.NoError(t, qerr)
@@ -149,9 +137,7 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 	require.NoError(t, err)
 
 	err = tx.WithinTxPgxTenant(ctx, b, func(ctx context.Context, q pgx.Tx) error {
-		_, qerr := q.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, created_at)
-			VALUES ($1, $2, 'new', 'warm', 'Intruder', now())`, ids.NewV7().String(), a)
-		return qerr
+		return crmtest.InsertLead(ctx, q, crmtest.Lead{TenantID: a, Name: "Intruder"})
 	})
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
