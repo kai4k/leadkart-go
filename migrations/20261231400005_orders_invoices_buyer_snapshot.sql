@@ -14,6 +14,20 @@ CREATE INDEX idx_orders_invoices_number_seq
     ON orders.invoices (tenant_id, number_seq);
 
 -- +goose Down
+-- +goose StatementBegin
+-- A rollback never destroys business records (ADR 0071): dropping the snapshot would lose who each invoice billed, so
+-- it refuses while an invoice exists. is_platform lets the check see every company's rows under FORCE RLS.
+DO $guard$
+BEGIN
+    PERFORM set_config('app.is_platform', 'true', true);
+    IF EXISTS (SELECT 1 FROM orders.invoices) THEN
+        RAISE EXCEPTION 'migration 20261231400005 down: invoices exist (roll forward instead)';
+    END IF;
+    PERFORM set_config('app.is_platform', '', true);
+END
+$guard$;
+-- +goose StatementEnd
+SET LOCAL lock_timeout = '5s';
 DROP INDEX IF EXISTS orders.idx_orders_invoices_number_seq;
 DROP INDEX IF EXISTS orders.idx_orders_invoices_customer_issued;
 ALTER TABLE orders.invoices

@@ -659,6 +659,7 @@ func invoiceToDto(v query.InvoiceView) InvoiceDto {
 		ID: v.ID, OrderID: v.OrderID, NumberDisplay: v.NumberDisplay, Items: viewItemsToDto(v.Items),
 		SubtotalPaise: v.SubtotalPaise, TaxPaise: v.TaxPaise, GrandTotalPaise: v.GrandTotalPaise, SalesTaxDto: salesTaxToDto(v.Tax),
 		TaxLines: taxLinesToDto(v.TaxLines), IssuedAt: v.IssuedAt, IssuedBySupport: v.IssuedByOperatorPersonID != "",
+		CustomerLeadID: v.CustomerLeadID, Buyer: InvoiceBuyerDto{Name: v.Buyer.Name, GSTIN: v.Buyer.GSTIN},
 	}
 }
 

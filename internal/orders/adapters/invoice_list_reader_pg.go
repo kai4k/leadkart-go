@@ -68,8 +68,9 @@ func (s *InvoiceListReader) ListInvoices(ctx context.Context, tenantID tenant.ID
 // invoicePageParams picks the statement for q and binds it. An empty cursor binds the sentinel every row
 // follows in the sort's direction, so the keyset is a plain row comparison the walk starts from.
 //
-// An open or overdue list with no number reads the open statements, which start from the open receivables; an
-// invoice whose receivable has not opened yet is on every other list but not on those, for that moment.
+// An open or overdue list holds only invoices whose receivable is open: one issued a moment ago is on every other
+// list but not on those until its receivable opens. With no number, open and overdue read the open statements,
+// which start from the open receivables, and cancelled reads the statements that start from the cancellation notes.
 func invoicePageParams(tenantID tenant.ID, q query.InvoiceReadQuery, cursor pagination.Cursor, limit int) (any, error) {
 	tid, err := parseTenantUUID(tenantID)
 	if err != nil {
@@ -121,20 +122,40 @@ func invoicePageParams(tenantID tenant.ID, q query.InvoiceReadQuery, cursor pagi
 		p.Cancelled, p.Paid = new(false), new(false)
 	}
 	if owed && q.NumberSeq == 0 {
-		o := db.ListOpenInvoicesDescParams{
-			TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
-			IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo, DueFrom: p.DueFrom, DueTo: p.DueTo,
-			CursorIssuedAt: p.CursorIssuedAt, CursorID: p.CursorID, RowLimit: p.RowLimit,
-		}
-		if asc {
-			return db.ListOpenInvoicesAscParams(o), nil
-		}
-		return o, nil
+		return openParams(p, asc), nil
+	}
+	if q.Status == query.InvoiceCancelled && q.NumberSeq == 0 {
+		return cancelledParams(p, asc), nil
 	}
 	if asc {
 		return db.ListInvoicesAscParams(p), nil
 	}
 	return p, nil
+}
+
+// openParams binds the statements that start from the open receivables.
+func openParams(p db.ListInvoicesDescParams, asc bool) any {
+	o := db.ListOpenInvoicesDescParams{
+		TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+		IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo, DueFrom: p.DueFrom, DueTo: p.DueTo,
+		CursorIssuedAt: p.CursorIssuedAt, CursorID: p.CursorID, RowLimit: p.RowLimit,
+	}
+	if asc {
+		return db.ListOpenInvoicesAscParams(o)
+	}
+	return o
+}
+
+// cancelledParams binds the statements that start from the cancellation notes.
+func cancelledParams(p db.ListInvoicesDescParams, asc bool) any {
+	c := db.ListCancelledInvoicesDescParams{
+		TenantID: p.TenantID, RestrictLeads: p.RestrictLeads, LeadIds: p.LeadIds, CustomerLeadID: p.CustomerLeadID,
+		IssuedFrom: p.IssuedFrom, IssuedTo: p.IssuedTo, CursorIssuedAt: p.CursorIssuedAt, CursorID: p.CursorID, RowLimit: p.RowLimit,
+	}
+	if asc {
+		return db.ListCancelledInvoicesAscParams(c)
+	}
+	return c
 }
 
 // listInvoices runs the statement params were built for.
@@ -151,6 +172,12 @@ func listInvoices(ctx context.Context, q *db.Queries, params any) ([]db.ListInvo
 	case db.ListOpenInvoicesAscParams:
 		rows, err := q.ListOpenInvoicesAsc(ctx, p)
 		return invoiceRows(rows, func(r db.ListOpenInvoicesAscRow) db.ListInvoicesDescRow { return db.ListInvoicesDescRow(r) }), err
+	case db.ListCancelledInvoicesDescParams:
+		rows, err := q.ListCancelledInvoicesDesc(ctx, p)
+		return invoiceRows(rows, func(r db.ListCancelledInvoicesDescRow) db.ListInvoicesDescRow { return db.ListInvoicesDescRow(r) }), err
+	case db.ListCancelledInvoicesAscParams:
+		rows, err := q.ListCancelledInvoicesAsc(ctx, p)
+		return invoiceRows(rows, func(r db.ListCancelledInvoicesAscRow) db.ListInvoicesDescRow { return db.ListInvoicesDescRow(r) }), err
 	}
 	return nil, fmt.Errorf("orders invoices: no list statement for %T", params)
 }

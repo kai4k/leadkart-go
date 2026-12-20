@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -133,5 +136,127 @@ func TestE2E_InvoicesList(t *testing.T) {
 	}
 	if r := f.authedJSON(t, http.MethodGet, base+"/"+newest.ID, repTok, nil); r.status != http.StatusNotFound || errorCode(t, r.body) != "invoice_not_found" {
 		t.Errorf("rep reads another rep's invoice: %d %s", r.status, r.body)
+	}
+}
+
+// Each status filter answers its own invoice and no other: one paid in full, one cancelled, one past its due date and
+// one due today, which is still open.
+func TestE2E_InvoicesListStatusRows(t *testing.T) {
+	var ahead atomic.Int64
+	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) })
+	owner := f.registerAndLogin(t, "invstatus")
+	tok := owner.AccessToken
+
+	issue := func() (orderPath, invoiceID string) {
+		t.Helper()
+		orderPath = ordersInvoicedOrder(t, f, tok)
+		r := f.authedJSON(t, http.MethodGet, orderPath+"/invoice", tok, nil)
+		var inv ordersports.InvoiceDto
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &inv) != nil || inv.ID == "" {
+			t.Fatalf("read the invoice: %d %s", r.status, r.body)
+		}
+		return orderPath, inv.ID
+	}
+	_, paidID := issue()
+	cancelledPath, cancelledID := issue()
+	_, overdueID := issue()
+	_, openID := issue()
+
+	owed := receivableOf(t, f, tok, paidID)
+	recordReceipt(t, f, tok, ordersports.RecordReceiptRequest{CustomerLeadID: owed.CustomerLeadID, AmountPaise: owed.OutstandingPaise, Method: "neft",
+		Reference: "UTR-" + uuid.NewString(), Applications: []ordersports.ApplicationLineDto{{TargetKind: "invoice", TargetID: paidID, AmountPaise: owed.OutstandingPaise}}})
+	if r := f.authedJSON(t, http.MethodPost, cancelledPath+"/cancel", tok,
+		ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+		t.Fatalf("cancel: %d %s", r.status, r.body)
+	}
+
+	// Two days on, by the app's clock: the invoices are dated before today, so a due date can lie in the past.
+	billed, err := time.Parse(time.DateOnly, businessToday())
+	if err != nil {
+		t.Fatalf("today: %v", err)
+	}
+	ahead.Store(int64(48 * time.Hour))
+	tok = f.loginToken(t, owner.Email, owner.Password)
+	dueOn := func(invoiceID string, day time.Time) {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodPost, "/api/v1/orders/invoices/"+invoiceID+"/due-date-changes", tok,
+			ordersports.ChangeDueDateRequest{DueOn: day.Format(time.DateOnly), Reason: "agreed with the customer"})
+		if r.status != http.StatusOK {
+			t.Fatalf("set the due date: %d %s", r.status, r.body)
+		}
+	}
+	dueOn(overdueID, billed.AddDate(0, 0, 1))
+	dueOn(openID, billed.AddDate(0, 0, 2))
+
+	list := func(status string) []ordersports.InvoiceRowDto {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/invoices?status="+status, tok, nil)
+		var out ordersports.ListInvoicesResponse
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &out) != nil {
+			t.Fatalf("list %s: %d %s", status, r.status, r.body)
+		}
+		return out.Items
+	}
+	waitFor(t, "the cancellation note is written", func() bool { return len(list("cancelled")) == 1 })
+
+	for _, want := range []struct {
+		status, id string
+		owes       bool
+	}{
+		{"paid", paidID, false},
+		{"cancelled", cancelledID, false},
+		{"overdue", overdueID, true},
+		{"open", openID, true},
+	} {
+		got := list(want.status)
+		if len(got) != 1 || got[0].ID != want.id || got[0].Status != want.status || (got[0].OutstandingPaise > 0) != want.owes || got[0].OutstandingPaise < 0 {
+			t.Errorf("status=%s: %+v, want only invoice %s, owing=%t", want.status, got, want.id, want.owes)
+		}
+	}
+}
+
+// The invoice names the customer it billed as CRM had them at issue: a later edit of the lead changes neither read.
+func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	tok := f.registerAndLogin(t, "invsnap").AccessToken
+	orderPath := ordersConfirmedOrder(t, f, tok)
+	leadID := readOrder(t, f, tok, strings.TrimPrefix(orderPath, "/api/v1/orders/orders/")).CustomerLeadID
+
+	edit := func(name, gstin string) {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodPatch, "/api/v1/crm/leads/"+leadID, tok, crmports.UpdateLeadRequest{ContactName: &name, GSTIN: &gstin})
+		if r.status != http.StatusOK {
+			t.Fatalf("edit the lead: %d %s", r.status, r.body)
+		}
+	}
+	const billedName, billedGSTIN = "Billed Pharma", "29ABCPE1234F1Z5"
+	edit(billedName, billedGSTIN)
+	for _, step := range []struct {
+		path string
+		body any
+	}{
+		{"/pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}},
+		{"/invoice", nil},
+	} {
+		if r := f.authedJSON(t, http.MethodPost, orderPath+step.path, tok, step.body); r.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", step.path, r.status, r.body)
+		}
+	}
+	edit("Renamed Pharma", "29ABCPE1234F2Z5")
+
+	read := func(path string) ordersports.InvoiceDto {
+		t.Helper()
+		r := f.authedJSON(t, http.MethodGet, path, tok, nil)
+		var inv ordersports.InvoiceDto
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &inv) != nil {
+			t.Fatalf("read %s: %d %s", path, r.status, r.body)
+		}
+		return inv
+	}
+	byOrder := read(orderPath + "/invoice")
+	for _, got := range []ordersports.InvoiceDto{byOrder, read("/api/v1/orders/invoices/" + byOrder.ID)} {
+		if got.CustomerLeadID != leadID || got.Buyer != (ordersports.InvoiceBuyerDto{Name: billedName, GSTIN: billedGSTIN}) {
+			t.Errorf("billed %s %+v, want lead %s as it was at issue", got.CustomerLeadID, got.Buyer, leadID)
+		}
 	}
 }

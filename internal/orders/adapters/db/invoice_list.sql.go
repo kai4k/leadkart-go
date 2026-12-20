@@ -11,6 +11,208 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listCancelledInvoicesAsc = `-- name: ListCancelledInvoicesAsc :many
+SELECT i.id, i.number_display, i.issued_at, i.order_id, i.customer_lead_id, i.buyer_name, i.buyer_gstin, i.place_of_supply,
+       i.subtotal_paise, i.cgst_paise, i.sgst_paise, i.igst_paise, i.round_off_paise, i.grand_total_paise,
+       COALESCE(r.outstanding_paise, i.grand_total_paise)::bigint AS outstanding_paise,
+       COALESCE(r.due_on, i.due_on)::date AS due_on,
+       true AS cancelled
+FROM   orders.credit_notes c
+JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT JOIN orders.receivables r ON r.tenant_id = i.tenant_id AND r.document_kind = 'invoice' AND r.document_id = i.id
+WHERE  c.tenant_id = $1
+AND    c.number_kind = 'cancellation_note'
+AND    i.tenant_id = $1
+AND    (NOT $2::boolean OR i.customer_lead_id = ANY($3::uuid[]))
+AND    ($4::uuid IS NULL OR i.customer_lead_id = $4::uuid)
+AND    ($5::timestamptz IS NULL OR i.issued_at >= $5::timestamptz)
+AND    ($6::timestamptz   IS NULL OR i.issued_at < $6::timestamptz)
+AND    (i.issued_at, i.id) > ($7::timestamptz, $8::uuid)
+ORDER  BY i.issued_at ASC, i.id ASC
+LIMIT  $9
+`
+
+type ListCancelledInvoicesAscParams struct {
+	TenantID       pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	IssuedFrom     pgtype.Timestamptz
+	IssuedTo       pgtype.Timestamptz
+	CursorIssuedAt pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+type ListCancelledInvoicesAscRow struct {
+	ID               pgtype.UUID
+	NumberDisplay    string
+	IssuedAt         pgtype.Timestamptz
+	OrderID          pgtype.UUID
+	CustomerLeadID   pgtype.UUID
+	BuyerName        string
+	BuyerGstin       string
+	PlaceOfSupply    string
+	SubtotalPaise    int64
+	CgstPaise        int64
+	SgstPaise        int64
+	IgstPaise        int64
+	RoundOffPaise    int64
+	GrandTotalPaise  int64
+	OutstandingPaise int64
+	DueOn            pgtype.Date
+	Cancelled        bool
+}
+
+func (q *Queries) ListCancelledInvoicesAsc(ctx context.Context, arg ListCancelledInvoicesAscParams) ([]ListCancelledInvoicesAscRow, error) {
+	rows, err := q.db.Query(ctx, listCancelledInvoicesAsc,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.CursorIssuedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCancelledInvoicesAscRow
+	for rows.Next() {
+		var i ListCancelledInvoicesAscRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberDisplay,
+			&i.IssuedAt,
+			&i.OrderID,
+			&i.CustomerLeadID,
+			&i.BuyerName,
+			&i.BuyerGstin,
+			&i.PlaceOfSupply,
+			&i.SubtotalPaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.GrandTotalPaise,
+			&i.OutstandingPaise,
+			&i.DueOn,
+			&i.Cancelled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCancelledInvoicesDesc = `-- name: ListCancelledInvoicesDesc :many
+SELECT i.id, i.number_display, i.issued_at, i.order_id, i.customer_lead_id, i.buyer_name, i.buyer_gstin, i.place_of_supply,
+       i.subtotal_paise, i.cgst_paise, i.sgst_paise, i.igst_paise, i.round_off_paise, i.grand_total_paise,
+       COALESCE(r.outstanding_paise, i.grand_total_paise)::bigint AS outstanding_paise,
+       COALESCE(r.due_on, i.due_on)::date AS due_on,
+       true AS cancelled
+FROM   orders.credit_notes c
+JOIN   orders.invoices i ON i.tenant_id = c.tenant_id AND i.id = c.invoice_id
+LEFT JOIN orders.receivables r ON r.tenant_id = i.tenant_id AND r.document_kind = 'invoice' AND r.document_id = i.id
+WHERE  c.tenant_id = $1
+AND    c.number_kind = 'cancellation_note'
+AND    i.tenant_id = $1
+AND    (NOT $2::boolean OR i.customer_lead_id = ANY($3::uuid[]))
+AND    ($4::uuid IS NULL OR i.customer_lead_id = $4::uuid)
+AND    ($5::timestamptz IS NULL OR i.issued_at >= $5::timestamptz)
+AND    ($6::timestamptz   IS NULL OR i.issued_at < $6::timestamptz)
+AND    (i.issued_at, i.id) < ($7::timestamptz, $8::uuid)
+ORDER  BY i.issued_at DESC, i.id DESC
+LIMIT  $9
+`
+
+type ListCancelledInvoicesDescParams struct {
+	TenantID       pgtype.UUID
+	RestrictLeads  bool
+	LeadIds        []pgtype.UUID
+	CustomerLeadID pgtype.UUID
+	IssuedFrom     pgtype.Timestamptz
+	IssuedTo       pgtype.Timestamptz
+	CursorIssuedAt pgtype.Timestamptz
+	CursorID       pgtype.UUID
+	RowLimit       int32
+}
+
+type ListCancelledInvoicesDescRow struct {
+	ID               pgtype.UUID
+	NumberDisplay    string
+	IssuedAt         pgtype.Timestamptz
+	OrderID          pgtype.UUID
+	CustomerLeadID   pgtype.UUID
+	BuyerName        string
+	BuyerGstin       string
+	PlaceOfSupply    string
+	SubtotalPaise    int64
+	CgstPaise        int64
+	SgstPaise        int64
+	IgstPaise        int64
+	RoundOffPaise    int64
+	GrandTotalPaise  int64
+	OutstandingPaise int64
+	DueOn            pgtype.Date
+	Cancelled        bool
+}
+
+func (q *Queries) ListCancelledInvoicesDesc(ctx context.Context, arg ListCancelledInvoicesDescParams) ([]ListCancelledInvoicesDescRow, error) {
+	rows, err := q.db.Query(ctx, listCancelledInvoicesDesc,
+		arg.TenantID,
+		arg.RestrictLeads,
+		arg.LeadIds,
+		arg.CustomerLeadID,
+		arg.IssuedFrom,
+		arg.IssuedTo,
+		arg.CursorIssuedAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCancelledInvoicesDescRow
+	for rows.Next() {
+		var i ListCancelledInvoicesDescRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NumberDisplay,
+			&i.IssuedAt,
+			&i.OrderID,
+			&i.CustomerLeadID,
+			&i.BuyerName,
+			&i.BuyerGstin,
+			&i.PlaceOfSupply,
+			&i.SubtotalPaise,
+			&i.CgstPaise,
+			&i.SgstPaise,
+			&i.IgstPaise,
+			&i.RoundOffPaise,
+			&i.GrandTotalPaise,
+			&i.OutstandingPaise,
+			&i.DueOn,
+			&i.Cancelled,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInvoicesAsc = `-- name: ListInvoicesAsc :many
 SELECT i.id, i.number_display, i.issued_at, i.order_id, i.customer_lead_id, i.buyer_name, i.buyer_gstin, i.place_of_supply,
        i.subtotal_paise, i.cgst_paise, i.sgst_paise, i.igst_paise, i.round_off_paise, i.grand_total_paise,
@@ -30,7 +232,8 @@ AND    ($8::timestamptz   IS NULL OR i.issued_at < $8::timestamptz)
 AND    ($9::date IS NULL OR COALESCE(r.due_on, i.due_on) >= $9::date)
 AND    ($10::date   IS NULL OR COALESCE(r.due_on, i.due_on) <= $10::date)
 AND    ($11::boolean IS NULL
-        OR (COALESCE(r.outstanding_paise, i.grand_total_paise) <= 0) = $11::boolean)
+        OR ((r.document_id IS NOT NULL OR $11::boolean)
+            AND (COALESCE(r.outstanding_paise, i.grand_total_paise) <= 0) = $11::boolean))
 AND    ($12::boolean IS NULL
         OR EXISTS (SELECT 1 FROM orders.credit_notes c
                    WHERE c.tenant_id = i.tenant_id AND c.invoice_id = i.id AND c.number_kind = 'cancellation_note') = $12::boolean)
@@ -151,7 +354,8 @@ AND    ($8::timestamptz   IS NULL OR i.issued_at < $8::timestamptz)
 AND    ($9::date IS NULL OR COALESCE(r.due_on, i.due_on) >= $9::date)
 AND    ($10::date   IS NULL OR COALESCE(r.due_on, i.due_on) <= $10::date)
 AND    ($11::boolean IS NULL
-        OR (COALESCE(r.outstanding_paise, i.grand_total_paise) <= 0) = $11::boolean)
+        OR ((r.document_id IS NOT NULL OR $11::boolean)
+            AND (COALESCE(r.outstanding_paise, i.grand_total_paise) <= 0) = $11::boolean))
 AND    ($12::boolean IS NULL
         OR EXISTS (SELECT 1 FROM orders.credit_notes c
                    WHERE c.tenant_id = i.tenant_id AND c.invoice_id = i.id AND c.number_kind = 'cancellation_note') = $12::boolean)
@@ -202,6 +406,8 @@ type ListInvoicesDescRow struct {
 // (planned custom). A row's outstanding and due date are the receivable's; the receivable opens a moment after
 // the invoice (orders.invoice_issued.v1), so an invoice with none yet owes its grand total.
 // The open/overdue statements start from the open receivables, so paid history is never walked.
+// An open or overdue list (paid = false) holds only invoices whose receivable is open, whichever statement reads it.
+// The cancelled statements start from the company's few cancellation notes and sort them, so no history is walked.
 func (q *Queries) ListInvoicesDesc(ctx context.Context, arg ListInvoicesDescParams) ([]ListInvoicesDescRow, error) {
 	rows, err := q.db.Query(ctx, listInvoicesDesc,
 		arg.TenantID,

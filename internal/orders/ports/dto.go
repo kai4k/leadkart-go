@@ -531,6 +531,16 @@ type InvoiceDto struct {
 	// IssuedBySupport is whether LeadKart support issued the invoice inside the company's operator scope (the person is
 	// never named to the company, as CreditApplicationDto.created_by_support); false for a member's invoice.
 	IssuedBySupport bool `json:"issued_by_support"`
+	// CustomerLeadID is the customer billed, and Buyer is them as CRM had them at issue; a later edit changes neither.
+	CustomerLeadID string          `json:"customer_lead_id"`
+	Buyer          InvoiceBuyerDto `json:"buyer"`
+}
+
+// InvoiceBuyerDto is the customer as an invoice bills them.
+type InvoiceBuyerDto struct {
+	Name string `json:"name"`
+	// GSTIN is empty for an unregistered buyer.
+	GSTIN string `json:"gstin"`
 }
 
 // TaxLineDto is one row of an invoice's per-HSN summary. Each head is the sum of the lines' heads

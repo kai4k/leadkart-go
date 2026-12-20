@@ -196,6 +196,9 @@ type InvoiceView struct {
 	IssuedAt time.Time
 	// IssuedByOperatorPersonID is the operator's person who issued the invoice inside the company's operator scope, or "".
 	IssuedByOperatorPersonID string
+	// CustomerLeadID and Buyer are the customer as billed: the snapshot taken at issue.
+	CustomerLeadID string
+	Buyer          invoice.Buyer
 }
 
 // TaxLineView is one row of an invoice's per-HSN summary: the taxable value and each head of the
@@ -462,6 +465,8 @@ func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
 		TaxLines:                 taxLinesView(inv.TaxLines()),
 		IssuedAt:                 inv.IssuedAt(),
 		IssuedByOperatorPersonID: inv.Issuer().OperatorPersonID,
+		CustomerLeadID:           inv.Buyer().LeadID,
+		Buyer:                    inv.Buyer(),
 	}
 }
 

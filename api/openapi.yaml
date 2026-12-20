@@ -21914,10 +21914,18 @@ components:
 
     InvoiceDto:
       type: object
-      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at, issued_by_support]
+      required: [id, order_id, number_display, items, subtotal_paise, tax_paise, grand_total_paise, place_of_supply, company_state_code, cgst_paise, sgst_paise, igst_paise, round_off_paise, tax_lines, issued_at, issued_by_support, customer_lead_id, buyer]
       properties:
         id:                { type: string, format: uuid }
         order_id:          { type: string, format: uuid }
+        customer_lead_id:  { type: string, format: uuid, description: 'the customer billed' }
+        buyer:
+          type: object
+          description: The customer as CRM had them when the invoice was issued; a later edit of the lead does not change it.
+          required: [name, gstin]
+          properties:
+            name:  { type: string }
+            gstin: { type: string, description: 'empty for an unregistered buyer' }
         number_display:    { type: string }
         items: { type: array, items: { $ref: '#/components/schemas/OrderLineItemDto' } }
         subtotal_paise:    { type: integer, format: int64 }
