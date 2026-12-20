@@ -22,7 +22,8 @@ const AuditWriteTimeout = 2 * time.Second
 
 // WriteRecord is the edge record of one write or export: one request with a method other than GET or
 // HEAD, or one to an export route ([IsExportRoute]), that a route of the API answered, success or
-// refusal (ADR 0087, ADR 0092). It names the request by its route pattern and the ids in its path,
+// refusal (ADR 0087, ADR 0092), except the listed read-only routes ([UnauditedReadOnlyRoutes]). It
+// names the request by its route pattern and the ids in its path,
 // never the raw path, and holds no body and no header value but the X-Command-Id and the scope reason.
 type WriteRecord struct {
 	Method string
@@ -176,6 +177,8 @@ func noteActor(ctx context.Context) {
 // directly, inside [TenantScope]: the scope decides whether a write entered a foreign company and
 // with what reason, and the record carries both.
 //
+// The listed read-only POSTs ([UnauditedReadOnlyRoutes]) leave no record.
+//
 // A handler that panics is recorded as 500 and the panic goes on to the recover layer.
 func AuditWrites(rec WriteRecorder, now func() time.Time) func(http.Handler) http.Handler {
 	if rec == nil || now == nil {
@@ -198,7 +201,7 @@ func AuditWrites(rec WriteRecorder, now func() time.Time) func(http.Handler) htt
 					aw.status = http.StatusInternalServerError
 				}
 				// The mux sets the pattern on the request it routes; none means no route matched.
-				if routed.Pattern != "" && (!isReadMethod(r.Method) || IsExportRoute(routed.Pattern)) {
+				if isAudited(r.Method, routed.Pattern) {
 					record(r.Context(), func(ctx context.Context) { rec(ctx, writeRecordOf(routed, aw, wa, now().Sub(started))) })
 				}
 				if p != nil {
@@ -208,6 +211,15 @@ func AuditWrites(rec WriteRecorder, now func() time.Time) func(http.Handler) htt
 			next.ServeHTTP(aw, routed)
 		})
 	}
+}
+
+// isAudited reports whether a request served by the route pattern leaves a row: every write but the
+// listed read-only ones ([unauditedReadOnlyRoutes]), and every export. No pattern means no route matched.
+func isAudited(method, pattern string) bool {
+	if pattern == "" || isUnauditedReadOnly(pattern) {
+		return false
+	}
+	return !isReadMethod(method) || IsExportRoute(pattern)
 }
 
 // record runs one recorder: detached from the request's cancellation (the client may be gone; the

@@ -28,6 +28,8 @@ const (
 	ChargeOther     ChargeKind = "other"
 )
 
+func errChargeCount() error { return fmt.Errorf("%w: at most %d charges", ErrInvalid, MaxCharges) }
+
 // MaxCharges bounds the header charges of a bill.
 const MaxCharges = 10
 
@@ -97,7 +99,7 @@ type charged struct {
 func buildCharges(in []ChargeInput, t Terms) (charged, error) {
 	var out charged
 	if len(in) > MaxCharges {
-		return out, fmt.Errorf("%w: at most %d charges", ErrInvalid, MaxCharges)
+		return out, errChargeCount()
 	}
 	for i, c := range in {
 		pre := fmt.Sprintf("charge %d", i+1)

@@ -175,7 +175,7 @@ func AuditRefusalsBeforeRouting(cfg RefusalAuditConfig) func(http.Handler) http.
 				return
 			}
 			route := cfg.RouteOf(r)
-			if route == "" || isReadMethod(r.Method) && !IsExportRoute(route) {
+			if !isAudited(r.Method, route) {
 				return
 			}
 			wr, claims, ok := verifiedRefusal(cfg.Verifier, r)

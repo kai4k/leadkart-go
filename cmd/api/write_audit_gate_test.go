@@ -26,6 +26,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	documentsadapters "github.com/leadkart/leadkart-go/internal/documents/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app"
+	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
 // syncWriterFake is a strictAuditWriter safe for a server's goroutines.
@@ -133,7 +134,8 @@ func fullAuditedServer(t *testing.T, rows *syncWriterFake) (http.Handler, *route
 // whole tree main serves (every module, Home, Purchase, the import log and the bulk routes) is built
 // as main builds it, and each write operation of the spec, sent with no session, leaves exactly one
 // api.write row naming its route pattern: a write route registered outside the audited mux would leave
-// none.
+// none. The listed read-only routes (authn.UnauditedReadOnlyRoutes, ADR 0087 amendment) must leave
+// no row instead, and the list may name no route the server does not serve.
 func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	t.Parallel()
 	rows := &syncWriterFake{}
@@ -146,14 +148,39 @@ func TestWriteAudit_EveryWriteRouteIsAudited(t *testing.T) {
 	if len(writes) < 100 {
 		t.Fatalf("the spec lists %d write operations; the scan is broken", len(writes))
 	}
-	if bad := unauditedWrites(t, h, rows.take, writes); len(bad) > 0 {
-		t.Fatalf("%d of %d write routes are not audited exactly once (ADR 0087):\n  %s", len(bad), len(writes), strings.Join(bad, "\n  "))
+	// the named read-only routes (authn.UnauditedReadOnlyRoutes) are the only writes without a row
+	exempt := authn.UnauditedReadOnlyRoutes()
+	if stale := staleExemptions(writes, exempt); len(stale) > 0 {
+		t.Fatalf("read-only exemptions that are no write operation of the spec: %v", stale)
+	}
+	audited := slices.DeleteFunc(slices.Clone(writes), func(r string) bool { return slices.Contains(exempt, r) })
+	if bad := unauditedWrites(t, h, rows.take, audited); len(bad) > 0 {
+		t.Fatalf("%d of %d write routes are not audited exactly once (ADR 0087):\n  %s", len(bad), len(audited), strings.Join(bad, "\n  "))
+	}
+	for _, route := range exempt {
+		if got := unauditedWrites(t, h, rows.take, []string{route}); !slices.Equal(got, []string{route + ": 0 rows"}) {
+			t.Fatalf("the exempted route %s must leave no row, got %v", route, got)
+		}
 	}
 	// review AUD M-7: the routes probed are the live mux's own: each resolves, in the route table main
 	// serves, to exactly its pattern (the other way round, every registered write route is in the spec, is
 	// TestArch_RouteHasSpecOperation, whose scan refuses a registration it cannot read)
 	if bad := unservedWrites(t, routes.route, writes); len(bad) > 0 {
 		t.Fatalf("%d spec write routes are not the live mux's:\n  %s", len(bad), strings.Join(bad, "\n  "))
+	}
+}
+
+// staleExemptions answers the exempted routes that are no write operation of writes.
+func staleExemptions(writes, exempt []string) []string {
+	return slices.DeleteFunc(slices.Clone(exempt), func(r string) bool { return slices.Contains(writes, r) })
+}
+
+// The negative fixture: an exemption for a route that is gone is named.
+func TestWriteAudit_GateNamesAStaleExemption(t *testing.T) {
+	t.Parallel()
+	got := staleExemptions([]string{"POST /api/v1/kept"}, []string{"POST /api/v1/kept", "POST /api/v1/gone"})
+	if !slices.Equal(got, []string{"POST /api/v1/gone"}) {
+		t.Fatalf("the gate named %v, want the gone route", got)
 	}
 }
 

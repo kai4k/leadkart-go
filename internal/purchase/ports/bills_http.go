@@ -19,6 +19,7 @@ import (
 // billRoutes registers the supplier bills:
 //
 //	POST /api/v1/purchase/bills                              enter a bill against received lines
+//	POST /api/v1/purchase/bill-previews                      total an unsaved bill; changes nothing
 //	GET  /api/v1/purchase/bills                              list (keyset; ?supplier_id=)
 //	GET  /api/v1/purchase/bills/{billId}                     read
 //	POST /api/v1/purchase/bills/{billId}/variance-acceptances  release a bill held for a rate variance
@@ -32,6 +33,7 @@ func (s server) billRoutes(mux *http.ServeMux, verifier authn.Verifier, validato
 	manage := authn.RequirePermission(verifier, validator, p.Manage)
 	release := authn.RequirePermission(verifier, validator, p.AcceptVariance)
 	mux.Handle("POST /api/v1/purchase/bills", manage(http.HandlerFunc(s.postBill)))
+	mux.Handle("POST /api/v1/purchase/bill-previews", manage(http.HandlerFunc(s.postBillPreview)))
 	mux.Handle("GET /api/v1/purchase/bills", read(http.HandlerFunc(s.listBills)))
 	mux.Handle("GET /api/v1/purchase/bills/{billId}", read(http.HandlerFunc(s.getBill)))
 	mux.Handle("POST /api/v1/purchase/bills/{billId}/variance-acceptances", release(http.HandlerFunc(s.acceptVariance)))
@@ -59,10 +61,6 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.notAfterToday(w, "bill_date", billDate) {
 		return
 	}
-	itc := true
-	if req.ITCEligible != nil {
-		itc = *req.ITCEligible
-	}
 	if req.InvoiceTotalPaise == nil {
 		httpanswer.WriteFieldErrors(w, http.StatusUnprocessableEntity, "invalid_bill", map[string][]string{"invoice_total_paise": {"required"}})
 		return
@@ -71,27 +69,75 @@ func (s server) postBill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	lines := make([]command.BillLine, 0, len(req.Lines))
-	for i, l := range req.Lines {
-		grnID, ok := bodyID(w, lineField(i, "grn_id"), l.GRNID)
-		if !ok {
-			return
-		}
-		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise,
-			TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps})
-	}
-	charges := make([]bill.ChargeInput, 0, len(req.Charges))
-	for _, c := range req.Charges {
-		charges = append(charges, bill.ChargeInput{Kind: bill.ChargeKind(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps})
+	lines, ok := billLines(w, req.Lines, false)
+	if !ok {
+		return
 	}
 	out, err := s.a.Commands.PostBill.Handle(r.Context(), command.PostBillCommand{TenantID: tid, Actor: actor, SupplierID: supplierID,
-		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itc, InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines,
-		Charges: charges, TCSPaise: req.TCSPaise})
+		InvoiceNo: req.InvoiceNo, BillDate: billDate, ITCEligible: itcEligible(req), InvoiceTotalPaise: *req.InvoiceTotalPaise, Lines: lines,
+		Charges: billCharges(req.Charges), TCSPaise: req.TCSPaise})
 	if err != nil {
 		s.fail(w, r, err, "post bill")
 		return
 	}
 	created(w, out.BillID.String(), out.Number, nil)
+}
+
+// postBillPreview computes an unsaved bill from the body of postBill; invoice_no and bill_date are not
+// read, and a line not yet complete is left out.
+func (s server) postBillPreview(w http.ResponseWriter, r *http.Request) {
+	_, tid, ok := actorTenant(w, r)
+	if !ok {
+		return
+	}
+	var req BillRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	supplierID, ok := bodyID(w, "supplier_id", req.SupplierID)
+	if !ok {
+		return
+	}
+	lines, ok := billLines(w, req.Lines, true)
+	if !ok {
+		return
+	}
+	out, err := s.a.Commands.PreviewBill.Handle(r.Context(), command.PreviewBillCommand{TenantID: tid, SupplierID: supplierID,
+		ITCEligible: itcEligible(req), InvoiceTotalPaise: req.InvoiceTotalPaise, Lines: lines,
+		Charges: billCharges(req.Charges), TCSPaise: req.TCSPaise})
+	if err != nil {
+		s.fail(w, r, err, "preview bill")
+		return
+	}
+	writeOK(w, billPreviewDto(out))
+}
+
+// itcEligible is true unless the body says otherwise.
+func itcEligible(req BillRequest) bool { return req.ITCEligible == nil || *req.ITCEligible }
+
+// billLines reads the body's lines; a draft may hold a line with no receipt picked yet, which is skipped.
+func billLines(w http.ResponseWriter, in []BillLineRequest, draft bool) ([]command.BillLine, bool) {
+	lines := make([]command.BillLine, 0, len(in))
+	for i, l := range in {
+		if draft && l.GRNID == "" {
+			continue
+		}
+		grnID, ok := bodyID(w, lineField(i, "grn_id"), l.GRNID)
+		if !ok {
+			return nil, false
+		}
+		lines = append(lines, command.BillLine{GRNID: grnID, GRNLineNo: l.GRNLineNo, Qty: l.Qty, RatePaise: l.RatePaise,
+			TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps})
+	}
+	return lines, true
+}
+
+func billCharges(in []BillChargeRequest) []bill.ChargeInput {
+	charges := make([]bill.ChargeInput, 0, len(in))
+	for _, c := range in {
+		charges = append(charges, bill.ChargeInput{Kind: bill.ChargeKind(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps})
+	}
+	return charges
 }
 
 func (s server) getBill(w http.ResponseWriter, r *http.Request) {

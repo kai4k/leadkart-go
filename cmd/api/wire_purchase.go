@@ -92,6 +92,7 @@ func wirePurchase(deps hostDeps) purchaseapp.Application {
 			ChangePurchaseOrder:      purchasecommand.NewChangePurchaseOrderHandler(tx, orders, suppliers, catalogue, materials, now),
 			PostGoodsReceipt:         purchasecommand.NewPostGoodsReceiptHandler(tx, materialLock, receipts, orders, suppliers, materials, catalogue, judge, numbers, limits, now, newReceiptID, newLedgerID),
 			PostBill:                 purchasecommand.NewPostBillHandler(tx, bills, receipts, orders, suppliers, company, numbers, limits, now, newBillID),
+			PreviewBill:              purchasecommand.NewPreviewBillHandler(tx, receipts, suppliers, company, limits),
 			AcceptBillVariance:       purchasecommand.NewAcceptBillVarianceHandler(bills, now),
 			CancelBill:               purchasecommand.NewCancelBillHandler(tx, money, bills, now),
 			RecordPayment:            purchasecommand.NewRecordPaymentHandler(tx, money, parties, payments, creditApplications, bills, openingPayables, suppliers, paymentReader, numbers, now, newPaymentID, newApplicationID),

@@ -274,12 +274,16 @@ func checkLine(pre string, l LineInput) error {
 	return nil
 }
 
+func errLineCount() error {
+	return fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
+}
+
 func buildLines(in []LineInput, t Terms) (lines []Line, tax Tax, taxable int64, held bool, err error) {
 	if t.SupplierRegistered && t.TaxOf == nil {
 		return nil, tax, 0, false, fmt.Errorf("%w: a tax rule is required", ErrInvalid)
 	}
-	if len(in) == 0 || len(in) > MaxLines {
-		return nil, tax, 0, false, fmt.Errorf("%w: between 1 and %d lines are required", ErrInvalid, MaxLines)
+	if len(in) > MaxLines {
+		return nil, tax, 0, false, errLineCount()
 	}
 	for i, l := range in {
 		pre := fmt.Sprintf("line %d", i+1)
@@ -373,36 +377,24 @@ func New(in NewInput) (*Bill, error) {
 	if err := in.Terms.check(); err != nil {
 		return nil, err
 	}
-	if err := validate.NonNegative(ErrInvalid, "invoice_total_paise", in.InvoiceTotalPaise); err != nil {
+	if err := CheckInvoiceTotal(in.InvoiceTotalPaise); err != nil {
 		return nil, err
 	}
-	lines, tax, taxable, held, err := buildLines(in.Lines, in.Terms)
+	if len(in.Lines) == 0 {
+		return nil, errLineCount()
+	}
+	a, err := Calculate(in.Lines, in.Charges, in.TCSPaise, in.Terms)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := buildCharges(in.Charges, in.Terms)
-	if err != nil {
-		return nil, err
-	}
-	var discount int64
-	for _, l := range lines {
-		discount += l.DiscountPaise
-	}
-	parts := ComputedParts{LinesTaxablePaise: taxable, DiscountPaise: discount, ChargesTaxablePaise: ch.taxable, ChargesExemptPaise: ch.exempt, TCSPaise: in.TCSPaise}
-	tax, taxable = tax.add(ch.tax), taxable+ch.taxable
-	parts.TaxPaise = tax.Total()
-	if err := checkTCS(in.TCSPaise, taxable+tax.Total()+ch.exempt); err != nil {
-		return nil, err
-	}
-	computed := taxable + tax.Total() + ch.exempt + in.TCSPaise
-	parts.TotalPaise = computed
-	roundOff := in.InvoiceTotalPaise - computed
-	if tol := in.Terms.InvoiceTotalTolerancePaise; roundOff > tol || roundOff < -tol {
-		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: computed, TolerancePaise: tol, Parts: parts}
+	roundOff, within := a.RoundOff(in.InvoiceTotalPaise, in.Terms.InvoiceTotalTolerancePaise)
+	if !within {
+		return nil, &TotalMismatchError{InvoiceTotalPaise: in.InvoiceTotalPaise, ComputedTotalPaise: a.ComputedTotalPaise,
+			TolerancePaise: in.Terms.InvoiceTotalTolerancePaise, Parts: a.parts()}
 	}
 	now := in.Now.UTC()
 	review := ReviewOK
-	if held {
+	if a.held {
 		review = ReviewNeedsReview
 	}
 	b := &Bill{id: in.ID, tenantID: in.TenantID, numberSeq: in.NumberSeq, supplierID: in.SupplierID, invoiceNo: no, invoiceKey: key,
@@ -410,8 +402,8 @@ func New(in NewInput) (*Bill, error) {
 		dueOn:  DueOn(in.BillDate.UTC(), in.Terms.PaymentTermsDays, in.Terms.MSMECapped),
 		review: review, itcEligible: in.ITCEligible && in.Terms.SupplierRegistered,
 		supplierState: in.Terms.SupplierState, companyState: in.Terms.CompanyState,
-		lines: lines, tax: tax, taxable: taxable, roundOff: roundOff,
-		charges: ch.charges, discount: discount, chargesTaxable: ch.taxable, chargesExempt: ch.exempt, tcs: in.TCSPaise, outstanding: in.InvoiceTotalPaise,
+		lines: a.Lines, tax: a.Tax, taxable: a.TaxablePaise, roundOff: roundOff,
+		charges: a.Charges, discount: a.DiscountPaise, chargesTaxable: a.ChargesTaxablePaise, chargesExempt: a.ChargesExemptPaise, tcs: in.TCSPaise, outstanding: in.InvoiceTotalPaise,
 		createdAt: now, updatedAt: now, createdBy: in.Actor, status: StatusLive}
 	b.recordEvent(Posted{BillID: b.id, TenantID: b.tenantID, SupplierID: b.supplierID, At: now})
 	return b, nil

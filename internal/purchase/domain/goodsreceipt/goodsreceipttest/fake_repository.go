@@ -49,6 +49,17 @@ func (r *FakeRepository) GetByID(_ context.Context, tenantID tenant.ID, id goods
 	return g, nil
 }
 
+// GetByIDs returns the tenant's receipts among ids.
+func (r *FakeRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
+	var out []*goodsreceipt.GoodsReceipt
+	for _, id := range ids {
+		if g, err := r.GetByID(ctx, tenantID, id); err == nil {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
 // GetBooking answers the stored, neither failed nor cancelled, receipt of the supplier whose challan key and a line key match.
 func (r *FakeRepository) GetBooking(_ context.Context, tenantID tenant.ID, supplierID, refKey string, lineKeys []string) (int64, bool, error) {
 	// a failed or cancelled receipt has released its keys (released_at in purchase.goods_receipt_keys)

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -87,6 +88,10 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {
 		return PostBillResult{}, err
 	}
+	// refused before any receipt is locked
+	if err := bill.CheckCounts(len(cmd.Lines), len(cmd.Charges)); err != nil {
+		return PostBillResult{}, err
+	}
 	// The company's state is read BEFORE the transaction opens: it comes from Identity on a connection
 	// of its own, and taking a second connection inside the bill's transaction is the pool-deadlock shape.
 	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)
@@ -127,14 +132,9 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 			return fmt.Errorf("post bill: tolerances: %w", err)
 		}
 		d := sup.Details()
-		// a supplier without a GSTIN charges no GST: its bill carries no tax heads and no input credit
-		// (reverse charge is out of scope)
 		b, err := bill.New(bill.NewInput{ID: h.newID(), TenantID: cmd.TenantID, NumberSeq: seq, Actor: cmd.Actor, SupplierID: cmd.SupplierID,
 			InvoiceNo: cmd.InvoiceNo, BillDate: cmd.BillDate, ITCEligible: cmd.ITCEligible, InvoiceTotalPaise: cmd.InvoiceTotalPaise,
-			Lines: lines, Charges: cmd.Charges, TCSPaise: cmd.TCSPaise, Now: h.now(),
-			Terms: bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, SupplierRegistered: d.GSTIN != "",
-				TaxOf: billTax(d.StateCode, companyState), PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(),
-				RateToleranceBps: limits.RateToleranceBps, InvoiceTotalTolerancePaise: limits.InvoiceTotalTolerancePaise}})
+			Lines: lines, Charges: cmd.Charges, TCSPaise: cmd.TCSPaise, Now: h.now(), Terms: billTerms(d, companyState, limits)})
 		if err != nil {
 			return err
 		}
@@ -145,6 +145,53 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 		return nil
 	})
 	return out, err
+}
+
+// billTerms are the terms a bill is computed under. A supplier without a GSTIN charges no GST: its bill
+// carries no tax heads and no input credit (reverse charge is out of scope).
+func billTerms(d supplier.Details, companyState string, limits Tolerances) bill.Terms {
+	return bill.Terms{SupplierState: d.StateCode, CompanyState: companyState, SupplierRegistered: d.GSTIN != "",
+		TaxOf: billTax(d.StateCode, companyState), PaymentTermsDays: d.PaymentTermsDays, MSMECapped: d.MSMECategory.DueDateCapped(),
+		RateToleranceBps: limits.RateToleranceBps, InvoiceTotalTolerancePaise: limits.InvoiceTotalTolerancePaise}
+}
+
+// checkBillable refuses a receipt the supplier's bill cannot take.
+func checkBillable(g *goodsreceipt.GoodsReceipt, supplierID string) error {
+	if g.SupplierID() != supplierID {
+		return ErrWrongSupplier
+	}
+	if g.Status() != goodsreceipt.StatusReceived {
+		return fmt.Errorf("%w: receipt is %s", ErrReceiptNotReceived, g.Status())
+	}
+	return nil
+}
+
+// stampBillLine is the bill's line stamped from the receipt line it takes, and that receipt line. The
+// reference rate is the receipt's own rate; posting replaces it with the order's for a line received
+// against one.
+func stampBillLine(grnID string, gl []goodsreceipt.Line, w BillLine) (bill.LineInput, goodsreceipt.Line, error) {
+	if w.GRNLineNo < 1 || w.GRNLineNo > len(gl) {
+		return bill.LineInput{}, goodsreceipt.Line{}, fmt.Errorf("%w: receipt line %d", goodsreceipt.ErrInvalid, w.GRNLineNo)
+	}
+	l := gl[w.GRNLineNo-1]
+	rate := l.RatePaise
+	if w.RatePaise != nil {
+		rate = *w.RatePaise
+	}
+	return bill.LineInput{GRNID: grnID, GRNLineNo: w.GRNLineNo, Kind: string(l.Kind), ItemID: l.ItemID,
+		Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: w.Qty, RatePaise: rate, ReferenceRatePaise: l.RatePaise,
+		TradeDiscountBps: w.TradeDiscountBps, SchemeDiscountPaise: w.SchemeDiscountPaise, CashDiscountBps: w.CashDiscountBps}, l, nil
+}
+
+// groupByReceipt is the lines of each receipt, and the receipt ids in the order a bill takes them.
+func groupByReceipt(lines []BillLine) ([]string, map[string][]BillLine) {
+	byReceipt := map[string][]BillLine{}
+	for _, l := range lines {
+		byReceipt[l.GRNID] = append(byReceipt[l.GRNID], l)
+	}
+	grnIDs := slices.Collect(maps.Keys(byReceipt))
+	slices.Sort(grnIDs)
+	return grnIDs, byReceipt
 }
 
 // billTax is the bill's tax rule: common/gsttax between the supplier's and the company's state, each
@@ -159,15 +206,7 @@ func billTax(supplierState, companyState string) func(int64, int) (bill.Tax, err
 // takeFromReceipts locks each receipt the bill covers (in id order), moves its billing progress and
 // returns the bill's lines stamped from the receipt lines.
 func (h PostBillHandler) takeFromReceipts(ctx context.Context, cmd PostBillCommand) ([]bill.LineInput, error) {
-	byReceipt := map[string][]BillLine{}
-	for _, l := range cmd.Lines {
-		byReceipt[l.GRNID] = append(byReceipt[l.GRNID], l)
-	}
-	grnIDs := make([]string, 0, len(byReceipt))
-	for id := range byReceipt {
-		grnIDs = append(grnIDs, id)
-	}
-	slices.Sort(grnIDs)
+	grnIDs, byReceipt := groupByReceipt(cmd.Lines)
 	var out []bill.LineInput
 	for _, grnID := range grnIDs {
 		taken, err := h.takeFromReceipt(ctx, cmd, grnID, byReceipt[grnID])
@@ -186,29 +225,18 @@ func (h PostBillHandler) takeFromReceipt(ctx context.Context, cmd PostBillComman
 	type poRef struct{ idx, poLineNo int }
 	var poRefs []poRef
 	err := h.receipts.UpdateByID(ctx, cmd.TenantID, goodsreceipt.ID(grnID), func(g *goodsreceipt.GoodsReceipt) (bool, error) {
-		if g.SupplierID() != cmd.SupplierID {
-			return false, ErrWrongSupplier
-		}
-		if g.Status() != goodsreceipt.StatusReceived {
-			return false, fmt.Errorf("%w: receipt is %s", ErrReceiptNotReceived, g.Status())
+		if err := checkBillable(g, cmd.SupplierID); err != nil {
+			return false, err
 		}
 		qs := make([]goodsreceipt.BillQty, 0, len(want))
 		gl := g.Lines()
 		for _, w := range want {
-			if w.GRNLineNo < 1 || w.GRNLineNo > len(gl) {
-				return false, fmt.Errorf("%w: receipt line %d", goodsreceipt.ErrInvalid, w.GRNLineNo)
+			line, l, err := stampBillLine(grnID, gl, w)
+			if err != nil {
+				return false, err
 			}
-			l := gl[w.GRNLineNo-1]
 			qs = append(qs, goodsreceipt.BillQty{LineNo: w.GRNLineNo, Qty: w.Qty})
-			rate := l.RatePaise
-			if w.RatePaise != nil {
-				rate = *w.RatePaise
-			}
-			// the reference rate is the receipt's own rate; a line received against an order takes the
-			// order's rate below
-			out = append(out, bill.LineInput{GRNID: grnID, GRNLineNo: w.GRNLineNo, Kind: string(l.Kind), ItemID: l.ItemID,
-				Description: l.Description, HSN: l.HSN, GSTRateBps: l.GSTRateBps, Qty: w.Qty, RatePaise: rate, ReferenceRatePaise: l.RatePaise,
-				TradeDiscountBps: w.TradeDiscountBps, SchemeDiscountPaise: w.SchemeDiscountPaise, CashDiscountBps: w.CashDiscountBps})
+			out = append(out, line)
 			if l.POLineNo > 0 {
 				poRefs = append(poRefs, poRef{idx: len(out) - 1, poLineNo: l.POLineNo})
 			}
