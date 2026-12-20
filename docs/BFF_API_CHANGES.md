@@ -2242,5 +2242,5 @@ All three combine with `supplier_id` (`job_worker_id`) and `q`. Every purchase l
 ## 5bw. Total an unsaved purchase bill (branch `feat/bill-total-preview`)
 
 - **New `POST /api/v1/purchase/bill-previews`** (`purchase.bills.manage`): send the body of `POST /api/v1/purchase/bills` as the form stands (only `supplier_id` is needed); 200 `PurchaseBillPreview` with the per-line and charge amounts, the GST split, TCS, `computed_total_paise`, `round_off_paise` and `total_paise`, as entering the bill would compute them. Incomplete lines and charges are left out. Show the form's running totals from it; do no money math in the browser.
-- With `invoice_total_paise`, `invoice_total_within_tolerance: false` means entering the bill would answer 422 `invoice_total_mismatch`.
+- With `invoice_total_paise`, `invoice_total_within_tolerance: false` means entering the bill would answer 422 `invoice_total_mismatch`. When the preview itself answers 422 (a value still being typed can be invalid), keep showing the last good totals.
 - It is a POST, so each call takes a rate-limit token and leaves an activity row (ADR 0087): call it debounced, not on every keystroke.

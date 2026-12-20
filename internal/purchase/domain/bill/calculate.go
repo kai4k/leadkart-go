@@ -1,5 +1,7 @@
 package bill
 
+import "github.com/leadkart/leadkart-go/internal/purchase/domain/validate"
+
 // Amounts is the money of a bill before the supplier's invoice total: what [New] stores and what a
 // preview of an unsaved bill shows.
 type Amounts struct {
@@ -56,4 +58,21 @@ func (a Amounts) parts() ComputedParts {
 	return ComputedParts{LinesTaxablePaise: a.TaxablePaise - a.ChargesTaxablePaise, DiscountPaise: a.DiscountPaise,
 		ChargesTaxablePaise: a.ChargesTaxablePaise, ChargesExemptPaise: a.ChargesExemptPaise, TaxPaise: a.Tax.Total(),
 		TCSPaise: a.TCSPaise, TotalPaise: a.ComputedTotalPaise}
+}
+
+// CheckCounts bounds the lines and header charges of one bill. A caller asks before it reads or locks the
+// receipts the lines name; [Calculate] asks again.
+func CheckCounts(lines, charges int) error {
+	if lines > MaxLines {
+		return errLineCount()
+	}
+	if charges > MaxCharges {
+		return errChargeCount()
+	}
+	return nil
+}
+
+// CheckInvoiceTotal refuses a negative supplier's invoice total.
+func CheckInvoiceTotal(paise int64) error {
+	return validate.NonNegative(ErrInvalid, "invoice_total_paise", paise)
 }

@@ -377,7 +377,7 @@ func New(in NewInput) (*Bill, error) {
 	if err := in.Terms.check(); err != nil {
 		return nil, err
 	}
-	if err := validate.NonNegative(ErrInvalid, "invoice_total_paise", in.InvoiceTotalPaise); err != nil {
+	if err := CheckInvoiceTotal(in.InvoiceTotalPaise); err != nil {
 		return nil, err
 	}
 	if len(in.Lines) == 0 {

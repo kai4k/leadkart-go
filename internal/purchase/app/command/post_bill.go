@@ -88,6 +88,10 @@ func (h PostBillHandler) Handle(ctx context.Context, cmd PostBillCommand) (PostB
 	if err := requireTenant("post bill", cmd.TenantID); err != nil {
 		return PostBillResult{}, err
 	}
+	// refused before any receipt is locked
+	if err := bill.CheckCounts(len(cmd.Lines), len(cmd.Charges)); err != nil {
+		return PostBillResult{}, err
+	}
 	// The company's state is read BEFORE the transaction opens: it comes from Identity on a connection
 	// of its own, and taking a second connection inside the bill's transaction is the pool-deadlock shape.
 	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)

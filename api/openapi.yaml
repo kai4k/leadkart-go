@@ -22389,7 +22389,7 @@ components:
         invoice_total_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: "The supplier's printed total; with it, `round_off_paise` and `invoice_total_within_tolerance` are worked out" }
         lines:
           type: array
-          maxItems: 200
+          description: "At most 200 complete lines; lines left out do not count"
           items:
             type: object
             properties:
@@ -22402,7 +22402,7 @@ components:
               cash_discount_bps: { type: integer, minimum: 0, maximum: 10000 }
         charges:
           type: array
-          maxItems: 10
+          description: "At most 10 complete charges; charges left out do not count"
           items:
             type: object
             properties:

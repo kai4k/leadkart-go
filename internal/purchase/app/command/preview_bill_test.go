@@ -1,6 +1,7 @@
 package command_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -120,4 +121,41 @@ func TestPreviewBillHandler_RefusesWhatPostingRefuses(t *testing.T) {
 	tcs.TCSPaise = 100_000
 	_, err = w.previewHandler("29").Handle(t.Context(), tcs)
 	require.ErrorIs(t, err, bill.ErrTCSTooHigh)
+}
+
+// An oversized draft is refused on its counts, before any receipt is read or locked: the receipt it names
+// does not exist, so reaching the receipts would answer "not found".
+func TestBillHandlers_RefuseTooManyLinesOrChargesBeforeTheReceipts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	cmd := w.billCmd(sup, grn, 1, 0)
+	line := cmd.Lines[0]
+	line.GRNID = "00000000-0000-7000-8000-000000000000"
+
+	lines := cmd
+	lines.Lines = slices.Repeat([]command.BillLine{line}, bill.MaxLines+1)
+	charges := cmd
+	charges.Lines = []command.BillLine{line}
+	charges.Charges = slices.Repeat([]bill.ChargeInput{{Kind: bill.ChargePacking, AmountPaise: 1}}, bill.MaxCharges+1)
+
+	for name, c := range map[string]command.PostBillCommand{"lines": lines, "charges": charges} {
+		_, err := w.previewHandler("29").Handle(t.Context(), previewOf(c))
+		require.ErrorIs(t, err, bill.ErrInvalid, "preview, too many %s", name)
+		_, err = w.billHandler("29").Handle(t.Context(), c)
+		require.ErrorIs(t, err, bill.ErrInvalid, "create, too many %s", name)
+	}
+}
+
+func TestPreviewBillHandler_RefusesANegativeInvoiceTotal(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	cmd := previewOf(w.billCmd(sup, grn, 1, 0))
+	negative := int64(-50)
+	cmd.Lines, cmd.InvoiceTotalPaise = nil, &negative
+
+	_, err := w.previewHandler("29").Handle(t.Context(), cmd)
+	require.ErrorIs(t, err, bill.ErrInvalid)
+	require.ErrorContains(t, err, "invoice_total_paise")
 }

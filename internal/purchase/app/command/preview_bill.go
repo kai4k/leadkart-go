@@ -62,6 +62,16 @@ func (h PreviewBillHandler) Handle(ctx context.Context, cmd PreviewBillCommand) 
 	if err := requireTenant("preview bill", cmd.TenantID); err != nil {
 		return PreviewBillResult{}, err
 	}
+	if cmd.InvoiceTotalPaise != nil {
+		if err := bill.CheckInvoiceTotal(*cmd.InvoiceTotalPaise); err != nil {
+			return PreviewBillResult{}, err
+		}
+	}
+	// only complete rows count; refused before any receipt is read
+	complete, charges := completeLines(cmd.Lines), completeCharges(cmd.Charges)
+	if err := bill.CheckCounts(len(complete), len(charges)); err != nil {
+		return PreviewBillResult{}, err
+	}
 	companyState, err := companyStateOf(ctx, h.company, cmd.TenantID)
 	if err != nil {
 		return PreviewBillResult{}, err
@@ -75,7 +85,7 @@ func (h PreviewBillHandler) Handle(ctx context.Context, cmd PreviewBillCommand) 
 		if err := sup.RequireStateToPurchase(); err != nil {
 			return err
 		}
-		lines, err := h.readReceipts(ctx, cmd)
+		lines, err := h.readReceipts(ctx, cmd, complete)
 		if err != nil {
 			return err
 		}
@@ -89,7 +99,7 @@ func (h PreviewBillHandler) Handle(ctx context.Context, cmd PreviewBillCommand) 
 		if len(lines) == 0 {
 			tcs = 0
 		}
-		a, err := bill.Calculate(lines, completeCharges(cmd.Charges), tcs, terms)
+		a, err := bill.Calculate(lines, charges, tcs, terms)
 		if err != nil {
 			return err
 		}
@@ -107,14 +117,8 @@ func (h PreviewBillHandler) Handle(ctx context.Context, cmd PreviewBillCommand) 
 	return out, err
 }
 
-// readReceipts stamps the draft's complete lines from their receipts, in the order posting takes them.
-func (h PreviewBillHandler) readReceipts(ctx context.Context, cmd PreviewBillCommand) ([]bill.LineInput, error) {
-	complete := make([]BillLine, 0, len(cmd.Lines))
-	for _, l := range cmd.Lines {
-		if l.GRNID != "" && l.GRNLineNo > 0 && l.Qty > 0 {
-			complete = append(complete, l)
-		}
-	}
+// readReceipts stamps the complete lines from their receipts, in the order posting takes them.
+func (h PreviewBillHandler) readReceipts(ctx context.Context, cmd PreviewBillCommand, complete []BillLine) ([]bill.LineInput, error) {
 	grnIDs, byReceipt := groupByReceipt(complete)
 	ids := make([]goodsreceipt.ID, len(grnIDs))
 	for i, id := range grnIDs {
@@ -147,6 +151,17 @@ func (h PreviewBillHandler) readReceipts(ctx context.Context, cmd PreviewBillCom
 		}
 	}
 	return out, nil
+}
+
+// completeLines leaves out a line with no receipt line or quantity picked yet.
+func completeLines(in []BillLine) []BillLine {
+	out := make([]BillLine, 0, len(in))
+	for _, l := range in {
+		if l.GRNID != "" && l.GRNLineNo > 0 && l.Qty > 0 {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // completeCharges leaves out a charge still being typed: no kind, no amount, or "other" without its label.
