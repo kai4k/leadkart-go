@@ -2182,9 +2182,16 @@ Kinds: enum = the operation's own values; date = `YYYY-MM-DD`; instant = RFC 333
 
 | list | storable `url` keys |
 | --- | --- |
-| `crm.leads` | enum `stage`, `temperature`, `source`, `business_type`, `medicine_system`, `follow_up`, `state` (current GST state code); int `pincode` (100000–999999); date `created_from/to`, `converted_from/to`, `last_contacted_from/to`, `not_contacted_since`; bool `has_phone`, `has_gst`, `has_drug_licence` |
+| `crm.leads` | enum `stage`, `temperature`, `source`, `business_type`, `medicine_system`, `follow_up`, `state` (current GST state code); int `pincode` (100000–999999); date `created_from/to`, `converted_from/to`, `last_contacted_from/to`, `not_contacted_since`; bool `has_phone`, `has_gst`, `has_drug_licence`; enum `missing`; id `handover` |
 | `crm.follow_ups` | enum `due`, `type`; date `due_from/to` |
 | `orders.receipts` | enum `status`, `method`; date `received_from/to`; id `customer_lead_id`, `order_id` |
+| `orders.quotations` | enum `status`; bool `needs_approval`; int `amount_min/max` (paise, 0–5999999999); date `placed_from/to` |
+| `orders.orders` | enum `status`, `stock`; bool `invoiced`, `dispatched`; int `amount_min/max` (paise, 0–5999999999); date `placed_from/to` |
+| `orders.receivables` | enum `status`, `bucket`, `missing`; date `issued_from/to`; int `outstanding_min/max` (paise, 0–5999999999); bool `cheque_in_hand` |
+| `orders.customer_accounts` | enum `hold`; bool `over_limit`, `has_overdue` |
+| `orders.cheques` | date `cheque_from/to`; int `amount_min/max` (paise, 0–5999999999) |
+| `orders.deposit_slips` | id `bank_account`; enum `state`; date `date_from/to` |
+| `orders.approvals` | date `created_from/to` |
 | `inventory.products` | enum `status`, `missing`; bool `low_stock`, `out_of_stock`, `quarantined`, `own_brand`; id `schedule`, `gst_rate`; digits `hsn` (1–8); int `expiring_within_days` (0–36500) |
 | `inventory.batches` | id `product_id`; enum `status`; bool `has_stock`; int `expiring_within_days` (0–36500); date `expiry_from/to` |
 | `inventory.movements` | enum `type`; id `product_id`, `batch_id`; date `occurred_from/to` |
