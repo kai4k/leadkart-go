@@ -365,7 +365,8 @@ func TestPublicChain_AMemberNeverMeetsTheAnonymousLimit(t *testing.T) {
 		}
 	}
 	anonymous := 0
-	for range apiIPRateBurst + 1 {
+	// Twice the burst: the bucket refills while the loop runs, and a loaded machine must not hide the refusal.
+	for range 2 * apiIPRateBurst {
 		if c.do(t, http.MethodGet, "/api/v1/users", "203.0.113.10:4000", "", "", "").Code == http.StatusTooManyRequests {
 			anonymous++
 		}

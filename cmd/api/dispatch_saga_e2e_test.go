@@ -1191,9 +1191,10 @@ func TestE2E_DispatchSaga_ALateOrReplayedOrderPackedChangesNoStock(t *testing.T)
 	orderID, orderPath := confirmedOrderOn(t, f, tok, productID, "TX-PACKED")
 	waitFor(t, "the confirmed order reserves 10 units", func() bool { _, r := stock(); return r == 10 })
 
+	ensureStockHeld(t, f, tok, orderPath) // before the pause: the answer arrives as an event
+
 	// The pack's events are delivered late.
 	stack.pause()
-	ensureStockHeld(t, f, tok, orderPath)
 	if x := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusOK {
 		t.Fatalf("pack: %d %s", x.status, x.body)
 	}
