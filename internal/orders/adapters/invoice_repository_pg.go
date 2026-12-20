@@ -157,11 +157,19 @@ func insertInvoiceParams(inv *invoice.Invoice) (db.InsertInvoiceParams, error) {
 	if err != nil {
 		return db.InsertInvoiceParams{}, err
 	}
+	buyer := inv.Buyer()
+	lead, err := uuid.Parse(buyer.LeadID)
+	if err != nil {
+		return db.InsertInvoiceParams{}, fmt.Errorf("orders repo: parse customer id: %w", err)
+	}
 	n := inv.Number()
 	return db.InsertInvoiceParams{
 		ID:                       pgconv.PgUUID(iid),
 		TenantID:                 pgconv.PgUUID(tid),
 		OrderID:                  pgconv.PgUUID(oid),
+		CustomerLeadID:           pgconv.PgUUID(lead),
+		BuyerName:                buyer.Name,
+		BuyerGstin:               buyer.GSTIN,
 		NumberKind:               n.Kind().String(),
 		NumberFinancialYear:      n.FinancialYear().String(),
 		NumberSeq:                n.Seq(),
@@ -206,6 +214,7 @@ func invoiceRowToAggregate(row db.OrdersInvoice) (*invoice.Invoice, error) {
 		TenantID:  tenant.ID(pgconv.UUIDFromPg(row.TenantID).String()),
 		OrderID:   order.ID(pgconv.UUIDFromPg(row.OrderID).String()),
 		Number:    num,
+		Buyer:     invoice.Buyer{LeadID: pgconv.UUIDFromPg(row.CustomerLeadID).String(), Name: row.BuyerName, GSTIN: row.BuyerGstin},
 		LineItems: items,
 		TaxLines:  taxLines,
 		IssuedAt:  pgconv.TimeFromPg(row.IssuedAt),

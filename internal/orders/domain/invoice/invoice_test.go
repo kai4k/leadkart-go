@@ -1,6 +1,8 @@
 package invoice_test
 
 import (
+	"github.com/stretchr/testify/require"
+
 	"errors"
 	"testing"
 	"time"
@@ -50,6 +52,7 @@ func sampleNewInput(t *testing.T) invoice.NewInput {
 		Issuer:    invoice.Issuer{MembershipID: membership.ID(ids.NewV7().String())},
 		TermsDays: 30,
 		DueOn:     time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC),
+		Buyer:     invoice.Buyer{LeadID: ids.NewV7().String(), Name: "City Medicos", GSTIN: "29ABCDE1234F1Z5"},
 	}
 }
 
@@ -139,6 +142,7 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 		ID:        original.ID(),
 		TenantID:  original.TenantID(),
 		OrderID:   original.OrderID(),
+		Buyer:     original.Buyer(),
 		Number:    original.Number(),
 		LineItems: original.LineItems(),
 		TaxLines:  original.TaxLines(),
@@ -159,7 +163,7 @@ func TestInvoice_UnmarshalFromDB_Roundtrip(t *testing.T) {
 	if len(hydrated.LineItems()) != len(original.LineItems()) {
 		t.Errorf("line items count mismatch")
 	}
-	if hydrated.Totals() != original.Totals() || hydrated.TaxBasis() != original.TaxBasis() {
+	if hydrated.Totals() != original.Totals() || hydrated.TaxBasis() != original.TaxBasis() || hydrated.Buyer() != original.Buyer() {
 		t.Errorf("totals or place of supply lost on the roundtrip")
 	}
 }
@@ -237,5 +241,24 @@ func TestNew_AnOperatorIssuesWithoutAMembership(t *testing.T) {
 	}
 	if got := inv.Issuer(); got != in.Issuer {
 		t.Fatalf("issuer %+v, want %+v", got, in.Issuer)
+	}
+}
+
+// The buyer is frozen on the document at issue: the list filters and prints it without asking CRM.
+func TestInvoice_BuyerIsFrozenAtIssue(t *testing.T) {
+	t.Parallel()
+	in := sampleNewInput(t)
+	inv, err := invoice.New(in)
+	require.NoError(t, err)
+	require.Equal(t, in.Buyer, inv.Buyer())
+
+	for name, mod := range map[string]func(*invoice.Buyer){
+		"no customer": func(b *invoice.Buyer) { b.LeadID = "" },
+		"no name":     func(b *invoice.Buyer) { b.Name = "" },
+	} {
+		bad := sampleNewInput(t)
+		mod(&bad.Buyer)
+		_, err := invoice.New(bad)
+		require.ErrorIs(t, err, invoice.ErrInvalid, name)
 	}
 }

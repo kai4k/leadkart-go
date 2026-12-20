@@ -64,9 +64,9 @@ func seedCreditReads(t *testing.T, owner *pgx.Conn, seed string) {
 		          CASE WHEN (g / 400) % 50 = 7 THEN gen_random_uuid() END
 		   FROM generate_series(0, 29999) g`,
 		`INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq, number_display, subtotal_paise, tax_paise,
-		        grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on, company_state_code, place_of_supply, round_off_rule)
+		        grand_total_paise, issued_at, issued_by_membership_id, terms_days, due_on, company_state_code, place_of_supply, round_off_rule, customer_lead_id, buyer_name)
 		   SELECT md5($1::text || 'inv' || g)::uuid, md5($1::text || (g % 5))::uuid, md5($1::text || 'ord' || g)::uuid, 'invoice', '2026-27', g + 1,
-		          'INV/2026-27/' || g, 1000, 0, 1000, now() - (g || ' minutes')::interval, gen_random_uuid(), 30, current_date + 30, '29', '29', false
+		          'INV/2026-27/' || g, 1000, 0, 1000, now() - (g || ' minutes')::interval, gen_random_uuid(), 30, current_date + 30, '29', '29', false, md5($1::text || 'c' || (g % 400))::uuid, 'Buyer'
 		   FROM generate_series(0, 29999) g`,
 		`INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at, billed_paise, received_paise,
 		        credited_paise, outstanding_paise, updated_at, created_by_membership_id, due_on)

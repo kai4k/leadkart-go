@@ -445,7 +445,12 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		}
 		return nil, fmt.Errorf("orders get_invoice_by_order: %w", err)
 	}
-	v := InvoiceView{
+	v := invoiceViewOf(inv)
+	return &v, nil
+}
+
+func invoiceViewOf(inv *invoice.Invoice) InvoiceView {
+	return InvoiceView{
 		ID:                       inv.ID().String(),
 		OrderID:                  inv.OrderID().String(),
 		NumberDisplay:            inv.Number().String(),
@@ -458,7 +463,6 @@ func (h GetInvoiceByOrderHandler) Handle(ctx context.Context, q GetInvoiceByOrde
 		IssuedAt:                 inv.IssuedAt(),
 		IssuedByOperatorPersonID: inv.Issuer().OperatorPersonID,
 	}
-	return &v, nil
 }
 
 // ----- ListPaymentsByOrder --------------------------------------------------

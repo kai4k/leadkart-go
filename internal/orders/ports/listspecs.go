@@ -14,7 +14,7 @@ import (
 // at startup and the list's handlers parse through it (listquery.Seal). Its other lists join as they
 // adopt the shared grammar.
 func ListSpecs() []*listquery.ListSpec {
-	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec}
+	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec, invoicesSpec}
 }
 
 // savedPaise is an amount a saved view may store: below every 10-digit mobile number (they start at 6),
@@ -190,6 +190,25 @@ var customersSpec = &listquery.ListSpec{
 		"hold":        listquery.Enum("auto", "on", "off"),
 		"over_limit":  listquery.Bool(),
 		"has_overdue": listquery.Bool(),
+	},
+}
+
+// invoicesSpec is GET /orders/invoices (design 1.12): by issue instant, newest first by default. Filtered by the
+// invoice number (printed, or its serial), one customer or the customer's name, issue day and money status. The lead
+// scope alone narrows by person, so there are no member filters and no page keys.
+var invoicesSpec = &listquery.ListSpec{
+	Key:   pagination.ListOrdersInvoices,
+	Route: "GET /api/v1/orders/invoices",
+	Sorts: []listquery.SortOption{
+		{Sort: listquery.Sort{Key: query.InvoiceSortIssued, Dir: listquery.Desc}, Kind: pagination.ValueTime},
+		{Sort: listquery.Sort{Key: query.InvoiceSortIssued, Dir: listquery.Asc}, Kind: pagination.ValueTime},
+	},
+	Filters: []string{"number", "customer", "customer_lead_id", "issued_from", "issued_to", "status"},
+	URLValues: map[string]listquery.Param{
+		"status":           listquery.Enum("open", "overdue", "paid", "cancelled"),
+		"issued_from":      listquery.Date(),
+		"issued_to":        listquery.Date(),
+		"customer_lead_id": listquery.ID(),
 	},
 }
 

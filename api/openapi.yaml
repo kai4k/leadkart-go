@@ -8825,6 +8825,84 @@ paths:
         '422': { description: '`field_already_set` (`errors.bill_number: [field_already_set]`) or `validation_failed` (`errors.bill_number`: `required`, `invalid`, `not_a_bill`).', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
         '500': { $ref: '#/components/responses/InternalServerError' }
 
+  /api/v1/orders/invoices:
+    get:
+      tags: [orders]
+      summary: Issued tax invoices, newest first (cursor-paginated)
+      description: |
+        One row per issued invoice. `outstanding_paise` and `due_on` come from the invoice's receivable;
+        `status` is `cancelled` (a cancellation note stands against it; owes 0), else `paid` (nothing
+        outstanding), else `overdue` (due date before the company's business date), else `open`. The
+        receivable opens a moment after the invoice: until it does, the invoice owes its grand total, and it
+        is missing from the `status=open` and `status=overdue` lists. `customer_name` and `buyer_gstin` are
+        what the invoice was issued to. Follows the caller's orders lead scope (ADR 0075); no filter can
+        reach past it.
+
+        `sort` (ADR 0089): `issued_at:desc` (the default) or `issued_at:asc`, then id; the answer names the
+        sort applied. A cursor belongs to its sort: sent with another it is 400 `invalid_cursor`. Sorting by
+        number, grand total, outstanding, due date or customer name is not offered yet.
+
+        Filters (all optional): `number` (the whole invoice number in any case, or its serial as digits),
+        `customer` (starts-with, same rules as the order list) or `customer_lead_id`, never `number` with
+        `customer`; `issued_from`, `issued_to` (business days, inclusive; 400 `invalid_issued_from`,
+        `invalid_issued_to`, `invalid_issued_range`); `status` (400 `invalid_filter`).
+        Gate `orders.invoices.read`.
+      x-list-key: orders.invoices
+      x-required-permissions: [orders.invoices.read]
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/XTenantId'
+        - name: sort
+          in: query
+          required: false
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ListSort'
+              - enum: ['issued_at:desc', 'issued_at:asc']
+            default: 'issued_at:desc'
+        - { name: number, in: query, required: false, schema: { type: string, minLength: 1, maxLength: 20 } }
+        - { name: customer, in: query, required: false, schema: { type: string, minLength: 3, maxLength: 100 } }
+        - { name: customer_lead_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: issued_from, in: query, required: false, schema: { type: string, format: date } }
+        - { name: issued_to, in: query, required: false, schema: { type: string, format: date } }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [open, overdue, paid, cancelled] } }
+      responses:
+        '200':
+          description: Invoices page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListInvoicesResponse' }
+        '400': { $ref: '#/components/responses/ListQueryRefused' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
+  /api/v1/orders/invoices/{invoiceId}:
+    get:
+      tags: [orders]
+      summary: One invoice
+      description: |
+        The invoice document, as `GET /orders/orders/{orderId}/invoice` answers it. An invoice outside the
+        caller's lead scope, or that does not exist, is 404 `invoice_not_found`. Gate `orders.invoices.read`.
+      x-required-permissions: [orders.invoices.read]
+      parameters:
+        - { $ref: '#/components/parameters/InvoiceId' }
+        - $ref: '#/components/parameters/XTenantId'
+      responses:
+        '200':
+          description: The invoice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceDto' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeForbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+
   /api/v1/orders/invoices/{invoiceId}/due-date-changes:
     post:
       tags: [orders]
@@ -21369,6 +21447,37 @@ components:
       required: [items, has_more, sort]
       properties:
         items:       { type: array, items: { $ref: '#/components/schemas/ReceivableDto' } }
+        has_more:    { type: boolean }
+        next_cursor: { type: string }
+        sort:        { $ref: '#/components/schemas/ListSort' }
+
+    InvoiceRowDto:
+      type: object
+      required: [id, number_display, issued_at, order_id, customer_lead_id, customer_name, buyer_gstin, place_of_supply, taxable_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, grand_total_paise, outstanding_paise, due_on, status]
+      properties:
+        id:                { type: string, format: uuid }
+        number_display:    { type: string }
+        issued_at:         { type: string, format: date-time }
+        order_id:          { type: string, format: uuid }
+        customer_lead_id:  { type: string, format: uuid }
+        customer_name:     { type: string, description: 'the buyer as the invoice was issued to them' }
+        buyer_gstin:       { type: string, description: 'empty for an unregistered buyer' }
+        place_of_supply:   { type: string, description: 'GST state code' }
+        taxable_paise:     { type: integer, format: int64 }
+        cgst_paise:        { type: integer, format: int64 }
+        sgst_paise:        { type: integer, format: int64 }
+        igst_paise:        { type: integer, format: int64 }
+        round_off_paise:   { type: integer, format: int64 }
+        grand_total_paise: { type: integer, format: int64 }
+        outstanding_paise: { type: integer, format: int64, description: 'negative when the invoice is overpaid; 0 when cancelled' }
+        due_on:            { type: string, format: date }
+        status:            { type: string, enum: [open, overdue, paid, cancelled] }
+
+    ListInvoicesResponse:
+      type: object
+      required: [items, has_more, sort]
+      properties:
+        items:       { type: array, items: { $ref: '#/components/schemas/InvoiceRowDto' } }
         has_more:    { type: boolean }
         next_cursor: { type: string }
         sort:        { $ref: '#/components/schemas/ListSort' }

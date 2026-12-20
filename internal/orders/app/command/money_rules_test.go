@@ -54,6 +54,7 @@ func seedInvoice(t *testing.T, invoices *invoicetest.FakeRepository, orders *ord
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: invID(), TenantID: tid, OrderID: seedOrderRow(t, orders, tid), Number: num,
+		Buyer: invoice.Buyer{LeadID: uuid.NewString(), Name: "City Medicos"},
 		LineItems: []quotation.LineItem{{
 			ProductID: uuid.NewString(), SKU: "S", Quantity: 1, UnitSalePaise: grandTotal, GstRateBps: 0, HSN: "3004",
 		}},

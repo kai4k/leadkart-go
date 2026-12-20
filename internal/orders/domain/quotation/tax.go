@@ -59,6 +59,8 @@ type Buyer struct {
 	LeadID, Name string
 	// State is the GST state code recorded on the lead; "" when none is.
 	State string
+	// GSTIN is "" for an unregistered customer.
+	GSTIN string
 }
 
 func (s Seller) missing(field string, action completeness.Action) *completeness.MissingError {

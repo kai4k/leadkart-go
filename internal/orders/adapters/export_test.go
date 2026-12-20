@@ -15,6 +15,7 @@ var (
 	QuotationPageParams   = quotationPageParams
 	ReceivablesPageParams = receivablesPageParams
 	ChequePageParams      = chequePageParams
+	InvoicesPageParams    = invoicePageParams
 )
 
 // PipelineQueueStates are the states the Home's queues read, for the test that holds them to HomeQueues' literal.

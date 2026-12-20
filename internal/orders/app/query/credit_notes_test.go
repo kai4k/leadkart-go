@@ -35,6 +35,7 @@ func invoiceWithNotes(t *testing.T, orderID order.ID, amounts ...int64) (*invoic
 	inv, err := invoice.New(invoice.NewInput{
 		TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 		ID: cnInvoiceID, TenantID: scopeTenant, OrderID: orderID, Number: no,
+		Buyer:     invoice.Buyer{LeadID: "l1", Name: "City Medicos"},
 		LineItems: []quotation.LineItem{{ProductID: "p", SKU: "S", Description: "d", Quantity: 1, UnitMrpPaise: 10000, UnitSalePaise: 10000, GstRateBps: 1800, HSN: "30049099"}},
 		Totals:    quotation.Totals{SubtotalPaise: 10000, Tax: quotation.Tax{CGST: 900, SGST: 900}, GrandTotalPaise: 11800}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within,
 		IssuedAt: issued, Issuer: invoice.Issuer{MembershipID: scopeMe},
