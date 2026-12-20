@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -37,10 +38,13 @@ func TestE2E_Marketplace_BrowseNeverShowsWhoAnUnboughtLeadIs(t *testing.T) {
 		t.Helper()
 		return f.id.authedJSON(t, http.MethodGet, path, b.AccessToken, nil)
 	}
+	// ids and timestamps are random digits that can hold the pincode's hidden "057" by chance, so they are left out
+	chance := regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)`)
 	clean := func(what string, r httpResp) {
 		t.Helper()
+		body := strings.ToLower(chance.ReplaceAllString(string(r.body), ""))
 		for _, v := range raw {
-			if strings.Contains(strings.ToLower(string(r.body)), strings.ToLower(v)) {
+			if strings.Contains(body, strings.ToLower(v)) {
 				t.Errorf("%s answers %q: %s", what, v, r.body)
 			}
 		}
