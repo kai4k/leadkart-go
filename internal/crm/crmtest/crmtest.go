@@ -29,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
 
 // Lead is one crm.crm_leads fixture. The zero value of every optional field is
@@ -101,6 +102,69 @@ func InsertLead(ctx context.Context, q pgx.Tx, l Lead) error {
 		return err
 	}
 	return db.New(q).InsertCrmLead(ctx, params)
+}
+
+// MarkConverted moves a seeded lead to the converted stage through the shipped
+// queries' read-modify-write shape: GetCrmLeadByIDForUpdate takes the row lock,
+// UpdateCrmLead persists the state with the row's own assignment_version
+// carried across — the same shape the convert command produces.
+//
+// It exists because the create path cannot produce a converted lead:
+// [db.InsertCrmLeadParams] has no converted_at, conversion being a state change
+// the command owns. Copying the loaded row column for column keeps the fixture
+// honest — a column added to the table shows up here as a compile error rather
+// than as a silently dropped value.
+func MarkConverted(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenantID tenant.ID, leadID, convertedBy string) {
+	t.Helper()
+	id, err := pgconv.ParseUUID("lead id", leadID)
+	require.NoError(t, err)
+	by, err := optionalUUID(convertedBy)
+	require.NoError(t, err)
+	require.NoError(t, pg.NewTransactor(pool).WithinTxPgxTenant(ctx, tenantID.String(), func(ctx context.Context, q pgx.Tx) error {
+		queries := db.New(q)
+		row, err := queries.GetCrmLeadByIDForUpdate(ctx, id)
+		if err != nil {
+			return err
+		}
+		return queries.UpdateCrmLead(ctx, db.UpdateCrmLeadParams{
+			ID:                           row.ID,
+			Stage:                        crmlead.StageConverted.String(),
+			Temperature:                  row.Temperature,
+			AssigneeMembershipID:         row.AssigneeMembershipID,
+			AssignedAt:                   row.AssignedAt,
+			ConvertedAt:                  pgconv.PgRequiredTimestamp(time.Now()),
+			ConvertedByMembershipID:      by,
+			LostAt:                       row.LostAt,
+			LostByMembershipID:           row.LostByMembershipID,
+			LostReason:                   row.LostReason,
+			ExtraProfile:                 row.ExtraProfile,
+			ContactName:                  row.ContactName,
+			PhoneE164:                    row.PhoneE164,
+			City:                         row.City,
+			District:                     row.District,
+			StateCode:                    row.StateCode,
+			Pincode:                      row.Pincode,
+			BusinessType:                 row.BusinessType,
+			MedicineSystem:               row.MedicineSystem,
+			OrderValue:                   row.OrderValue,
+			BuyTimeline:                  row.BuyTimeline,
+			HasDrugLicence:               row.HasDrugLicence,
+			HasGst:                       row.HasGst,
+			GstVerified:                  row.GstVerified,
+			ProductRanges:                row.ProductRanges,
+			DosageForms:                  row.DosageForms,
+			AssignmentVersion:            row.AssignmentVersion,
+			ProfileUpdatedAt:             row.ProfileUpdatedAt,
+			ProfileUpdatedByMembershipID: row.ProfileUpdatedByMembershipID,
+			Gstin:                        row.Gstin,
+			AddressLine1:                 row.AddressLine1,
+			AddressLine2:                 row.AddressLine2,
+			DrugLicenceNumbers:           row.DrugLicenceNumbers,
+			ContactPerson:                row.ContactPerson,
+			PendingOwnerMobile:           row.PendingOwnerMobile,
+			PendingOwnerEmail:            row.PendingOwnerEmail,
+		})
+	}), "crmtest.MarkConverted(%s)", leadID)
 }
 
 // normalise fills the ids and the column defaults a fixture may leave blank.

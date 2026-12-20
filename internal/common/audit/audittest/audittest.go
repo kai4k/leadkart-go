@@ -1,5 +1,5 @@
-// arch-test:raw-sql-reason — reads the audit row the writer committed (its user, outcome, failure reason, payload): the stored
-//   row is the subject of the assertion, and no query handler exposes it.
+// arch-test:raw-sql-reason — reads the audit row the writer committed (its user, outcome, failure reason, payload), and counts
+//   the rows of one action matching a payload: the stored row is the subject of the assertion, and no query handler exposes it.
 
 // Package audittest holds typed read-side helpers for integration
 // tests that need to assert on the common.audit_log_entry
@@ -24,6 +24,9 @@
 package audittest
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -46,6 +49,35 @@ func CountByAction(t testing.TB, pool *pgxpool.Pool, action string) int64 {
 	`
 	if err := pool.QueryRow(t.Context(), q, action).Scan(&n); err != nil {
 		t.Fatalf("audittest.CountByAction(%q): %v", action, err)
+	}
+	return n
+}
+
+// CountByActionPayload returns the number of audit_log_entry rows for action
+// whose jsonb payload carries every supplied key with the supplied value — for
+// a command that writes one row per thing it moved, and whose rows are told
+// apart only by what the payload records. Unlike [CountByAction] it does not
+// filter on succeeded: the caller asks about a payload shape, not an outcome.
+//
+// Failure (query error) calls t.Fatalf — callers should treat the returned
+// count as authoritative.
+func CountByActionPayload(t testing.TB, pool *pgxpool.Pool, action string, payload map[string]string) int64 {
+	t.Helper()
+	keys := make([]string, 0, len(payload))
+	for k := range payload {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys) // one SQL text per payload shape, whatever the map's order
+	var b strings.Builder
+	args := []any{action}
+	b.WriteString("SELECT count(*) FROM common.audit_log_entry WHERE action = $1")
+	for _, k := range keys {
+		args = append(args, k, payload[k])
+		fmt.Fprintf(&b, " AND payload->>$%d = $%d", len(args)-1, len(args))
+	}
+	var n int64
+	if err := pool.QueryRow(t.Context(), b.String(), args...).Scan(&n); err != nil {
+		t.Fatalf("audittest.CountByActionPayload(%q, %v): %v", action, payload, err)
 	}
 	return n
 }

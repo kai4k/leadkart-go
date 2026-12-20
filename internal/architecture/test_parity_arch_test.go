@@ -254,7 +254,6 @@ var rawSQLInTestsAllowList = map[string]int{
 	"cmd/api/authority_attacks_adduser_e2e_test.go":  4,
 	"cmd/api/batch_fill_e2e_test.go":                 3,
 	"cmd/api/crm_follow_ups_e2e_test.go":             1,
-	"cmd/api/crm_handover_e2e_test.go":               1,
 	"cmd/api/crm_reschedule_e2e_test.go":             2,
 	"cmd/api/dispatch_gate_e2e_test.go":              1,
 	"cmd/api/dispatch_note_lead_e2e_test.go":         1,
@@ -292,9 +291,6 @@ var rawSQLInTestsAllowList = map[string]int{
 	// cmd/bootstrap
 	"cmd/bootstrap/seed_integration_test.go": 2,
 
-	// cmd/mfa-keys
-	"cmd/mfa-keys/reseal_integration_test.go": 2,
-
 	// cmd/mfa-reset
 	"cmd/mfa-reset/reset_integration_test.go": 1,
 
@@ -321,7 +317,6 @@ var rawSQLInTestsAllowList = map[string]int{
 	"internal/crm/adapters/lead_list_filters_integration_test.go":    1,
 	"internal/crm/adapters/lead_name_search_integration_test.go":     1,
 	"internal/crm/adapters/lead_notes_integration_test.go":           3,
-	"internal/crm/adapters/lead_owners_integration_test.go":          2,
 	"internal/crm/adapters/lead_pool_source_integration_test.go":     5,
 	"internal/crm/adapters/lead_projection_integration_test.go":      1,
 	"internal/crm/adapters/lead_sorts_integration_test.go":           1,
@@ -429,7 +424,7 @@ var rawSQLInTestsAllowList = map[string]int{
 	// introspection (catalog reads, DDL for the harness, session GUCs,
 	// advisory locks) or a fixture a generated query cannot write.
 	"cmd/bootstrap/seedtest/seedtest.go":                  15,
-	"internal/common/audit/audittest/audittest.go":        2,
+	"internal/common/audit/audittest/audittest.go":        3,
 	"internal/common/messaging/messagingtest/inbox.go":    1,
 	"internal/common/messaging/messagingtest/outbox.go":   7,
 	"internal/common/messaging/messagingtest/written.go":  2,

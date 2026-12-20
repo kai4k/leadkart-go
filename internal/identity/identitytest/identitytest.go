@@ -19,10 +19,60 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 )
+
+// Person is one identity.persons fixture. A blank ID, Email or name is filled
+// by [SeedPerson] with a generated value; there is no other required field, so
+// a caller that only needs "a person exists" writes [Person{}].
+type Person struct {
+	ID        string // persons.id
+	Email     string // persons.email, unique
+	FirstName string
+	LastName  string
+}
+
+// SeedPerson writes one identity.persons row and answers its id. It goes
+// through the shipped query the repository's create path uses
+// ([db.Queries.InsertPerson]), so a fixture cannot drift from the column list,
+// cannot miss a NOT NULL the schema grew later, and cannot seed a row the
+// application could not itself produce. Persons are global, not tenant-scoped:
+// no tenant transaction is needed, exactly as the sign-up path writes them.
+// Callers clean up with [github.com/leadkart/leadkart-go/internal/common/pgtest.GiveBack].
+func SeedPerson(t testing.TB, pool *pgxpool.Pool, p Person) string {
+	t.Helper()
+	if p.ID == "" {
+		p.ID = ids.NewV7().String()
+	}
+	if p.Email == "" {
+		p.Email = p.ID + "@identitytest.local"
+	}
+	if p.FirstName == "" {
+		p.FirstName = "Test"
+	}
+	if p.LastName == "" {
+		p.LastName = "Person"
+	}
+	id, err := pgconv.ParseUUID("person id", p.ID)
+	require.NoErrorf(t, err, "identitytest.SeedPerson: fixture id %q", p.ID)
+	require.NoErrorf(t, db.New(pool).InsertPerson(t.Context(), db.InsertPersonParams{
+		ID:        id,
+		Email:     p.Email,
+		FirstName: p.FirstName,
+		LastName:  p.LastName,
+		IsActive:  true,
+		CreatedAt: pgconv.PgRequiredTimestamp(time.Now()),
+		// NOT NULL with a CHECK that it is a JSON object: an empty map, not NULL.
+		CurrentSessions: []byte("{}"),
+	}), "identitytest.SeedPerson(%s)", p.Email)
+	return p.ID
+}
 
 // Session ensures the person has an open current session in tenantID (one per company: one
 // device per login, persons.current_sessions) and answers its id and the security stamp of the

@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — // plants a lead in the unassigned pool and a lead assigned to a leaver — states
-// the CRM routes refuse to write, and the handover queue only ever reads.
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
@@ -14,7 +12,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -24,13 +21,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
+	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmjobs "github.com/leadkart/leadkart-go/internal/crm/app/jobs"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -39,24 +37,30 @@ import (
 	tasksports "github.com/leadkart/leadkart-go/internal/tasks/ports"
 )
 
-// seedCrmLead inserts a lead with an optional assignee ("" = the unassigned pool) in a stage.
+// seedCrmLead seeds a lead with an optional assignee ("" = the unassigned pool) in a stage.
+// It goes through the shipped CRM queries rather than hand-written SQL: the create path
+// for a live lead, and, for "converted", the row-locked read-modify-write the convert
+// command itself performs — conversion is a state change, and the create path has no
+// converted_at. Both are states the CRM routes refuse to write and the handover queue
+// only ever reads.
 func (f e2eFixture) seedCrmLead(t *testing.T, tenantID, assignee, stage string) string {
 	t.Helper()
-	id := uuid.NewString()
-	var as any // NULL for the pool
-	if assignee != "" {
-		as = assignee
+	id := ids.NewV7().String()
+	converted := stage == crmlead.StageConverted.String()
+	lead := crmtest.Lead{
+		ID:       id,
+		TenantID: tenantID,
+		Name:     "Handover Lead",
+		Phone:    uniquePhone(),
+		Assignee: assignee,
+		Stage:    stage,
 	}
-	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at,
-                           converted_at, converted_by_membership_id)
-VALUES ($1, $2, $3, 'warm', 'Handover Lead', $5, $4::uuid, CASE WHEN $4::uuid IS NULL THEN NULL ELSE now() END, now(),
-        CASE WHEN $3 = 'converted' THEN now() END, CASE WHEN $3 = 'converted' THEN $4::uuid END)`, id, tenantID, stage, as, uniquePhone())
-		return err
-	})
-	if err != nil {
-		t.Fatalf("seed lead: %v", err)
+	if converted {
+		lead.Stage = "" // the convert step below lands it in converted
+	}
+	crmtest.SeedLeads(t.Context(), t, f.Pool, lead)
+	if converted {
+		crmtest.MarkConverted(t.Context(), t, f.Pool, tenant.ID(tenantID), id, assignee)
 	}
 	return id
 }

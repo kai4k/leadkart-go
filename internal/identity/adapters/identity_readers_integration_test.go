@@ -2,7 +2,8 @@
 
 // arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
-// arch-test:raw-sql-reason — the RLS write-refusal check must name another company in a raw INSERT, which no typed helper can express.
+// arch-test:raw-sql-reason — the RLS write-refusal check: naming another company in an INSERT is the subject of the
+// assertion, so the statement must reach the table itself rather than a helper that would refuse it first.
 //
 // SQL-CONTRACT COVERAGE (design 4.5): the members-with-roles read ranks each member by the roles the
 // SQL returns (the Owner 0, a level-0 non-owner 50, the lowest live level, an inactive role skipped,
