@@ -77,6 +77,9 @@ func Validate(cfg AppConfig) error {
 	if err := validateCursorKeys(cfg); err != nil {
 		return err
 	}
+	if err := validateCaptcha(cfg); err != nil {
+		return err
+	}
 	if err := validateMfa(cfg); err != nil {
 		return err
 	}
@@ -145,6 +148,28 @@ func validateMfa(cfg AppConfig) error {
 				return fmt.Errorf("config: Identity.MfaKeys holds the dev stack's committed key (id %q): refused outside %s and %s", k.ID, EnvDevelopment, EnvTest)
 			}
 		}
+	}
+	return nil
+}
+
+// validateCaptcha: the sign-in captcha is off or required; its key, wherever given, is a strong
+// secret of its own, and required needs it.
+func validateCaptcha(cfg AppConfig) error {
+	mode, key := cfg.Identity.SignInCaptcha, cfg.Identity.CaptchaKey
+	if mode != CaptchaOff && mode != CaptchaRequired {
+		return fmt.Errorf("config: Identity.SignInCaptcha must be %q or %q (got %q)", CaptchaOff, CaptchaRequired, mode)
+	}
+	if key == "" {
+		if mode == CaptchaRequired {
+			return ErrMissingCaptchaKey
+		}
+		return nil
+	}
+	if err := validateStrongSecret(key, "Identity.CaptchaKey"); err != nil {
+		return err
+	}
+	if sameSecret(key, []byte(key), cfg.JWT.SigningKey) || key == cfg.Identity.LockoutKey {
+		return errors.New("config: Identity.CaptchaKey must differ from JWT.SigningKey and Identity.LockoutKey")
 	}
 	return nil
 }
@@ -371,6 +396,7 @@ func validateHTTP(cfg AppConfig) error {
 		{"mfa", cfg.RateLimit.Mfa},
 		{"bulk_import", cfg.RateLimit.BulkImport},
 		{"shared_document", cfg.RateLimit.SharedDocument},
+		{"captcha_challenge", cfg.RateLimit.CaptchaChallenge},
 	} {
 		// !(>0) also rejects NaN; IsInf rejects +Inf (a limit that never limits).
 		if !(r.limit.PerMinute > 0) || math.IsInf(r.limit.PerMinute, 0) || r.limit.Burst < 1 || r.limit.Burst > maxRouteBurst {

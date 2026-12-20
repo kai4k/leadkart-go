@@ -27,6 +27,7 @@
 #   REDIS_PASSWORD                            — redis-cli AUTH
 #   JWT_KEY_ID, JWT_SIGNING_KEY               — JWT issuance (>=32 bytes)
 #   LEADKART_IDENTITY__LOCKOUT_KEY            — phantom-lockout HMAC key (openssl rand -base64 32)
+#   LEADKART_IDENTITY__CAPTCHA_KEY            — sign-in captcha HMAC key; only when SIGN_IN_CAPTCHA=required (off by default)
 #   LEADKART_IDENTITY__MFA_KEYS               — MFA keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_PAGINATION__CURSOR_KEYS          — list-cursor keyring, <id>:<openssl rand -base64 32>[,...], front key first
 #   LEADKART_HTTP__TRUSTED_PROXIES            — the BFF's address / dedicated subnet, or "none"
@@ -213,6 +214,9 @@ services:
       # SHARED_DOCUMENT counts per client: the one document read that needs no sign-in (ADR 0091).
       LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__BURST:-10}"
       LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE: "${LEADKART_RATE_LIMIT__SHARED_DOCUMENT__PER_MINUTE:-30}"
+      # CAPTCHA_CHALLENGE counts per client: the sign-in captcha challenge (ADR 0093).
+      LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__BURST: "${LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__BURST:-60}"
+      LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__PER_MINUTE: "${LEADKART_RATE_LIMIT__CAPTCHA_CHALLENGE__PER_MINUTE:-120}"
       LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL: "${LEADKART_IDENTITY__TEMPORARY_PASSWORD_TTL:-24h}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__BURST:-5}"
       LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE: "${LEADKART_RATE_LIMIT__CHANGE_PASSWORD__PER_MINUTE:-5}"
@@ -243,6 +247,10 @@ services:
       # optional (default): sign in with email and password; only a person who already holds an authenticator
       # is asked for a code. required: every staff member signs in with a second factor.
       LEADKART_IDENTITY__STAFF_MFA: "${LEADKART_IDENTITY__STAFF_MFA:-optional}"
+      # The sign-in captcha (ADR 0093): off or required. Keep off until the web sends the solution;
+      # required needs a key (openssl rand -base64 32).
+      LEADKART_IDENTITY__SIGN_IN_CAPTCHA: "${LEADKART_IDENTITY__SIGN_IN_CAPTCHA:-off}"
+      LEADKART_IDENTITY__CAPTCHA_KEY: "${LEADKART_IDENTITY__CAPTCHA_KEY:-}"
       # REQUIRED in production (config.Validate): the list-cursor keyring, <id>:<openssl rand -base64 32>,
       # comma separated, the front key first. It seals every list cursor; a rotation puts a new key in
       # front and keeps the old one until its cursors are stale.

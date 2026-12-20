@@ -49,8 +49,8 @@ func TestRouteRateLimits_KeysAreRegisteredRoutes(t *testing.T) {
 		}
 	}
 	limits := routeRateLimits(config.Defaults().RateLimit)
-	if len(limits) != 2 {
-		t.Fatalf("%d per-address route limits, want 2 (tenant registration, shared documents)", len(limits))
+	if len(limits) != 3 {
+		t.Fatalf("%d per-address route limits, want 3 (tenant registration, shared documents, captcha challenge)", len(limits))
 	}
 	for key, cfg := range limits {
 		if cfg.RatePerSecond <= 0 || cfg.Burst <= 0 {

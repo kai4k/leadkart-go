@@ -200,6 +200,7 @@ func TestLoad_HTTPAndRateLimitDefaults(t *testing.T) {
 		Mfa:                config.RouteLimit{PerMinute: 6, Burst: 10},
 		BulkImport:         config.RouteLimit{PerMinute: 30, Burst: 60},
 		SharedDocument:     config.RouteLimit{PerMinute: 30, Burst: 10},
+		CaptchaChallenge:   config.RouteLimit{PerMinute: 120, Burst: 60},
 	}
 	if cfg.RateLimit != want {
 		t.Fatalf("RateLimit defaults = %+v, want %+v", cfg.RateLimit, want)

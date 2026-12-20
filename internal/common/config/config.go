@@ -97,7 +97,22 @@ type IdentityConfig struct {
 	// the enrolled are asked for a code) or "required" (opt-in: every staff member signs in with a second
 	// factor, enrolling at sign-in if they have none).
 	StaffMfa string `koanf:"staff_mfa"`
+
+	// SignInCaptcha is "off" (the default in every environment until the web has the widget) or
+	// "required": every sign-in carries a solved proof-of-work captcha (ADR 0093).
+	SignInCaptcha string `koanf:"sign_in_captcha"`
+
+	// CaptchaKey signs the captcha challenges. At least 32 characters, its own secret; needed
+	// when SignInCaptcha is "required". With a key set the challenge route answers in either mode.
+	// Generate with `openssl rand -base64 32`.
+	CaptchaKey string `koanf:"captcha_key" secret:"strong"`
 }
+
+// Sign-in captcha modes ([IdentityConfig.SignInCaptcha]).
+const (
+	CaptchaOff      = "off"
+	CaptchaRequired = "required"
+)
 
 // Staff MFA modes ([IdentityConfig.StaffMfa]).
 const (
@@ -370,6 +385,10 @@ type RateLimitConfig struct {
 	// document read that needs no sign-in (ADR 0091).
 	SharedDocument RouteLimit `koanf:"shared_document"`
 
+	// CaptchaChallenge is the per-client budget of GET /api/v1/auth/login/challenges. A whole
+	// office signs in from one address, so the burst covers it.
+	CaptchaChallenge RouteLimit `koanf:"captcha_challenge"`
+
 	// ChangePassword is the per-PERSON budget of current-password checks on
 	// POST /api/v1/auth/change-password (a signed-in route, so keyed by the
 	// person, not the client address).
@@ -471,8 +490,9 @@ func Defaults() AppConfig {
 			Mfa:                RouteLimit{PerMinute: 6, Burst: 10},
 			BulkImport:         RouteLimit{PerMinute: 30, Burst: 60},
 			SharedDocument:     RouteLimit{PerMinute: 30, Burst: 10},
+			CaptchaChallenge:   RouteLimit{PerMinute: 120, Burst: 60},
 		},
-		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour, StaffMfa: StaffMfaOptional},
+		Identity: IdentityConfig{TemporaryPasswordTTL: 24 * time.Hour, StaffMfa: StaffMfaOptional, SignInCaptcha: CaptchaOff},
 		// 16 slots x ~19.5 MiB = ~312 MiB of live Argon2 memory (the Go collector needs
 		// headroom on top of it, which is why production sets GOMEMLIMIT, see
 		// docker/compose.prod.yml); at ~30-50 ms an operation that is ~300-500
@@ -585,6 +605,7 @@ func structToMap(cfg AppConfig) map[string]any {
 			"mfa":                  rl(cfg.RateLimit.Mfa),
 			"bulk_import":          rl(cfg.RateLimit.BulkImport),
 			"shared_document":      rl(cfg.RateLimit.SharedDocument),
+			"captcha_challenge":    rl(cfg.RateLimit.CaptchaChallenge),
 		},
 		"argon2": map[string]any{
 			"max_concurrent": cfg.Argon2.MaxConcurrent,
@@ -604,6 +625,7 @@ func structToMap(cfg AppConfig) map[string]any {
 		"identity": map[string]any{
 			"lockout_key": cfg.Identity.LockoutKey, "temporary_password_ttl": cfg.Identity.TemporaryPasswordTTL.String(),
 			"mfa_keys": cfg.Identity.MfaKeys, "staff_mfa": cfg.Identity.StaffMfa,
+			"sign_in_captcha": cfg.Identity.SignInCaptcha, "captcha_key": cfg.Identity.CaptchaKey,
 		},
 		"listen": map[string]any{
 			"api":          cfg.Listen.API,
@@ -654,6 +676,9 @@ var ErrMissingLockoutKey = errors.New("config: Identity.LockoutKey required in p
 
 // ErrMissingCursorKeys is returned in staging and production when Pagination.CursorKeys is empty.
 var ErrMissingCursorKeys = errors.New("config: Pagination.CursorKeys required in staging and production (set LEADKART_PAGINATION__CURSOR_KEYS to <id>:<openssl rand -base64 32>)")
+
+// ErrMissingCaptchaKey is returned when the sign-in captcha is required without its key.
+var ErrMissingCaptchaKey = errors.New("config: Identity.CaptchaKey required when Identity.SignInCaptcha is required (set LEADKART_IDENTITY__CAPTCHA_KEY to `openssl rand -base64 32`)")
 
 // ErrMissingMfaKeys is returned in production when Identity.MfaKeys is empty.
 var ErrMissingMfaKeys = errors.New("config: Identity.MfaKeys required in production (set LEADKART_IDENTITY__MFA_KEYS to <id>:<openssl rand -base64 32>)")

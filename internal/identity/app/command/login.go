@@ -33,6 +33,8 @@ type LoginCommand struct {
 	// DeviceToken is the one the browser holds, empty for none (see [DeviceToken]): a valid one for Email
 	// makes the attempt a known browser's.
 	DeviceToken DeviceToken
+	// Captcha is the widget's solved challenge, read only where the handler requires one (ADR 0093).
+	Captcha string
 }
 
 // LoginResult carries the issued tokens. The HTTP port wraps these in
@@ -123,6 +125,8 @@ type PhantomFailureCounter interface {
 // company choice when the person may sign in to several ([CompanyChoiceRequiredError]).
 // Per security.md "Login flow."
 type LoginHandler struct {
+	// captcha, when set, must be solved before anything else is done (nil: not required).
+	captcha    *SignInCaptcha
 	authRouter AuthRouter
 	logins     login.Repository
 	families   refreshtoken.Repository
@@ -321,6 +325,10 @@ func (h LoginHandler) opener() sessionOpener {
 // Argon2id verifies, N the logins tried, padding with the dummy hash: a person in more than
 // [signInVerifyFloor] company costs more, as ADR 0079's owner ruling of 2026-12-14 records.
 func (h LoginHandler) Handle(ctx context.Context, cmd LoginCommand) (LoginResult, error) {
+	// First, so a refusal reads nothing and says nothing about any account.
+	if err := h.checkCaptcha(ctx, cmd.Captcha); err != nil {
+		return LoginResult{}, err
+	}
 	v, err := h.resolveAndVerify(ctx, cmd)
 	if err != nil {
 		return LoginResult{}, err

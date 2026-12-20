@@ -19,6 +19,8 @@ var selfServiceRoutes = map[string]string{
 	"POST /api/v1/auth/login":   "public: credential exchange",
 	"POST /api/v1/auth/refresh": "public: refresh-token exchange",
 	"POST /api/v1/auth/logout":  "public: revokes the presented refresh family",
+	// Public: the sign-in captcha (ADR 0093).
+	"GET /api/v1/auth/login/challenges": "public: a sign-in captcha; no account is involved",
 	// Public: a shared document (ADR 0091); the share token in the path is the credential.
 	"GET /api/v1/shared-documents/{shareTokenId}": "public: the share token in the path is the credential",
 	// Public: the company choice (ADR 0079) — the signed company-choice token a right password

@@ -2048,6 +2048,7 @@ Generated from the identity module's `ports.AddRoutes`, then the import log's (`
 | Route | Who may call it | `X-Tenant-Id` (operators) |
 |---|---|---|
 | `POST /api/v1/auth/login` | public (no token) | n/a |
+| `GET /api/v1/auth/login/challenges` | public (no token) | n/a |
 | `POST /api/v1/auth/login/companies` | public (no token) | n/a |
 | `POST /api/v1/auth/login/company` | public (no token) | n/a |
 | `POST /api/v1/auth/login/mfa` | public (no token) | n/a |
@@ -2231,3 +2232,13 @@ New optional query params; keyset order (newest created first) and cursors are u
 - `GET /api/v1/purchase/job-work-challans?return_due=soon|overdue`: open challans only. `soon` = due (challan date + 365) after today, within 30 days; `overdue` = due today or earlier.
 
 All three combine with `supplier_id` (`job_worker_id`) and `q`. Every purchase list cursor (suppliers and their ledger, materials and their movements, orders, goods receipts, bills, payables, payments, credit applications, debit notes, job-work challans) is bound to the request's filters and search text: replayed under others it is `400 invalid_cursor`, so drop it on any filter or search change. A `return_due` cursor, and a payables cursor with a `bucket`, also expire when the day changes.
+
+## 5bw. Sign-in captcha (branch `feat/signin-captcha`; [ADR 0093](adr/0093-sign-in-captcha.md))
+
+Sign-in stays email and password, plus an ALTCHA proof of work that filters bots. It is `off` in every environment until the web ships the widget; with `off` nothing about sign-in changes and a `captcha` field is ignored.
+
+| Topic | Change | Status / code | What the BFF must do |
+|---|---|---|---|
+| `GET /auth/login/challenges` | New, public. Answers a signed ALTCHA (v2) challenge in the widget's own JSON, `{"parameters":{...},"signature":"..."}`, with `Cache-Control: no-store`. It is good for 5 minutes. Issued whenever a key is configured, `off` included. | 200; 404 `captcha_not_configured`; 429 `rate_limited` (per address, 120 a minute, burst 60) | Proxy it for the widget, sending `X-Forwarded-For` as on every call. Do not cache it. |
+| `POST /auth/login` | Optional `captcha`: the widget's payload as it submits it (base64 of `{"challenge":...,"solution":...}`, at most 4096 characters). With the setting `required` it is checked before the password or any account is looked at. | 422 `captcha_required` (none sent) or `captcha_invalid` (not ours, expired, wrong or already used), both with `errors.captcha: [<the same code>]` | Send the payload as `captcha`. A solved challenge works ONCE: after any login answer that is not 2xx (and after sign-out), fetch and solve a new one before retrying. |
+| Other sign-in steps | `POST /auth/login/companies`, `/auth/login/company`, `/auth/login/mfa` and `POST /auth/refresh` ask for no captcha. | none | Nothing. |
