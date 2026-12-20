@@ -320,6 +320,70 @@ func (q *Queries) LatestGoodsReceiptWithBatch(ctx context.Context, arg LatestGoo
 	return i, err
 }
 
+const listGoodsReceiptsByIDs = `-- name: ListGoodsReceiptsByIDs :many
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
+FROM   purchase.goods_receipts
+WHERE  id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListGoodsReceiptsByIDs(ctx context.Context, ids []pgtype.UUID) ([]PurchaseGoodsReceipt, error) {
+	rows, err := q.db.Query(ctx, listGoodsReceiptsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PurchaseGoodsReceipt
+	for rows.Next() {
+		var i PurchaseGoodsReceipt
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.NumberSeq,
+			&i.SupplierID,
+			&i.PurchaseOrderID,
+			&i.SupplierRef,
+			&i.ReceivedOn,
+			&i.Billing,
+			&i.Notes,
+			&i.Lines,
+			&i.Version,
+			&i.CreatedAt,
+			&i.CreatedByMembershipID,
+			&i.Status,
+			&i.FailureCode,
+			&i.FailureLineNo,
+			&i.FailureField,
+			&i.FailureFieldCode,
+			&i.FailedAt,
+			&i.RequestedAt,
+			&i.CancelReason,
+			&i.CancelRequestedAt,
+			&i.CancelRequestedByMembershipID,
+			&i.CancelAttemptID,
+			&i.CancelStep,
+			&i.CancelMaterialsOut,
+			&i.CancelFailureCode,
+			&i.CancelFailureBatchID,
+			&i.CancelFailureBatchNumber,
+			&i.CancelFailureShortQty,
+			&i.CancelledAt,
+			&i.ReleasedBillIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGoodsReceiptsOfOrder = `-- name: ListGoodsReceiptsOfOrder :many
 SELECT id, number_seq, supplier_ref, received_on, billing, created_at, status, failure_code, failed_at, requested_at
 FROM   purchase.goods_receipts

@@ -421,6 +421,30 @@ type BillChargeDto struct {
 	IGSTPaise   int64  `json:"igst_paise"`
 }
 
+// BillPreviewDto is what posting an unsaved bill would store: the money fields of [BillDto].
+type BillPreviewDto struct {
+	ITCEligible         bool            `json:"itc_eligible"`
+	SupplierState       string          `json:"supplier_state"`
+	CompanyState        string          `json:"company_state"`
+	Lines               []BillLineDto   `json:"lines"`
+	TaxablePaise        int64           `json:"taxable_paise"`
+	CGSTPaise           int64           `json:"cgst_paise"`
+	SGSTPaise           int64           `json:"sgst_paise"`
+	IGSTPaise           int64           `json:"igst_paise"`
+	RoundOffPaise       int64           `json:"round_off_paise"`
+	Charges             []BillChargeDto `json:"charges"`
+	DiscountPaise       int64           `json:"discount_paise"`
+	ChargesTaxablePaise int64           `json:"charges_taxable_paise"`
+	ChargesExemptPaise  int64           `json:"charges_exempt_paise"`
+	TCSPaise            int64           `json:"tcs_paise"`
+	TotalPaise          int64           `json:"total_paise"`
+	// ComputedTotalPaise is the total before round-off.
+	ComputedTotalPaise         int64 `json:"computed_total_paise"`
+	InvoiceTotalTolerancePaise int64 `json:"invoice_total_tolerance_paise"`
+	// InvoiceTotalWithinTolerance is absent without an invoice total; false is a bill posting would refuse.
+	InvoiceTotalWithinTolerance *bool `json:"invoice_total_within_tolerance,omitzero"`
+}
+
 // BillDto is the wire shape of a purchase bill.
 type BillDto struct {
 	ID            string        `json:"id"`

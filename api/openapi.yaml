@@ -13562,6 +13562,38 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /api/v1/purchase/bill-previews:
+    post:
+      tags: [purchase]
+      summary: Total an unsaved bill
+      description: |
+        Computes the totals and per-line amounts of a bill exactly as entering it would, and changes nothing:
+        no bill, no number, no receipt update, no event (the request is in the activity trail like every
+        write). Takes the body of `POST /api/v1/purchase/bills`; `invoice_no` and `bill_date` are not read.
+        A line without `grn_id`, `grn_line_no` or a `qty` of at least 1 is left out, as is a charge without
+        `kind` or `amount_paise` and an `other` charge without `label`; TCS counts only once a line is in.
+        With no complete line every amount of the lines is zero. `lines` come back in the order the bill
+        would store them (by receipt). An invoice total outside the tolerance is reported, not refused.
+        Not judged here: over-billing, a duplicate supplier invoice, the rate variance review.
+        Gate `purchase.bills.manage`.
+      parameters:
+        - { $ref: '#/components/parameters/XCommandId' }
+        - $ref: '#/components/parameters/XTenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseBillPreviewRequest' }
+      responses:
+        '200': { description: The amounts the bill would store, content: { application/json: { schema: { $ref: '#/components/schemas/PurchaseBillPreview' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/TenantScopeReadOnly' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: "`receipt_not_received`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: "As entering the bill: `invalid_bill`, `validation_failed` (`tcs_too_high`, `errors.<field>: [invalid_id]`), `invalid_goods_receipt`, `supplier_inactive`, `supplier_mismatch`, `missing_field`", content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /api/v1/purchase/bills/{billId}:
     get:
       tags: [purchase]
@@ -22344,6 +22376,65 @@ components:
         cgst_paise: { type: integer, format: int64 }
         sgst_paise: { type: integer, format: int64 }
         igst_paise: { type: integer, format: int64 }
+
+    PurchaseBillPreviewRequest:
+      type: object
+      description: "PurchaseBillRequest, half filled: only `supplier_id` is needed"
+      required: [supplier_id]
+      properties:
+        supplier_id: { type: string, format: uuid }
+        invoice_no: { type: string, description: Not read }
+        bill_date: { type: string, description: Not read }
+        itc_eligible: { type: boolean, default: true }
+        invoice_total_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: "The supplier's printed total; with it, `round_off_paise` and `invoice_total_within_tolerance` are worked out" }
+        lines:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            properties:
+              grn_id: { type: string }
+              grn_line_no: { type: integer }
+              qty: { type: integer, format: int64 }
+              rate_paise: { type: [integer, 'null'], format: int64, minimum: 0, description: Absent takes the receipt's rate }
+              trade_discount_bps: { type: integer, minimum: 0, maximum: 10000 }
+              scheme_discount_paise: { type: integer, format: int64, minimum: 0 }
+              cash_discount_bps: { type: integer, minimum: 0, maximum: 10000 }
+        charges:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: ['', freight, packing, insurance, other] }
+              label: { type: string, maxLength: 60 }
+              amount_paise: { type: integer, format: int64, minimum: 0 }
+              gst_rate_bps: { type: [integer, 'null'] }
+        tcs_paise: { type: integer, format: int64, minimum: 0, default: 0 }
+
+    PurchaseBillPreview:
+      type: object
+      description: The amounts as `PurchaseBill` would hold them
+      required: [itc_eligible, supplier_state, company_state, lines, taxable_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, charges, discount_paise, charges_taxable_paise, charges_exempt_paise, tcs_paise, total_paise, computed_total_paise, invoice_total_tolerance_paise]
+      properties:
+        itc_eligible: { type: boolean }
+        supplier_state: { type: string }
+        company_state: { type: string }
+        lines: { type: array, items: { $ref: '#/components/schemas/PurchaseBillLine' } }
+        taxable_paise: { type: integer, format: int64 }
+        cgst_paise: { type: integer, format: int64 }
+        sgst_paise: { type: integer, format: int64 }
+        igst_paise: { type: integer, format: int64 }
+        round_off_paise: { type: integer, format: int64, description: "Invoice total less computed total; 0 without an invoice total or outside the tolerance" }
+        charges: { type: array, items: { $ref: '#/components/schemas/PurchaseBillCharge' } }
+        discount_paise: { type: integer, format: int64 }
+        charges_taxable_paise: { type: integer, format: int64, description: Already inside taxable_paise }
+        charges_exempt_paise: { type: integer, format: int64 }
+        tcs_paise: { type: integer, format: int64 }
+        total_paise: { type: integer, format: int64, description: "The invoice total when it is within the tolerance, otherwise computed_total_paise" }
+        computed_total_paise: { type: integer, format: int64, description: The total before round-off }
+        invoice_total_tolerance_paise: { type: integer, format: int64 }
+        invoice_total_within_tolerance: { type: boolean, description: "Absent without an invoice total; false is a bill that entering would refuse (422 `invoice_total_mismatch`)" }
 
     PurchaseBill:
       type: object

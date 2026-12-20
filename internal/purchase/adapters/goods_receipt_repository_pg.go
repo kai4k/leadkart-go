@@ -222,6 +222,34 @@ func (r *GoodsReceiptRepository) GetByID(ctx context.Context, tenantID tenant.ID
 	return out, err
 }
 
+// GetByIDs returns those of the receipts that exist, in one query.
+func (r *GoodsReceiptRepository) GetByIDs(ctx context.Context, tenantID tenant.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
+	var out []*goodsreceipt.GoodsReceipt
+	err := runInTx(ctx, r.tx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		uids := make([]pgtype.UUID, 0, len(ids))
+		for _, id := range ids {
+			uid, err := parseID("goods receipt id", id.String())
+			if err != nil {
+				return err
+			}
+			uids = append(uids, pgconv.PgUUID(uid))
+		}
+		rows, err := r.q.WithTx(tx).ListGoodsReceiptsByIDs(ctx, uids)
+		if err != nil {
+			return fmt.Errorf("goods receipt repo: by ids: %w", err)
+		}
+		for _, row := range rows {
+			g, err := rowToGoodsReceipt(db.PurchaseGoodsReceipt(row))
+			if err != nil {
+				return err
+			}
+			out = append(out, g)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // UpdateByID row-locks the receipt, runs mutator and persists the billing progress and the saga state with its events.
 func (r *GoodsReceiptRepository) UpdateByID(ctx context.Context, tenantID tenant.ID, id goodsreceipt.ID, mutator func(*goodsreceipt.GoodsReceipt) (bool, error)) error {
 	uid, err := parseID("goods receipt id", id.String())

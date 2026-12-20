@@ -17,6 +17,16 @@ SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, 
 FROM   purchase.goods_receipts
 WHERE  id = $1;
 
+-- name: ListGoodsReceiptsByIDs :many
+SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
+       version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,
+       failure_field_code, failed_at, requested_at,
+       cancel_reason, cancel_requested_at, cancel_requested_by_membership_id, cancel_attempt_id, cancel_step,
+       cancel_materials_out, cancel_failure_code, cancel_failure_batch_id, cancel_failure_batch_number,
+       cancel_failure_short_qty, cancelled_at, released_bill_ids
+FROM   purchase.goods_receipts
+WHERE  id = ANY(@ids::uuid[]);
+
 -- name: GetGoodsReceiptByIDForUpdate :one
 SELECT id, tenant_id, number_seq, supplier_id, purchase_order_id, supplier_ref, received_on, billing, notes, lines,
        version, created_at, created_by_membership_id, status, failure_code, failure_line_no, failure_field,

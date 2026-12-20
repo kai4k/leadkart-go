@@ -6,6 +6,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/completeness"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
@@ -170,17 +171,7 @@ func receiptFailure(s goodsreceipt.Status, f goodsreceipt.Failure, at time.Time)
 
 func billDto(v query.BillView) BillDto {
 	b := v.Bill
-	lines := make([]BillLineDto, 0, len(b.Lines()))
-	for _, l := range b.Lines() {
-		lines = append(lines, BillLineDto{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description, HSN: l.HSN,
-			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise,
-			GrossPaise: l.GrossPaise, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: l.DiscountPaise})
-	}
-	charges := make([]BillChargeDto, 0, len(b.Charges()))
-	for _, c := range b.Charges() {
-		charges = append(charges, BillChargeDto{Kind: string(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps,
-			CGSTPaise: c.Tax.CGST, SGSTPaise: c.Tax.SGST, IGSTPaise: c.Tax.IGST})
-	}
+	lines, charges := billLineDtos(b.Lines()), billChargeDtos(b.Charges())
 	t := b.Tax()
 	out := BillDto{ID: b.ID().String(), Number: number(docnumber.KindBill, b.NumberSeq()), SupplierID: b.SupplierID(), SupplierName: v.SupplierName,
 		InvoiceNo: b.InvoiceNo(), FiscalYear: b.FiscalYear(), BillDate: day(b.BillDate()), DueOn: day(b.DueOn()), Review: string(b.Review()),
@@ -385,3 +376,32 @@ func summaryDto(s query.Summary) SummaryDto {
 
 // errDate is the 400 detail of a malformed date field.
 func errDate(field string) string { return field + " must be a date as YYYY-MM-DD" }
+
+func billLineDtos(in []bill.Line) []BillLineDto {
+	lines := make([]BillLineDto, 0, len(in))
+	for _, l := range in {
+		lines = append(lines, BillLineDto{GRNID: l.GRNID, GRNLineNo: l.GRNLineNo, Kind: l.Kind, ItemID: l.ItemID, Description: l.Description, HSN: l.HSN,
+			GSTRateBps: l.GSTRateBps, Qty: l.Qty, RatePaise: l.RatePaise, TaxablePaise: l.TaxablePaise, CGSTPaise: l.CGSTPaise, SGSTPaise: l.SGSTPaise, IGSTPaise: l.IGSTPaise,
+			GrossPaise: l.GrossPaise, TradeDiscountBps: l.TradeDiscountBps, SchemeDiscountPaise: l.SchemeDiscountPaise, CashDiscountBps: l.CashDiscountBps, DiscountPaise: l.DiscountPaise})
+	}
+	return lines
+}
+
+func billChargeDtos(in []bill.Charge) []BillChargeDto {
+	charges := make([]BillChargeDto, 0, len(in))
+	for _, c := range in {
+		charges = append(charges, BillChargeDto{Kind: string(c.Kind), Label: c.Label, AmountPaise: c.AmountPaise, GSTRateBps: c.GSTRateBps,
+			CGSTPaise: c.Tax.CGST, SGSTPaise: c.Tax.SGST, IGSTPaise: c.Tax.IGST})
+	}
+	return charges
+}
+
+func billPreviewDto(r command.PreviewBillResult) BillPreviewDto {
+	a := r.Amounts
+	return BillPreviewDto{ITCEligible: r.ITCEligible, SupplierState: r.SupplierState, CompanyState: r.CompanyState,
+		Lines: billLineDtos(a.Lines), Charges: billChargeDtos(a.Charges), TaxablePaise: a.TaxablePaise,
+		CGSTPaise: a.Tax.CGST, SGSTPaise: a.Tax.SGST, IGSTPaise: a.Tax.IGST, DiscountPaise: a.DiscountPaise,
+		ChargesTaxablePaise: a.ChargesTaxablePaise, ChargesExemptPaise: a.ChargesExemptPaise, TCSPaise: a.TCSPaise,
+		RoundOffPaise: r.RoundOffPaise, TotalPaise: r.TotalPaise, ComputedTotalPaise: a.ComputedTotalPaise,
+		InvoiceTotalTolerancePaise: r.TolerancePaise, InvoiceTotalWithinTolerance: r.WithinTolerance}
+}

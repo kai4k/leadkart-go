@@ -98,3 +98,19 @@ func TestGoodsReceiptRepository_CancelledReleasesKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, repo.Add(t.Context(), again))
 }
+
+// GetByIDs reads several receipts in one round trip; an id with no receipt is left out.
+func TestGoodsReceiptRepository_GetByIDs(t *testing.T) {
+	b := newOpeningBooks(t)
+	repo := adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx)
+	first, second := b.received(repo, 1, "DC-1").ID(), b.received(repo, 2, "DC-2").ID()
+
+	got, err := repo.GetByIDs(t.Context(), b.tid, []goodsreceipt.ID{first, second, goodsreceipt.ID(ids.NewV7().String())})
+	require.NoError(t, err)
+
+	found := make([]goodsreceipt.ID, 0, len(got))
+	for _, g := range got {
+		found = append(found, g.ID())
+	}
+	require.ElementsMatch(t, []goodsreceipt.ID{first, second}, found)
+}
