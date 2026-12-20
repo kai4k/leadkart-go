@@ -1,18 +1,54 @@
 package command_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/goodsreceipt"
+	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 )
 
 func (w *world) previewHandler(companyState string) command.PreviewBillHandler {
 	return command.NewPreviewBillHandler(w.uow, w.receipts, w.suppliers, fakeCompany{state: companyState}, w.limits)
+}
+
+// onlyReceiptReads and onlySupplierReads are the two repositories with their one read each: any other
+// method falls to the nil embedded interface and panics. The audit exemption of the route
+// (authn.UnauditedReadOnlyRoutes, ADR 0087 amendment) rests on this.
+type onlyReceiptReads struct {
+	goodsreceipt.Repository
+	reads goodsreceipt.Repository
+}
+
+func (r onlyReceiptReads) GetByIDs(ctx context.Context, tid tenant.ID, ids []goodsreceipt.ID) ([]*goodsreceipt.GoodsReceipt, error) {
+	return r.reads.GetByIDs(ctx, tid, ids)
+}
+
+type onlySupplierReads struct {
+	supplier.Repository
+	reads supplier.Repository
+}
+
+func (r onlySupplierReads) GetByID(ctx context.Context, tid tenant.ID, id supplier.ID) (*supplier.Supplier, error) {
+	return r.reads.GetByID(ctx, tid, id)
+}
+
+// The route is not audited because it only reads: a full draft is totalled over repositories that can
+// do nothing else, and the handler holds no outbox, publisher or number sequence.
+func TestPreviewBillHandler_UsesOnlyRepositoryReads(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	sup, grn := w.received()
+	h := command.NewPreviewBillHandler(w.uow, onlyReceiptReads{reads: w.receipts}, onlySupplierReads{reads: w.suppliers},
+		fakeCompany{state: "29"}, w.limits)
+	_, err := h.Handle(t.Context(), previewOf(w.billCmd(sup, grn, 7, 0)))
+	require.NoError(t, err)
 }
 
 func previewOf(c command.PostBillCommand) command.PreviewBillCommand {

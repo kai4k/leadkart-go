@@ -175,6 +175,7 @@ func (w preRouteWorld) handler() http.Handler {
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
+	mux.Handle("POST /api/v1/purchase/bill-previews", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	limiter := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Header.Get("X-Test-Refuse") {
