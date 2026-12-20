@@ -14,6 +14,10 @@ CREATE INDEX idx_orders_invoices_number_seq
     ON orders.invoices (tenant_id, number_seq);
 
 -- +goose Down
+SET LOCAL lock_timeout = '5s';
+-- The table lock comes first: the guard then sees every invoice committed before the lock was granted, and none can be
+-- issued before the columns are dropped.
+LOCK TABLE orders.invoices IN ACCESS EXCLUSIVE MODE;
 -- +goose StatementBegin
 -- A rollback never destroys business records (ADR 0071): dropping the snapshot would lose who each invoice billed, so
 -- it refuses while an invoice exists. is_platform lets the check see every company's rows under FORCE RLS.
@@ -27,7 +31,6 @@ BEGIN
 END
 $guard$;
 -- +goose StatementEnd
-SET LOCAL lock_timeout = '5s';
 DROP INDEX IF EXISTS orders.idx_orders_invoices_number_seq;
 DROP INDEX IF EXISTS orders.idx_orders_invoices_customer_issued;
 ALTER TABLE orders.invoices

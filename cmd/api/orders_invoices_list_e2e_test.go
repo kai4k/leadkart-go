@@ -1,20 +1,26 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — test bounded by the go test binary timeout.
+// arch-test:raw-sql-justified — the customer is assigned by a direct update: the list reads scope from the assignee.
 
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -257,6 +263,90 @@ func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
 	for _, got := range []ordersports.InvoiceDto{byOrder, read("/api/v1/orders/invoices/" + byOrder.ID)} {
 		if got.CustomerLeadID != leadID || got.Buyer != (ordersports.InvoiceBuyerDto{Name: billedName, GSTIN: billedGSTIN}) {
 			t.Errorf("billed %s %+v, want lead %s as it was at issue", got.CustomerLeadID, got.Buyer, leadID)
+		}
+	}
+}
+
+// The cancelled filter reads its own statement: a page at a time it repeats and skips nothing, and it holds to the
+// caller's lead scope, own or team.
+func TestE2E_InvoicesListCancelledPagesAndScope(t *testing.T) {
+	f := newE2EFixtureAt(t, time.Now)
+	owner := f.registerAndLogin(t, "invcancel")
+	member := func(prefix, roleName string) createdMember {
+		t.Helper()
+		m := f.createMember(t, owner, prefix)
+		f.assignRole(t, owner.AccessToken, m.membershipID, f.roleIDByName(t, owner.AccessToken, roleName))
+		return m
+	}
+	lead := member("lead", role.SystemRoles.Tenant.TeamLead)
+	rep := member("rep", role.SystemRoles.Tenant.SalesExecutive)
+	peer := member("peer", role.SystemRoles.Tenant.SalesExecutive)
+	f.setManager(t, owner.AccessToken, rep.membershipID, lead.membershipID)
+
+	// Oldest first. The peer's sits between the team's, so a team page has a row to leave out on the way.
+	holders := []string{rep.membershipID, peer.membershipID, lead.membershipID, rep.membershipID}
+	ids := make([]string, len(holders))
+	for i, holder := range holders {
+		orderPath := ordersInvoicedOrder(t, f, owner.AccessToken)
+		r := f.authedJSON(t, http.MethodGet, orderPath+"/invoice", owner.AccessToken, nil)
+		var inv ordersports.InvoiceDto
+		if r.status != http.StatusOK || json.Unmarshal(r.body, &inv) != nil || inv.ID == "" {
+			t.Fatalf("read the invoice: %d %s", r.status, r.body)
+		}
+		ids[i] = inv.ID
+		if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", owner.AccessToken,
+			ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
+			t.Fatalf("cancel: %d %s", r.status, r.body)
+		}
+		if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $2::uuid, assigned_at = now() WHERE id = $1::uuid`,
+				inv.CustomerLeadID, holder)
+			return err
+		}); err != nil {
+			t.Fatalf("assign the customer: %v", err)
+		}
+	}
+
+	walk := func(tok, dir string, size int) []string {
+		t.Helper()
+		qs := "?status=cancelled&sort=issued_at:" + dir + "&page_size=" + strconv.Itoa(size)
+		var got []string
+		cursor := ""
+		for range len(ids) + 1 {
+			r := f.authedJSON(t, http.MethodGet, "/api/v1/orders/invoices"+qs+cursor, tok, nil)
+			var page ordersports.ListInvoicesResponse
+			if r.status != http.StatusOK || json.Unmarshal(r.body, &page) != nil {
+				t.Fatalf("list %s: %d %s", qs, r.status, r.body)
+			}
+			for _, row := range page.Items {
+				got = append(got, row.ID)
+			}
+			if !page.HasMore {
+				return got
+			}
+			cursor = "&cursor=" + url.QueryEscape(page.NextCursor)
+		}
+		t.Fatalf("list %s never ends: %v", qs, got)
+		return nil
+	}
+	waitFor(t, "every cancellation note is written", func() bool { return len(walk(owner.AccessToken, "desc", 50)) == len(ids) })
+
+	for _, c := range []struct {
+		who, tok string
+		want     []string // oldest first
+	}{
+		{"all", owner.AccessToken, ids},
+		{"team", f.loginToken(t, lead.email, lead.password), []string{ids[0], ids[2], ids[3]}},
+		{"own", f.loginToken(t, rep.email, rep.password), []string{ids[0], ids[3]}},
+	} {
+		newestFirst := slices.Clone(c.want)
+		slices.Reverse(newestFirst)
+		for dir, want := range map[string][]string{"asc": c.want, "desc": newestFirst} {
+			for _, size := range []int{1, 2} {
+				if got := walk(c.tok, dir, size); !slices.Equal(got, want) {
+					t.Errorf("%s scope, %s, %d a page: %v, want %v", c.who, dir, size, got, want)
+				}
+			}
 		}
 	}
 }
