@@ -4,6 +4,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/gststate"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 )
 
 // ListSpecs are the crm module's lists in the one list-key namespace (ADR 0089, list sort and
@@ -57,6 +58,7 @@ var leadsList = &listquery.ListSpec{
 		"medicine_system", "product_range", "dosage_form", "name", "phone", "gstin",
 		"created_from", "created_to", "converted_from", "converted_to", "last_contacted_from", "last_contacted_to",
 		"not_contacted_since", "follow_up", "has_phone", "has_gst", "has_drug_licence", "owner", "team",
+		"missing", "handover",
 	},
 	PageKeys: []string{"owner", "team"},
 	URLValues: map[string]listquery.Param{
@@ -78,6 +80,8 @@ var leadsList = &listquery.ListSpec{
 		"has_phone":           listquery.Bool(),
 		"has_gst":             listquery.Bool(),
 		"has_drug_licence":    listquery.Bool(),
+		"missing":             listquery.Enum(crmlead.GapFields()...),
+		"handover":            listquery.ID(), // one handover or bulk call, never a member
 	},
 }
 

@@ -17,6 +17,10 @@ func ListSpecs() []*listquery.ListSpec {
 	return []*listquery.ListSpec{receiptsSpec, quotationsSpec, ordersSpec, chequesSpec, depositSlipsSpec, approvalsSpec, receivablesSpec, customersSpec}
 }
 
+// savedPaise is an amount a saved view may store: below every 10-digit mobile number (they start at 6),
+// so no phone number fits.
+var savedPaise = listquery.Number(0, 5_999_999_999)
+
 // receivableSorts are the Due list's sorts; the first is the default.
 var receivableSorts = []listquery.SortOption{
 	{Sort: listquery.Sort{Key: query.ReceivableSortDue, Dir: listquery.Asc}, Kind: pagination.ValueTime},
@@ -37,6 +41,16 @@ var receivablesSpec = &listquery.ListSpec{
 		"cheque_in_hand", "customer", "number", "customer_lead_id",
 	},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"status":          listquery.Enum("not_due", "due_soon", "due_today", "overdue"),
+		"bucket":          listquery.Enum("not_due", "1-30", "31-60", "61-90", "90+"),
+		"missing":         listquery.Enum("bill_number"),
+		"issued_from":     listquery.Date(),
+		"issued_to":       listquery.Date(),
+		"outstanding_min": savedPaise,
+		"outstanding_max": savedPaise,
+		"cheque_in_hand":  listquery.Bool(),
+	},
 }
 
 // receiptsSpec is GET /orders/receipts (AC3b part 3): the receipt's date (received_on, its default, newest first) and its
@@ -84,6 +98,14 @@ var quotationsSpec = &listquery.ListSpec{
 		"customer_lead_id", "placed_from", "placed_to",
 	},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"status":         listquery.Enum("draft", "approved", "rejected"),
+		"needs_approval": listquery.Bool(),
+		"amount_min":     savedPaise,
+		"amount_max":     savedPaise,
+		"placed_from":    listquery.Date(),
+		"placed_to":      listquery.Date(),
+	},
 }
 
 // ordersSpec is GET /orders/orders (ADR 0089): the quotation list's sorts and member, amount, customer and number
@@ -97,6 +119,17 @@ var ordersSpec = &listquery.ListSpec{
 		"customer_lead_id", "placed_from", "placed_to",
 	},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"status": listquery.Enum("quotation_draft", "quotation_approved", "token_paid", "confirmed", "packed", "invoiced",
+			"dispatching", "dispatched", "delivered", "complete", "cancelled"),
+		"stock":       listquery.Enum("short"),
+		"invoiced":    listquery.Bool(),
+		"dispatched":  listquery.Bool(),
+		"amount_min":  savedPaise,
+		"amount_max":  savedPaise,
+		"placed_from": listquery.Date(),
+		"placed_to":   listquery.Date(),
+	},
 }
 
 var (
@@ -122,6 +155,12 @@ var chequesSpec = &listquery.ListSpec{
 		query.ChequeViewReturned: historySorts, query.ChequeViewSettled: historySorts,
 	},
 	Filters: []string{"cheque_from", "cheque_to", "amount_min", "amount_max", "bank", "number", "customer", "customer_lead_id"},
+	URLValues: map[string]listquery.Param{
+		"cheque_from": listquery.Date(),
+		"cheque_to":   listquery.Date(),
+		"amount_min":  savedPaise,
+		"amount_max":  savedPaise,
+	},
 }
 
 // depositSlipsSpec is GET /orders/deposit-slips (ADR 0089): filtered by bank account, state, the day the slip was made and
@@ -131,6 +170,12 @@ var depositSlipsSpec = &listquery.ListSpec{
 	Route:   "GET /api/v1/orders/deposit-slips",
 	Sorts:   []listquery.SortOption{{Sort: query.DepositSlipSort, Kind: pagination.ValueTime}},
 	Filters: []string{"bank_account", "state", "date_from", "date_to", "number"},
+	URLValues: map[string]listquery.Param{
+		"bank_account": listquery.ID(), // one of the company's own accounts
+		"state":        listquery.Enum("draft", "deposited"),
+		"date_from":    listquery.Date(),
+		"date_to":      listquery.Date(),
+	},
 }
 
 // customersSpec is GET /orders/customer-accounts (ADR 0089): one order (oldest open due date first), filtered by hold,
@@ -141,6 +186,11 @@ var customersSpec = &listquery.ListSpec{
 	Sorts:    []listquery.SortOption{{Sort: query.CustomerAccountSort, Kind: pagination.ValueTime}},
 	Filters:  []string{"hold", "over_limit", "has_overdue", "owner", "team", "customer", "phone", "gstin"},
 	PageKeys: []string{"owner", "team"},
+	URLValues: map[string]listquery.Param{
+		"hold":        listquery.Enum("auto", "on", "off"),
+		"over_limit":  listquery.Bool(),
+		"has_overdue": listquery.Bool(),
+	},
 }
 
 // approvalsSpec is GET /orders/approvals (ADR 0089), both boxes: oldest first by default, filtered by who asked and the
@@ -154,4 +204,8 @@ var approvalsSpec = &listquery.ListSpec{
 	},
 	Filters:  []string{"requester", "created_from", "created_to"},
 	PageKeys: []string{"requester"},
+	URLValues: map[string]listquery.Param{
+		"created_from": listquery.Date(),
+		"created_to":   listquery.Date(),
+	},
 }
