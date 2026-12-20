@@ -79,7 +79,7 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 // Fix wave 2 F6: the migration takes its table lock before it counts the retired rows, so a row written while it
 // waits for the lock is counted: the refusal that names the cause is the only one. (Counting first would pass, wait,
 // and end on the bare constraint error of the ADD.)
-// arch-test:parallel-safe — own testcontainer (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
+// arch-test:parallel-safe — own database (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 	t.Parallel()
 	dsn := startPostgres(t)
@@ -116,7 +116,7 @@ func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 			t.Fatalf("the migration ended before the writer committed: %v", err)
 		case <-time.After(50 * time.Millisecond):
 		}
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'tasks.work_items'::regclass)`).Scan(&waiting); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND NOT granted AND relation = 'tasks.work_items'::regclass)`).Scan(&waiting); err != nil {
 			t.Fatalf("read the locks: %v", err)
 		}
 	}

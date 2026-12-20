@@ -529,7 +529,7 @@ func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testin
 	waitFor(t, "the invoice waits on the order lock", func() bool {
 		var n int
 		inCompany(func(tx pgx.Tx) error {
-			return tx.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'`).Scan(&n)
+			return tx.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n)
 		})
 		return n > 0
 	})

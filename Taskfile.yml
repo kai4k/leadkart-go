@@ -30,6 +30,11 @@ vars:
   MIGRATIONS_DIR: migrations
   # Compose path used for dev stack tasks
   COMPOSE_FILE: docker/compose.yml
+  # The permanent server for local DB tests (test-only credentials, written in that compose file).
+  # CI calls the ci:test* targets, which leave LK_TEST_DATABASE_URL unset: the harness then starts
+  # its own testcontainer.
+  TESTDB_COMPOSE_FILE: docker/compose.testdb.yml
+  TEST_DATABASE_URL: '{{.LK_TEST_DATABASE_URL | default "postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable"}}'
   # Architecture-test package list — SINGLE SOURCE OF TRUTH consumed by
   # both `test:arch` (local) and `ci:test:arch` (CI JUnit-flavored). CI
   # workflow MUST NOT re-encode this list; it MUST invoke the task.
@@ -110,7 +115,9 @@ tasks:
       - go test -shuffle=on -run "^Test(Arch|Meta)_" {{.ARCH_TEST_PACKAGES}}
 
   test:int:
-    desc: Integration tests (testcontainers Postgres; requires Docker)
+    desc: Integration tests on the permanent test server (docker/compose.testdb.yml; requires Docker)
+    env:
+      LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
     # -p 1 serializes package execution so only ONE Postgres testcontainer
     # starts at a time. Each package already shares a single container; the
     # default per-package parallelism (~GOMAXPROCS) starts that many
@@ -118,6 +125,7 @@ tasks:
     # → spurious fast setup failures. Serial startup is deterministic.
     cmds:
       - task: test:prune
+      - task: testdb:up
       - go test -shuffle=on -tags=integration -timeout=15m -p 1 -coverprofile={{.COVER_INT_OUT}} ./...
 
   # ---- CI-flavored variants — wrap the above in gotestsum + JUnit XML.
@@ -175,9 +183,23 @@ tasks:
       - go vet -tags=integration ./...
 
   test:int:bootstrap:
-    desc: 'Run the bootstrap seed integration tests (one Postgres testcontainer, ~20s, requires Docker). The seed SQL runs against the real migrated schema, so an index migration that breaks its ON CONFLICT target fails here and not only in CI (82230ad).'
+    desc: 'Run the bootstrap seed integration tests (on the permanent test server, requires Docker). The seed SQL runs against the real migrated schema, so an index migration that breaks its ON CONFLICT target fails here and not only in CI (82230ad).'
+    env:
+      LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
     cmds:
+      - task: testdb:up
       - go test -count=1 -tags=integration -timeout=10m -p 1 ./cmd/bootstrap/...
+
+  testdb:up:
+    desc: 'Start the permanent Postgres test server (lk-testdb, 127.0.0.1:5433) and wait until it is healthy. It stays up between runs; integration tests use it when LK_TEST_DATABASE_URL points at it.'
+    cmds:
+      - docker compose -f {{.TESTDB_COMPOSE_FILE}} up -d --wait
+
+  testdb:reset:
+    desc: 'Wipe the permanent Postgres test server (templates and clones) and start it empty. Not while a test run is using it.'
+    cmds:
+      - docker compose -f {{.TESTDB_COMPOSE_FILE}} down -v
+      - task: testdb:up
 
   test:prune:
     desc: 'Remove STOPPED testcontainers containers (label org.testcontainers=true) left by an integration run whose process died while Docker went down, so neither TestMain nor the Ryuk reaper removed them. Never touches a running container (a live test run is safe) or the compose stack (unlabelled).'

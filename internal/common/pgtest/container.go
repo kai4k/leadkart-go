@@ -7,8 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,12 +63,12 @@ type Config struct {
 	PreserveTables []string
 }
 
-// Container wraps the shared postgres container + the app-role pool.
+// Container wraps the package's database + the app-role pool.
 // Created once per package via RunMain; returned by Pool() to every
 // test. Closed automatically when TestMain exits.
 type Container struct {
 	pool     *pgxpool.Pool
-	pg       *postgres.PostgresContainer
+	server   *Server
 	ownerDSN string
 	appDSN   string
 	cfg      Config
@@ -187,12 +185,8 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 
 	code := m.Run()
 
-	// Terminate gets its own ctx since TestMain's ctx may already be
-	// cancelled by this point.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := c.pg.Terminate(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "pgtest.RunMain: terminate: %v\n", err)
+	if err := c.server.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "pgtest.RunMain: close: %v\n", err)
 	}
 	c.pool.Close()
 
@@ -202,20 +196,50 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 // setupContainer is the actual bootstrap — pulled out of RunMain so
 // error handling stays linear and the function is unit-testable if we
 // later want to add a fake-container path.
+//
+// The package gets a copy of the migrated template on the harness's [Server]. A server of this
+// binary's own runs without autovacuum, as docker/compose.testdb.yml does: its ANALYZE fired mid-run
+// on the tables the plan gates share (identity role_assignments, roles, memberships, the audit log),
+// so a gate's statistics depended on the wall clock. Every gate gathers its own as the owner
+// (Container.Analyze) and gives its rows, pages and statistics back (Container.GiveBack); nothing
+// else in a test run needs vacuuming.
 func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
-	bootCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	bootCtx, cancel := context.WithTimeout(ctx, serverWorkLimit)
 	defer cancel()
 
-	pg, err := postgres.Run(bootCtx,
+	server := NewServer()
+	db, err := server.clone(bootCtx)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("bootstrap: %w", err), server.Close())
+	}
+
+	poolCfg, err := pgxpool.ParseConfig(db.AppDSN)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("pgxpool.ParseConfig: %w", err), server.Close())
+	}
+	poolCfg.AfterRelease = resetSession
+	pool, err := pgxpool.NewWithConfig(bootCtx, poolCfg)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("pgxpool.NewWithConfig: %w", err), server.Close())
+	}
+
+	return &Container{
+		pool:     pool,
+		server:   server,
+		ownerDSN: db.OwnerDSN,
+		appDSN:   db.AppDSN,
+		cfg:      normalizeConfig(cfg),
+	}, nil
+}
+
+// startPostgres boots the harness's Postgres container; args are added to the server's command.
+func startPostgres(ctx context.Context, args ...string) (*postgres.PostgresContainer, error) {
+	c, err := postgres.Run(ctx,
 		"postgres:17-alpine",
 		postgres.WithDatabase(dbName),
 		postgres.WithUsername(ownerRole),
 		postgres.WithPassword(ownerPasswdLit),
-		// No autovacuum: its ANALYZE fired mid-run on the tables the plan gates share (identity
-		// role_assignments, roles, memberships, the audit log), so a gate's statistics depended on the
-		// wall clock. Every gate gathers its own as the owner (Container.Analyze) and gives its rows,
-		// pages and statistics back (Container.GiveBack); nothing else in a test run needs vacuuming.
-		testcontainers.WithCmdArgs("-c", "autovacuum=off"),
+		testcontainers.WithCmdArgs(args...),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
@@ -225,60 +249,7 @@ func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres.Run: %w", err)
 	}
-
-	ownerDSN, err := pg.ConnectionString(bootCtx, "sslmode=disable")
-	if err != nil {
-		return nil, errors.Join(err, terminate(pg))
-	}
-
-	migDir, err := findMigrationsDir()
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("find migrations: %w", err), terminate(pg))
-	}
-
-	if err := applyMigrations(bootCtx, ownerDSN, migDir); err != nil {
-		return nil, errors.Join(fmt.Errorf("bootstrap: %w", err), terminate(pg))
-	}
-
-	host, err := pg.Host(bootCtx)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("host: %w", err), terminate(pg))
-	}
-	port, err := pg.MappedPort(bootCtx, "5432/tcp")
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("port: %w", err), terminate(pg))
-	}
-
-	// net/url builds the DSN string for us — avoids the `//` literal in
-	// our source (which trips the arch-test SQL-interp regex via the
-	// stripGoComments helper's known limitation around `//` inside
-	// string literals) AND gives free URL-escaping for special chars.
-	appDSNURL := url.URL{
-		Scheme:   "postgres",
-		User:     url.UserPassword(appRoleName, appRolePasswd),
-		Host:     net.JoinHostPort(host, port.Port()),
-		Path:     dbName,
-		RawQuery: "sslmode=disable",
-	}
-	appDSN := appDSNURL.String()
-
-	poolCfg, err := pgxpool.ParseConfig(appDSN)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.ParseConfig: %w", err), terminate(pg))
-	}
-	poolCfg.AfterRelease = resetSession
-	pool, err := pgxpool.NewWithConfig(bootCtx, poolCfg)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.NewWithConfig: %w", err), terminate(pg))
-	}
-
-	return &Container{
-		pool:     pool,
-		pg:       pg,
-		ownerDSN: ownerDSN,
-		appDSN:   appDSN,
-		cfg:      normalizeConfig(cfg),
-	}, nil
+	return c, nil
 }
 
 // sessionResetLimit bounds the RESET ALL a released connection runs before it goes back to the pool.
@@ -308,8 +279,9 @@ func applyMigrations(ctx context.Context, ownerDSN, migDir string) error {
 	}
 	defer func() { _ = gooseDB.Close() }()
 
-	create := fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD '%s' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB`,
-		appRoleName, appRolePasswd)
+	// Roles belong to the whole server, where other databases and other runs may have made it already.
+	create := fmt.Sprintf(`DO $$ BEGIN CREATE ROLE %s LOGIN PASSWORD '%s' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB;
+		EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`, appRoleName, appRolePasswd)
 	if _, err := gooseDB.ExecContext(ctx, create); err != nil {
 		return fmt.Errorf("create %s: %w", appRoleName, err)
 	}

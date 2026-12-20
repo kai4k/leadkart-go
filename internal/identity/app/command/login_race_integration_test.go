@@ -251,7 +251,7 @@ func TestLoginShareLock_WaitsForAPasswordWriterAndReadsItsResult(t *testing.T) {
 	for { // arch-test:wait-justified polling the server's own wait state, bounded by the deadline
 		var waiting int
 		if err := app.pool.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND query LIKE '%identity.membership_logins%'`,
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE%' AND query LIKE '%identity.membership_logins%'`,
 		).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}

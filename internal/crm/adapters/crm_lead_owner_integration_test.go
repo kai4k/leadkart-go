@@ -239,7 +239,7 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, statement string) {
 	for { // arch-test:wait-justified polling the server's own wait state, bounded by the deadline
 		var waiting int
 		require.NoError(t, pool.QueryRow(t.Context(),
-			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`,
+			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid()`,
 			"name: "+statement).Scan(&waiting))
 		if waiting > 0 {
 			return

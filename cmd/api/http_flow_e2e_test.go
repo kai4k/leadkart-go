@@ -12,29 +12,19 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
-
-	"github.com/leadkart/leadkart-go/internal/common/pg"
 
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -263,77 +253,21 @@ func postJSON(t *testing.T, url string, body interface{}) httpResp {
 	return httpResp{status: resp.StatusCode, body: respBody}
 }
 
-// startWiredPostgresForHTTP duplicates the adapters_test fixture for
-// the cmd/api package — testcontainers Postgres + non-superuser app
-// role — without exporting the helper across package boundaries.
+// startWiredPostgresForHTTP gives the test its own database, a copy of the migrated template on the
+// binary's one Postgres server, and answers a pool of the non-superuser application role: the
+// privileges production gets, with nothing shared with another test.
 func startWiredPostgresForHTTP(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 
-	c, err := postgres.Run(ctx,
-		"postgres:17-alpine",
-		postgres.WithDatabase("leadkart_test"),
-		postgres.WithUsername("leadkart"),
-		postgres.WithPassword("leadkart_test"),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
-		),
-	)
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = c.Terminate(ctx)
-	})
-
-	ownerDSN, err := c.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatalf("dsn: %v", err)
-	}
-
-	gooseDB, err := sql.Open("pgx", ownerDSN)
-	if err != nil {
-		t.Fatalf("goose open: %v", err)
-	}
-	if err := pg.EnsureGooseDialect(); err != nil {
-		_ = gooseDB.Close()
-		t.Fatalf("set dialect: %v", err)
-	}
-	// The application role exists BEFORE migrations run, exactly as
-	// docker/postgres/init.sql provisions it in production, so migration
-	// 20260606000001 grants it what the application needs. No hand-written
-	// GRANTs here: the tests run on the privileges production gets.
-	if _, err := gooseDB.ExecContext(ctx, `CREATE ROLE leadkart_app LOGIN PASSWORD 'leadkart_app_pw' NOSUPERUSER NOINHERIT NOCREATEROLE NOCREATEDB`); err != nil {
-		_ = gooseDB.Close()
-		t.Fatalf("create leadkart_app: %v", err)
-	}
-	if err := goose.UpContext(ctx, gooseDB, migrationsDir(t)); err != nil {
-		_ = gooseDB.Close()
-		t.Fatalf("goose up: %v", err)
-	}
-	_ = gooseDB.Close()
-
-	host, err := c.Host(ctx)
-	if err != nil {
-		t.Fatalf("host: %v", err)
-	}
-	port, err := c.MappedPort(ctx, "5432/tcp")
-	if err != nil {
-		t.Fatalf("port: %v", err)
-	}
-	appDSN := "postgres://leadkart_app:leadkart_app_pw@" + host + ":" + port.Port() + "/leadkart_test?sslmode=disable"
-
-	pool, err := pgxpool.New(ctx, appDSN)
+	db := apiDB.Database(t)
+	pool, err := pgxpool.New(ctx, db.AppDSN)
 	if err != nil {
 		t.Fatalf("pgxpool.New: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	ownerDSNs.Store(pool, ownerDSN)
+	ownerDSNs.Store(pool, db.OwnerDSN)
 	return pool
 }
 
@@ -341,13 +275,3 @@ func startWiredPostgresForHTTP(t *testing.T) *pgxpool.Pool {
 // for the few proofs that must change the schema itself (a trigger that makes one statement
 // fail on purpose). The application role cannot do that, and nothing else should.
 var ownerDSNs sync.Map
-
-func migrationsDir(t *testing.T) string {
-	t.Helper()
-	_, here, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// here = .../cmd/api/http_flow_integration_test.go
-	return filepath.Join(filepath.Dir(here), "..", "..", "migrations")
-}

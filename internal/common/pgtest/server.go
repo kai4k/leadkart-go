@@ -1,0 +1,337 @@
+//go:build integration
+
+// server.go: one Postgres server, one database per test. Tests that need a database to themselves
+// (platform-wide counts, outbox draining, schema changes) get one without paying a container boot and
+// a full migration run each.
+//
+// Where the server comes from:
+//
+//   - [ServerURLEnv] set: the permanent server it names (docker/compose.testdb.yml, started by
+//     `task testdb:up`). Its migrated template outlives the run (template.go).
+//   - unset: a testcontainer of this binary's own, terminated when it exits.
+package pgtest
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+)
+
+const (
+	// ServerURLEnv names the permanent test server, as a URL of its maintenance database.
+	ServerURLEnv = "LK_TEST_DATABASE_URL"
+	// maxConnections covers parallel tests, each with its own pool, on the one server.
+	maxConnections = "max_connections=500"
+	// serverWorkLimit bounds one boot, template build, create or drop.
+	serverWorkLimit = 3 * time.Minute
+	// clonePrefix starts the name of every test database: clonePrefix, run id, "_", number.
+	clonePrefix = "lk_c_"
+	// lockRun keys the advisory lock a run holds while it lives, so others leave its clones alone.
+	lockRun = 7040
+)
+
+// Database is one test's database on a [Server].
+type Database struct {
+	Name string
+	// OwnerDSN connects as the schema owner (superuser), AppDSN as leadkart_app.
+	OwnerDSN, AppDSN string
+}
+
+// Server is the Postgres server a test binary uses. It connects on first use, so listing tests or
+// running only unit tests touches nothing. Close it from TestMain ([Server.RunMain]).
+type Server struct {
+	mu sync.Mutex
+
+	fromEnv    bool // take url from ServerURLEnv on first use
+	permanent  bool // the server is not this process's: it outlives the run
+	url        string
+	migrations string // "" = the repository's
+
+	container *postgres.PostgresContainer
+	conn      *pgx.Conn // holds the run's advisory locks
+	run       string
+	template  string
+	seq       int
+	clones    map[string]bool // not yet dropped
+}
+
+// NewServer returns the server the environment names, or else one of this binary's own.
+func NewServer() *Server { return &Server{fromEnv: true} }
+
+// NewThrowawayServer returns a container of this binary's own whatever the environment says: for
+// tests that change roles or server settings, which every database on a server shares.
+func NewThrowawayServer() *Server { return &Server{} }
+
+// NewServerAt returns the permanent server at serverURL, with templates built from migrationsDir.
+func NewServerAt(serverURL, migrationsDir string) *Server {
+	return &Server{url: serverURL, permanent: true, migrations: migrationsDir}
+}
+
+// RunMain runs the package's tests and then lets the server go. The caller passes the result to
+// os.Exit.
+func (s *Server) RunMain(m *testing.M) int {
+	code := m.Run()
+	if err := s.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "pgtest.Server: %v\n", err)
+	}
+	return code
+}
+
+// Close drops the run's remaining databases and terminates the container, if one was started.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	var errs []error
+	if s.conn != nil {
+		if s.permanent { // a container of our own takes its databases with it
+			for name := range s.clones {
+				errs = append(errs, dropDatabase(ctx, s.conn, name))
+			}
+		}
+		errs = append(errs, s.conn.Close(ctx))
+	}
+	if s.container != nil {
+		errs = append(errs, terminate(s.container))
+	}
+	s.conn, s.container, s.clones, s.template = nil, nil, nil, ""
+	return errors.Join(errs...)
+}
+
+// Database creates a copy of the migrated template (every migration applied, leadkart_app holding
+// production's grants) for t, and drops it when t ends.
+func (s *Server) Database(t testing.TB) Database {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	db, err := s.clone(ctx)
+	if err != nil {
+		t.Fatalf("pgtest.Server: %v", err)
+	}
+	s.dropAfter(t, db.Name, nil)
+	return db
+}
+
+// EmptyDatabase creates a database with nothing in it, for a test that runs the migrations itself,
+// and drops it when t ends. Such a test creates roles, which belong to the whole server, so only a
+// [NewThrowawayServer] (or an unnamed [NewServer]) hands one out. Name the roles the test creates:
+// they are dropped after the database, and the next test starts as on a fresh server. Do not mix
+// with [Server.Database] on one server: the template's grants keep leadkart_app alive.
+func (s *Server) EmptyDatabase(t testing.TB, roles ...string) Database {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	if err := s.startOwn(ctx); err != nil {
+		t.Fatalf("pgtest.Server: %v", err)
+	}
+	db, err := s.create(ctx, "")
+	if err != nil {
+		t.Fatalf("pgtest.Server: %v", err)
+	}
+	s.dropAfter(t, db.Name, roles)
+	return db
+}
+
+// clone copies the migrated template, building it first if need be. The caller drops it.
+func (s *Server) clone(ctx context.Context) (Database, error) {
+	if err := s.start(ctx); err != nil {
+		return Database{}, err
+	}
+	template, err := s.ensureTemplate(ctx)
+	if err != nil {
+		return Database{}, fmt.Errorf("template: %w", err)
+	}
+	return s.create(ctx, " TEMPLATE "+template)
+}
+
+func (s *Server) create(ctx context.Context, from string) (Database, error) {
+	s.mu.Lock()
+	s.seq++
+	name := clonePrefix + s.run + "_" + strconv.Itoa(s.seq)
+	s.clones[name] = true
+	s.mu.Unlock()
+	if err := s.admin(ctx, "CREATE DATABASE "+name+from); err != nil {
+		return Database{}, err
+	}
+	return s.database(name)
+}
+
+func (s *Server) database(name string) (Database, error) {
+	owner, err := s.dsn(nil, name)
+	if err != nil {
+		return Database{}, err
+	}
+	app, err := s.dsn(url.UserPassword(appRoleName, appRolePasswd), name)
+	if err != nil {
+		return Database{}, err
+	}
+	return Database{Name: name, OwnerDSN: owner, AppDSN: app}, nil
+}
+
+// dropAfter drops the database, then the roles, when t ends.
+func (s *Server) dropAfter(t testing.TB, name string, roles []string) {
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+		defer cancel()
+		// FORCE ends whatever connection the test left open.
+		stmts := []string{"DROP DATABASE IF EXISTS " + name + " WITH (FORCE)"}
+		for _, role := range roles {
+			stmts = append(stmts, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize())
+		}
+		if err := s.admin(ctx, stmts...); err != nil {
+			t.Errorf("pgtest.Server: %v", err)
+			return
+		}
+		s.mu.Lock()
+		delete(s.clones, name)
+		s.mu.Unlock()
+	})
+}
+
+// startOwn starts a server whose roles the caller may change.
+func (s *Server) startOwn(ctx context.Context) error {
+	if err := s.start(ctx); err != nil {
+		return err
+	}
+	if s.permanent {
+		return fmt.Errorf("%s names a shared server: use NewThrowawayServer for a test that changes roles or settings", ServerURLEnv)
+	}
+	return nil
+}
+
+// start connects once: to the named server, or to a container it boots.
+func (s *Server) start(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn != nil {
+		return nil
+	}
+	if s.fromEnv {
+		if u := os.Getenv(ServerURLEnv); u != "" {
+			s.url, s.permanent = u, true
+		}
+	}
+	if !s.permanent && s.container == nil {
+		// No autovacuum: see setupContainer.
+		c, err := startPostgres(ctx, "-c", maxConnections, "-c", "autovacuum=off")
+		if err != nil {
+			return err
+		}
+		u, err := c.ConnectionString(ctx, "sslmode=disable")
+		if err != nil {
+			return errors.Join(fmt.Errorf("connection string: %w", err), terminate(c))
+		}
+		s.container, s.url = c, u
+	}
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return fmt.Errorf("run id: %w", err)
+	}
+	run := hex.EncodeToString(id)
+	conn, err := pgx.Connect(ctx, s.url)
+	if err != nil {
+		if s.permanent {
+			return fmt.Errorf("the test server named by %s is not reachable (run `task testdb:up`, or unset it): %w", ServerURLEnv, err)
+		}
+		return fmt.Errorf("connect: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, hashtext($2))", lockRun, run); err != nil {
+		return errors.Join(fmt.Errorf("run lock: %w", err), conn.Close(ctx))
+	}
+	s.conn, s.run, s.clones = conn, run, map[string]bool{}
+	return nil
+}
+
+// sweepClones drops the databases of runs that died before they could: those whose run lock is free.
+func (s *Server) sweepClones(ctx context.Context, conn *pgx.Conn) error {
+	names, err := databaseNames(ctx, conn, clonePrefix)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		run, _, found := strings.Cut(strings.TrimPrefix(name, clonePrefix), "_")
+		if !found || run == s.run { // a session's own lock never refuses it
+			continue
+		}
+		err := ifFree(ctx, conn, lockRun, run, func() error { return dropDatabase(ctx, conn, name) })
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ifFree does work while holding the advisory lock (class, key), or nothing if another session has it.
+func ifFree(ctx context.Context, conn *pgx.Conn, class int, key string, work func() error) error {
+	var got bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, hashtext($2))", class, key).Scan(&got); err != nil {
+		return fmt.Errorf("try lock: %w", err)
+	}
+	if !got {
+		return nil
+	}
+	err := work()
+	_, unlockErr := conn.Exec(ctx, "SELECT pg_advisory_unlock($1, hashtext($2))", class, key)
+	return errors.Join(err, unlockErr)
+}
+
+func databaseNames(ctx context.Context, conn *pgx.Conn, prefix string) ([]string, error) {
+	rows, err := conn.Query(ctx, "SELECT datname FROM pg_database WHERE starts_with(datname, $1)", prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list databases: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list databases: %w", err)
+	}
+	return names, nil
+}
+
+func dropDatabase(ctx context.Context, conn *pgx.Conn, name string) error {
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+		return fmt.Errorf("drop %s: %w", name, err)
+	}
+	return nil
+}
+
+// admin runs statements on the server's maintenance database, on a connection of their own.
+func (s *Server) admin(ctx context.Context, stmts ...string) error {
+	conn, err := pgx.Connect(ctx, s.url)
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, stmt := range stmts {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			return fmt.Errorf("%s: %w", stmt, err)
+		}
+	}
+	return nil
+}
+
+// dsn is the server URL pointed at database, as user (nil = the owner the server URL names).
+func (s *Server) dsn(user *url.Userinfo, database string) (string, error) {
+	u, err := url.Parse(s.url)
+	if err != nil {
+		// url.Error quotes the URL, password and all.
+		return "", errors.New("the test server URL does not parse")
+	}
+	if user != nil {
+		u.User = user
+	}
+	u.Path = "/" + database
+	return u.String(), nil
+}

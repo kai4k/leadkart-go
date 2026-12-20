@@ -58,7 +58,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) 
 		case err := <-down:
 			t.Fatalf("down finished while an invoice was uncommitted: %v", err)
 		default:
-			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'orders.invoices'::regclass)`).Scan(&waiting); err != nil {
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND NOT granted AND relation = 'orders.invoices'::regclass)`).Scan(&waiting); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -75,7 +75,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) 
 // NOBYPASSRLS role that owns orders.invoices, so FORCE ROW LEVEL SECURITY applies to what it runs.
 func invoiceBuyerSnapshotDB(t *testing.T) (db, owner *sql.DB, dir string) {
 	t.Helper()
-	dsn := startPostgres(t)
+	dsn := startPostgres(t, "mig")
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

@@ -23,9 +23,6 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // migrationsDir resolves to <repo>/migrations regardless of where `go test`
@@ -41,38 +38,13 @@ func migrationsDir(t *testing.T) string {
 	return filepath.Join(filepath.Dir(here), "..", "..", "..", "migrations")
 }
 
-// startPostgres spins an ephemeral Postgres 17 via testcontainers and
-// returns its DSN. Container is auto-cleaned via t.Cleanup.
-func startPostgres(t *testing.T) string {
+// startPostgres gives the test an empty database of its own on the binary's one Postgres 17 server
+// and returns its owner DSN. Roles are cluster-wide, so the ones the test creates are dropped with the
+// database: leadkart_app (createAppRole) always, any other the test names in roles. Name only your own,
+// or a parallel test loses a role it is still using.
+func startPostgres(t *testing.T, roles ...string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
-
-	c, err := postgres.Run(ctx,
-		"postgres:17-alpine",
-		postgres.WithDatabase("leadkart_test"),
-		postgres.WithUsername("leadkart"),
-		postgres.WithPassword("leadkart_test"),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
-		),
-	)
-	if err != nil {
-		t.Fatalf("start postgres container: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = c.Terminate(ctx)
-	})
-
-	dsn, err := c.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatalf("connection string: %v", err)
-	}
-	return dsn
+	return testDB.EmptyDatabase(t, append(roles, "leadkart_app")...).OwnerDSN
 }
 
 // applyMigrations runs `goose up` against dsn using the repo's migrations dir.

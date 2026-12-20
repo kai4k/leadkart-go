@@ -67,7 +67,7 @@ func crossingRegistration(t *testing.T, f e2eFixture, lo, hi string, session fun
 	for {
 		var queued int
 		if err := f.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND pid <> $1 AND query LIKE '%membership_logins%'`, backend).Scan(&queued); err != nil {
+			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> $1 AND query LIKE '%membership_logins%'`, backend).Scan(&queued); err != nil {
 			t.Fatal(err)
 		}
 		if queued > 0 {

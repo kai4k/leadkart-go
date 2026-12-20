@@ -8,16 +8,12 @@ package main
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
@@ -30,9 +26,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/leadkart/leadkart-go/cmd/bootstrap/seedtest"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
@@ -644,7 +637,7 @@ func assertRowCounts(t *testing.T, ctx context.Context, db *sql.DB, want int) {
 	}
 }
 
-// startTestDB spins testcontainers Postgres + applies migrations +
+// startTestDB gives the test its own migrated database on the binary's one Postgres server and
 // returns a *sql.DB connected as the owning superuser. Bootstrap
 // runs as the superuser in production too (it bypasses RLS via
 // owner privileges) — the test mirrors that.
@@ -658,67 +651,16 @@ func startTestDB(t *testing.T, ctx context.Context) *sql.DB {
 // runs the API's own commands (a pgx pool) against the same database.
 func startTestDBWithDSN(t *testing.T, ctx context.Context) (*sql.DB, string) {
 	t.Helper()
-	startCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-
-	c, err := postgres.Run(startCtx,
-		"postgres:17-alpine",
-		postgres.WithDatabase("leadkart_bootstrap_test"),
-		postgres.WithUsername("leadkart"),
-		postgres.WithPassword("leadkart_test"),
-		testcontainers.WithWaitStrategy(
-			wait.ForLog("database system is ready to accept connections").
-				WithOccurrence(2).
-				WithStartupTimeout(60*time.Second),
-		),
-	)
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = c.Terminate(ctx)
-	})
-
-	dsn, err := c.ConnectionString(startCtx, "sslmode=disable")
-	if err != nil {
-		t.Fatalf("dsn: %v", err)
-	}
-
-	gooseDB, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("goose open: %v", err)
-	}
-	if err := pg.EnsureGooseDialect(); err != nil {
-		_ = gooseDB.Close()
-		t.Fatalf("set dialect: %v", err)
-	}
-	if err := goose.UpContext(startCtx, gooseDB, resolveBootstrapMigrationsDir(t)); err != nil {
-		_ = gooseDB.Close()
-		t.Fatalf("goose up: %v", err)
-	}
-	_ = gooseDB.Close()
-
+	dsn := testDB.Database(t).OwnerDSN
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if err := db.PingContext(startCtx); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("ping: %v", err)
 	}
 	return db, dsn
-}
-
-func resolveBootstrapMigrationsDir(t *testing.T) string {
-	t.Helper()
-	_, here, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// here = .../cmd/bootstrap/seed_integration_test.go
-	return filepath.Join(filepath.Dir(here), "..", "..", "migrations")
 }
 
 // verifyPassword wraps argon2.Verify so the assertion site stays

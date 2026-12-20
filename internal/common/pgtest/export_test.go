@@ -1,6 +1,13 @@
 //go:build integration
 
+// arch-test:raw-sql-justified — releases the run lock, as a killed run would.
+
 package pgtest
+
+import (
+	"context"
+	"errors"
+)
 
 // QueuedBehind exposes one probe of [RequireQueued] to the package's tests: a negative check that
 // must not wait out a deadline asks once, at a moment the test has already proved.
@@ -15,3 +22,37 @@ var ClaimFinding = claimFinding
 
 // CheckMinRows exposes the row-count check of [SortGate] to the package's tests.
 var CheckMinRows = checkMinRows
+
+// MaxTemplates is how many migrated templates a permanent server keeps.
+const MaxTemplates = maxTemplates
+
+// URL starts the server and returns its maintenance database URL.
+func (s *Server) URL() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	err := s.start(ctx)
+	return s.url, err
+}
+
+// Abandon leaves a clone behind and drops the run's locks, as a killed test binary does.
+func (s *Server) Abandon() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	db, err := s.clone(ctx)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, unlockErr := s.conn.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+	err = errors.Join(unlockErr, s.conn.Close(ctx))
+	s.conn, s.clones = nil, nil
+	return db.Name, err
+}
+
+// StartEmpty reports whether the server may hand out an empty database.
+func (s *Server) StartEmpty() error {
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	return s.startOwn(ctx)
+}
