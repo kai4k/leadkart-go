@@ -42,7 +42,7 @@ func (b SupplyStates) Buyer(ctx context.Context, tenantID tenant.ID, leadID stri
 		return quotation.Buyer{}, err
 	}
 	if v.Found {
-		out.Name, out.State = v.Name, v.StateCode
+		out.Name, out.State, out.GSTIN = v.Name, v.StateCode, v.GSTIN
 	}
 	return out, nil
 }

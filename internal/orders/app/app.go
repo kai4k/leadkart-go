@@ -114,11 +114,14 @@ type Commands struct {
 
 // Queries aggregates all Orders query handlers.
 type Queries struct {
-	GetOrder            query.GetOrderHandler
-	ListOrdersPage      query.ListOrdersPageHandler
-	ListQuotationsPage  query.ListQuotationsPageHandler
-	GetQuotation        query.GetQuotationHandler
-	GetInvoiceByOrder   query.GetInvoiceByOrderHandler
+	GetOrder           query.GetOrderHandler
+	ListOrdersPage     query.ListOrdersPageHandler
+	ListQuotationsPage query.ListQuotationsPageHandler
+	GetQuotation       query.GetQuotationHandler
+	GetInvoiceByOrder  query.GetInvoiceByOrderHandler
+	// GetInvoice is one invoice by id; ListInvoices is the invoices list (design 1.12).
+	GetInvoice          query.GetInvoiceHandler
+	ListInvoices        query.ListInvoicesPageHandler
 	ListPaymentsByOrder query.ListPaymentsByOrderHandler
 	// ListCreditNotesByOrder is the credit notes of an order's invoice, oldest first (LB-9).
 	ListCreditNotesByOrder query.ListCreditNotesByOrderHandler

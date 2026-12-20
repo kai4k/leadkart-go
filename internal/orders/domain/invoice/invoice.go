@@ -120,6 +120,13 @@ func (i Issuer) check() error {
 	return nil
 }
 
+// Buyer is the customer the invoice bills, as CRM recorded them when it was issued.
+type Buyer struct {
+	LeadID, Name string
+	// GSTIN is "" for an unregistered buyer.
+	GSTIN string
+}
+
 // Invoice is the aggregate root. Append-only.
 type Invoice struct {
 	id        ID
@@ -134,6 +141,7 @@ type Invoice struct {
 	issuer    Issuer
 	termsDays int
 	dueOn     time.Time
+	buyer     Buyer
 }
 
 // MaxTermsDays bounds the credit terms of an invoice (the column's CHECK).
@@ -145,6 +153,7 @@ type NewInput struct {
 	ID        ID
 	TenantID  tenant.ID
 	OrderID   order.ID
+	Buyer     Buyer
 	Number    invoicenumber.Number
 	LineItems []quotation.LineItem
 	// TaxBasis and Totals are the order's (order.Order.TaxBasis / Totals): the invoice prints what
@@ -200,6 +209,9 @@ func New(in NewInput) (*Invoice, error) {
 	if in.OrderID == "" {
 		return nil, fmt.Errorf("%w: order_id required", ErrInvalid)
 	}
+	if in.Buyer.LeadID == "" || in.Buyer.Name == "" {
+		return nil, fmt.Errorf("%w: the buyer's customer id and name are required", ErrInvalid)
+	}
 	if in.Number.IsZero() {
 		return nil, fmt.Errorf("%w: invoice_number required (allocate via invoicenumber.Allocator)", ErrInvalid)
 	}
@@ -239,6 +251,7 @@ func New(in NewInput) (*Invoice, error) {
 		id:        in.ID,
 		tenantID:  in.TenantID,
 		orderID:   in.OrderID,
+		buyer:     in.Buyer,
 		number:    in.Number,
 		lineItems: items,
 		taxLines:  taxes,
@@ -256,6 +269,7 @@ type Snapshot struct {
 	ID        ID
 	TenantID  tenant.ID
 	OrderID   order.ID
+	Buyer     Buyer
 	Number    invoicenumber.Number
 	LineItems []quotation.LineItem
 	TaxLines  []TaxLine
@@ -277,6 +291,7 @@ func UnmarshalFromDB(s Snapshot) *Invoice {
 		id:        s.ID,
 		tenantID:  s.TenantID,
 		orderID:   s.OrderID,
+		buyer:     s.Buyer,
 		number:    s.Number,
 		lineItems: items,
 		taxLines:  taxes,
@@ -294,6 +309,9 @@ func (inv *Invoice) ID() ID { return inv.id }
 
 // TenantID returns the owning tenant.
 func (inv *Invoice) TenantID() tenant.ID { return inv.tenantID }
+
+// Buyer returns the customer as the invoice was issued to them; it never changes.
+func (inv *Invoice) Buyer() Buyer { return inv.buyer }
 
 // OrderID returns the source order.
 func (inv *Invoice) OrderID() order.ID { return inv.orderID }

@@ -174,6 +174,7 @@ func (b moneyBooks) issue(o *order.Order, issuedAt time.Time, issuer invoice.Iss
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: b.tid, OrderID: o.ID(), Number: num,
 			LineItems: o.ConfirmedItems(), TaxBasis: o.TaxBasis(), Totals: o.Totals(),
+			Buyer:    invoice.Buyer{LeadID: o.CustomerLeadID().String(), Name: "City Medicos"},
 			IssuedAt: issuedAt, Issuer: issuer, TaxRule: gsttax.Sales{},
 		}); err != nil {
 			return err

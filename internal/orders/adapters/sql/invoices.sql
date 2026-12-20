@@ -9,14 +9,15 @@ INSERT INTO orders.invoices (
     line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
     issued_at, issued_by_membership_id, terms_days, due_on,
     company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-    issued_by_operator_person_id
+    issued_by_operator_person_id,
+    customer_lead_id, buyer_name, buyer_gstin
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15, $16,
     $17, $18, $19, $20, $21, $22, $23,
-    $24
+    $24, $25, $26, $27
 );
 
 -- name: GetInvoiceByID :one
@@ -25,7 +26,8 @@ SELECT id, tenant_id, order_id,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
        issued_at, issued_by_membership_id, terms_days, due_on,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       issued_by_operator_person_id
+       issued_by_operator_person_id,
+       customer_lead_id, buyer_name, buyer_gstin
 FROM   orders.invoices
 WHERE  id = $1;
 
@@ -35,6 +37,7 @@ SELECT id, tenant_id, order_id,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
        issued_at, issued_by_membership_id, terms_days, due_on,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       issued_by_operator_person_id
+       issued_by_operator_person_id,
+       customer_lead_id, buyer_name, buyer_gstin
 FROM   orders.invoices
 WHERE  order_id = $1;

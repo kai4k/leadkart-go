@@ -119,7 +119,8 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 			if o.InvoiceID() == "" && o.State() != order.StatePacked {
 				return false, fmt.Errorf("%w: the order is %s", order.ErrNotPacked, o.State())
 			}
-			if err := h.check(ctx, cmd, seller, o); err != nil {
+			buyer, err := h.check(ctx, cmd, seller, o)
+			if err != nil {
 				return false, err
 			}
 			num, err := h.allocator.Allocate(ctx, cmd.TenantID, now, invoicenumber.KindInvoice)
@@ -142,6 +143,7 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 				ID:        h.newInvoiceID(),
 				TenantID:  cmd.TenantID,
 				OrderID:   o.ID(),
+				Buyer:     invoice.Buyer{LeadID: buyer.LeadID, Name: buyer.Name, GSTIN: buyer.GSTIN},
 				Number:    num,
 				LineItems: o.ConfirmedItems(),
 				TaxBasis:  o.TaxBasis(),
@@ -181,34 +183,34 @@ func (h InvoiceOrderHandler) Handle(ctx context.Context, cmd InvoiceOrderCommand
 // after the order row is locked, inside the transaction that commits the invoice, so the month cannot
 // end between the question and the commit; a consume that ran before the expiry has drained the hold,
 // so its invoice still passes.
-func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand, seller quotation.Seller, o *order.Order) error {
+func (h InvoiceOrderHandler) check(ctx context.Context, cmd InvoiceOrderCommand, seller quotation.Seller, o *order.Order) (quotation.Buyer, error) {
 	if o.State() == order.StatePacked && o.StockState() != order.StockHeld {
-		return order.ErrStockNotHeld
+		return quotation.Buyer{}, order.ErrStockNotHeld
 	}
 	buyer, err := h.parties.Buyer(ctx, cmd.TenantID, string(o.CustomerLeadID()))
 	if err != nil {
-		return fmt.Errorf("read the customer: %w", err)
+		return quotation.Buyer{}, fmt.Errorf("read the customer: %w", err)
 	}
 	if err := quotation.CheckInvoiceParties(seller, buyer); err != nil {
-		return err
+		return quotation.Buyer{}, err
 	}
 	b, missing, err := h.heldGaps.HeldBatchMissingForInvoice(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
-		return fmt.Errorf("check the held batches: %w", err)
+		return quotation.Buyer{}, fmt.Errorf("check the held batches: %w", err)
 	}
 	if missing {
-		return &completeness.MissingError{
+		return quotation.Buyer{}, &completeness.MissingError{
 			Kind: completeness.KindBatch, RecordID: b.ID, RecordName: b.Number, Field: b.Field, Action: completeness.ActionInvoicing,
 		}
 	}
 	expired, err := h.stock.HoldsExpiredStock(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
-		return fmt.Errorf("check held stock expiry: %w", err)
+		return quotation.Buyer{}, fmt.Errorf("check held stock expiry: %w", err)
 	}
 	if expired {
-		return order.ErrStockExpired
+		return quotation.Buyer{}, order.ErrStockExpired
 	}
-	return nil
+	return buyer, nil
 }
 
 // invoiceIssued is the orders.invoice_issued.v1 of an invoice just issued for o.

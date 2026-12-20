@@ -56,6 +56,8 @@ import (
 //	POST orders/{orderId}/cancel             cancel       (orders.manage)
 //	POST orders/{orderId}/complete           complete     (orders.manage)
 //	GET  orders/{orderId}/invoice            read invoice (invoices.read)
+//	GET  invoices                             invoices list (invoices.read)
+//	GET  invoices/{invoiceId}                 read one invoice (invoices.read)
 //	GET  orders/{orderId}/payments           list payments (orders.read)
 //	POST orders/{orderId}/payments           record payment (payments.record)
 //	POST orders/{orderId}/credit-notes       operator credit note / return (orders.manage)
@@ -158,6 +160,8 @@ func AddRoutes(mux *http.ServeMux, log *slog.Logger, a app.Application, verifier
 	// receivables (invoice due dates): what customers owe, a due-date extension, the reminder log
 	creditManage := authn.RequirePermission(verifier, stampValidator, p.Credit.Manage)
 	paymentRead := authn.RequirePermission(verifier, stampValidator, p.Payments.Read)
+	mux.Handle("GET /api/v1/orders/invoices", invoiceRead(handleListInvoices(log, a)))
+	mux.Handle("GET /api/v1/orders/invoices/{invoiceId}", invoiceRead(handleGetInvoiceByID(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables", paymentRead(handleListReceivables(log, a)))
 	mux.Handle("GET /api/v1/orders/receivables/{invoiceId}", paymentRead(handleGetReceivable(log, a)))
 	// opening receivables (workbook importer): what a customer owed at the cut-over

@@ -16,9 +16,9 @@ import (
 const insertIssuedInvoice = `INSERT INTO orders.invoices (id, tenant_id, order_id, number_kind, number_financial_year, number_seq,
 	number_display, line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise, issued_at, issued_by_membership_id,
 	terms_days, due_on, company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-	issued_by_operator_person_id)
+	issued_by_operator_person_id, customer_lead_id, buyer_name)
 	VALUES ($1, $2, $3, 'invoice', '2026-27', $4::bigint, 'INV/2026-27/' || $4::bigint::text, '[]', '[]', 1000, 0, 1000, now(), $5,
-	        30, current_date + 30, '29', '29', false, 0, 0, 0, 0, $6)`
+	        30, current_date + 30, '29', '29', false, 0, 0, 0, 0, $6, gen_random_uuid(), 'Buyer')`
 
 // Plan 2 T3 (F9): an invoice names who issued it, exactly one of the member and the LeadKart operator's person
 // (migration 20261217010004): both set and neither set are refused (23514 orders_invoices_issuer_check); an operator's

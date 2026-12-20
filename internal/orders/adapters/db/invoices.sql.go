@@ -17,7 +17,8 @@ SELECT id, tenant_id, order_id,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
        issued_at, issued_by_membership_id, terms_days, due_on,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       issued_by_operator_person_id
+       issued_by_operator_person_id,
+       customer_lead_id, buyer_name, buyer_gstin
 FROM   orders.invoices
 WHERE  id = $1
 `
@@ -50,6 +51,9 @@ func (q *Queries) GetInvoiceByID(ctx context.Context, id pgtype.UUID) (OrdersInv
 		&i.IgstPaise,
 		&i.RoundOffPaise,
 		&i.IssuedByOperatorPersonID,
+		&i.CustomerLeadID,
+		&i.BuyerName,
+		&i.BuyerGstin,
 	)
 	return i, err
 }
@@ -60,7 +64,8 @@ SELECT id, tenant_id, order_id,
        line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
        issued_at, issued_by_membership_id, terms_days, due_on,
        company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-       issued_by_operator_person_id
+       issued_by_operator_person_id,
+       customer_lead_id, buyer_name, buyer_gstin
 FROM   orders.invoices
 WHERE  order_id = $1
 `
@@ -93,6 +98,9 @@ func (q *Queries) GetInvoiceByOrderID(ctx context.Context, orderID pgtype.UUID) 
 		&i.IgstPaise,
 		&i.RoundOffPaise,
 		&i.IssuedByOperatorPersonID,
+		&i.CustomerLeadID,
+		&i.BuyerName,
+		&i.BuyerGstin,
 	)
 	return i, err
 }
@@ -105,14 +113,15 @@ INSERT INTO orders.invoices (
     line_items, tax_lines, subtotal_paise, tax_paise, grand_total_paise,
     issued_at, issued_by_membership_id, terms_days, due_on,
     company_state_code, place_of_supply, round_off_rule, cgst_paise, sgst_paise, igst_paise, round_off_paise,
-    issued_by_operator_person_id
+    issued_by_operator_person_id,
+    customer_lead_id, buyer_name, buyer_gstin
 ) VALUES (
     $1, $2, $3,
     $4, $5, $6, $7,
     $8, $9, $10, $11, $12,
     $13, $14, $15, $16,
     $17, $18, $19, $20, $21, $22, $23,
-    $24
+    $24, $25, $26, $27
 )
 `
 
@@ -141,6 +150,9 @@ type InsertInvoiceParams struct {
 	IgstPaise                int64
 	RoundOffPaise            int64
 	IssuedByOperatorPersonID pgtype.UUID
+	CustomerLeadID           pgtype.UUID
+	BuyerName                string
+	BuyerGstin               string
 }
 
 // Orders module — Invoice queries (BRD §A-014). Append-only. Tenant scoping
@@ -172,6 +184,9 @@ func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) er
 		arg.IgstPaise,
 		arg.RoundOffPaise,
 		arg.IssuedByOperatorPersonID,
+		arg.CustomerLeadID,
+		arg.BuyerName,
+		arg.BuyerGstin,
 	)
 	return err
 }

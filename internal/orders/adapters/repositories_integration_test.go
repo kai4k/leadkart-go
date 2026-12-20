@@ -214,6 +214,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 			ID:       invoice.ID(uuid.NewString()),
 			TenantID: tid,
 			OrderID:  orderID,
+			Buyer:    invoice.Buyer{LeadID: uuid.NewString(), Name: "City Medicos"},
 			Number:   num,
 			// 10 x 90.01 = 900.10 between states at 18%: IGST 162.02 (162.018), 1062.12 rounded to 1062 (-0.12);
 			// every head, the round-off, the place of supply and the per-HSN summary round-trip
@@ -252,6 +253,7 @@ func TestInvoiceRepository_AllocatedNumberRoundTrip(t *testing.T) {
 		dup, berr := invoice.New(invoice.NewInput{
 			TermsDays: 30, DueOn: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
 			ID: invoice.ID(uuid.NewString()), TenantID: tid, OrderID: orderID, Number: num,
+			Buyer:     invoice.Buyer{LeadID: uuid.NewString(), Name: "City Medicos"},
 			LineItems: []quotation.LineItem{gstLine(1, 0, "3004")},
 			Totals:    quotation.Totals{SubtotalPaise: 10, GrandTotalPaise: 10}, TaxRule: gsttax.Sales{}, TaxBasis: quotationtest.Within, IssuedAt: nowUTC(), Issuer: invoice.Issuer{MembershipID: actor},
 		})
