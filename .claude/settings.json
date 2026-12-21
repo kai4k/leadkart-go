@@ -10,6 +10,19 @@
     ]
   },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": "$j=[Console]::In.ReadToEnd()|ConvertFrom-Json; $f=$j.tool_input.file_path; if (-not $f) { exit 0 }; $p=($f -replace '\\\\','/'); $r=$null; if ($p -like '*/internal/*/adapters/db/*') { $r='sqlc-generated file. Run task sqlc:check instead of hand-editing internal/*/adapters/db.' } elseif ($p -like '*/migrations/*.sql') { $n=Split-Path $f -Leaf; $dir=Split-Path $f; if ($n -match '^(\\d+)' -and (Test-Path $dir)) { $v=[int64]$Matches[1]; $max=0; Get-ChildItem $dir -Filter *.sql | ForEach-Object { if ($_.Name -match '^(\\d+)') { $x=[int64]$Matches[1]; if ($x -gt $max) { $max=$x } } }; if ($v -lt $max) { $r='Already-applied goose migration. Editing one breaks deployed databases; add a new migration with task migrate:new -- <name>.' } } } elseif ($p -like '*/.env' -or $p -like '*/.env.*') { $r='.env holds secrets; the agent does not edit it.' }; if ($r) { @{hookSpecificOutput=@{hookEventName='PreToolUse';permissionDecision='deny';permissionDecisionReason=$r}}|ConvertTo-Json -Compress; Write-Output ''; exit 0 }; exit 0",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write",
