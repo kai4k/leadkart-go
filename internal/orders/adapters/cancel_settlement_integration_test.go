@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — holds the order's row lock from the test's own connection so the cancel's
+// lock order (order, then customer) can be proved by what queues behind it; no generated query takes
+// and holds a lock.
 // arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — an order's cancel with money on it on real Postgres: the cancel reads the money under the
 // order's lock and the customer's (O then P), the settlement moves it under P once (the cancellation note, the released

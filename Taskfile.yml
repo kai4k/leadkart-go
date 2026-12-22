@@ -31,8 +31,8 @@ vars:
   # Compose path used for dev stack tasks
   COMPOSE_FILE: docker/compose.yml
   # The permanent server for local DB tests (test-only credentials, written in that compose file).
-  # CI calls the ci:test* targets, which leave LK_TEST_DATABASE_URL unset: the harness then starts
-  # its own testcontainer.
+  # CI's integration shards start this same compose file (`_go-test.yml`) and set LK_TEST_DATABASE_URL
+  # to the URL below, so both sides run one migrated template per job instead of a container per binary.
   TESTDB_COMPOSE_FILE: docker/compose.testdb.yml
   TEST_DATABASE_URL: '{{.LK_TEST_DATABASE_URL | default "postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable"}}'
   # Architecture-test package list — SINGLE SOURCE OF TRUTH consumed by
@@ -118,15 +118,34 @@ tasks:
     desc: Integration tests on the permanent test server (docker/compose.testdb.yml; requires Docker)
     env:
       LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
-    # -p 1 serializes package execution so only ONE Postgres testcontainer
-    # starts at a time. Each package already shares a single container; the
-    # default per-package parallelism (~GOMAXPROCS) starts that many
-    # containers at once, which Docker Desktop (esp. Windows) can't service
-    # → spurious fast setup failures. Serial startup is deterministic.
+    # Packages run in parallel (Go's default -p = GOMAXPROCS). This was -p 1
+    # while each package started its own Postgres container, so one container
+    # boot was serviced at a time on Docker Desktop. Every package now shares
+    # the permanent server (internal/common/pgtest), which is built for
+    # concurrent binaries: template builds serialize on an advisory lock and
+    # the server's max_connections=1000 covers the pools of the packages in
+    # flight. A shared DB is also why the whole run is not one -p.
+    # cmd/api is dealt across slices the way CI deals it: the whole package in
+    # one binary takes ~28 minutes, past the timeout every other package keeps
+    # and past the 20-minute ceiling a local run works to. See test:int:cmdapi.
     cmds:
       - task: test:prune
       - task: testdb:up
-      - go test -shuffle=on -tags=integration -timeout=15m -p 1 -coverprofile={{.COVER_INT_OUT}} ./...
+      - go test -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} $(go list ./... | grep -v '/cmd/api$')
+      - task: test:int:cmdapi
+
+  test:int:cmdapi:
+    desc: 'The cmd/api package only, dealt across {{.SLICES | default "6"}} slices run at once (each ~5 minutes; the whole package is ~28)'
+    env:
+      LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
+    vars:
+      SLICES: '{{.SLICES | default "6"}}'
+    cmds:
+      # scripts/testslices lists the tests, deals them the way scripts/testshard
+      # does for CI, runs the slices at once, and exits non-zero when any slice
+      # fails. It also fails on an empty slice, so a broken listing can never
+      # become an empty -run (which would mean "every test").
+      - go run ./scripts/testslices -tags=integration -of={{.SLICES}} -p={{.SLICES}} -timeout=15m -cover=coverage-integration-cmdapi-%d.out ./cmd/api/...
 
   # ---- CI-flavored variants — wrap the above in gotestsum + JUnit XML.
   # The test command + package list are identical; only the wrapper differs.
@@ -144,9 +163,16 @@ tasks:
       - go tool gotestsum --junitfile=junit-architecture.xml --format=testname -- -run "^Test(Arch|Meta)_" -shuffle=on {{.ARCH_TEST_PACKAGES}}
 
   ci:test:int:
-    desc: 'Integration tests + JUnit XML (CI flavor). Requires Docker. Unsharded — used by local `task ci:full` + as the fall-through when the matrix-sharded ci:test:int:shard variant is not invoked.'
+    desc: 'Integration tests + JUnit XML (CI flavor) on the permanent test server. Requires Docker. No CI caller — CI runs the sharded matrix variant, this is the local one-file-JUnit run. Same package set and same 15m bound as test:int: cmd/api is dealt across slices, never run as one binary.'
+    env:
+      LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
     cmds:
-      - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -race -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} ./...
+      # No -race: CI's shards carry it (ci:test:int:shard), the local box has no
+      # gcc, and the race pass has its own target (ci:race).
+      - task: test:prune
+      - task: testdb:up
+      - go tool gotestsum --junitfile=junit-integration.xml --format=testname -- -shuffle=on -tags=integration -timeout=15m -coverprofile={{.COVER_INT_OUT}} $(go list ./... | grep -v '/cmd/api$')
+      - task: test:int:cmdapi
 
   ci:test:int:shard:
     desc: |
@@ -161,8 +187,8 @@ tasks:
       SLICE (1-based) and SLICES and the shard runs only its share of
       the package's tests. scripts/testshard builds the -run pattern from
       `go test -list`, so every test is in exactly one slice and a new
-      test needs no change here. Example (slice 2 of 9 of cmd/api):
-        SHARD=cmd-api-2 PKG=./cmd/api/... SLICE=2 SLICES=9 task ci:test:int:shard
+      test needs no change here. Example (slice 2 of 12 of cmd/api):
+        SHARD=cmd-api-2 PKG=./cmd/api/... SLICE=2 SLICES=12 task ci:test:int:shard
     vars:
       SHARD: '{{.SHARD | default "all"}}'
       PKG: '{{.PKG | default "./..."}}'
@@ -172,7 +198,27 @@ tasks:
       # The pattern is computed first and chained with &&: if listing the
       # tests fails the shard fails, instead of running with an empty -run
       # (which would mean "every test").
-      - '{{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -slice={{.SLICE}} -of={{.SLICES}} {{.PKG}})" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- -race -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}{{.PKG}}'
+      # -flags names the build-affecting flags the run below uses, so the
+      # listing compiles the same way and the run reuses that compile. Go keys
+      # its build cache on the full flag set, so listing without them is a
+      # second compile of the same package (-cover = the run's -coverprofile).
+      - '{{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -flags="-race -cover" -slice={{.SLICE}} -of={{.SLICES}} {{.PKG}})" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- -race -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}{{.PKG}}'
+
+  test:int:pkg:
+    desc: |
+      ONE integration package on the permanent test server, for reproducing a
+      gate without the whole run (a plan gate that fails only under another
+      package's load cannot be read from a full-suite log alone).
+      Example:
+        PKG=./internal/inventory/adapters/ ARGS="-run TestProductSorts_UseTheirIndexes -count=5" task test:int:pkg
+    env:
+      LK_TEST_DATABASE_URL: '{{.TEST_DATABASE_URL}}'
+    vars:
+      PKG: '{{.PKG | default "./..."}}'
+    cmds:
+      - task: testdb:up
+      # ARGS last: its flags win over the defaults (a repeat count, a -run).
+      - go test -count=1 -tags=integration -timeout=15m {{.ARGS}} {{.PKG}}
 
   test:int:compile:
     desc: 'Compile-only check for //go:build integration files. Catches broken integration tests without spinning testcontainers; runs in pre-push gate per ADR 0049 (Wave 7 surfaced an integration-tagged build failure that local `task ci` missed).'

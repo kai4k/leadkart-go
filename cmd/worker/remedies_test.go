@@ -1,3 +1,5 @@
+// arch-test:raw-sql-reason — the dead-letter runbook gate's fixture text: a markdown section whose
+// runnable check reads `SELECT 1;`. The gate parses that markdown; the literal is documentation.
 package main
 
 import (

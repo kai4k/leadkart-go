@@ -1,123 +1,76 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every test in this file uses the shared
-//   pgtest container (per-package); pgxpool internal conn timeouts +
-//   package-level `task ci:test:int -timeout=15m` already bound execution.
-//   Per-test context.WithTimeout would be belt-and-suspenders against the
-//   shared-pool + parallel-with-RLS canon shape.
-//
-// Serial: the gate ANALYZEs a table every other plan gate of the package reads, so it must not run
-// beside them (G5 fix wave, RG1 cross-finding).
+// arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
+//   package's shared testcontainer, whose startup is bounded in TestMain.
+// arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
+// arch-test:raw-sql-reason — seeds thousands of rows in a few statements as the schema owner and reads the
+//   plan of the shipped statement; the repositories insert one aggregate at a time.
 
 package adapters_test
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
-	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
-	"github.com/leadkart/leadkart-go/internal/inventory/adapters"
-	"github.com/leadkart/leadkart-go/internal/inventory/domain/product"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-// TestKeysetProductsPage_UsesIndexUnderRLS asserts the per-tenant keyset
-// query plans as an Index Scan against idx_products_tenant_created_keyset
-// (tenant_id, created_at DESC, id DESC) — ADR 0038.
-// Seeds 200 products, ANALYZEs, then EXPLAINs the ListProductsByTenantPage
-// SQL shape. Regression: planner fell back to Seq Scan OR predicate drifted.
+// TestKeysetProductsPage_UsesIndexUnderRLS asserts the SHIPPED per-tenant keyset read
+// (ListProductsByTenantPage, as the file internal/inventory/adapters/sql/products.sql states it) is an ordered
+// index read of idx_products_tenant_created_keyset (tenant_id, created_at DESC, id DESC) — ADR 0038 — under a
+// custom and a generic plan, from the first page and from a cursor in the middle of the company's rows, and
+// that it sorts nothing: the index provides the ORDER BY. Regression: the planner fell back to Seq Scan and a
+// Sort of the whole company, or the predicate drifted from the statement the repository runs.
+//
+// The gate seeds the realistic table it prices a plan on (6 companies x 200 products, beside a tail of 200
+// small companies, both analysed by SeedTail). It once seeded 200 products through the repository, in the
+// package's other tests' shadow: the planner is right to sort 200 rows on a table that small, so the gate
+// asserted a plan no production table produces (found 2026-12-23: the generic plan Seq Scanned and sorted).
 func TestKeysetProductsPage_UsesIndexUnderRLS(t *testing.T) {
-	pool := repoFixture(t)
-	tid := seedTenant(t, pool)
-	ctx := tenantCtx(t, tid)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	ctx := t.Context()
+	owner := seedOwner(t, "pt", 206, "inventory.products")
+	// 6 companies x 200 products, one created_at a minute apart inside each company (the keyset's sort value)
+	_, err := owner.Exec(ctx, `INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
+			gst_rate_bps, manufacturer, is_active, created_by_membership_id, created_at, updated_at)
+		SELECT md5('pp' || p || '-' || j)::uuid, md5('pt' || p)::uuid, 'SKU-' || p || '-' || j, 'Product ' || p || '-' || j,
+		       'Tablet', '10', '3004', 500, 'Acme', true, gen_random_uuid(),
+		       timestamptz '2026-01-01' + (j * interval '1 minute'), timestamptz '2026-01-01' + (j * interval '1 minute')
+		FROM generate_series(0, 5) p CROSS JOIN generate_series(0, 199) j`)
+	require.NoError(t, err)
+	// beside a long tail of 200 small companies (md5('pt' || 6..205)), 3 products each, as a SaaS table holds
+	pgtest.SeedTail(t, owner, pgtest.Tail{Seed: "pt", From: 6, To: 205, Each: 3, Like: pgtest.Company("pt", 0)}, "inventory.products")
+	var tid uuid.UUID
+	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tid))
+	var midID uuid.UUID
+	var midCreatedAt time.Time
+	require.NoError(t, owner.QueryRow(ctx, `SELECT id, created_at FROM inventory.products WHERE tenant_id = $1
+		ORDER BY created_at DESC, id DESC OFFSET 100 LIMIT 1`, tid).Scan(&midID, &midCreatedAt))
 
-	tx := pg.NewTransactor(pool)
-	products := adapters.NewProductRepository(pool, tx)
-	actor := membership.ID(ids.NewV7().String())
-
-	const seedCount = 200
-	for i := range seedCount {
-		p, err := product.New(product.ID(ids.NewV7().String()), tid, actor,
-			product.Spec{
-				SKU:        fmt.Sprintf("SKU-%03d", i),
-				Name:       fmt.Sprintf("Product %03d", i),
-				DosageForm: "Tablet",
-				PackSize:   "10",
-				HSNCode:    "3004",
-				GSTRateBps: 500,
-			}, fixedNow)
-		if err != nil {
-			t.Fatalf("product.New %d: %v", i, err)
+	st := pgtest.ShippedStatement(t, "sql/products.sql", "ListProductsByTenantPage")
+	for name, cursor := range map[string]struct {
+		at time.Time
+		id uuid.UUID
+	}{
+		"first page": {pagination.FirstPageSortValue(), uuid.Max},
+		"mid cursor": {midCreatedAt, midID},
+	} {
+		// the repository's own bounds (an empty cursor sends the sentinels)
+		args := st.Args(t, []any{tid.String()}, map[string]any{
+			"active_only":       false,
+			"search":            "",
+			"cursor_created_at": pgconv.PgRequiredTimestamp(cursor.at),
+			"cursor_id":         pgconv.PgUUID(cursor.id),
+			"limit":             51,
+		})
+		for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid.String(), args...) {
+			require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan, %s, scans the whole table:\n%s", mode, name, plan)
+			require.Contains(t, plan, "idx_products_tenant_created_keyset", "%s plan, %s, does not use the keyset index:\n%s", mode, name, plan)
+			require.NotContains(t, plan, `"Node Type": "Sort"`, "%s plan, %s, sorts what the index already orders:\n%s", mode, name, plan)
 		}
-		if err := products.Add(ctx, p); err != nil {
-			t.Fatalf("seed product %d: %v", i, err)
-		}
-	}
-
-	// as the owner: the application role does not own the table, and PostgreSQL skips its ANALYZE with
-	// only a warning, which left the plan to whatever statistics an earlier test had left behind
-	sharedPG.Analyze(t, "inventory.products")
-
-	// the company's tenant, for this transaction only (a session-level setting stays on the pooled connection)
-	conn, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = conn.Rollback(context.WithoutCancel(ctx)) }()
-	rlstest.SetSessionTenant(t, ctx, conn, tid.String())
-
-	// Same predicate shape as sqlc's ListProductsByTenantPage.
-	// First-page sentinel (max time + max uuid) admits every row.
-	const explainSQL = `
-		EXPLAIN (FORMAT JSON, ANALYZE, BUFFERS)
-		SELECT id, tenant_id, sku, name, dosage_form, pack_size, hsn_code,
-		       gst_rate_bps, manufacturer, is_active,
-		       created_at, updated_at
-		FROM   inventory.products
-		WHERE  tenant_id = $1::uuid
-		AND    (NOT $4::boolean OR is_active = true)
-		AND    ($5::text = ''
-		        OR (lower(sku) || ' ' || lower(name)) ILIKE '%' || lower($5) || '%')
-		AND    (created_at, id) < ($2::timestamptz, $3::uuid)
-		ORDER  BY created_at DESC, id DESC
-		LIMIT  51
-	`
-
-	// Sentinels mirror cursor.go: far-future timestamp + all-FF UUID.
-	sentinelTime := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
-	sentinelID := "ffffffff-ffff-ffff-ffff-ffffffffffff"
-
-	var rawPlan []byte
-	if err := conn.QueryRow(ctx, explainSQL,
-		tid.String(), sentinelTime, sentinelID, false, "",
-	).Scan(&rawPlan); err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-
-	planText := string(rawPlan)
-	t.Logf("EXPLAIN plan:\n%s", planText)
-
-	// Any Index Scan flavour is acceptable; the bug class is "planner
-	// ignored every index and scanned the table".
-	if !strings.Contains(planText, "Index Scan") &&
-		!strings.Contains(planText, "Bitmap Index Scan") {
-		t.Errorf("expected plan to contain Index Scan (any flavour); got:\n%s", planText)
-	}
-	if strings.Contains(planText, `"Node Type": "Seq Scan"`) &&
-		strings.Contains(planText, `"Relation Name": "products"`) {
-		t.Errorf("planner fell back to Seq Scan on inventory.products:\n%s", planText)
-	}
-
-	var parsed []map[string]any
-	if err := json.Unmarshal(rawPlan, &parsed); err != nil {
-		t.Fatalf("plan JSON malformed: %v", err)
 	}
 }

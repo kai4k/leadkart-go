@@ -168,6 +168,9 @@ func TestSavedViews_OneDefaultPerList(t *testing.T) {
 
 func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
 	w := newViewWorld(t)
+	// the rows, their pages and their statistics go back: 20,000 views of one company would price every
+	// later read of this table, and the gate plans on the compact table it seeded
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.saved_views", Where: "tenant_id = $1::uuid", Args: []any{w.owner.TenantID}})
 	mine := w.owner.MembershipID
 	w.mustOwnerExec(t, `INSERT INTO identity.saved_views
 		(id, tenant_id, created_by_membership_id, list_key, name, visibility, payload, created_at, updated_at)

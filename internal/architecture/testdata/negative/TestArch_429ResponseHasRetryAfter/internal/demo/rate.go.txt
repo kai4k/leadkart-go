@@ -1,0 +1,10 @@
+package demo
+
+import "net/http"
+
+// TooMany writes a 429 with no backoff hint — the violation this gate exists
+// for (RFC 6585 §4). The comment must not name the header the gate looks for:
+// the predicate is a substring scan over the whole file.
+func TooMany(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusTooManyRequests)
+}

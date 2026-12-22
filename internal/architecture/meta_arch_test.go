@@ -176,11 +176,19 @@ func discoverTestNames(t *testing.T, root, ext string) map[string]bool {
 // ----------------------------------------------------------------------------
 //
 // For every TestArch_* function in internal/architecture/, EITHER a
-// fixture exists at internal/architecture/testdata/negative/<test_name>/
-// (proving the test catches a real violation when run against the
-// fixture — placeholder marker file is sufficient for catalog presence)
-// OR the test's godoc carries the explicit opt-out marker
+// fixture directory exists at
+// internal/architecture/testdata/negative/<test_name>/ OR the test's
+// godoc carries the explicit opt-out marker
 // `// arch-test:no-negative-fixture (<rationale>)`.
+//
+// What a fixture directory proves depends on what is in it, and this
+// check reads only the name: a directory holding a fixture a gate is
+// run against, and one holding nothing but PLACEHOLDER.md, both
+// satisfy it. The count of each is logged on every run. Proving a gate
+// bites is `runGate`'s job (see gate_helpers_test.go): it runs the
+// gate against the fixture and fails unless the gate reports the keys
+// in want.txt. See KNOWN_VIOLATIONS.md, "Current state — measured
+// 2026-12-22", for the live/stub split.
 //
 // Per Ford / Parsons / Kua *Building Evolutionary Architectures* ch.4:
 // a fitness function that has never been shown to FAIL might be
@@ -203,7 +211,10 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 	t.Parallel()
 
 	archDir := filepath.Join(internalDir(t), "architecture")
-	declRE := regexp.MustCompile(`(?m)^func\s+(TestArch_[A-Z]\w*)\s*\(`)
+	// `\w+`, not `[A-Z]\w*`: a rule named for an HTTP status
+	// (TestArch_429ResponseHasRetryAfter) is still a TestArch_* the catalog
+	// must cover, and a narrower class let it escape the check entirely.
+	declRE := regexp.MustCompile(`(?m)^func\s+(TestArch_\w+)\s*\(`)
 	// Per-test godoc opt-out marker — appears anywhere within the
 	// docblock preceding the func decl.
 	optOutRE := regexp.MustCompile(`arch-test:no-negative-fixture`)
@@ -246,6 +257,7 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 
 	// Pass 2: directory presence under testdata/negative/<name>/.
 	negativeRoot := filepath.Join(archDir, "testdata", "negative")
+	seen, stubs := 0, 0
 	if _, err := os.Stat(negativeRoot); err == nil {
 		dirs, _ := os.ReadDir(negativeRoot)
 		for _, d := range dirs {
@@ -255,9 +267,19 @@ func TestMeta_EveryFitnessFunctionHasNegativeFixture(t *testing.T) {
 			if e, ok := entries[d.Name()]; ok {
 				e.fixtureSeen = true
 				e.fixtureDir = filepath.Join(negativeRoot, d.Name())
+				seen++
+				// A directory holding only PLACEHOLDER.md satisfies the presence
+				// check below and proves nothing about the gate. Count it, so the
+				// gap is a number on every run instead of an implied claim:
+				// `runGate` is what proves a gate bites (see KNOWN_VIOLATIONS.md,
+				// "Current state").
+				if _, err := os.Stat(filepath.Join(e.fixtureDir, "PLACEHOLDER.md")); err == nil {
+					stubs++
+				}
 			}
 		}
 	}
+	t.Logf("negative-fixture catalog: %d of %d TestArch_* have a fixture directory, %d of those are PLACEHOLDER.md stubs that prove nothing about their gate", seen, len(entries), stubs)
 
 	var missing []string
 	for _, e := range entries {
@@ -368,7 +390,7 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 	dir := adrDir(t)
 	entries, err := readDirSafe(dir)
 	if err != nil {
-		t.Skipf("docs/adr/ not present: %v", err)
+		t.Fatalf("docs/adr/ not present: %v — the ADR tree is committed; an absent tree is the violation, not a reason to pass", err)
 	}
 	var bad []string
 	for _, e := range entries {
@@ -407,50 +429,40 @@ func TestArch_ADRsHaveFrontmatter(t *testing.T) {
 // L1: TestArch_DockerfileGoVersionMatchesGoMod
 // ----------------------------------------------------------------------------
 //
-// Per ADR 0024 — project ships via Chainguard distroless static; the
-// SDK build flow (`task build`) bakes the binary directly into the
-// distroless layer at publish time. NO Dockerfile is committed at the
-// repo root by design (canonical Chainguard pattern — single-image,
-// no multi-stage Dockerfile authoring).
+// Per ADR 0024 — project ships via Chainguard distroless static. The image
+// toolchain is pinned in docker/Dockerfile by `ARG GO_VERSION`, which names the
+// `golang:${GO_VERSION}-alpine` build stage.
 //
-// Test contract: if a Dockerfile EVER appears, its `FROM golang:X.Y`
-// must match `go.mod`'s `go X.Y` line (Stripe canon — every artifact
-// in the build chain pins to one toolchain version). Absence is the
-// expected state + passes cleanly (Brandur "When a check has nothing
-// to check, it passes — skip is for unfinished tests, not for
-// not-applicable conditions"). The test becomes load-bearing the
-// moment a Dockerfile is introduced.
+// Test contract: that pin must agree with `go.mod`'s `go X.Y` line (Stripe
+// canon — every artifact in the build chain pins to one toolchain version), at
+// major.minor. A Dockerfile building 1.26 while go.mod asks for 1.27 fails only
+// at the first `go build` inside the image, which is after the unit run.
 //
-// arch-test:no-negative-fixture (absence-as-expected; fixture would
-// require synthesizing a Dockerfile + mismatched version pair, which
-// the test runner already covers via the inline mismatch path).
+// arch-test:no-negative-fixture — the assertion target is the shipping
+// docker/Dockerfile; the inline mismatch path is the negative case.
 func TestArch_DockerfileGoVersionMatchesGoMod(t *testing.T) {
 	t.Parallel()
 
-	dockerPath := filepath.Join(repoRoot(t), "Dockerfile")
-	if _, err := os.Stat(dockerPath); err != nil {
-		// Absence by design (ADR 0024). Pass cleanly — no skip.
-		return
-	}
-	src, err := readFileBytes(dockerPath)
+	src, err := readFileBytes(filepath.Join(repoRoot(t), "docker", "Dockerfile"))
 	if err != nil {
-		t.Fatalf("read Dockerfile: %v", err)
+		t.Fatalf("read docker/Dockerfile: %v — the image build lives here; an absent file means the toolchain pin cannot be checked", err)
 	}
-	dockerVerRE := regexp.MustCompile(`golang:(\d+\.\d+)`)
-	dockerM := dockerVerRE.FindStringSubmatch(string(src))
+	dockerM := regexp.MustCompile(`(?m)^ARG\s+GO_VERSION=(\d+\.\d+)`).FindStringSubmatch(string(src))
+	if dockerM == nil {
+		t.Fatalf("docker/Dockerfile declares no `ARG GO_VERSION=<major>.<minor>` — the image toolchain must be pinned (ADR 0024)")
+	}
 
 	gomodSrc, err := readFileBytes(filepath.Join(repoRoot(t), "go.mod"))
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
 	}
-	gomodVerRE := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`)
-	gomodM := gomodVerRE.FindStringSubmatch(string(gomodSrc))
-
-	if dockerM == nil || gomodM == nil {
-		return
+	gomodM := regexp.MustCompile(`(?m)^go\s+(\d+\.\d+)`).FindStringSubmatch(string(gomodSrc))
+	if gomodM == nil {
+		t.Fatalf("go.mod declares no `go <major>.<minor>` directive")
 	}
+
 	if dockerM[1] != gomodM[1] {
-		t.Errorf("Dockerfile Go version %s != go.mod Go version %s", dockerM[1], gomodM[1])
+		t.Errorf("docker/Dockerfile GO_VERSION %s != go.mod go version %s — every artifact in the build chain pins to one toolchain (ADR 0024)", dockerM[1], gomodM[1])
 	}
 }
 
@@ -458,9 +470,11 @@ func TestArch_DockerfileGoVersionMatchesGoMod(t *testing.T) {
 // L2: TestArch_LdFlagsTrimpathInTaskfile
 // ----------------------------------------------------------------------------
 //
-// Taskfile.yml's build/publish task should include `-trimpath` +
-// `-ldflags=-s -w` (or equivalent) for reproducible binaries.
-// (ADR 0024 — distroless ships the smallest possible footprint.)
+// Taskfile.yml's `go build` line MUST declare `-trimpath` plus `-ldflags`
+// (the `-s -w` strip) for reproducible, smallest-footprint binaries
+// (ADR 0024 — distroless). A build line without them is the violation; the
+// assertions are anchored to the build line so a comment that merely mentions
+// the flags cannot satisfy them.
 func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 	t.Parallel()
 
@@ -470,8 +484,12 @@ func TestArch_LdFlagsTrimpathInTaskfile(t *testing.T) {
 		t.Fatalf("read Taskfile.yml: %v", err)
 	}
 	body := string(src)
-	if !strings.Contains(body, "-trimpath") {
-		t.Skip("Taskfile.yml does not yet declare -trimpath build (forward-compat gate)")
+	buildLine := `(?m)^\s*-?\s*go\s+(?:build|install)\b.*`
+	if !regexp.MustCompile(buildLine + `-trimpath\b`).MatchString(body) {
+		t.Errorf("Taskfile.yml MUST declare `-trimpath` on its `go build` line (ADR 0024: reproducible binaries). An absent flag is the violation, not a reason to pass.")
+	}
+	if !regexp.MustCompile(buildLine + `-ldflags`).MatchString(body) {
+		t.Errorf("Taskfile.yml MUST declare `-ldflags` (`-s -w`) on its `go build` line (ADR 0024: distroless ships the smallest footprint).")
 	}
 }
 

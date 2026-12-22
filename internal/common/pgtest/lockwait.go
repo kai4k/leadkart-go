@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — reads pg_stat_activity to prove a writer actually queued behind a lock.
+// That is a read of the server's own state; no generated query expresses it.
 package pgtest
 
 import (

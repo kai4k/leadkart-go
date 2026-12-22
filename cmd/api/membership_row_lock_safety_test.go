@@ -12,6 +12,7 @@
 // authority change committed must not write that stale snapshot back over the
 // change. Each test interleaves one slow profile transaction (holding a stale
 // load) with a real authority command over HTTP, both really committing.
+// Safety layer: the membership row lock and the last-owner guard, ordered by real transactions over HTTP.
 
 package main
 
@@ -157,7 +158,7 @@ func slowProfileUpdate(t *testing.T, f e2eFixture, tenantID, membershipID string
 	})
 }
 
-func TestE2E_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
+func TestSafety_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rowlock-role")
 	exec := f.createMember(t, owner, "exec")
@@ -179,7 +180,7 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
 	}
 }
 
-func TestE2E_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
+func TestSafety_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rowlock-deact")
 	exec := f.createMember(t, owner, "exec")
@@ -197,11 +198,11 @@ func TestE2E_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
 	}
 }
 
-// TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner is the
+// TestSafety_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner is the
 // no-malice interleaving: HR edits owner O1's profile (loaded while O1 was
 // inactive); meanwhile O2 reactivates O1 and O1 deactivates O2. The stale
 // profile write must not put O1 back to inactive: the tenant keeps an owner.
-func TestE2E_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testing.T) {
+func TestSafety_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	o2 := f.registerAndLogin(t, "rowlock-owner")
 	ownerRole := f.roleIDByName(t, o2.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
@@ -261,11 +262,11 @@ func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T
 	}
 }
 
-// TestE2E_LoginRowLock_StampRotationCannotRevertAPasswordChange: the login aggregate is
+// TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange: the login aggregate is
 // persisted whole (UpdateMembershipLogin rewrites every column), so a writer holding a stale
 // load — here a stamp rotation — must not write back the old password hash over a password
 // change that committed meanwhile (ADR 0079 amendment: the credential is the company's login).
-func TestE2E_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
+func TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "personlock")
 	tx := pg.NewTransactor(f.Pool)
@@ -294,14 +295,14 @@ func TestE2E_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T)
 	}
 }
 
-// TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChange:
+// TestSafety_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChange:
 // the guard lists a person's memberships and, finding no active one, used to
 // apply the person-level change with no lock at all, so a reactivation of that
 // person in another tenant could commit between the check and the change and
 // leave that tenant with an owner nobody guarded. The guard now holds the person
 // row for the change (reactivation takes the same row first), so the membership
 // set the guard checked is the set the change sees.
-func TestE2E_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChange(t *testing.T) {
+func TestSafety_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChange(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	q := f.registerAndLogin(t, "guard-race")
 	p := f.addSecondOwner(t, q, "owner-p")

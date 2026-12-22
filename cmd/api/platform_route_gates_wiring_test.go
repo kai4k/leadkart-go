@@ -7,6 +7,7 @@
 // membership alone (ADR 0068). A platform-tenant member holding no permission
 // must be refused on every mutating and cross-tenant platform route, with or
 // without X-Tenant-Id, and the victim must be untouched.
+// Wiring layer: the permission gate every platform route passes through, route by route.
 
 package main
 
@@ -85,7 +86,7 @@ func (f e2eFixture) tenantStatus(t *testing.T, v registeredTenant) string {
 
 // A platform-tenant member with ZERO permissions is refused on every mutating
 // and cross-tenant platform route, with and without X-Tenant-Id; nothing changes.
-func TestE2E_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
+func TestWiring_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	for _, rt := range platformGateRoutes() {
@@ -130,7 +131,7 @@ func (f e2eFixture) assertPersonNamesUnchanged(t *testing.T, what string, v regi
 
 // The reported Critical, in its minimal form: deactivate another tenant's user
 // through the header as a platform member with no permissions.
-func TestE2E_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
+func TestWiring_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	v := f.registerAndLogin(t, "deactvictim")
@@ -143,7 +144,7 @@ func TestE2E_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
 
 // A zero-permission member sending a foreign tenant in the header gets the SAME
 // 403 whether the tenant exists, is unknown or is suspended: no enumeration oracle.
-func TestE2E_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
+func TestWiring_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	active := f.registerAndLogin(t, "unifactive")
@@ -168,7 +169,7 @@ func TestE2E_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
 
 // An operator holding exactly the right permission succeeds; the same holder
 // of a DIFFERENT platform permission does not.
-func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
+func TestWiring_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	scope := p.Platform.TenantsView
@@ -213,7 +214,7 @@ func TestE2E_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 
 // tenant.admin of an ordinary tenant is not a platform actor: every platform
 // route stays 403 (tenant.admin never implies platform-reserved names).
-func TestE2E_PlatformGates_TenantAdminRefused(t *testing.T) {
+func TestWiring_PlatformGates_TenantAdminRefused(t *testing.T) {
 	f := newE2EFixture(t)
 	admin := f.registerAndLogin(t, "gateadmin")
 	victim := f.registerAndLogin(t, "gatevict2")

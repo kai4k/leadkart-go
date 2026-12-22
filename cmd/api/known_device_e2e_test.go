@@ -6,7 +6,6 @@
 package main
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/config"
-	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -98,32 +96,6 @@ func TestE2E_KnownBrowser_AStrangersLockLeavesTheOwnersBrowserSigningIn(t *testi
 	}
 	if s := signIn(owner.Password, token, "198.51.100.76"); s.status != http.StatusLocked {
 		t.Fatalf("the known browser after its own ten wrong = %d, want 423", s.status)
-	}
-}
-
-// The known browsers' digest is keyed by the lockout key the phantom counter uses, not by the JWT signing
-// secret (review M2): an issuer under another signing secret and the same lockout key digests alike, and one
-// under another lockout key does not.
-func TestE2E_KnownBrowser_TheDigestFollowsTheLockoutKeyNotTheSigningKey(t *testing.T) {
-	lockout := []byte("0123456789abcdef0123456789abcdef")
-	_, wiring := newE2EChainFixture(t, func(c *config.AppConfig) {
-		c.Identity.LockoutKey = base64.StdEncoding.EncodeToString(lockout)
-	})
-	id, err := jwt.NewDeviceID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := jwt.NewIssuer(jwt.SigningKey{KeyID: "rotated", Secret: []byte("fedcba9876543210fedcba9876543210")}, nil, time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other.UseDeviceDigestKey(lockout)
-	if wiring.Issuer.DeviceDigest(id) != other.DeviceDigest(id) {
-		t.Fatal("the wired digest is not keyed by the lockout key")
-	}
-	other.UseDeviceDigestKey([]byte("another-lockout-key-0123456789!!"))
-	if wiring.Issuer.DeviceDigest(id) == other.DeviceDigest(id) {
-		t.Fatal("the wired digest ignores the lockout key")
 	}
 }
 

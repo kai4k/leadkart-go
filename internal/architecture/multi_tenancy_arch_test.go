@@ -416,7 +416,6 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/identity/adapters/mfa_repository_pg.go",        // per-person tables (identity.mfa_factors, mfa_recovery_codes, no tenant, no RLS)
 		"internal/identity/adapters/mfa_challenge_strikes_pg.go", // per-person table (identity.mfa_challenges, no tenant, no RLS)
 		"internal/identity/adapters/mfa_reseal_pg.go",            // per-person table (identity.mfa_factors) and its audit row, no tenant
-		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/platform_stats_pg.go",
 		"internal/identity/adapters/refresh_token_repository_pg.go",
 		"internal/identity/adapters/search_index_pg.go",
@@ -440,8 +439,6 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/platform/adapters/contact_upload_repository_pg.go", // platform-only table (cu_platform_only RLS) — every write under TxScopePlatform
 		"internal/platform/adapters/unverified_contact_reader_pg.go", // platform-only table (uvc_platform_only RLS) — reads under TxScopePlatform
 		"internal/platform/adapters/verification_call_repository_pg.go",
-		"internal/platform/adapters/platform_lead_reader_pg.go",
-		"internal/platform/adapters/outbox_forwarder.go",
 		// CRM mature-lead scan runs cross-tenant under TxScopePlatform
 		// per BRD §4.7 — one daily sweep across every tenant's
 		// crm.crm_leads. Per-row reminder writes happen via the
@@ -456,6 +453,7 @@ func TestArch_RepoTenantScopedReadsUseTxScopeTenant(t *testing.T) {
 		"internal/purchase/adapters/saga_stall_pg.go",
 		"internal/dispatch/adapters/saga_stall_pg.go",
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_RepoTenantScopedReadsUseTxScopeTenant", platformOnly...)
 
 	type violation struct {
 		file string
@@ -586,12 +584,12 @@ func TestArch_NoBareTenantIDStrings(t *testing.T) {
 	// subscriber dispatch by Watermill metadata string).
 	// arch-relaxation: TestArch_NoBareTenantIDStrings | Substrate boundaries where the tenant id is a plain string (email gateway, Watermill metadata, pg tenancy and transactor); callers convert tenant.ID at the boundary (ADR 0047).
 	allowList := []string{
-		"internal/common/email/gateway.go",                       // gateway crosses substrate; ID is a metadata string
 		"internal/identity/ports/subscribers/revoke_families.go", // Watermill metadata is plain string
 		"internal/common/pg/rlstest/rlstest.go",                  // test-helper in common/; same boundary constraint
 		"internal/common/pg/tenancy.go",                          // pg substrate; can't import identity/domain/tenant per ADR 0047 — callers convert tenant.ID via .String() at the boundary
 		"internal/common/pg/transactor.go",                       // pg substrate; same boundary constraint
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_NoBareTenantIDStrings", allowList...)
 
 	type violation struct {
 		file string

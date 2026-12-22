@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/config"
 	"github.com/leadkart/leadkart-go/internal/common/email"
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/httpmw"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
@@ -253,14 +255,27 @@ func (f e2eFixture) registerAndLogin(t *testing.T, namePrefix string) registered
 	return reg
 }
 
+// fixtureFakers is the generator per test, not per fixture: a helper that hand-builds a fixture
+// (a struct literal, wiredFixture) still shares the test's run-unique token, so a value created
+// earlier in the test stays findable by the token the test searches with, and a member's
+// generated name carries the label the test looked for.
+var fixtureFakers sync.Map // test name → *faketest.Faker
+
+// gen returns this test's value generator (see internal/common/faketest).
+func (f e2eFixture) gen(t *testing.T) *faketest.Faker {
+	t.Helper()
+	v, _ := fixtureFakers.LoadOrStore(t.Name(), faketest.New(t))
+	return v.(*faketest.Faker)
+}
+
 // registerOnly registers a fresh tenant with its admin and does NOT log in: the
 // admin still holds the temporary credential (must_change_password).
 func (f e2eFixture) registerOnly(t *testing.T, namePrefix string) registeredTenant {
 	t.Helper()
-	suffix := ids.NewV7().String()[len(ids.NewV7().String())-8:]
-	slugStr := namePrefix + "-" + suffix
-	adminAddr := namePrefix + "-admin-" + suffix + "@e2e.test"
-	password := "Correct-Horse-Battery-9!" + suffix
+	gen := f.gen(t)
+	slugStr := gen.Label(namePrefix)
+	adminAddr := gen.Email(namePrefix + "-admin")
+	password := gen.Password()
 
 	// Tenant registration is operator-only over HTTP (ADR 0053/0068 D6);
 	// fixtures onboard through the command, the same path cmd/bootstrap uses.
@@ -273,8 +288,8 @@ func (f e2eFixture) registerOnly(t *testing.T, namePrefix string) registeredTena
 		t.Fatalf("email %s: %v", adminAddr, err)
 	}
 	regOut, err := f.app.Commands.RegisterTenant.Handle(t.Context(), command.RegisterTenantCommand{
-		Slug: slugVO, LegalName: namePrefix + " Pharma Pvt Ltd", DisplayName: namePrefix,
-		AdminEmail: adminEmail, AdminPassword: password, AdminFirstName: namePrefix, AdminLastName: "Admin",
+		Slug: slugVO, LegalName: gen.Company() + " Pharma Pvt Ltd", DisplayName: namePrefix,
+		AdminEmail: adminEmail, AdminPassword: password, AdminFirstName: gen.FirstName(), AdminLastName: gen.LastName(),
 	})
 	if err != nil {
 		t.Fatalf("register %s: %v", namePrefix, err)

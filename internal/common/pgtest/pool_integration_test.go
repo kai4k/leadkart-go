@@ -78,3 +78,29 @@ func TestPool_HandsAReleasedConnectionBackWithDefaultSettings(t *testing.T) {
 	}
 	t.Fatal("the pool never handed the released connection back")
 }
+
+// A connection released inside a transaction must go back to the pool without it. The real path there is
+// a test whose deferred tx.Rollback ran on a cancelled context — pgx does not roll back on cancellation,
+// and a pool release does not either — so the connection came back inside the transaction, RESET ALL
+// succeeded inside it, and the next test's Begin joined that transaction instead of starting one and
+// planned on a snapshot that kept every row the run had deleted visible.
+func TestPool_HandsAConnectionLeftInATransactionBackWithoutIt(t *testing.T) {
+	ctx := t.Context()
+	conn, err := sharedPG.Pool().Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "BEGIN"); err != nil {
+		t.Fatalf("BEGIN: %v", err)
+	}
+	if st := conn.Conn().PgConn().TxStatus(); st != 'T' {
+		t.Fatalf("the connection is in %q after BEGIN, not in a transaction", st)
+	}
+	if !pgtest.ResetSession(conn.Conn()) {
+		t.Fatal("ResetSession refused a connection it could have reset")
+	}
+	if st := conn.Conn().PgConn().TxStatus(); st != 'I' {
+		t.Fatalf("the released connection is still in a transaction (TxStatus %q)", st)
+	}
+}

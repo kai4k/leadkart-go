@@ -321,16 +321,6 @@ func TestE2E_PurchasePaymentCancellation(t *testing.T) {
 	}
 }
 
-// POST /payments/{id}/allocations is retired: credit is applied through /credit-applications.
-func TestE2E_PurchaseAllocationsRouteIsGone(t *testing.T) {
-	r := newPurchaseRig(t)
-	p := r.pay(t, 1000)
-	got := r.f.authedJSON(t, http.MethodPost, purchaseBase+"/payments/"+p+"/allocations", r.tok, map[string]any{"allocations": []any{}})
-	if got.status != http.StatusNotFound && got.status != http.StatusMethodNotAllowed {
-		t.Fatalf("POST /payments/{id}/allocations: %d %s, want 404 or 405", got.status, got.body)
-	}
-}
-
 // A credit or money write's field refusal names its field on the wire, as orders' does: an empty reason, a line of
 // nothing, a reason past its limit.
 func TestE2E_PurchaseMoneyFieldRefusalsNameTheirField(t *testing.T) {

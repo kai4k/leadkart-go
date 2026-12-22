@@ -45,6 +45,9 @@ func isBridgeFile(rel string) bool {
 // sentinel, never a function (design §4.1: a bridge never calls a domain rule).
 func TestArch_BridgesImportOnlyQueriesAndPorts(t *testing.T) {
 	t.Parallel()
+	for k := range identitySharedKernel {
+		requirePathsExist(t, repoRoot(t), "TestArch_BridgesImportOnlyQueriesAndPorts", "internal/identity/"+k)
+	}
 	runGate(t, "TestArch_BridgesImportOnlyQueriesAndPorts", checkBridgesImportOnlyQueriesAndPorts)
 }
 

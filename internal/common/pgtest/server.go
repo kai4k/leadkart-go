@@ -166,10 +166,29 @@ func (s *Server) create(ctx context.Context, from string) (Database, error) {
 	name := clonePrefix + s.run + "_" + strconv.Itoa(s.seq)
 	s.clones[name] = true
 	s.mu.Unlock()
-	if err := s.admin(ctx, "CREATE DATABASE "+name+from); err != nil {
+	stmts := []string{"CREATE DATABASE " + name + from}
+	// On the database, not the session: [resetSession] runs RESET ALL on every connection a test gives
+	// back, so a session or startup setting would be gone from the second test that borrows it.
+	for _, setting := range plannerCosts {
+		stmts = append(stmts, "ALTER DATABASE "+name+" SET "+setting)
+	}
+	if err := s.admin(ctx, stmts...); err != nil {
 		return Database{}, err
 	}
 	return s.database(name)
+}
+
+// plannerCosts is the planner's cost model, the one docker/compose.prod.yml gives the production server.
+// Postgres's defaults are not a neutral stand-in: an ordered keyset index read pays random_page_cost for
+// every row it fetches, so at the default 4 the planner prices a bitmap scan of the company's whole slice
+// of the table and a sort of it below the index read that stops after a page, while at the 1.1 production
+// runs (SSDs) the index read wins. A gate planning under the defaults certifies a plan production never
+// runs, in both directions — 2026-12-23, on the production model, TestKeysetProductsPage_UsesIndexUnderRLS
+// went from a bitmap scan to the keyset index it asserts, and the crm follow-ups walk went from one entry
+// a step to ten.
+var plannerCosts = []string{
+	"random_page_cost = 1.1",
+	"effective_cache_size = '1GB'",
 }
 
 func (s *Server) database(name string) (Database, error) {

@@ -92,7 +92,7 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			r := right
 			r.WantIndexes = []string{"idx_sortgate_note"}
 			return r
-		}(), []string{"custom plan reads [idx_sortgate_tenant_name], want [idx_sortgate_note]", "generic plan reads [idx_sortgate_tenant_name], want [idx_sortgate_note]"}},
+		}(), []string{"custom plan reads idx_sortgate_tenant_name, which no want names; reads none of [idx_sortgate_note]", "generic plan reads idx_sortgate_tenant_name, which no want names; reads none of [idx_sortgate_note]"}},
 		{"a sequential scan", pgtest.SortGateRow{
 			Name: "by label", Statement: byLabel, Named: map[string]any{"label": "x"}, Tenant: company,
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{},
@@ -131,6 +131,24 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 			Modes: []pgtest.PlanMode{pgtest.Custom}, WantIndexes: []string{"idx_sortgate_tenant_name"}, WantSorts: 1,
 			SortBound: "the rows of one name prefix of one company", SortRows: 51,
 		}, []string{"sorts rows no LIMIT bounds"}},
+		{"an index the plan reads in another's place", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexes = []string{"idx_sortgate_note"}
+			r.AltIndexes = map[string][]string{"idx_sortgate_note": {"idx_sortgate_tenant_name"}}
+			return r
+		}(), nil},
+		{"an index outside every group", func() pgtest.SortGateRow {
+			r := right
+			r.WantIndexes = []string{"idx_sortgate_note"}
+			r.AltIndexes = map[string][]string{"idx_sortgate_note": {"idx_sortgate_tenant_other"}}
+			return r
+		}(), []string{"custom plan reads idx_sortgate_tenant_name, which no want names; reads none of [idx_sortgate_note, idx_sortgate_tenant_other]",
+			"generic plan reads idx_sortgate_tenant_name, which no want names; reads none of [idx_sortgate_note, idx_sortgate_tenant_other]"}},
+		{"an alternative for no want", func() pgtest.SortGateRow {
+			r := right
+			r.AltIndexes = map[string][]string{"idx_sortgate_note": {"idx_sortgate_tenant_name"}}
+			return r
+		}(), []string{"AltIndexes names idx_sortgate_note, which WantIndexes does not"}},
 		{"the keyset in the Index Cond", func() pgtest.SortGateRow {
 			r := right
 			r.WantIndexCond = map[string]string{"idx_sortgate_tenant_name": "ROW(name, id) >"}

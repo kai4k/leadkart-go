@@ -23,6 +23,10 @@ var ClaimFinding = claimFinding
 // CheckMinRows exposes the row-count check of [SortGate] to the package's tests.
 var CheckMinRows = checkMinRows
 
+// ResetSession exposes the pool's release hook, so a test can prove it ends a transaction a released
+// connection was left inside.
+var ResetSession = resetSession
+
 // MaxTemplates is how many migrated templates a permanent server keeps.
 const MaxTemplates = maxTemplates
 

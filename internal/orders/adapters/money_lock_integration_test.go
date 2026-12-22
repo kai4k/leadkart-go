@@ -5,7 +5,8 @@
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
 // arch-test:raw-sql-reason — seeds stale applied columns on a receivable as the schema owner (the refresh must
 // recompute them from the applications), seeds a pending write-off request as the schema owner, holds a row lock with a
-// bare statement, and takes a money lock outside the MoneyLocker (the lock check must ask Postgres then).
+// bare statement, takes a money lock outside the MoneyLocker (the lock check must ask Postgres then), and reads the
+// invoice_number the number fill writes onto an opening's receivable row, which no shipped read returns.
 
 package adapters_test
 
@@ -36,6 +37,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/orders/adapters"
 	"github.com/leadkart/leadkart-go/internal/orders/app/command"
+	"github.com/leadkart/leadkart-go/internal/orders/app/query"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/cheque"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/creditnote"
@@ -213,6 +215,23 @@ func (b moneyBooks) receivable(inv *invoice.Invoice) (outstanding int64, found b
 	}
 	require.NoError(b.t, err)
 	return r.OutstandingPaise, true
+}
+
+// view is the invoice's receivable row as the shipped read returns it (a probe of the projection's invoice key), the row the raw
+// seeded columns below corrupt and the refresh must put right.
+func (b moneyBooks) view(inv *invoice.Invoice) query.ReceivableView {
+	b.t.Helper()
+	v, err := adapters.NewReceivableStore(b.pool, b.tx).Get(b.ctx, b.tid, inv.ID().String())
+	require.NoError(b.t, err)
+	return v
+}
+
+// openingFigures is the opening's receivable row as the shipped read returns it (a probe of the projection's (kind, document) key).
+func (b moneyBooks) openingFigures(id string) query.OpeningFigures {
+	b.t.Helper()
+	f, err := adapters.NewReceivableStore(b.pool, b.tx).OpeningFigures(b.ctx, b.tid, openingreceivable.ID(id))
+	require.NoError(b.t, err)
+	return f
 }
 
 func (b moneyBooks) newPayID() payment.ID { return payment.ID(uuid.NewString()) }
@@ -442,15 +461,12 @@ func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 
 	got, _ := b.receivable(inv)
 	require.Equal(t, billed, got, "the invoice owes what its applications (its held token's) leave")
-	var appliedIn, appliedOut, outstanding int64
-	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, applied_out_paise FROM orders.receivables
-		WHERE tenant_id = $1 AND invoice_id = $2`, b.tid.String(), inv.ID().String()).Scan(&appliedIn, &appliedOut))
-	require.Equal(t, tokenPaise, appliedIn, "the token the invoice's money step applied")
-	require.Zero(t, appliedOut)
-	require.NoError(t, owner.QueryRow(b.ctx, `SELECT applied_in_paise, outstanding_paise FROM orders.receivables
-		WHERE tenant_id = $1 AND opening_receivable_id = $2`, b.tid.String(), opening).Scan(&appliedIn, &outstanding))
-	require.Zero(t, appliedIn)
-	require.Equal(t, int64(50_000), outstanding, "the opening owes its open amount")
+	view := b.view(inv)
+	require.Equal(t, tokenPaise, view.AppliedInPaise, "the token the invoice's money step applied")
+	require.Zero(t, view.AppliedOutPaise)
+	fig := b.openingFigures(opening)
+	require.Zero(t, fig.AppliedInPaise)
+	require.Equal(t, int64(50_000), fig.OutstandingPaise, "the opening owes its open amount")
 }
 
 // R1-R3: a confirm takes its order's row lock (O) and then the customer's money lock (P); a refund of the same

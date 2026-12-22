@@ -472,9 +472,7 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 	allowList := []string{
 		"internal/identity/adapters/audit_reader_pg.go",
 		"internal/identity/adapters/auth_router_pg.go",
-		"internal/identity/adapters/conversion.go",
 		"internal/identity/adapters/keyset_explain_integration_test.go",
-		"internal/identity/adapters/outbox_forwarder.go",
 		"internal/identity/adapters/outbox_writer.go",
 		"internal/identity/adapters/passwordpolicy_offline_list.go",
 		"internal/identity/adapters/platform_stats_pg.go",
@@ -482,6 +480,7 @@ func TestArch_AdaptersJoinParentUoW(t *testing.T) {
 		"internal/identity/adapters/search_index_pg.go",
 		"internal/identity/adapters/security_stamp_cache.go",
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_AdaptersJoinParentUoW", allowList...)
 
 	type violation struct {
 		file string
@@ -626,11 +625,11 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 	type key struct{ fileSuffix, ifaceName string }
 	// arch-relaxation: TestArch_PortsAdaptersDontDefineInterfaces | Consumer-side interfaces for middleware-local substitution points where the consumer and the implementation ship in one bundle (Go proverb: accept interfaces at the consumer).
 	allowed := map[key]bool{
-		{"identity/adapters/security_stamp_cache.go", "PersonStampReader"}:             true,
-		{"identity/ports/subscribers/invalidate_cache.go", "SecurityStampInvalidator"}: true,
-		{"identity/ports/authn/authn.go", "Verifier"}:                                  true,
-		{"identity/ports/authn/security_stamp.go", "StampValidator"}:                   true,
-		{"identity/ports/authn/security_stamp.go", "SessionValidator"}:                 true, // same consumer (RequireFreshStamp), same validator value
+		{"internal/identity/adapters/security_stamp_cache.go", "PersonStampReader"}:             true,
+		{"internal/identity/ports/subscribers/invalidate_cache.go", "SecurityStampInvalidator"}: true,
+		{"internal/identity/ports/authn/authn.go", "Verifier"}:                                  true,
+		{"internal/identity/ports/authn/security_stamp.go", "StampValidator"}:                   true,
+		{"internal/identity/ports/authn/security_stamp.go", "SessionValidator"}:                 true, // same consumer (RequireFreshStamp), same validator value
 	}
 
 	type violation struct {
@@ -638,12 +637,14 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 		typ  string
 	}
 	var violations []violation
+	examined := map[string]bool{}
 
 	for _, mod := range modulesUnderInternal(t) {
 		for _, layer := range []string{"ports", "adapters"} {
 			layerDir := filepath.Join(internalDir(t), mod, layer)
 			walkGoFiles(t, layerDir, false, func(path string, src []byte) {
 				_, f := parseFile(t, path, src)
+				rel := repoRel(t, path)
 				ast.Inspect(f, func(n ast.Node) bool {
 					ts, ok := n.(*ast.TypeSpec)
 					if !ok {
@@ -655,9 +656,9 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 					if _, ok := ts.Type.(*ast.InterfaceType); !ok {
 						return true
 					}
-					normalised := strings.ReplaceAll(pathToSlash(path), "\\", "/")
+					examined[rel+":"+ts.Name.Name] = true
 					for k := range allowed {
-						if strings.HasSuffix(normalised, k.fileSuffix) && ts.Name.Name == k.ifaceName {
+						if strings.HasSuffix(rel, k.fileSuffix) && ts.Name.Name == k.ifaceName {
 							return true
 						}
 					}
@@ -667,6 +668,12 @@ func TestArch_PortsAdaptersDontDefineInterfaces(t *testing.T) {
 			})
 		}
 	}
+
+	entries := make([]string, 0, len(allowed))
+	for k := range allowed {
+		entries = append(entries, k.fileSuffix+":"+k.ifaceName)
+	}
+	requireEntriesExamined(t, "TestArch_PortsAdaptersDontDefineInterfaces", entries, examined)
 
 	if len(violations) > 0 {
 		t.Logf("INTERFACE-IN-WRONG-LAYER VIOLATIONS — %d", len(violations))

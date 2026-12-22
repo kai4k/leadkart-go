@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — wires a reporting line by hand: the import's manager-depth read needs the
+// chain to exist before the read, and the org route is a separate write that fires its own events.
 // arch-test:parallel-safe — its own traced pool on the shared pgtest container, a fresh tenant and
 //   fresh persons per test; reads are tenant-scoped.
 // arch-test:no-timeout-needed — a handful of statements per test on t.Context().

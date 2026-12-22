@@ -65,24 +65,22 @@ func TestArch_IPRateLimitMiddlewarePresent(t *testing.T) {
 // allowed to skip the header for brevity.
 func TestArch_429ResponseHasRetryAfter(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_429ResponseHasRetryAfter", check429ResponseHasRetryAfter)
+}
 
-	root := internalDir(t)
-	var bad []string
-
-	walkGoFiles(t, root, false, func(path string, src []byte) {
+func check429ResponseHasRetryAfter(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	walkSources(t, root, "internal", ext, false, func(rel string, src []byte) {
 		body := string(src)
 		if !strings.Contains(body, "StatusTooManyRequests") {
 			return
 		}
 		if !strings.Contains(body, "Retry-After") {
-			bad = append(bad, pathToSlash(path))
+			out = append(out, finding{key: rel, msg: "returns 429 without a Retry-After header (RFC 6585 §4 + Stripe/Cloudflare canon)"})
 		}
 	})
-
-	if len(bad) > 0 {
-		t.Fatalf("returns 429 without Retry-After header (RFC 6585 §4 + Stripe/Cloudflare canon):\n  %s",
-			strings.Join(bad, "\n  "))
-	}
+	return out
 }
 
 // ----------------------------------------------------------------------------

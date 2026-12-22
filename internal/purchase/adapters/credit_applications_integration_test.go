@@ -24,16 +24,18 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
+	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pg/rlstest"
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/common/settlement"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/app/command"
+	"github.com/leadkart/leadkart-go/internal/purchase/app/query"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/bill"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/creditapplication"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/debitnote"
@@ -768,18 +770,13 @@ func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
 	require.Equal(t, 1, b.paymentRows(), "a recorded payment is one row")
 }
 
-// paymentRows counts the supplier's payment rows, cancelled or not, read in a transaction of the company.
+// paymentRows counts the supplier's payment rows, cancelled or not, as the shipped payments list read returns them.
 func (b openingBooks) paymentRows() int {
 	b.t.Helper()
-	ctx := b.t.Context()
-	dbtx, err := purchasePool(b.t).Begin(ctx)
+	scan, err := adapters.PaymentReader{Reader: b.reader}.ListPage(b.t.Context(), b.tid, query.PaymentFilter{SupplierID: b.supplier.String()},
+		listquery.Sort{Key: "date", Dir: listquery.Desc}, pagination.Cursor{}, 100)
 	require.NoError(b.t, err)
-	defer func() { _ = dbtx.Rollback(context.WithoutCancel(ctx)) }()
-	rlstest.SetSessionTenant(b.t, ctx, dbtx, b.tid.String())
-	var n int
-	require.NoError(b.t, dbtx.QueryRow(ctx, `SELECT count(*) FROM purchase.supplier_payments WHERE tenant_id = $1 AND supplier_id = $2`,
-		b.tid.String(), b.supplier.String()).Scan(&n))
-	return n
+	return len(scan.Rows)
 }
 
 // The balances record payment checks its lines against (ListTargetBalances) are the targets' own, as their

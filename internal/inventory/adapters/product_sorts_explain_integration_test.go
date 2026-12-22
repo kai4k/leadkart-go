@@ -39,6 +39,11 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
 	productRows, factRows, batchRows := companies, companies, companies
 	productRows.Table, factRows.Table, batchRows.Table = "inventory.products", "inventory.product_stock_facts", "inventory.batches"
+	// The pages these walks are priced on are the pages this seed writes, so the gate takes the tables' storage too:
+	// TRUNCATE, because a give-back's VACUUM FULL cannot reclaim a page while any transaction of any package's
+	// database is open (measured 2026-12-22) and the walks below then lose to a plan priced at several times the
+	// live size (this gate failed exactly so, 11 rows of it, beside the other packages' transactions).
+	sharedPG.TruncateAll(t)
 	sharedPG.GiveBack(t, productRows, factRows, batchRows, tail.Rows("inventory.products"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,

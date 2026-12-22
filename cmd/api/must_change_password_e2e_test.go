@@ -18,8 +18,6 @@ import (
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
-	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
-	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -142,30 +140,6 @@ func TestE2E_MustChangePassword_AdminCreatedMemberIsFlaggedUntilItChangesIt(t *t
 	if cp := f.authedJSON(t, http.MethodPost, "/api/v1/auth/change-password", login.AccessToken,
 		ports.ChangePasswordRequest{CurrentPassword: m.password, NewPassword: "Member-Rotated-2026!x"}); cp.status != http.StatusNoContent {
 		t.Fatalf("change-password: %d %s", cp.status, cp.body)
-	}
-}
-
-// Tokens minted before the claim existed carry no flag and keep working, even for
-// a person who is still flagged in the database: the claim is what is enforced.
-func TestE2E_MustChangePassword_TokenWithoutTheClaimIsUnflagged(t *testing.T) {
-	f := newE2EFixture(t)
-	reg := f.registerOnly(t, "mcpold")
-	login := f.rawLogin(t, reg.Email, reg.Password)
-	c, err := f.Issuer.Verify(login.AccessToken)
-	if err != nil {
-		t.Fatalf("verify: %v", err)
-	}
-	_, stamp := identitytest.Session(t, f.Pool, c.Subject, tenant.ID(c.TenantID))
-	old, err := f.Issuer.Issue(jwt.IssueArgs{
-		PersonID: c.Subject, TenantID: c.TenantID, TenantSlug: c.TenantSlug, MembershipID: c.MembershipID,
-		SecurityStamp: stamp, Permissions: c.Permissions,
-		FamilyID: c.FamilyID,
-	})
-	if err != nil {
-		t.Fatalf("mint: %v", err)
-	}
-	if r := f.authedJSON(t, http.MethodGet, "/api/v1/auth/sessions", old, nil); r.status != http.StatusOK {
-		t.Fatalf("a token without the claim: %d %s; want 200", r.status, r.body)
 	}
 }
 

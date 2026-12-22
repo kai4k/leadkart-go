@@ -219,6 +219,7 @@ func TestArch_ConstructorsEnumerateAllDeps(t *testing.T) {
 		"internal/inventory/app/app.go",
 		"internal/platform/app/app.go",
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_ConstructorsEnumerateAllDeps", allowFiles...)
 
 	type violation struct {
 		file string
@@ -309,6 +310,7 @@ func TestArch_NoSyncOnceOutsideAdapters(t *testing.T) {
 	allowAdditional := []string{
 		"internal/identity/domain/permission/permission.go", // Flyweight intern
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_NoSyncOnceOutsideAdapters", allowAdditional...)
 
 	type violation struct {
 		file string

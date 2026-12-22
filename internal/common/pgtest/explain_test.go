@@ -16,8 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 )
 
 // failures records what a helper reports instead of failing the test that runs it.
@@ -305,6 +309,7 @@ type execs struct {
 	ran  []string
 	fail map[string]bool
 	none map[string]bool // statements that remove no row; every other DELETE removes one
+	held bool            // whether the table the emptiness probe reads still holds a row
 }
 
 func (e *execs) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
@@ -318,7 +323,20 @@ func (e *execs) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag
 	return pgconn.CommandTag{}, nil
 }
 
-func TestGiveBack_DeletesInOrderThenVacuumsEachTableOnce(t *testing.T) {
+func (e *execs) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	e.ran = append(e.ran, sql)
+	return heldRow(e.held)
+}
+
+// heldRow is the one row the emptiness probe reads: whether the table holds a row.
+type heldRow bool
+
+func (r heldRow) Scan(dest ...any) error {
+	*(dest[0].(*bool)) = bool(r)
+	return nil
+}
+
+func TestGiveBack_DeletesInOrderThenTakesTheStorage(t *testing.T) {
 	e := &execs{}
 	errs := giveBack(t.Context(), e, []Rows{
 		{Table: "orders.payments", Where: "tenant_id = $1", Args: []any{"t1"}},
@@ -330,8 +348,11 @@ func TestGiveBack_DeletesInOrderThenVacuumsEachTableOnce(t *testing.T) {
 		"DELETE FROM orders.payments WHERE tenant_id = $1",
 		"DELETE FROM orders.orders WHERE tenant_id = $1",
 		"DELETE FROM orders.payments WHERE id IS NULL",
-		"VACUUM FULL ANALYZE orders.payments",
-		"VACUUM FULL ANALYZE orders.orders",
+		// TRUNCATE, never VACUUM FULL: a rewrite keeps the dead rows' pages while any other package's
+		// transaction is open (see GiveBack), and the next plan gate is priced on them.
+		"TRUNCATE orders.payments, orders.orders CASCADE",
+		"ANALYZE orders.payments",
+		"ANALYZE orders.orders",
 	}
 	if len(errs) != 0 || !slices.Equal(e.ran, want) {
 		t.Fatalf("giveBack ran %q (errors %v), want %q", e.ran, errs, want)
@@ -344,19 +365,29 @@ func TestGiveBack_ReportsEveryFailureAndStillGivesTheRestBack(t *testing.T) {
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "DELETE FROM orders.orders") {
 		t.Fatalf("giveBack errors = %v, want the failed DELETE named", errs)
 	}
-	if !slices.Contains(e.ran, "VACUUM FULL ANALYZE orders.quotations") || !slices.Contains(e.ran, "VACUUM FULL ANALYZE orders.orders") {
+	if !slices.Contains(e.ran, "ANALYZE orders.quotations") || !slices.Contains(e.ran, "ANALYZE orders.orders") {
 		t.Fatalf("giveBack stopped at the first failure: ran %q", e.ran)
 	}
 }
 
-// A give-back whose DELETE matched nothing is reported (re-review 5 M5): the test has just seeded
-// those rows, so a predicate that matches none (uuid text with dashes against an undashed md5)
-// would leave the bulk load for every later gate, unnoticed.
+// A give-back whose DELETE matched nothing while the table still holds rows is reported (re-review 5
+// M5): the test has just seeded those rows, so a predicate that matches none (uuid text with dashes
+// against an undashed md5) would leave the bulk load for every later gate, unnoticed.
 func TestGiveBack_ReportsADeleteThatRemovedNothing(t *testing.T) {
-	e := &execs{none: map[string]bool{"DELETE FROM orders.orders WHERE true": true}}
+	e := &execs{none: map[string]bool{"DELETE FROM orders.orders WHERE true": true}, held: true}
 	errs := giveBack(t.Context(), e, []Rows{{Table: "orders.orders", Where: "true"}})
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "removed no row") {
 		t.Fatalf("giveBack errors = %v, want the empty DELETE named", errs)
+	}
+}
+
+// A DELETE that matched nothing because the table is empty is not a finding: a gate that gives back in
+// a loop registers one give-back per round, their cleanups run last first, and the first one registered
+// then finds its rows already taken by a later one.
+func TestGiveBack_AcceptsADeleteThatRemovedNothingFromAnEmptyTable(t *testing.T) {
+	e := &execs{none: map[string]bool{"DELETE FROM orders.orders WHERE true": true}}
+	if errs := giveBack(t.Context(), e, []Rows{{Table: "orders.orders", Where: "true"}}); len(errs) != 0 {
+		t.Fatalf("giveBack errors = %v, want none for a table with no row left", errs)
 	}
 }
 
@@ -434,6 +465,21 @@ func TestLiteral_WritesADateAsADateAndAnInfinityAsItself(t *testing.T) {
 	} {
 		if got := literal(v); got != want {
 			t.Errorf("literal(%+v) = %s, want %s", v, got, want)
+		}
+	}
+}
+
+// A pgtype wrapper is what pgconv hands a gate's args, and the generic plan EXECUTEs those args as literals:
+// the wrapper must render its own value, not the struct's formatting.
+func TestLiteral_WritesAPgtypeWrapperAsItsValue(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for want, v := range map[string]any{
+		"'2026-01-02T03:04:05Z'":                 pgconv.PgRequiredTimestamp(at),
+		"NULL":                                   pgtype.Timestamptz{},
+		"'11111111-2222-3333-4444-555555555555'": pgconv.PgUUID(uuid.MustParse("11111111-2222-3333-4444-555555555555")),
+	} {
+		if got := literal(v); got != want {
+			t.Errorf("literal(%#v) = %s, want %s", v, got, want)
 		}
 	}
 }

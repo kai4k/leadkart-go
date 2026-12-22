@@ -73,6 +73,7 @@ var kernelProtocols = map[string]string{
 var kernelSubstrate = map[string]string{
 	"pg":                      "transactor",
 	"pg/rlstest":              "test helper",
+	"faketest":                "test helper: the generated values every test shares (gofakeit)",
 	"pagination/bindtest":     "test helper: the foreign-cursor check every bound list owes",
 	"pgconv":                  "pgtype conversions",
 	"pgtest":                  "test container",
@@ -128,6 +129,13 @@ func commonPackageOf(imp string) (string, bool) {
 // no list, or on more than one.
 func TestArch_CommonPackagesAreClassified(t *testing.T) {
 	t.Parallel()
+	for _, list := range []map[string]string{kernelLeaves, kernelProtocols, kernelSubstrate, kernelPortsOnly} {
+		paths := make([]string, 0, len(list))
+		for k := range list {
+			paths = append(paths, "internal/common/"+k)
+		}
+		requirePathsExist(t, repoRoot(t), "TestArch_CommonPackagesAreClassified", paths...)
+	}
 	runGate(t, "TestArch_CommonPackagesAreClassified", checkCommonPackagesAreClassified)
 }
 

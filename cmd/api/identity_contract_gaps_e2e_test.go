@@ -202,7 +202,7 @@ func TestE2E_C3_MemberSearch(t *testing.T) {
 		t.Errorf("q=EXEC returned %v, want %v", ids(got), want)
 	}
 	for _, m := range got.Members {
-		if !strings.HasSuffix(m.DisplayName, " Member") {
+		if len(strings.Fields(m.DisplayName)) != 2 {
 			t.Errorf("display name %q is not 'first last'", m.DisplayName)
 		}
 	}
@@ -257,10 +257,13 @@ func TestE2E_C3_MemberSearch(t *testing.T) {
 	if r := search(own, ""); r.status != http.StatusBadRequest {
 		t.Errorf("no q: %d %s", r.status, r.body)
 	}
-	if n := len(decode(search(own, "?q=member&limit=1")).Members); n != 1 {
+	// Every member this fixture created carries the fixture's own token in its generated
+	// first name, so the token is a query that matches all of them and nothing else.
+	everyone := f.gen(t).Token()
+	if n := len(decode(search(own, "?q="+everyone+"&limit=1")).Members); n != 1 {
 		t.Errorf("limit=1 returned %d", n)
 	}
-	if n := len(decode(search(own, "?q=member&limit=500")).Members); n > 20 {
+	if n := len(decode(search(own, "?q="+everyone+"&limit=500")).Members); n > 20 {
 		t.Errorf("limit=500 returned %d, want at most 20", n)
 	}
 	// who may call it: whoever may reassign leads (crm.leads.assign)

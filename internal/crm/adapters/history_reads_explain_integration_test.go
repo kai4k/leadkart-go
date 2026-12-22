@@ -72,8 +72,8 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned", pageArgs},
 		{"sql/call_logs.sql", "ListCallLogIDsBySourceKeys", "uq_call_logs_source_key", keyArgs},
 	} {
+		// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			st := pgtest.ShippedStatement(t, tc.file, tc.name)
 			args := tc.args(st)
 			plans := map[string]func(pgx.Tx) (string, error){

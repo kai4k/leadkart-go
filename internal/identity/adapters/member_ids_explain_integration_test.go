@@ -39,6 +39,9 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 		{Table: "identity.membership_permission_overrides", Where: mine.Where, Args: mine.Args},
 		{Table: "identity.role_assignments", Where: mine.Where, Args: mine.Args},
 	}
+	// the big company's memberships and the persons of its members: without them the tree's 5,000 rows
+	// (and their pages, which the next gate's plan is priced on) outlive the test
+	giveBack = append(giveBack, bigTreeRows(tid)...)
 	for _, table := range tailed {
 		giveBack = append(giveBack, tail.Rows(table))
 	}

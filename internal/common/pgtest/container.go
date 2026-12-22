@@ -92,18 +92,27 @@ func (c *Container) AppDSN() string { return c.appDSN }
 func (c *Container) OwnerDSN() string { return c.ownerDSN }
 
 // TruncateAll wipes data from every table in the configured TruncateSchemas
-// schemas (preserving the goose_db_version migration ledger). Use ONLY
-// for tests that NEED cross-tenant isolation — outbox forwarder tests,
-// platform-scope reads, "expect zero rows globally" assertions.
+// schemas (preserving the goose_db_version migration ledger). Two uses:
 //
-// Most tests should use t.Parallel() + a fresh tenant_id per test
-// instead — RLS isolates rows by tenant, no truncate needed, and
-// parallel runs further amortize the per-test cost.
+//   - cross-tenant isolation — outbox forwarder tests, platform-scope reads,
+//     "expect zero rows globally" assertions. Most tests do not need this: a
+//     fresh tenant_id per test is isolated by RLS already.
+//   - a PLAN GATE taking the storage of the tables it prices, as the first
+//     statement of the test, before it seeds them. A give-back returns a
+//     table's pages at the end of the test ([GiveBack]), but a table a test
+//     seeds without giving back keeps its rows, and its rows are what the
+//     next gate's plan is priced on. TRUNCATE is the only statement that takes
+//     the storage whatever any other session holds (see [GiveBack] for the
+//     measurement), so it is what a gate whose plan is priced on a table a
+//     sibling test bulk-seeds should call first.
 //
 // Discovers tables via pg_tables at call time (no hardcoded list — safe
 // across schema evolution). Uses the owner-role DSN to bypass RLS.
+// It takes an ACCESS EXCLUSIVE lock on every table, so it is for serial tests
+// only (requireSerial) and must come BEFORE the test seeds its fixtures.
 func (c *Container) TruncateAll(t testing.TB) {
 	t.Helper()
+	requireSerial(t, "TruncateAll")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -263,9 +272,21 @@ const sessionResetLimit = 5 * time.Second
 // RLS reads). The pool has no session reset of its own, so a test that SETs at session level would
 // otherwise leak its setting to whichever test is handed the connection next, and that test's verdict
 // would depend on the order. A connection that cannot be reset is destroyed, never reused.
+//
+// A transaction a test left open goes with it. pgx does not roll back on a cancelled context, so a
+// test that fails between Begin and Rollback (or whose Rollback fails) returns its connection to the
+// pool inside the transaction: RESET ALL then succeeds inside it, the next Begin joins that
+// transaction instead of starting one, and the snapshot the transaction holds keeps every row the run
+// has deleted visible, so no VACUUM can reclaim a page for the rest of the package — the tables the
+// plan gates share grow unchecked and later gates plan on them (measured 2026-12-22).
 func resetSession(conn *pgx.Conn) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), sessionResetLimit)
 	defer cancel()
+	if conn.PgConn().TxStatus() != 'I' {
+		if _, err := conn.Exec(ctx, "ROLLBACK"); err != nil {
+			return false
+		}
+	}
 	_, err := conn.Exec(ctx, "RESET ALL")
 	return err == nil
 }

@@ -7,6 +7,7 @@
 // arch-test:raw-sql-reason — the tests hold a login row's lock exactly as a stranger's registration
 // does, and drop one trust row; which locks a session takes, and in which order, is the contract and no
 // adapter exposes it.
+// Safety layer: the lock order two concurrent sign-ins take, held with real row locks.
 
 package main
 
@@ -97,7 +98,7 @@ func crossingRegistration(t *testing.T, f e2eFixture, lo, hi string, session fun
 
 // One-step sign-in: MIXED when the person holds two logins with different passwords and the browser is trusted
 // on one only (its right password counts on the browser's rows; the other login counts on its own).
-func TestE2E_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T) {
+func TestSafety_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T) {
 	f, _ := newE2EChainFixture(t, nil)
 	a := f.registerAndLogin(t, "lockorda")
 	b := f.registerAndLogin(t, "lockordb")
@@ -138,7 +139,7 @@ func TestE2E_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T
 
 // The second step of a challenge that offered two companies, with the browser trusted on the lower login only:
 // the success clear writes the higher login's own row, the re-proof reads both in company-name order.
-func TestE2E_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *testing.T) {
+func TestSafety_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *testing.T) {
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	two := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)
@@ -195,7 +196,7 @@ func TestE2E_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *testin
 
 // The company choice: the target's re-read, then the offered logins in company-name order. The company named
 // first is the higher login here (it joined the person later), and it is the one chosen.
-func TestE2E_CompanyChoice_LocksLoginsInMembershipOrder(t *testing.T) {
+func TestSafety_CompanyChoice_LocksLoginsInMembershipOrder(t *testing.T) {
 	f, _ := newE2EChainFixture(t, nil)
 	two := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)

@@ -1,0 +1,3 @@
+internal/crm/adapters/shared_fixture_test.go:TestGiveBackThenParallelSubtest
+internal/crm/adapters/shared_fixture_test.go:TestGiveBackThroughHelper
+internal/crm/adapters/shared_fixture_test.go:TestTruncateAfterThePause

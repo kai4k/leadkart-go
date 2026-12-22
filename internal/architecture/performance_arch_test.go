@@ -201,6 +201,7 @@ func TestArch_HTTPTimeoutsSetExplicit(t *testing.T) {
 	allowFiles := []string{
 		"internal/common/obs/admin.go", // pprof admin server — ReadTimeout omitted for streaming probes
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_HTTPTimeoutsSetExplicit", allowFiles...)
 
 	// Scan cmd/* (composition root) + internal/ for http.Server composite literals.
 	for _, root := range []string{filepath.Join(repoRoot(t), "cmd"), internalDir(t)} {

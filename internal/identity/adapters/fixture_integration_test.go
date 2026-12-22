@@ -3,11 +3,13 @@
 // fixture_integration_test.go — TestMain + shared pool for the
 // identity/adapters integration test package.
 //
-// ONE Postgres testcontainer per package bootstrapped in TestMain; ONE
-// shared pgxpool reused by all tests. Per-test isolation via a fresh
+// ONE database per package, cloned from the harness's migrated template by
+// pgtest.RunMain (the permanent test server when LK_TEST_DATABASE_URL is set —
+// docker/compose.testdb.yml locally and in CI — otherwise a container of its
+// own); ONE shared pgxpool reused by all tests. Per-test isolation via a fresh
 // tenant_id + RLS GUC binding (t.Parallel() safe). Tests that require
-// cross-tenant visibility call sharedPG.TruncateAll(t) and omit
-// t.Parallel(). Per-file factories (newTenant, newRole, etc.) live in
+// cross-tenant visibility call sharedPG.TruncateAll(t), which pgtest refuses
+// from a parallel test. Per-file factories (newTenant, newRole, etc.) live in
 // their own files; this file owns only the shared infrastructure.
 
 package adapters_test
@@ -23,7 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-// sharedPG is the per-package Postgres container set by TestMain.
+// sharedPG is the package's database + pool, set by TestMain.
 //
 //nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
 var sharedPG *pgtest.Container

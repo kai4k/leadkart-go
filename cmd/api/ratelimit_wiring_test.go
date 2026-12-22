@@ -23,10 +23,13 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
 )
 
-// The real chain (trusted-proxy keyer, per-route limit, Postgres idempotency
-// store) around a stub handler; the test client is the "BFF" (socket peer
-// 127.0.0.1) and names the end client in X-Forwarded-For.
-func TestE2E_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
+// Wiring layer: the composition root's public chain (trusted-proxy keyer, per-route limit,
+// Postgres idempotency store) around a stub handler — the limiter's own rules are proved in
+// internal/common/httpmw/chain_test.go; what only this test can see is the wired Postgres store.
+// The test client is the "BFF" (socket peer 127.0.0.1) and names the end client in X-Forwarded-For.
+// The file name carries the layer; the second func below keeps its TestE2E_ prefix because it is a
+// journey (two tenants, two commands, one replay).
+func TestWiring_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 	f := newE2EFixture(t)
 	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1/32,::1/128")
 	if err != nil {

@@ -57,6 +57,9 @@ func TestArch_NoCrossModuleImports(t *testing.T) {
 		"github.com/leadkart/leadkart-go/internal/identity/ports/authn":       true,
 		"github.com/leadkart/leadkart-go/internal/common/actclaim":            true,
 	}
+	for pkg := range sharedKernelAllowed {
+		requirePathsExist(t, repoRoot(t), "TestArch_NoCrossModuleImports", strings.TrimPrefix(pkg, goModule))
+	}
 
 	forbiddenLayers := []string{"domain", "app", "ports", "adapters", "adapters/db"}
 
@@ -496,6 +499,7 @@ func TestArch_AppPublishesViaOutboxNotBus(t *testing.T) {
 	allowList := []string{
 		// Currently empty — the outbox forwarder lives in adapters/.
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_AppPublishesViaOutboxNotBus", allowList...)
 
 	type violation struct {
 		file string

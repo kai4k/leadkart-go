@@ -153,8 +153,8 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 		{"HomeReminderRows", true},
 		{"HomeNextReminder", true},
 	} {
+		// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 		t.Run(g.name, func(t *testing.T) {
-			t.Parallel()
 			st := pgtest.ShippedStatement(t, "sql/home_reminders.sql", g.name)
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
 				"custom": func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },

@@ -62,8 +62,8 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 	}
 	for name, owner := range owners {
 		for _, s := range leadSortKinds {
+			// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 			t.Run(name+"/"+s.sort.String(), func(t *testing.T) {
-				t.Parallel()
 				whole, names := walk(crmlead.ListFilter{Owner: owner}, s.sort, s.kind)
 				var want []string
 				for _, id := range whole {

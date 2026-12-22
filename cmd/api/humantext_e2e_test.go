@@ -99,7 +99,7 @@ func TestE2E_HumanText_PersonNamesAndTitlesRefused_NothingWritten(t *testing.T) 
 	}
 	got := f.authedJSON(t, http.MethodGet, "/api/v1/platform/persons/"+m.personID, opTok, nil)
 	var person ports.PersonDto
-	if err := json.Unmarshal(got.body, &person); err != nil || person.FirstName != "hmember" || person.LastName != "Member" {
+	if err := json.Unmarshal(got.body, &person); err != nil || person.FirstName != m.firstName || person.LastName != m.lastName {
 		t.Errorf("the person changed after refused writes: %s (%v)", got.body, err)
 	}
 }

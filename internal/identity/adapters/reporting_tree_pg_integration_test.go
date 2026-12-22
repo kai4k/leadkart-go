@@ -366,7 +366,9 @@ func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	tail := pgtest.Tail{Seed: "rt-tail", From: 1, To: 5000, Each: 1, Like: w.owner.TenantID}
-	sharedPG.GiveBack(t, tail.Rows("identity.tenant_memberships"))
+	// the tail, and the 5,000-member tree seeded above: without the tree's own rows and persons the pages
+	// of a 5,000-row seed stay behind and the next gate's plan is priced on them
+	sharedPG.GiveBack(t, append([]pgtest.Rows{tail.Rows("identity.tenant_memberships")}, bigTreeRows(w.owner.TenantID)...)...)
 	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships")
 	nodes := w.subtree(t, w.owner.TenantID, root)
 	deepest := nodes[len(nodes)-1] // ordered by depth: a leaf of the deepest level
@@ -411,7 +413,7 @@ func TestReportingTreePG_EffectiveManagerPlanReadsThePrimaryKey(t *testing.T) {
 	for _, table := range tables {
 		giveBack = append(giveBack, tail.Rows(table))
 	}
-	sharedPG.GiveBack(t, giveBack...)
+	sharedPG.GiveBack(t, append(giveBack, bigTreeRows(w.owner.TenantID)...)...)
 	pgtest.SeedTail(t, owner, tail, tables...)
 	nodes := w.subtree(t, w.owner.TenantID, root)
 	deepest := nodes[len(nodes)-1]
@@ -739,6 +741,8 @@ FROM unnest($1::uuid[], $2::uuid[]) AS s(id, mgr) WHERE m.id = s.id`, ids, manag
 // ceiling, and the benchmark records the number.
 func TestReportingTreePG_WholeTreeOfFiveThousandMembers(t *testing.T) {
 	w := newTreeWorld(t)
+	// before the seed: the entry half takes the tables' storage, so the tree is written into a compact table
+	sharedPG.GiveBack(t, bigTreeRows(w.owner.TenantID)...)
 	root := w.seedBigTree(t, 5000)
 	// the first call plans and warms the caches; the budget is for the steady state
 	var best time.Duration
@@ -756,6 +760,15 @@ func TestReportingTreePG_WholeTreeOfFiveThousandMembers(t *testing.T) {
 	t.Logf("whole tree of 5000 members, best of 20 warm reads: %v (ADR 0076 F2 budget: 5 ms p95 on production hardware)", best)
 	if best > 250*time.Millisecond {
 		t.Errorf("whole tree of 5000 took %v at best; a container is slower than production, but this is far outside the budget", best)
+	}
+}
+
+// bigTreeRows are the rows a seedBigTree gate leaves in the shared tables: the company's memberships and
+// the persons of its members (give back persons first, then the memberships that reference them).
+func bigTreeRows(tenantID string) []pgtest.Rows {
+	return []pgtest.Rows{
+		{Table: "identity.persons", Where: "id IN (SELECT person_id FROM identity.tenant_memberships WHERE tenant_id = $1::uuid)", Args: []any{tenantID}},
+		{Table: "identity.tenant_memberships", Where: "tenant_id = $1::uuid", Args: []any{tenantID}},
 	}
 }
 

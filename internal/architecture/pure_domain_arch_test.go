@@ -264,6 +264,7 @@ func TestArch_NoUUIDGenerationInDomain(t *testing.T) {
 		"internal/identity/domain/person/credential.go",     // Reset-token + email-change-token (sub-VO mint inside credential rotation)
 		"internal/identity/domain/impersonation/session.go", // Session ID minted via factory inside the aggregate (ADR 0051)
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_NoUUIDGenerationInDomain", allowList...)
 
 	type violation struct {
 		file string
@@ -465,6 +466,7 @@ func TestArch_NoGoroutinesInDomain(t *testing.T) {
 	syncImportAllowList := []string{
 		"internal/identity/domain/permission/permission.go",
 	}
+	requirePathsExist(t, repoRoot(t), "TestArch_NoGoroutinesInDomain", syncImportAllowList...)
 
 	type violation struct {
 		file string

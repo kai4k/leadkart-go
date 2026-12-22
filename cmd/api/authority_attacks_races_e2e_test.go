@@ -180,7 +180,7 @@ func onlyStatuses(t *testing.T, what string, r httpResp, allowed ...int) {
 
 // TestAttack_Races_OwnersRemovingEachOtherAcrossCommands: owner A deactivates owner
 // B while B revokes A's Company Owner role (the crossed commands; the same-command
-// races are in membership_concurrency_e2e_test.go). At most one removal wins, the
+// races are in membership_concurrency_safety_test.go). At most one removal wins, the
 // tenant keeps an active owner, and the survivors repair the loser for the next round.
 func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
 	w := newAttackWorld(t)

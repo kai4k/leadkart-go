@@ -1,5 +1,8 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — sets mobile, then mobile_set_by_admin, one statement at a time: the pair
+// has to be proved to move together and the column to refuse the flag without a number, which no
+// single route write exercises.
 // arch-test:parallel-safe — fresh tenants and persons (unique emails) per test on the shared pgtest container; every read is tenant-scoped.
 // arch-test:no-timeout-needed — a handful of statements per test on t.Context().
 //

@@ -22,7 +22,7 @@ import (
 func TestE2E_Users_DirectorySearch(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "usersearch")
-	priya := f.createMember(t, owner, "priya") // priya Member, priya-xxxx@e2e.test
+	priya := f.createMember(t, owner, "priya") // priya-<token> <generated last name>, priya-<token>@e2e.test
 	amit := f.createMember(t, owner, "amit")
 	if r := f.authedJSON(t, http.MethodPatch, "/api/v1/users/"+amit.membershipID+"/profile", owner.AccessToken,
 		ports.UpdateUserProfileRequest{Designation: "Regional Sales Head", Department: "Pharma Distribution", StatusMessage: ""}); r.status != http.StatusOK {
@@ -48,13 +48,13 @@ func TestE2E_Users_DirectorySearch(t *testing.T) {
 		q    string
 		want []string
 	}{
-		"a first name, any case":    {"PRIYA", []string{priya.membershipID}},
-		"the last name of both":     {"member", []string{amit.membershipID, priya.membershipID}},
-		"part of an email":          {"amit-", []string{amit.membershipID}},
-		"a designation":             {"sales head", []string{amit.membershipID}},
-		"a department":              {"distribution", []string{amit.membershipID}},
-		"nothing matches":           {"zzzz", []string{}},
-		"a % is a character, not *": {"pri%", []string{}},
+		"a first name, any case":     {"PRIYA", []string{priya.membershipID}},
+		"the domain everyone shares": {"@e2e.test", []string{amit.membershipID, priya.membershipID, owner.MembershipID}},
+		"part of an email":           {"amit-", []string{amit.membershipID}},
+		"a designation":              {"sales head", []string{amit.membershipID}},
+		"a department":               {"distribution", []string{amit.membershipID}},
+		"nothing matches":            {"zzzz", []string{}},
+		"a % is a character, not *":  {"pri%", []string{}},
 	} {
 		st, got, body := search(tc.q, "")
 		if st != http.StatusOK || !sameMembers(got, tc.want) {

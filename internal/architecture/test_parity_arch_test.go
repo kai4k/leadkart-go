@@ -29,6 +29,7 @@
 package architecture_test
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -60,16 +61,21 @@ import (
 // multi-line raw-string anti-pattern entirely — bug class becomes
 // structurally impossible.
 //
-// **Allow-list:** the file-level `// arch-test:raw-sql-reason`
-// annotation is GONE. It was a per-file escape hatch that any author
-// could add unilaterally, and it absorbed ~90% of the sites the gate
-// was written to catch. What remains is an enumerated map of the
-// files that still seed through raw SQL, each with the exact count of
-// literals it holds (rawSQLInTestsAllowList below), carried under the
-// suite's one relaxation mechanism so it renders into
-// KNOWN_VIOLATIONS.md. The list is a ratchet: it can only shrink.
-// Asserted exactly — a file whose count grows fails, and a file whose
-// count falls to zero must leave the list.
+// **Allow-list:** a listed file must ALSO say why in the file itself,
+// as `// arch-test:raw-sql-reason — <why>` beside the SQL it is asking
+// to keep. The annotation alone gets a file nothing — the map entry
+// decides admission, and the annotation is the reader's way to find the
+// justification without reading a generated table. It was once the whole
+// mechanism, and in that form it was a per-file escape hatch any author
+// could add unilaterally: it absorbed ~90% of the sites the gate was
+// written to catch. So the two are joined — the enumerated map of files
+// that still seed through raw SQL, each with the exact count of literals
+// it holds (rawSQLInTestsAllowList below), carried under the suite's one
+// relaxation mechanism so it renders into KNOWN_VIOLATIONS.md, plus the
+// in-file reason the map entry cannot carry. The list is a ratchet: it
+// can only shrink. Asserted exactly — a file whose count grows fails, a
+// file whose count falls to zero must leave the list, and a listed file
+// with no reason line fails.
 //
 // **Scope: test files AND test-helper packages.** A test-helper
 // package (identitytest, rlstest, pgtest, a future crmtest) is an
@@ -82,15 +88,19 @@ import (
 // package lands inside the gate by construction, so it can never be a
 // place to hide a site.
 //
-// Also allow-listed, by path:
+// Three whole-file exemptions remain, and none of them can be had by
+// naming the file. Each is re-earned from what the file actually does,
+// so a test cannot step outside the gate by renaming itself:
 //
-//   - `*_explain_integration_test.go` — EXPLAIN gates (ADR 0038)
-//     MUST be raw; sqlc doesn't emit EXPLAIN-wrapped queries.
-//   - `internal/common/pg/migrations_test.go` and the
-//     `*_migration*_integration_test.go` family — they test the goose
-//     migrations, so raw SQL IS the subject.
-//   - `internal/common/listsqlgen/` — its string literals ARE the SQL
-//     it renders; they are compared as text and never executed.
+//   - an EXPLAIN gate (ADR 0038) must drive the plan harness — it does
+//     not qualify for saying "explain" in its name, only for asserting a
+//     plan through pgtest.
+//   - a migration test must actually run goose.
+//   - the SQL-text generator is identified by its package, which renders
+//     statements as text and never executes them.
+//
+// A file that carries one of those names without doing the thing is not
+// exempt: its literals are counted like anyone else's.
 func TestArch_NoRawSQLInTests(t *testing.T) {
 	t.Parallel()
 
@@ -129,6 +139,56 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 			"a test that goes through sqlc holds no raw SQL")
 	})
 
+	t.Run("sees_a_clause_a_helper_splices", func(t *testing.T) {
+		// The gate is deliberately unanchored, and this is why: a
+		// `pgtest.Rows{Where: …}` clause is a raw-SQL site even though
+		// no statement ever opens the literal. This is the shape an
+		// anchored gate stopped seeing across 97 files.
+		src := []byte("package fixture\n\n" +
+			"const where = `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`\n")
+		require.Len(t, sqlLiteralsIn(t, "fragment_test.go", src), 1,
+			"a clause handed to a typed helper is a raw-SQL site")
+	})
+
+	t.Run("ignores_prose_that_holds_a_keyword", func(t *testing.T) {
+		// The other direction, and the reason the branches name syntax
+		// instead of keyword alone. Each of these matched at some point
+		// during the 2026-12-21 repair.
+		src := []byte("package fixture\n\nfunc f(t *testing.T) {\n" +
+			"\tt.Errorf(\"direct SELECT for physical row: %v\", 1)\n" +
+			"\tt.Errorf(\"the share copy came from the same pass\")\n" +
+			"\tt.Errorf(\"a table vacuumed and never analysed\")\n" +
+			"\tt.Errorf(\"create user: %d %s\", 1, 2)\n" +
+			"\tt.Errorf(\"grant it to an executive-level role\")\n" +
+			"\tt.Errorf(\"after a commit\")\n" +
+			"}\n")
+		require.Empty(t, sqlLiteralsIn(t, "prose_test.go", src),
+			"an English failure message is not a raw-SQL site")
+	})
+
+	t.Run("exemptions_are_earned_not_named", func(t *testing.T) {
+		// The whole-file exemptions are the only ways out of this gate,
+		// so each one is re-derived from what the file does. A test that
+		// renames itself must get nothing.
+		nothing := []byte("package fixture\n\nconst q = `INSERT INTO crm.leads (name) VALUES ($1)`\n")
+
+		require.False(t, isExplainGate("plan_explain_integration_test.go", nothing),
+			"a file called `_explain_integration_test.go` that drives no plan harness is in scope")
+		require.True(t, isExplainGate("plan_explain_integration_test.go",
+			[]byte("package fixture\n\nfunc f() { pgtest.ParsePlan(t, `Seq Scan`) }\n")),
+			"an EXPLAIN gate is exempt for asserting a plan through pgtest, not for its name")
+
+		require.False(t, isMigrationTest("internal/common/pg/migrations_test.go", nothing),
+			"the migration test is exempt for running goose, not for its path")
+		require.False(t, isMigrationTest("internal/common/pg/orders_migration_integration_test.go", nothing),
+			"a `_migration_integration_test.go` that never mentions goose is in scope")
+
+		require.False(t, isHelperPackageNamed(nothing, "listsqlgen"),
+			"a file whose package is not listsqlgen is not the SQL-text generator")
+		require.False(t, isHelperPackageNamed([]byte("package adapters_test\n"), "listsqlgen_test"),
+			"a test package that is not listsqlgen_test is not the generator's expected-output file")
+	})
+
 	type violation struct {
 		file string
 		line int
@@ -146,14 +206,14 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 		if !isTestFile(slash) && !isTestHelperPackage(slash, src) {
 			return
 		}
-		if strings.HasSuffix(slash, "_explain_integration_test.go") ||
-			strings.HasSuffix(slash, "/internal/common/pg/migrations_test.go") ||
-			isMigrationTest(slash) {
+		if isExplainGate(slash, src) || isMigrationTest(slash, src) {
 			return
 		}
 		// The SQL-text generator: its strings ARE the SQL it renders,
-		// compared as text and never executed.
-		if strings.Contains(slash, "/internal/common/listsqlgen/") {
+		// compared as text and never executed. Identity is the package —
+		// and the package's own tests, which hold the expected rendering
+		// — not a path or a file name.
+		if isHelperPackageNamed(src, "listsqlgen") || isHelperPackageNamed(src, "listsqlgen_test") {
 			return
 		}
 		rel, err := filepath.Rel(root, path)
@@ -218,10 +278,6 @@ func TestArch_NoRawSQLInTests(t *testing.T) {
 	}
 }
 
-// isMigrationTest reports whether slash is a goose schema-migration test.
-// There the raw SQL is the subject: the test applies the migration and then
-// reads the catalogue, the constraints and the privileges it produced, which
-// no generated query can express.
 // isTestHelperPackage reports whether a non-test file is test support: its package name ends in
 // `test` (identitytest, rlstest, pgtest, seedtest, a future crmtest). The rule is
 // self-identifying on purpose — a list of directories would leave every package that is not on it
@@ -230,16 +286,52 @@ func isTestHelperPackage(slash string, src []byte) bool {
 	if isTestFile(slash) {
 		return false
 	}
+	return packageSuffixTest(src)
+}
+
+func packageSuffixTest(src []byte) bool {
 	m := packageClauseRE.FindSubmatch(src)
 	return len(m) == 2 && strings.HasSuffix(string(m[1]), "test")
 }
 
+// isHelperPackageNamed reports whether src declares exactly the named package.
+func isHelperPackageNamed(src []byte, name string) bool {
+	m := packageClauseRE.FindSubmatch(src)
+	return len(m) == 2 && string(m[1]) == name
+}
+
 var packageClauseRE = regexp.MustCompile(`(?m)^package\s+([A-Za-z_][A-Za-z0-9_]*)`)
 
-func isMigrationTest(slash string) bool {
+// isExplainGate reports whether slash is an EXPLAIN-under-RLS gate AND the
+// file really does assert a plan. The name alone earns nothing: a file that
+// says `_explain_` and seeds with raw SQL is a raw-SQL site like any other.
+// What qualifies a file is driving the pgtest plan harness (ADR 0038) — the
+// statement text read out of the sqlc file is the subject, and sqlc emits no
+// EXPLAIN-wrapped query to replace it with.
+func isExplainGate(slash string, src []byte) bool {
+	if !strings.HasSuffix(slash, "_explain_integration_test.go") {
+		return false
+	}
+	return planHarnessRE.Match(src)
+}
+
+// planHarnessRE matches the ways an EXPLAIN gate asserts a plan: the pgtest
+// helpers that read a shipped statement and grade its plan, or a statement
+// the test EXPLAINs itself.
+var planHarnessRE = regexp.MustCompile(`pgtest\.(?:ShippedStatement|ParsePlan|IndexNames|GenericPlan)\(|` +
+	`(?i)\bEXPLAIN\s*\(`)
+
+// isMigrationTest reports whether slash is a goose schema-migration test, and
+// whether the file actually drives goose. There the raw SQL is the subject:
+// the test applies the migration and then reads the catalogue, the
+// constraints and the privileges it produced, which no generated query can
+// express. A file that only looks like one — the name, no goose — stays in
+// scope.
+func isMigrationTest(slash string, src []byte) bool {
 	base := filepath.Base(slash)
-	return strings.Contains(base, "_migration") &&
-		strings.HasSuffix(base, "_integration_test.go")
+	named := strings.HasSuffix(slash, "/internal/common/pg/migrations_test.go") ||
+		(strings.Contains(base, "_migration") && strings.HasSuffix(base, "_integration_test.go"))
+	return named && bytes.Contains(src, []byte("goose"))
 }
 
 // rawSQLInTestsAllowList is the frozen inventory of test files that
@@ -249,92 +341,123 @@ func isMigrationTest(slash string) bool {
 // arch-relaxation: TestArch_NoRawSQLInTests | Test files that still seed through raw SQL, each with its literal count (ADR 0004; the 2026-05-25 SQL-leak finding). Asserted exactly: a file whose count grows fails, and a file whose count falls to zero must be removed.
 var rawSQLInTestsAllowList = map[string]int{
 	// cmd/api
-	"cmd/api/account_recovery_matrix_e2e_test.go":    5,
-	"cmd/api/approvals_e2e_test.go":                  1,
-	"cmd/api/authority_attacks_adduser_e2e_test.go":  4,
-	"cmd/api/batch_fill_e2e_test.go":                 3,
-	"cmd/api/crm_follow_ups_e2e_test.go":             1,
-	"cmd/api/crm_reschedule_e2e_test.go":             2,
-	"cmd/api/dispatch_gate_e2e_test.go":              1,
-	"cmd/api/dispatch_note_lead_e2e_test.go":         1,
-	"cmd/api/dispatch_saga_e2e_test.go":              17,
-	"cmd/api/distribution_e2e_test.go":               4,
-	"cmd/api/home_perf_approvals_e2e_test.go":        3,
-	"cmd/api/home_perf_e2e_test.go":                  16,
-	"cmd/api/identity_contract_gaps_e2e_test.go":     1,
-	"cmd/api/known_device_lock_order_e2e_test.go":    4,
-	"cmd/api/late_event_replay_e2e_test.go":          2,
-	"cmd/api/leaver_handover_wired_e2e_test.go":      7,
-	"cmd/api/login_parity_e2e_test.go":               1,
-	"cmd/api/marketplace_e2e_test.go":                1,
-	"cmd/api/one_todo_e2e_test.go":                   3,
-	"cmd/api/opening_receivables_bulk_e2e_test.go":   3,
-	"cmd/api/order_pack_expiry_e2e_test.go":          3,
-	"cmd/api/orders_credit_e2e_test.go":              3,
-	"cmd/api/orders_flow_e2e_test.go":                2,
-	"cmd/api/orders_import_credits_e2e_test.go":      12,
-	"cmd/api/orders_reopen_e2e_test.go":              3,
-	"cmd/api/orders_scope_e2e_test.go":               1,
-	"cmd/api/platform_managed_names_e2e_test.go":     3,
-	"cmd/api/purchase_credit_e2e_test.go":            2,
-	"cmd/api/purchase_import_credits_e2e_test.go":    8,
-	"cmd/api/purchase_saga_e2e_test.go":              3,
-	"cmd/api/refresh_absolute_e2e_test.go":           1,
-	"cmd/api/refresh_grace_client_e2e_test.go":       3,
-	"cmd/api/retained_data_e2e_test.go":              1,
-	"cmd/api/suspended_person_e2e_test.go":           1,
-	"cmd/api/tenant_suspension_e2e_test.go":          5,
-	"cmd/api/workbook_import_e2e_test.go":            1,
-	"cmd/api/workbook_import_on_account_e2e_test.go": 1,
-	"cmd/api/write_audit_e2e_test.go":                2,
-
+	"cmd/api/account_recovery_matrix_e2e_test.go":           5,
+	"cmd/api/approvals_e2e_test.go":                         1,
+	"cmd/api/authority_attacks_adduser_e2e_test.go":         5,
+	"cmd/api/batch_fill_e2e_test.go":                        3,
+	"cmd/api/crm_follow_ups_e2e_test.go":                    1,
+	"cmd/api/crm_reschedule_e2e_test.go":                    2,
+	"cmd/api/dispatch_gate_e2e_test.go":                     2,
+	"cmd/api/dispatch_missing_field_e2e_test.go":            1,
+	"cmd/api/dispatch_note_lead_e2e_test.go":                1,
+	"cmd/api/dispatch_saga_e2e_test.go":                     21,
+	"cmd/api/distribution_e2e_test.go":                      4,
+	"cmd/api/home_perf_approvals_helpers_test.go":           3,
+	"cmd/api/home_perf_e2e_test.go":                         16,
+	"cmd/api/identity_contract_gaps_e2e_test.go":            3,
+	"cmd/api/invoice_missing_field_e2e_test.go":             3,
+	"cmd/api/known_device_lock_order_safety_test.go":        5,
+	"cmd/api/late_event_replay_wiring_test.go":              2,
+	"cmd/api/leaver_handover_wired_e2e_test.go":             8,
+	"cmd/api/login_parity_e2e_test.go":                      3,
+	"cmd/api/marketplace_e2e_test.go":                       1,
+	"cmd/api/one_todo_e2e_test.go":                          3,
+	"cmd/api/opening_receivables_bulk_e2e_test.go":          3,
+	"cmd/api/order_pack_expiry_e2e_test.go":                 7,
+	"cmd/api/orders_credit_e2e_test.go":                     3,
+	"cmd/api/orders_flow_e2e_test.go":                       2,
+	"cmd/api/orders_import_credits_e2e_test.go":             12,
+	"cmd/api/orders_invoices_list_e2e_test.go":              1,
+	"cmd/api/orders_reopen_e2e_test.go":                     6,
+	"cmd/api/orders_scope_e2e_test.go":                      3,
+	"cmd/api/permission_request_hidden_decider_e2e_test.go": 1,
+	"cmd/api/platform_managed_names_e2e_test.go":            4,
+	"cmd/api/purchase_credit_e2e_test.go":                   2,
+	"cmd/api/purchase_import_credits_e2e_test.go":           8,
+	"cmd/api/purchase_saga_e2e_test.go":                     3,
+	"cmd/api/refresh_absolute_e2e_test.go":                  1,
+	"cmd/api/refresh_grace_client_e2e_test.go":              4,
+	"cmd/api/retained_data_e2e_test.go":                     3,
+	"cmd/api/suspended_person_e2e_test.go":                  1,
+	"cmd/api/task_members_states_e2e_test.go":               1,
+	"cmd/api/tenant_suspension_e2e_test.go":                 6,
+	"cmd/api/workbook_import_e2e_test.go":                   1,
+	"cmd/api/workbook_import_on_account_e2e_test.go":        1,
+	"cmd/api/write_audit_e2e_test.go":                       2,
 	// cmd/bootstrap
 	"cmd/bootstrap/seed_integration_test.go": 2,
-
+	// cmd/bootstrap/seedtest
+	"cmd/bootstrap/seedtest/seedtest.go": 19,
 	// cmd/mfa-reset
 	"cmd/mfa-reset/reset_integration_test.go": 1,
-
+	// cmd/worker
+	"cmd/worker/remedies_test.go": 2,
+	// internal/common/audit/audittest
+	"internal/common/audit/audittest/audittest.go": 3,
 	// internal/common/jobs
 	"internal/common/jobs/jobs_integration_test.go": 3,
-
 	// internal/common/messaging
 	"internal/common/messaging/dead_letter_replay_integration_test.go": 1,
-	"internal/common/messaging/router_test.go":                         12,
-
+	// internal/common/messaging/messagingtest
+	"internal/common/messaging/messagingtest/inbox.go":   1,
+	"internal/common/messaging/messagingtest/outbox.go":  7,
+	"internal/common/messaging/messagingtest/written.go": 2,
+	// internal/common/messaging
+	"internal/common/messaging/router_test.go": 12,
 	// internal/common/pg
 	"internal/common/pg/join_scope_integration_test.go":           1,
 	"internal/common/pg/migrations_roundtrip_integration_test.go": 1,
-
+	// internal/common/pg/rlstest
+	"internal/common/pg/rlstest/rlstest.go": 3,
+	// internal/common/pgtest
+	"internal/common/pgtest/bloat_integration_test.go":    15,
+	"internal/common/pgtest/container.go":                 3,
+	"internal/common/pgtest/explain_test.go":              17,
+	"internal/common/pgtest/export_test.go":               1,
+	"internal/common/pgtest/giveback.go":                  2,
+	"internal/common/pgtest/keyprobe.go":                  1,
+	"internal/common/pgtest/lockwait.go":                  1,
+	"internal/common/pgtest/pool_integration_test.go":     2,
+	"internal/common/pgtest/reads.go":                     3,
+	"internal/common/pgtest/server.go":                    4,
+	"internal/common/pgtest/server_integration_test.go":   9,
+	"internal/common/pgtest/shared_integration_test.go":   9,
+	"internal/common/pgtest/sortgate.go":                  1,
+	"internal/common/pgtest/sortgate_integration_test.go": 21,
+	"internal/common/pgtest/stats.go":                     5,
+	"internal/common/pgtest/tail.go":                      5,
+	"internal/common/pgtest/tail_integration_test.go":     8,
+	"internal/common/pgtest/template.go":                  5,
 	// internal/crm/adapters
-	"internal/crm/adapters/crm_lead_owner_integration_test.go":       2,
-	"internal/crm/adapters/follow_up_scope_integration_test.go":      3,
-	"internal/crm/adapters/home_reminders_integration_test.go":       5,
-	"internal/crm/adapters/imported_customer_integration_test.go":    6,
-	"internal/crm/adapters/imported_lead_integration_test.go":        2,
-	"internal/crm/adapters/lead_batch_integration_test.go":           3,
-	"internal/crm/adapters/lead_directory_integration_test.go":       7,
-	"internal/crm/adapters/lead_handover_reads_integration_test.go":  6,
-	"internal/crm/adapters/lead_list_filters_integration_test.go":    1,
-	"internal/crm/adapters/lead_name_search_integration_test.go":     1,
-	"internal/crm/adapters/lead_notes_integration_test.go":           3,
-	"internal/crm/adapters/lead_pool_source_integration_test.go":     5,
-	"internal/crm/adapters/lead_projection_integration_test.go":      1,
-	"internal/crm/adapters/lead_sorts_integration_test.go":           1,
-	"internal/crm/adapters/lead_walk_resume_integration_test.go":     4,
-	"internal/crm/adapters/manual_lead_integration_test.go":          2,
-	"internal/crm/adapters/reminder_due_scan_integration_test.go":    3,
-	"internal/crm/adapters/reminder_history_fk_integration_test.go":  3,
-	"internal/crm/adapters/reminder_mine_paging_integration_test.go": 3,
-	"internal/crm/adapters/reminder_plans_integration_test.go":       18,
-	"internal/crm/adapters/staff_stamp_integration_test.go":          1,
-
+	"internal/crm/adapters/crm_lead_owner_integration_test.go":               2,
+	"internal/crm/adapters/follow_up_scope_integration_test.go":              3,
+	"internal/crm/adapters/home_reminders_integration_test.go":               5,
+	"internal/crm/adapters/imported_customer_integration_test.go":            6,
+	"internal/crm/adapters/imported_lead_integration_test.go":                3,
+	"internal/crm/adapters/lead_batch_integration_test.go":                   3,
+	"internal/crm/adapters/lead_directory_integration_test.go":               7,
+	"internal/crm/adapters/lead_handover_reads_integration_test.go":          6,
+	"internal/crm/adapters/lead_list_filters_integration_test.go":            1,
+	"internal/crm/adapters/lead_name_search_integration_test.go":             1,
+	"internal/crm/adapters/lead_notes_integration_test.go":                   3,
+	"internal/crm/adapters/lead_pool_source_integration_test.go":             5,
+	"internal/crm/adapters/lead_projection_integration_test.go":              4,
+	"internal/crm/adapters/lead_sorts_integration_test.go":                   1,
+	"internal/crm/adapters/lead_walk_resume_integration_test.go":             4,
+	"internal/crm/adapters/list_snapshot_integration_test.go":                2,
+	"internal/crm/adapters/manual_lead_integration_test.go":                  2,
+	"internal/crm/adapters/reminder_custody_skip_locked_integration_test.go": 1,
+	"internal/crm/adapters/reminder_due_scan_integration_test.go":            3,
+	"internal/crm/adapters/reminder_follow_ups_seeks_integration_test.go":    1,
+	"internal/crm/adapters/reminder_history_fk_integration_test.go":          3,
+	"internal/crm/adapters/reminder_mine_paging_integration_test.go":         3,
+	"internal/crm/adapters/reminder_plans_integration_test.go":               20,
+	"internal/crm/adapters/staff_stamp_integration_test.go":                  1,
 	// internal/dispatch/adapters
-	"internal/dispatch/adapters/consignment_note_reader_integration_test.go": 5,
+	"internal/dispatch/adapters/consignment_note_reader_integration_test.go": 6,
 	"internal/dispatch/adapters/home_facts_integration_test.go":              4,
-
 	// internal/documents/adapters
 	"internal/documents/adapters/share_link_repository_pg_integration_test.go": 4,
-
 	// internal/identity/adapters
 	"internal/identity/adapters/audit_module_records_integration_test.go":        1,
 	"internal/identity/adapters/audit_tenant_filter_integration_test.go":         7,
@@ -343,131 +466,176 @@ var rawSQLInTestsAllowList = map[string]int{
 	"internal/identity/adapters/email_change_request_repository_pg_test.go":      2,
 	"internal/identity/adapters/home_facts_integration_test.go":                  4,
 	"internal/identity/adapters/identity_readers_integration_test.go":            1,
+	"internal/identity/adapters/import_reads_integration_test.go":                1,
 	"internal/identity/adapters/lockout_atomic_integration_test.go":              2,
 	"internal/identity/adapters/member_handover_latest_integration_test.go":      6,
-	"internal/identity/adapters/membership_repository_pg_test.go":                2,
+	"internal/identity/adapters/member_mobile_integration_test.go":               2,
+	"internal/identity/adapters/membership_repository_pg_test.go":                1,
+	"internal/identity/adapters/membership_status_check_integration_test.go":     1,
 	"internal/identity/adapters/mfa_repository_pg_integration_test.go":           1,
 	"internal/identity/adapters/permission_request_oldest_integration_test.go":   12,
 	"internal/identity/adapters/permission_request_scope_integration_test.go":    1,
-	"internal/identity/adapters/person_guard_one_connection_integration_test.go": 1,
+	"internal/identity/adapters/person_guard_one_connection_integration_test.go": 2,
 	"internal/identity/adapters/preference_pg_integration_test.go":               1,
 	"internal/identity/adapters/refresh_token_repository_pg_test.go":             1,
-	"internal/identity/adapters/reporting_tree_pg_integration_test.go":           12,
-	"internal/identity/adapters/role_hierarchy_edges_pg_test.go":                 3,
+	"internal/identity/adapters/reporting_tree_pg_integration_test.go":           20,
+	"internal/identity/adapters/role_hierarchy_edges_pg_test.go":                 2,
 	"internal/identity/adapters/role_holders_integration_test.go":                11,
-	"internal/identity/adapters/role_repository_pg_test.go":                      2,
+	"internal/identity/adapters/role_repository_pg_test.go":                      1,
 	"internal/identity/adapters/round12_integration_test.go":                     2,
 	"internal/identity/adapters/saved_views_integration_test.go":                 2,
-
-	// internal/identity/app
+	// internal/identity/app/command
 	"internal/identity/app/command/flow_integration_test.go":       2,
 	"internal/identity/app/command/login_race_integration_test.go": 1,
-
-	// internal/identity/ports
+	// internal/identity/identitytest
+	"internal/identity/identitytest/identitytest.go": 10,
+	// internal/identity/ports/authn
 	"internal/identity/ports/authn/write_audit_test.go": 1,
-
 	// internal/inventory/adapters
 	"internal/inventory/adapters/home_facts_integration_test.go":                  5,
 	"internal/inventory/adapters/product_prices_integration_test.go":              8,
 	"internal/inventory/adapters/stock_facts_integration_test.go":                 1,
 	"internal/inventory/adapters/stock_movement_author_check_integration_test.go": 1,
-	"internal/inventory/adapters/surviving_protections_integration_test.go":       1,
-
+	"internal/inventory/adapters/surviving_protections_integration_test.go":       3,
 	// internal/orders/adapters
 	"internal/orders/adapters/batch_allocations_integration_test.go":      4,
+	"internal/orders/adapters/cancel_settlement_integration_test.go":      1,
 	"internal/orders/adapters/credit_applications_integration_test.go":    17,
 	"internal/orders/adapters/customer_accounts_integration_test.go":      21,
 	"internal/orders/adapters/deposit_slips_integration_test.go":          4,
-	"internal/orders/adapters/dispatch_requests_rls_integration_test.go":  3,
+	"internal/orders/adapters/dispatch_requests_rls_integration_test.go":  4,
 	"internal/orders/adapters/home_cheques_integration_test.go":           9,
 	"internal/orders/adapters/home_facts_integration_test.go":             12,
 	"internal/orders/adapters/import_credits_integration_test.go":         8,
-	"internal/orders/adapters/money_lock_integration_test.go":             11,
+	"internal/orders/adapters/money_lock_integration_test.go":             13,
 	"internal/orders/adapters/order_numbers_integration_test.go":          4,
 	"internal/orders/adapters/order_sorts_integration_test.go":            1,
 	"internal/orders/adapters/payments_fk_integration_test.go":            1,
 	"internal/orders/adapters/receipt_author_check_integration_test.go":   1,
 	"internal/orders/adapters/receipt_cancel_integration_test.go":         10,
-	"internal/orders/adapters/receipt_scope_strategy_integration_test.go": 8,
+	"internal/orders/adapters/receipt_scope_strategy_integration_test.go": 10,
 	"internal/orders/adapters/receipt_search_scope_integration_test.go":   3,
-	"internal/orders/adapters/receipt_snapshot_integration_test.go":       1,
+	"internal/orders/adapters/receipt_snapshot_integration_test.go":       2,
 	"internal/orders/adapters/receipt_wide_scope_integration_test.go":     3,
-	"internal/orders/adapters/receipts_integration_test.go":               4,
+	"internal/orders/adapters/receipts_integration_test.go":               5,
 	"internal/orders/adapters/receivable_scan_integration_test.go":        5,
+	"internal/orders/adapters/receivables_integration_test.go":            1,
 	"internal/orders/adapters/receivables_store_integration_test.go":      7,
 	"internal/orders/adapters/token_saga_integration_test.go":             1,
-
 	// internal/platform/adapters
 	"internal/platform/adapters/contact_upload_integration_test.go":                 1,
 	"internal/platform/adapters/explain_seed_integration_test.go":                   2,
 	"internal/platform/adapters/lead_account_repository_pg_integration_test.go":     1,
 	"internal/platform/adapters/platform_lead_listing_integration_test.go":          3,
-	"internal/platform/adapters/unverified_contact_paging_integration_test.go":      15,
-	"internal/platform/adapters/unverified_contact_scan_budget_integration_test.go": 2,
-	"internal/platform/adapters/unverified_contact_walk_gate_integration_test.go":   8,
-
+	"internal/platform/adapters/unverified_contact_paging_integration_test.go":      19,
+	"internal/platform/adapters/unverified_contact_scan_budget_integration_test.go": 4,
+	"internal/platform/adapters/unverified_contact_walk_gate_integration_test.go":   11,
 	// internal/purchase/adapters
-	"internal/purchase/adapters/credit_applications_integration_test.go":    5,
+	"internal/purchase/adapters/credit_applications_integration_test.go":    4,
 	"internal/purchase/adapters/due_scan_jobwork_integration_test.go":       4,
 	"internal/purchase/adapters/import_credits_integration_test.go":         3,
 	"internal/purchase/adapters/payment_author_check_integration_test.go":   1,
 	"internal/purchase/adapters/payment_search_scope_integration_test.go":   2,
 	"internal/purchase/adapters/statement_business_day_integration_test.go": 1,
-
+	"internal/purchase/adapters/supplier_state_integration_test.go":         1,
 	// internal/tasks/adapters
 	"internal/tasks/adapters/work_item_walk_integration_test.go": 5,
-
-	// Test-helper packages — the sanctioned home for fixture SQL. These
-	// are counted like every other site, so moving SQL out of a test file
-	// and into a helper is visible in this ledger rather than a way to
-	// leave the gate behind. What each holds is administration and
-	// introspection (catalog reads, DDL for the harness, session GUCs,
-	// advisory locks) or a fixture a generated query cannot write.
-	"cmd/bootstrap/seedtest/seedtest.go":                  15,
-	"internal/common/audit/audittest/audittest.go":        3,
-	"internal/common/messaging/messagingtest/inbox.go":    1,
-	"internal/common/messaging/messagingtest/outbox.go":   7,
-	"internal/common/messaging/messagingtest/written.go":  2,
-	"internal/common/pg/rlstest/rlstest.go":               3,
-	"internal/common/pgtest/container.go":                 3,
-	"internal/common/pgtest/explain_test.go":              15,
-	"internal/common/pgtest/export_test.go":               1,
-	"internal/common/pgtest/giveback.go":                  1,
-	"internal/common/pgtest/keyprobe.go":                  1,
-	"internal/common/pgtest/pool_integration_test.go":     2,
-	"internal/common/pgtest/reads.go":                     3,
-	"internal/common/pgtest/server.go":                    4,
-	"internal/common/pgtest/server_integration_test.go":   6,
-	"internal/common/pgtest/shared_integration_test.go":   8,
-	"internal/common/pgtest/sortgate.go":                  1,
-	"internal/common/pgtest/sortgate_integration_test.go": 21,
-	"internal/common/pgtest/stats.go":                     3,
-	"internal/common/pgtest/tail.go":                      5,
-	"internal/common/pgtest/tail_integration_test.go":     8,
-	"internal/common/pgtest/template.go":                  4,
-	"internal/identity/identitytest/identitytest.go":      8,
 }
 
-// rawSQLKeywordRE matches the statement shapes that have no place in a
-// test file. Deliberately TIGHT: an UPPERCASE keyword followed by the
-// syntax that makes it a statement, so an email address, a test name
-// holding the word "Update", or a Go identifier never matches.
+// sqlIdentInRE is one SQL identifier, bare or quoted, or a dotted path
+// of them: orders, identity.memberships, "identity"."orders".
+const sqlIdentInRE = `(?:[a-z_][a-z0-9_$]*|"[a-z_][a-z0-9_$]*")` +
+	`(?:\.(?:[a-z_][a-z0-9_$]*|"[a-z_][a-z0-9_$]*"))*`
+
+// rawSQLKeywordRE matches the string literals that ARE a SQL statement,
+// or a SQL fragment a typed helper will splice into one.
+//
+// **Unanchored on purpose.** The obvious hardening — require the match to
+// open the literal — was tried and rejected: it stops seeing the
+// fragments this gate exists for. `pgtest.Rows{Where: …}` and its kin
+// take a clause, not a statement, so the tree holds literals like
+// `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`
+// and `id::text AS cid FROM (SELECT …`. Requiring a statement position
+// dropped 151 of them across 97 files to remove two prose strings. A
+// fragment passed to a helper is a raw-SQL site; the gate sees it.
+//
+// **Prose is rejected by shape, branch by branch.** Every branch names
+// the syntax that makes the text SQL, so a failure message that happens
+// to hold a keyword does not match: "the share copy came from the same
+// pass" fails `COPY <ident> (…)`|`FROM STDIN`|`TO STDOUT`|`WITH (`; "a
+// table vacuumed" fails `\bVACUUM\b`; "direct SELECT for physical row:
+// %v" fails the `SELECT` branch, which requires its target to be an
+// identifier carrying SQL punctuation or a following column list, not
+// two lowercase English words; "grant it to a role" fails `GRANT … ON`;
+// "create user: %d %s" fails the all-caps role/user/database branch.
+//
+// **Per-branch case.** SQL in this tree is written in every case, so the
+// pattern is case-insensitive — except where the keyword is a common
+// English verb, where it is case-SENSITIVE (`(?-i:…)`): every genuine
+// `CREATE USER`/`CREATE ROLE` in the tree is uppercase, and every
+// lowercase occurrence is a test-failure label.
+//
+// Three holes closed on 2026-12-21, each one a statement the gate was
+// written to catch and could not see:
+//
+//   - `UPDATE` named its table with a bare `[a-z_]+`, so every
+//     schema-qualified `UPDATE identity.tenants SET …` in the tree was
+//     invisible — and this module's tables are always
+//     schema-qualified.
+//   - the `SELECT` branch tested for a lowercase `count(`, which missed
+//     `SELECT COUNT(*)` and every other uppercase function call.
+//   - `TRUNCATE`/`GRANT`/`REVOKE` and the DDL keyword lists covered the
+//     common shapes only: CREATE ROLE/DATABASE/MATERIALIZED VIEW,
+//     ALTER SYSTEM, LOCK TABLE, COPY, VACUUM and COMMENT ON were all
+//     absent.
 //
 // DML and DDL both count. The DDL half was missing until 2026-12-20,
 // which let the tests that install a trigger or a guard function as the
 // database owner — the "prove the route is refused" shape — carry raw
-// SQL without ever being listed. EXPLAIN is still absent on purpose:
-// those gates are allow-listed by file suffix.
-var rawSQLKeywordRE = regexp.MustCompile(`\b(` +
-	// DML
-	`SELECT\s+(?:count\(|[a-z_*]|DISTINCT|set_config)` +
-	`|INSERT\s+INTO\b|UPDATE\s+[a-z_]+\s+SET\b|DELETE\s+FROM\b` +
-	// DDL and session setup
-	`|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(?:TABLE|TRIGGER|FUNCTION|PROCEDURE|INDEX|SCHEMA|VIEW|TYPE|EXTENSION|POLICY|RULE|SEQUENCE)\b` +
-	`|ALTER\s+(?:TABLE|INDEX|SCHEMA|TYPE|POLICY|SEQUENCE)\b` +
-	`|DROP\s+(?:TABLE|TRIGGER|FUNCTION|PROCEDURE|INDEX|SCHEMA|VIEW|TYPE|POLICY|RULE|SEQUENCE)\b` +
-	`|TRUNCATE\s+[a-z_]|GRANT\s+[a-z_]|REVOKE\s+[a-z_]` +
-	`|SET\s+(?:LOCAL\s+)?(?:search_path|session\s+authorization|role|constraints)\b` +
+// SQL without ever being listed.
+//
+// `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` are deliberately absent: every
+// occurrence in the tree was an English label ("after a commit", "the
+// 204 save did not commit"), and no test here opens a transaction with
+// raw SQL — pgx does.
+var rawSQLKeywordRE = regexp.MustCompile(`(?is)\b(` +
+	// DML. Every branch names the syntax that makes the sentence a
+	// statement, not just the keyword: a leading keyword alone is what
+	// an ordinary English failure message is made of ("grant it to a
+	// role", "create user: %d %s", "revoke all sessions"), and a
+	// case-insensitive keyword test alone turned thirty-odd of those
+	// into reported raw-SQL sites.
+	`SELECT\s+(?:DISTINCT\b|CASE\b|ALL\b|\*|[0-9(@'"$]|` +
+	sqlIdentInRE + `(?:\s*[,(:.)|=\[\]]|\s+(?-i:[A-Z])|\s+(?:FROM|AS|INTO|WHERE|ORDER|GROUP|LIMIT|HAVING|UNION|JOIN|LEFT|RIGHT|INNER|FULL|CROSS|ON|AND|OR|NOT|NULL|IS|WHEN|THEN|ELSE|END|RETURNING|OVER|WINDOW|FOR)\b|$))` +
+	// The bare forms take a concatenated fragment (`"DELETE FROM " +
+	// table`), so they carry no continuation of their own.
+	`|INSERT\s+INTO\b` +
+	`|UPDATE\s+` + sqlIdentInRE + `\s+SET\s+` + sqlIdentInRE + `\s*=` +
+	`|DELETE\s+FROM\b` +
+	`|WITH\s+` + sqlIdentInRE + `\s*(?:\([^)]*\))?\s+AS\s*\(` +
+	// DDL. The table/index/view/trigger nouns are unambiguous in prose;
+	// the role/user/database nouns are not ("create user: %d %s"), so
+	// they are matched case-sensitively and carry a name and a
+	// terminator.
+	`|CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(?:UNIQUE\s+)?(?:TABLE|TRIGGER|FUNCTION|PROCEDURE|INDEX|SCHEMA|VIEW|MATERIALIZED\s+VIEW|TYPE|EXTENSION|POLICY|RULE|SEQUENCE)\b` +
+	`|(?-i:(?:CREATE|ALTER|DROP)\s+(?:ROLE|USER|DATABASE|DOMAIN|PUBLICATION|SUBSCRIPTION|COLLATION)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?)` +
+	`["a-z_][a-z0-9_$]*"?\s*(?:;|$|WITH\b|PASSWORD\b|LOGIN\b|NOLOGIN\b|SUPERUSER\b|NOSUPERUSER\b|CREATEDB\b|\(|,|OWNER\b|TO\b|RENAME\b)` +
+	`|ALTER\s+(?:TABLE|INDEX|SCHEMA|TYPE|POLICY|SEQUENCE|SYSTEM|FUNCTION|VIEW|MATERIALIZED\s+VIEW|EXTENSION|DEFAULT\s+PRIVILEGES)\b` +
+	`|DROP\s+(?:TABLE|TRIGGER|FUNCTION|PROCEDURE|INDEX|SCHEMA|VIEW|MATERIALIZED\s+VIEW|TYPE|POLICY|RULE|SEQUENCE|EXTENSION|COLUMN|OWNED)\b` +
+	// The owner-side statements a "prove the route is refused" test
+	// reaches for. Each names the object, so "the share copy came from
+	// the same pass" and "a table vacuumed and never analysed" stay out.
+	`|TRUNCATE\b\s+` + sqlIdentInRE +
+	`|COPY\b\s+` + sqlIdentInRE + `\s*(?:\(|FROM\s+STDIN\b|TO\s+STDOUT\b|WITH\s*\()` +
+	`|LOCK\b\s+TABLE\b|REFRESH\b\s+MATERIALIZED\s+VIEW\b|SECURITY\b\s+LABEL\b` +
+	`|VACUUM\b\s*(?:\([^)]*\)\s*` + sqlIdentInRE + `|(?:FULL\s+)?` + sqlIdentInRE + `\s*[;$])` +
+	`|REINDEX\b\s+(?:\([^)]*\)\s+)?(?:SYSTEM\b|(?:TABLE|INDEX|SCHEMA|DATABASE)\s+` + sqlIdentInRE + `\s*[;$])` +
+	`|COMMENT\s+ON\s+(?:TABLE|COLUMN|INDEX|VIEW|SCHEMA|FUNCTION|TYPE|CONSTRAINT|POLICY|ROLE|USER|DATABASE|SEQUENCE|TRIGGER)\b` +
+	// Privileges and session setup: GRANT and REVOKE take ON; SET ROLE
+	// is left out because "set role parent" is a sentence this tree
+	// already writes in a failure message.
+	`|GRANT\s+[a-z_.]+\s+ON\b|REVOKE\s+[a-z_.]+\s+ON\b` +
+	`|SET\s+(?:LOCAL\s+)?(?:search_path|session\s+authorization|constraints)\b` +
 	`|DO\s+\$)`)
 
 // sqlStringLiteral is one string literal whose contents read as SQL.

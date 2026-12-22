@@ -5,6 +5,7 @@
 //
 // arch-test:no-synctest — real concurrent HTTP against Postgres; no time-dependent logic of the
 // test's own.
+// Safety layer: concurrent joins, raced over real HTTP against Postgres.
 
 package main
 
@@ -36,7 +37,7 @@ const joinRaceRounds = 5
 //     membership, and each join's password signs in to its own company alone (to be changed).
 //
 // The existing person has LEFT their home company: current nowhere.
-func TestE2E_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
+func TestSafety_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "joina")
 	b := f.registerAndLogin(t, "joinb")

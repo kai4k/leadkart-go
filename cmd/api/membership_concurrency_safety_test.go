@@ -8,6 +8,7 @@
 // the removal is attempted and however many removals race. The per-tenant
 // authority lock makes the check and the write one step; the person-level
 // routes guard every tenant the person actively belongs to.
+// Safety layer: the authority lock under concurrent removals, not a journey.
 
 package main
 
@@ -53,10 +54,10 @@ func (f e2eFixture) activeOwners(t *testing.T, observer, ownerRole string) int {
 	return n
 }
 
-// TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne: two owners remove each
+// TestSafety_AuthorityLock_OwnersRemovingEachOtherLeaveOne: two owners remove each
 // other at the same moment (deactivate, then revoke the Company Owner role),
 // many times. Exactly one removal wins and the tenant always keeps an owner.
-func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
+func TestSafety_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	first := f.registerAndLogin(t, "race")
 	second := f.addSecondOwner(t, first, "owner-b")
@@ -139,11 +140,11 @@ func TestE2E_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 	})
 }
 
-// TestE2E_PersonLevel_LastOwnerCannotBeSuspended: the operator
+// TestSafety_PersonLevel_LastOwnerCannotBeSuspended: the operator
 // routes that take a person out of every tenant at once refuse (409
 // last_owner_protected, nothing changed) when the person is a tenant's only
 // active owner, and work once another active owner exists.
-func TestE2E_PersonLevel_LastOwnerCannotBeSuspended(t *testing.T) {
+func TestSafety_PersonLevel_LastOwnerCannotBeSuspended(t *testing.T) {
 	f := newE2EFixtureAt(t, time.Now)
 	op := f.mintPlatformTokenWith(t, nil, false)
 	v := f.registerAndLogin(t, "plast")

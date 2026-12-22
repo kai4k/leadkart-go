@@ -127,7 +127,12 @@ func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
 				WantIndexes: []string{walked}, WantIndexCond: map[string]string{walked: keyset}, MinRows: 1,
 			}
 			if c.name == "needs approval" {
+				// the flag's semi-join probes one quotation's pending request: the ordered decide-box index or the
+				// pending-quotation key, whichever the planner prices lower
 				row.WantIndexes = append(row.WantIndexes, "idx_orders_approval_requests_tenant_pending")
+				row.AltIndexes = map[string][]string{
+					"idx_orders_approval_requests_tenant_pending": {"uq_orders_approval_requests_pending_quotation"},
+				}
 			}
 			gate = append(gate, row)
 		}

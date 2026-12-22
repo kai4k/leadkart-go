@@ -9,10 +9,9 @@
 //   - TestArch_OrdersAggregatesDoNotImportPgx       (ADR 0063 fitness #1)
 //   - TestArch_OrdersInvoiceNumberHasGaplessAllocation (ADR 0063 fitness #2)
 //
-// The second test is a FORWARD GATE: the file it inspects
-// (`invoice_number_repository_pg.go`) lands in the B.4 adapter slice;
-// until then the test passes vacuously. The gate prevents a future
-// committer from accidentally using `nextval()` on a Postgres SEQUENCE
+// The second test pins the gapless-allocation SQL
+// (`internal/orders/adapters/sql/invoice_number_sequences.sql`) to a
+// row-UPDATE-RETURNING shape and bans `nextval()` on a Postgres SEQUENCE
 // (which would burn numbers on tx rollback → gaps → GSTR-1 audit fail).
 //
 //nolint:dupword,revive // arch tests intentionally have catalog-style headers
@@ -22,6 +21,7 @@ package architecture_test
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -66,7 +66,7 @@ func TestArch_OrdersAggregatesDoNotImportPgx(t *testing.T) {
 
 	ordersDomainDir := filepath.Join(internalDir(t), "orders", "domain")
 	if _, err := os.Stat(ordersDomainDir); os.IsNotExist(err) {
-		t.Skip("internal/orders/domain not yet present")
+		t.Fatalf("internal/orders/domain not present — every module owns a domain/ tree; its absence is the violation, not a reason to pass")
 	}
 
 	type violation struct {
@@ -100,40 +100,24 @@ func TestArch_OrdersAggregatesDoNotImportPgx(t *testing.T) {
 // TestArch_OrdersInvoiceNumberHasGaplessAllocation
 // ----------------------------------------------------------------------------
 //
-// `internal/orders/adapters/invoice_number_repository_pg.go` (the pgx-
-// backed [invoicenumber.Allocator] impl) MUST allocate via row-UPDATE-
-// RETURNING inside a UoW closure. It MUST NOT use Postgres `nextval()`
-// on a SEQUENCE — those are non-transactional and burn numbers on
-// rollback, breaking the GSTR-1 gapless invoice-number rule.
+// `internal/orders/adapters/sql/invoice_number_sequences.sql` MUST allocate via
+// row-UPDATE-RETURNING, run inside the caller's UoW closure. It MUST NOT use
+// Postgres `nextval()` on a SEQUENCE — those are non-transactional and burn
+// numbers on rollback, breaking the GSTR-1 gapless invoice-number rule.
 //
 // Per ADR 0063 §3 + BRD §A-014.
 //
-// FORWARD GATE: file doesn't exist on this branch yet (lands in B.4
-// adapter slice). The test passes vacuously today; once the file
-// lands, the rule kicks in automatically — no follow-up wiring needed.
-// This is the canonical "future-proofing arch test" shape used
-// elsewhere in this catalogue (cf. [TestMeta_EveryFitnessFunctionHasNegativeFixture]).
-//
-// arch-test:no-negative-fixture — the assertion target is the SQL
-// shape of a SINGLE specific production file (invoice_number_repository_pg.go).
-// A negative fixture would mean creating a sibling file with the
-// forbidden `nextval(` shape — but the path-anchored matcher only
-// looks at the one canonical file, so a sibling fixture wouldn't
-// trigger the rule. The forward-gate shape (file absent today,
-// kicks in when it lands) is the canonical "single-file path-anchored
-// production rule" pattern.
+// arch-test:no-negative-fixture — the assertion target is the SQL shape of a
+// SINGLE specific production file. A path-anchored matcher reads only that one
+// canonical file, so a sibling fixture with the forbidden `nextval(` shape
+// would not trigger the rule.
 func TestArch_OrdersInvoiceNumberHasGaplessAllocation(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(internalDir(t), "orders", "adapters", "invoice_number_repository_pg.go")
+	path := filepath.Join(internalDir(t), "orders", "adapters", "sql", "invoice_number_sequences.sql")
 	raw, err := os.ReadFile(path) //nolint:gosec // arch-test fixture path
-	if os.IsNotExist(err) {
-		// Forward gate — adapter not yet present; test passes vacuously.
-		// Once the file lands, the rules kick in.
-		return
-	}
 	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
+		t.Fatalf("read %s: %v — the gapless-allocation SQL is the rule's own subject; an unreadable file is the violation", path, err)
 	}
 	body := string(raw)
 
@@ -149,14 +133,10 @@ func TestArch_OrdersInvoiceNumberHasGaplessAllocation(t *testing.T) {
 		}
 	}
 
-	// Positive rule — the row-UPDATE-RETURNING shape must be present.
-	requiredShapes := []string{
-		"UPDATE",
-		"RETURNING",
-	}
-	for _, r := range requiredShapes {
-		if !strings.Contains(body, r) {
-			t.Errorf("%s missing required SQL shape %q — gapless allocation per ADR 0063 §3 uses `UPDATE invoice_number_sequences SET last_used = last_used + 1 RETURNING last_used` inside a UoW closure", filepath.Base(path), r)
-		}
+	// Positive rule — the exact gapless shape, anchored to the allocate
+	// statement, so an unrelated UPDATE elsewhere in the file cannot satisfy it.
+	allocate := regexp.MustCompile(`(?is)UPDATE\s+orders\.invoice_number_sequences\s+SET\s+last_used\s*=\s*last_used\s*\+\s*1\b[^;]*RETURNING\s+last_used`)
+	if !allocate.MatchString(body) {
+		t.Errorf("%s missing the gapless allocation shape — ADR 0063 §3 requires `UPDATE orders.invoice_number_sequences SET last_used = last_used + 1 ... RETURNING last_used`", filepath.Base(path))
 	}
 }

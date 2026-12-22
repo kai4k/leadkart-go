@@ -86,9 +86,11 @@ func (r *conformanceRig) waitOwner(t *testing.T, id, member string) {
 // addMember adds a member with mobile ("" for none) through POST /users and answers its membership id.
 func (r *conformanceRig) addMember(t *testing.T, prefix, mobile string) (string, httpResp) {
 	t.Helper()
-	suffix := ids.NewV7().String()[28:]
+	gen := r.f.gen(t)
 	res := r.f.authedJSON(t, http.MethodPost, "/api/v1/users", r.owner.AccessToken, ports.CreateUserRequest{
-		Email: prefix + "-" + suffix + "@owner.test", Password: "Member-Pass-2026!" + suffix, FirstName: prefix, LastName: "Member", Mobile: mobile})
+		// The first name carries the label (and the fixture token): a test that searches the
+		// member picker by name needs a substring it knows is there.
+		Email: gen.Email(prefix), Password: gen.Password(), FirstName: gen.Label(prefix), LastName: gen.LastName(), Mobile: mobile})
 	if res.status != http.StatusCreated {
 		return "", res
 	}

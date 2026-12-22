@@ -52,20 +52,31 @@ func seedProductWithBatches(t *testing.T, tid tenant.ID, sku string, reorder, th
 	require.NoError(t, err)
 	require.NoError(t, adapters.NewProductRepository(p, tx).Add(ctx, prod))
 	var batchIDs []string
+	batches := adapters.NewBatchRepository(p, tx)
 	for i, s := range seeds {
 		b, berr := batch.New(batch.ID(ids.NewV7().String()), prod.ID(), tid, actor, batch.Spec{
 			BatchNumber: fmt.Sprintf("%s-%d", sku, i), ManufactureDate: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), ExpiryDate: s.expiry,
 			ManufacturerName: "Acme", ManufacturingLicenceNumber: "ML-1", MRPPaise: 100, PurchasePricePaise: 50,
 		}, fixedNow)
 		require.NoError(t, berr)
-		require.NoError(t, adapters.NewBatchRepository(p, tx).Add(ctx, b))
+		require.NoError(t, batches.Add(ctx, b))
 		batchIDs = append(batchIDs, b.ID().String())
-		utx, berr := p.Begin(t.Context())
-		require.NoError(t, berr)
-		rlstest.SetSessionTenant(t, t.Context(), utx, tid.String())
-		_, xerr := utx.Exec(t.Context(), `UPDATE inventory.batches SET quantity_on_hand = $2, quantity_quarantined = $3 WHERE id = $1`, b.ID().String(), s.onHand, s.quarantined)
-		require.NoError(t, xerr)
-		require.NoError(t, utx.Commit(t.Context()))
+		// The quantities go in through the movements the app applies (the insert writes on-hand only).
+		if s.onHand > 0 || s.quarantined > 0 {
+			require.NoError(t, batches.UpdateByID(ctx, tid, b.ID(), func(b *batch.Batch) (bool, error) {
+				if s.onHand > 0 {
+					if err := b.ApplyMovement(batch.MovementAdjustment, s.onHand, fixedNow, fixedNow); err != nil {
+						return false, err
+					}
+				}
+				if s.quarantined > 0 {
+					if err := b.ApplyMovement(batch.MovementQuarantine, s.quarantined, fixedNow, fixedNow); err != nil {
+						return false, err
+					}
+				}
+				return true, nil
+			}))
+		}
 	}
 	return prod.ID(), batchIDs
 }

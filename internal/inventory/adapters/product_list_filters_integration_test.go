@@ -2,17 +2,14 @@
 
 // arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped reads over a few seeded rows.
 // arch-test:parallel-safe — a fresh tenant id, RLS isolation.
-// arch-test:raw-sql-reason — own_brand has no write path on the product repository; the owner sets it on one seeded row.
 
 package adapters_test
 
 import (
-	"context"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
@@ -37,14 +34,15 @@ func TestListProducts_FiltersReturnExactlyTheirRows(t *testing.T) {
 	rig.batch(t, b, monthEnd(2026, time.May), 5, 0, 0) // past the cut-off: nothing to sell
 	c := rig.product(t, product.Spec{DosageForm: "Capsule"})
 
-	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	_, err = owner.Exec(ctx, `UPDATE inventory.products SET own_brand = true WHERE id = $1`, c.String())
-	require.NoError(t, err)
-	_, err = owner.Exec(ctx, `UPDATE inventory.products SET hsn_code = '30049099' WHERE id = $1`, b.String())
-	require.NoError(t, err)
+	// own_brand is set through the update path, the eight-digit HSN through the correction path the app uses.
+	own := true
+	require.NoError(t, rig.products.UpdateByID(rig.ctx, rig.tid, c, func(p *product.Product) (bool, error) {
+		return true, p.Update(rig.actor, product.UpdateSpec{OwnBrand: &own}, fixedNow)
+	}))
+	hsn := "30049099"
+	require.NoError(t, rig.products.UpdateByID(rig.ctx, rig.tid, b, func(p *product.Product) (bool, error) {
+		return true, p.Correct(rig.actor, product.Correction{HSNCode: &hsn}, "the seeded code is a four-digit heading", fixedNow)
+	}))
 
 	list := func(f query.ProductListFilter) []string {
 		t.Helper()

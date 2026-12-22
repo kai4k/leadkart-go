@@ -60,8 +60,8 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 		{"the open tasks of the company", "ListWorkItemsPage", map[string]any{"open_only": true, "without_lead": false, "page_size": 51},
 			"idx_tasks_tenant_open_due_id"},
 	} {
+		// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			st := pgtest.ShippedStatement(t, "sql/work_items.sql", tc.statement)
 			args := st.Args(t, []any{tenantID}, tc.named)
 			// the open filter keeps its partial index only when the planner KNOWS open_only is true

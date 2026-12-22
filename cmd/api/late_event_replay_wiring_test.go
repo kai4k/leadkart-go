@@ -18,6 +18,8 @@
 // job leaves stock and documents exactly as they are. Every handler here times out because
 // it is held behind a gate, the same ending as a handler stuck behind a lock; the router, the
 // bus, the forwarder and the replayer are the production ones.
+// Wiring layer: the outbox forwarder, router and replayer against a real Postgres. The test func keeps
+// its TestE2E_ prefix because ADR 0071 cites it by that name; the file name carries the layer.
 
 package main
 

@@ -1,0 +1,1 @@
+internal/architecture/arch_test.go:TestSkipsEvenWhenGuarded

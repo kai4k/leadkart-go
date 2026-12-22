@@ -72,6 +72,10 @@ func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
 				// only the row-level policy reads the company's purchases. The walk is the sort's own partial index over the stored
 				// exclusive_open column, in order, with no Sort.
 				row.WantIndexes = []string{exclusiveOpenIndex[s.stmt], "idx_lp_tenant_purchased"}
+			} else {
+				// The anti join that leaves out the company's own purchases probes by the lead: its lead index, or the
+				// live unique key (tenant and lead), whichever the planner prices lower.
+				row.AltIndexes = map[string][]string{"idx_lp_lead": {"uq_lp_lead_tenant_live"}}
 			}
 			rows = append(rows, row)
 		}
@@ -222,9 +226,16 @@ func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
 					base := map[string]any{"tenant": tenantSeed.String(), "page_size": int32(51)}
 					index, keyset := s.index, s.keyset
 					keys, names, order := s.keys, s.names, s.order
-					// the purchases are read by the lead (the anti join that leaves out what the company holds) and by company (the row-level
-					// policy lets a company see what it bought); the anti join probes by either unique key
-					wants := [][]string{{s.index, "idx_lp_lead", "idx_lp_tenant_purchased"}, {s.index, "idx_lp_lead", "uq_lp_lead_tenant_live"}}
+					// the purchases are read twice: the row-level policy's own subquery and the anti join that leaves out what the
+					// company already holds. Either read takes whichever of the lead index, the live unique key and the company's
+					// index the planner prices lower, so the plan reads any two of the three (the same one twice names it once)
+					lp := []string{"idx_lp_lead", "idx_lp_tenant_purchased", "uq_lp_lead_tenant_live"}
+					var wants [][]string
+					for i, a := range lp {
+						for _, b := range lp[i:] {
+							wants = append(wants, slices.Compact(slices.Sorted(slices.Values([]string{s.index, a, b}))))
+						}
+					}
 					switch ex {
 					case "exclusive":
 						where += " AND sale_limit = 1"

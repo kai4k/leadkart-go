@@ -531,6 +531,9 @@ func actorBinders(t *testing.T, root string) (binders []string, offences []strin
 func TestArch_EveryActorBindingNotesTheActor(t *testing.T) {
 	t.Parallel()
 
+	for f := range eventConsumerBinders {
+		requirePathsExist(t, repoRoot(t), "TestArch_EveryActorBindingNotesTheActor", f)
+	}
 	binders, offences := actorBinders(t, repoRoot(t))
 	if len(offences) > 0 {
 		t.Fatalf("an actor is bound where the write audit does not hear of it:\n  %s", strings.Join(offences, "\n  "))

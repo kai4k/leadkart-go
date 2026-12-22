@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — marks a member as left directly: departure is the member's own route, so
+// the proof that a hidden decider cannot see the request has no API path to that state.
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).

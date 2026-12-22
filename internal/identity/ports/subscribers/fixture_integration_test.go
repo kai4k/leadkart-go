@@ -4,10 +4,11 @@
 // identity/ports/subscribers integration test package.
 //
 // Mirrors internal/identity/adapters/fixture_integration_test.go shape:
-// ONE Postgres testcontainer per package (pgtest.RunMain) + shared
-// pgxpool consumed by every test via newFixture(t). Per-test isolation
-// via fresh tenant_id + RLS; miniredis + cache facade still spin
-// per-test because they're cheap (~10ms vs ~15s for a fresh Postgres).
+// ONE database per package, cloned from the harness's migrated template
+// by pgtest.RunMain + shared pgxpool consumed by every test via
+// newFixture(t). Per-test isolation via fresh tenant_id + RLS;
+// miniredis + cache facade still spin per-test because they're cheap
+// (~10ms vs ~15s for a fresh Postgres).
 //
 // Previous shape (newFixture spun a fresh Postgres per test) took
 // ~15s × 8 tests = ~2-3min. After this refactor: ~10s container boot
@@ -25,8 +26,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 )
 
-// sharedPG is the per-package Postgres container + app-role pool. Set
-// by TestMain; consumed by every test via newFixture().
+// sharedPG is the package's database + app-role pool. Set by TestMain;
+// consumed by every test via newFixture().
 //
 // nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
 var sharedPG *pgtest.Container

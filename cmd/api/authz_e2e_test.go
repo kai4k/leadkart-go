@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -30,17 +29,27 @@ func (f e2eFixture) createMemberAndLogin(t *testing.T, owner registeredTenant, p
 }
 
 // createdMember is a member the owner created over HTTP, with the
-// credentials needed to log in again after its roles change.
-type createdMember struct{ membershipID, personID, email, password string }
+// credentials needed to log in again after its roles change. The name is kept
+// because the fixture generates it: a test that asserts on a name compares it with
+// these fields rather than with a literal it invented.
+type createdMember struct {
+	membershipID, personID, email, password string
+	firstName, lastName                     string
+}
+
+// displayName is the name the member lists and search return.
+func (m createdMember) displayName() string { return m.firstName + " " + m.lastName }
 
 func (f e2eFixture) createMember(t *testing.T, owner registeredTenant, prefix string) createdMember {
 	t.Helper()
-	id := ids.NewV7().String()
-	suffix := id[len(id)-8:]
-	email := prefix + "-" + suffix + "@e2e.test"
-	password := "Member-Pass-2026!" + suffix
+	gen := f.gen(t)
+	email := gen.Email(prefix)
+	password := gen.Password()
+	// The first name carries the label (and the fixture token): the member picker
+	// searches by name, so a test needs a substring it knows is there.
+	first, last := gen.Label(prefix), gen.LastName()
 	resp := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
-		ports.CreateUserRequest{Email: email, Password: password, FirstName: prefix, LastName: "Member"})
+		ports.CreateUserRequest{Email: email, Password: password, FirstName: first, LastName: last})
 	if resp.status != http.StatusCreated {
 		t.Fatalf("create member: %d %s", resp.status, resp.body)
 	}
@@ -48,7 +57,8 @@ func (f e2eFixture) createMember(t *testing.T, owner registeredTenant, prefix st
 	if err := json.Unmarshal(resp.body, &cu); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	return createdMember{membershipID: cu.MembershipID, personID: cu.PersonID, email: email, password: password}
+	return createdMember{membershipID: cu.MembershipID, personID: cu.PersonID, email: email, password: password,
+		firstName: first, lastName: last}
 }
 
 func (f e2eFixture) loginToken(t *testing.T, email, password string) string {

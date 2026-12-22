@@ -1,0 +1,62 @@
+//go:build integration
+
+package adapters_test
+
+import "testing"
+
+// GiveBack works from a t.Cleanup, so with a parallel subtest the parent finishes in Phase 2 and the
+// give-back vacuums the tables beside the sibling tests.
+func TestGiveBackThenParallelSubtest(t *testing.T) {
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "true"})
+	t.Run("plan", func(t *testing.T) {
+		t.Parallel()
+	})
+}
+
+// The same through a helper: a helper resets the container for whoever calls it.
+func TestGiveBackThroughHelper(t *testing.T) {
+	seedAndGiveBack(t)
+	t.Run("plan", func(t *testing.T) {
+		t.Parallel()
+	})
+}
+
+// TruncateAll runs where it is called, so after the pause it wipes the tables in Phase 2.
+func TestTruncateAfterThePause(t *testing.T) {
+	t.Run("wipe", func(t *testing.T) {
+		t.Parallel()
+		sharedPG.TruncateAll(t)
+	})
+}
+
+// Allowed: serial, so both the wipe and the give-back's cleanup run in Phase 1.
+func TestSerialReset(t *testing.T) {
+	wipeAll(t)
+	seedAndGiveBack(t)
+}
+
+// Allowed: the wipe runs at its call, in Phase 1, before the paused subtests resume.
+func TestTruncateThenParallelReads(t *testing.T) {
+	wipeAll(t)
+	t.Run("read", func(t *testing.T) {
+		t.Parallel()
+	})
+}
+
+// Allowed: Phase 2, but nothing shared is reset.
+func TestParallelWithoutReset(t *testing.T) {
+	t.Parallel()
+	_ = sharedPG.Pool()
+}
+
+// Allowed: a helper is not a test; the gate flags its caller, never this.
+func seedAndGiveBack(t *testing.T) {
+	t.Helper()
+	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "true"})
+}
+
+// Allowed: a helper is not a test; the gate flags its caller, never this.
+func wipeAll(t *testing.T) {
+	t.Helper()
+	sharedPG.TruncateAll(t)
+}

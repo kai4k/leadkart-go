@@ -1,5 +1,7 @@
 //go:build integration
 
+// arch-test:raw-sql-reason — drives every value at the status CHECK itself to prove the constraint
+// admits three and refuses the rest; the constraint is the subject, so the write must be raw.
 // arch-test:parallel-safe — a fresh tenant and person per test on the shared pgtest container, RLS isolation.
 // arch-test:no-timeout-needed — two single-statement writes on t.Context().
 //

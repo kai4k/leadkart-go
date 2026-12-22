@@ -81,8 +81,8 @@ func TestE2E_Activations_ActiveNowhereGetsANewPassword(t *testing.T) {
 	if got.TemporaryPassword == "" {
 		t.Fatal("no temporary password")
 	}
-	if got.Email != m.email || got.Name != "ownpass Member" {
-		t.Fatalf("named %q <%s>, want %q <%s>", got.Name, got.Email, "ownpass Member", m.email)
+	if got.Email != m.email || got.Name != m.displayName() {
+		t.Fatalf("named %q <%s>, want %q <%s>", got.Name, got.Email, m.displayName(), m.email)
 	}
 	f.wantSignInRefused(t, "the member's own password", m.email, own)
 	f.wantMustChange(t, "the activation's temporary password", m.email, got.TemporaryPassword)

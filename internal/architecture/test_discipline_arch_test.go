@@ -18,7 +18,7 @@
 //   - Brandur Leach "Crunchy Bridge testing infra" — testcontainers reuse
 //   - Khorikov *Unit Testing* §8 — hidden inputs (time, randomness, network)
 //
-// Tests in this file (TD1-TD24):
+// Tests in this file (TD1-TD25):
 //
 //	TD1.  TestArch_TestFuncsCallTParallelOrCiteReason
 //	TD2.  TestArch_SubtestsCallTParallelOrCiteReason
@@ -32,7 +32,7 @@
 //	TD10. TestArch_NoNetListenInTests                     (use httptest)
 //	TD11. TestArch_NoOutboundHTTPInUnitTests              (no real http.Get/Post)
 //	TD12. TestArch_NoPgxImportInUnitTests                 (DB only in integration)
-//	TD13. TestArch_NoUnconditionalTSkipWithoutMarker
+//	TD13. TestArch_NoUnconditionalTSkip
 //	TD14. TestArch_NoTestRetryLoops                       (no for-sleep-assert)
 //	TD15. TestArch_IntegrationTestsHaveTimeout
 //	TD16. TestArch_IntegrationHTTPViaHttptest
@@ -44,6 +44,7 @@
 //	TD22. TestArch_RequireAfterFatalNotReached            (no t.Error after t.Fatal)
 //	TD23. TestArch_NoFmtPrintlnInTests                    (use t.Logf)
 //	TD24. TestArch_TestFilesPairWithProductionFile
+//	TD25. TestArch_NoTSkipInArchSuite
 
 package architecture_test
 
@@ -1710,4 +1711,74 @@ func TestArch_TestFilesPairWithProductionFile(t *testing.T) {
 			t.Logf("  %s", v.file)
 		}
 	}
+}
+
+// ----------------------------------------------------------------------------
+// TD25: TestArch_NoTSkipInArchSuite
+// ----------------------------------------------------------------------------
+//
+// The arch suite does not test the machine it runs on. Every subject it reads is
+// committed here — Taskfile.yml, .github/workflows/ci.yml, docker/Dockerfile,
+// docs/adr/, internal/orders/domain, the tree itself — so a `t.Skip` in this
+// package can only mean the subject was missing on the machine that ran it, and
+// a green run then proves nothing about the tree. TD13 bans the unguarded kind;
+// this bans the guarded kind too, inside internal/architecture only: fix the
+// subject, or delete the test.
+//
+// Scope: test files — the subject is this suite's own sources, not production code.
+func TestArch_NoTSkipInArchSuite(t *testing.T) {
+	t.Parallel()
+	runGate(t, "TestArch_NoTSkipInArchSuite", checkNoTSkipInArchSuite)
+}
+
+func checkNoTSkipInArchSuite(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
+	walkSources(t, root, "internal/architecture", ext, true, func(rel string, src []byte) {
+		if !strings.HasSuffix(rel, "_test.go") {
+			return
+		}
+		f := parseSource(t, rel, src)
+		if f == nil {
+			return
+		}
+		examined++
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			// One finding per function, keyed rel:Func, so the key stays stable
+			// however many skips the function holds.
+			at := 0
+			ast.Inspect(fd.Body, func(c ast.Node) bool {
+				if at != 0 {
+					return false
+				}
+				if call, ok := c.(*ast.CallExpr); ok {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && isSkipMethod(sel.Sel.Name) {
+						at = lineAt(f, src, call.Pos())
+					}
+				}
+				return true
+			})
+			if at != 0 {
+				out = append(out, finding{key: rel + ":" + fd.Name.Name, msg: "line " + itoa(at) + ": the arch suite skips nothing — every subject it reads is committed; fix the subject or delete the test"})
+			}
+		}
+	})
+	if examined == 0 {
+		t.Fatalf("walked no test file under internal/architecture — the scope moved; a gate that reads nothing passes nothing")
+	}
+	return out
+}
+
+// isSkipMethod reports whether name is one of testing.T's skip methods.
+func isSkipMethod(name string) bool {
+	switch name {
+	case "Skip", "Skipf", "SkipNow":
+		return true
+	}
+	return false
 }

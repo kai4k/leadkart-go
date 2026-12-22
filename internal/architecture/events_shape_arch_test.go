@@ -95,6 +95,11 @@ var importableAggregates = map[string]string{
 // does not call record(Registered{…}).
 func TestArch_ImportableAggregatesRecordRegistered(t *testing.T) {
 	t.Parallel()
+	dirs := make([]string, 0, len(importableAggregates))
+	for dir := range importableAggregates {
+		dirs = append(dirs, dir)
+	}
+	requirePathsExist(t, repoRoot(t), "TestArch_ImportableAggregatesRecordRegistered", dirs...)
 	runGate(t, "TestArch_ImportableAggregatesRecordRegistered", checkImportableAggregatesRecordRegistered)
 }
 

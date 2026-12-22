@@ -2,6 +2,7 @@
 
 // arch-test:no-timeout-needed — one test over newE2EFixture, which bounds its own startup; per-request
 // HTTP uses t.Context().
+// Wiring layer: the composition root's platform-tenant resolver, pinned over real HTTP.
 
 package main
 

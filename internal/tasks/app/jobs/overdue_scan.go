@@ -29,6 +29,19 @@ const OverdueScanInterval = 15 * time.Minute
 // catches up.
 const OverdueScanBatchSize = 500
 
+// OverdueCandidateLister lists the work items past their due date across all
+// companies (platform scope), oldest due first. It only lists: it takes
+// no lock and claims nothing.
+type OverdueCandidateLister interface {
+	ListOverdueCandidates(ctx context.Context, tenantID tenant.ID, asOf time.Time, limit int) ([]*workitem.WorkItem, error)
+}
+
+// OverdueMarker flags one work item overdue in its own company
+// transaction.
+type OverdueMarker interface {
+	Handle(ctx context.Context, cmd command.MarkOverdueCommand) error
+}
+
 // OverdueScanJob is the river.JobArgs payload. Empty by design —
 // scans every tenant.
 type OverdueScanJob struct{}
@@ -43,16 +56,19 @@ func (OverdueScanJob) Kind() string { return "tasks.overdue_scan" }
 type OverdueScanWorker struct {
 	river.WorkerDefaults[OverdueScanJob]
 
-	repo        workitem.Repository
-	markOverdue command.MarkOverdueHandler
+	repo        OverdueCandidateLister
+	markOverdue OverdueMarker
 	log         *slog.Logger
 	now         func() time.Time
 }
 
 // NewOverdueScanWorker wires the worker.
-func NewOverdueScanWorker(repo workitem.Repository, markOverdue command.MarkOverdueHandler, log *slog.Logger, now func() time.Time) *OverdueScanWorker {
+func NewOverdueScanWorker(repo OverdueCandidateLister, markOverdue OverdueMarker, log *slog.Logger, now func() time.Time) *OverdueScanWorker {
 	if repo == nil {
 		panic("jobs: NewOverdueScanWorker repo required")
+	}
+	if markOverdue == nil {
+		panic("jobs: NewOverdueScanWorker markOverdue required")
 	}
 	if log == nil {
 		panic("jobs: NewOverdueScanWorker log required")

@@ -144,8 +144,8 @@ func TestE2E_MemberNames_ResolveForGoodWithNothingElse(t *testing.T) {
 	if r.status != http.StatusOK || len(got.Names) != 2 {
 		t.Fatalf("names: %d %s, want the two members of this company, once each", r.status, r.body)
 	}
-	if got.Names[0].ID != leaver.membershipID || got.Names[0].Status != "left" || got.Names[0].DisplayName != "leaver Member" {
-		t.Errorf("the leaver = %+v, want a member who left named \"leaver Member\"", got.Names[0])
+	if got.Names[0].ID != leaver.membershipID || got.Names[0].Status != "left" || got.Names[0].DisplayName != leaver.displayName() {
+		t.Errorf("the leaver = %+v, want a member who left named %q", got.Names[0], leaver.displayName())
 	}
 	if got.Names[1].ID != exec.membershipID || got.Names[1].Status != "active" {
 		t.Errorf("the executive = %+v, want an active member", got.Names[1])

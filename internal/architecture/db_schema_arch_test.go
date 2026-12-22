@@ -857,10 +857,6 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 		"identity.refresh_tokens":          "session infrastructure (RFC 9700)",
 		"identity.auth_routing":            "cross-tenant routing table (non-RLS)",
 		"identity.processed_messages":      "messaging infra (Watermill bookkeeping)",
-		"identity.outbox":                  "outbox / audit log (ADR 0027)",
-		"platform.outbox":                  "outbox / audit log (ADR 0027)",
-		"inventory.outbox":                 "outbox / audit log (ADR 0027)",
-		"crm.outbox":                       "outbox / audit log (ADR 0027)",
 		"common.audit_log_entry":           "audit log sink",
 		"common.admin_impersonation_audit": "audit log (ADR 0045)",
 		"common.command_idempotency":       "idempotency infra",
@@ -931,6 +927,29 @@ func TestArch_AuditChainColumnsOnTenantTables(t *testing.T) {
 	}
 
 	migs := loadMigrations(t)
+
+	// Self-check: an allowlist entry for a table the migrations never create
+	// exempts nothing — it just hides the day the table is renamed. Prove each
+	// key names a table some migration actually creates.
+	createdTables := map[string]bool{}
+	for _, m := range migs {
+		for _, mm := range tableRE.FindAllStringSubmatch(stripSQLComments(m.text), -1) {
+			createdTables[strings.ToLower(mm[1])] = true
+		}
+	}
+	var staleTables []string
+	for tbl := range allowList {
+		if !createdTables[tbl] {
+			staleTables = append(staleTables, tbl)
+		}
+	}
+	if len(staleTables) > 0 {
+		slices.Sort(staleTables)
+		t.Errorf("TestArch_AuditChainColumnsOnTenantTables: %d allowlist table(s) no migration creates — they exempt nothing; remove them or correct the name:", len(staleTables))
+		for _, s := range staleTables {
+			t.Logf("  %s — no CREATE TABLE in migrations/", s)
+		}
+	}
 
 	type violation struct {
 		file  string
