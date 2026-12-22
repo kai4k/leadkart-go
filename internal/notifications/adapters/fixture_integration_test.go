@@ -33,9 +33,7 @@ var sharedPG *pgtest.Container
 var fixedNow = time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC)
 
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		TruncateSchemas: []string{"identity", "notifications"},
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 	if err := goleak.Find(pgtest.GoleakOptions()...); err != nil {

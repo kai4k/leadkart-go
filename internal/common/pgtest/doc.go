@@ -28,16 +28,14 @@
 //	var sharedPG *pgtest.Container
 //
 //	func TestMain(m *testing.M) {
-//	    code := pgtest.RunMain(m, pgtest.Config{
-//	        TruncateSchemas: []string{"identity"},
-//	    }, func(c *pgtest.Container) {
+//	    code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 //	        sharedPG = c   // ← runs BEFORE m.Run() so tests see non-nil
 //	    })
 //	    os.Exit(code)
 //	}
 //
 //	func TestThing(t *testing.T) {
-//	    t.Parallel()                          // parallel-safe — RLS isolates
+//	    t.Parallel()                          // parallel-safe — RLS isolates; a serial test that needs an empty database calls sharedPG.Isolate(t) for its own clone
 //	    pool := sharedPG.Pool()
 //	    tenantID := tenant.ID(ids.NewV7().String())
 //	    ctx := tenancy.WithID(t.Context(), tenancy.ID(tenantID.String()))

@@ -57,7 +57,6 @@ var sharedPG *pgtest.Container
 func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{
 		// Schemas Isolate wipes.
-		TruncateSchemas: []string{"identity", "crm"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
 	})

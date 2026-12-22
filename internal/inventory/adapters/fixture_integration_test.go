@@ -57,9 +57,7 @@ func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{
 		// identity included: inventory tests seed real tenant rows via
 		// identity.TenantRepository to satisfy the composite FK.
-		TruncateSchemas: []string{"identity", "inventory", "shared"},
 		// the C.5 product categories are migration-seeded reference data: production never truncates them
-		PreserveTables: []string{"shared.product_category_gst_defaults"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
 	})

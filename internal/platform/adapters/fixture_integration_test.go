@@ -36,10 +36,8 @@ var sharedPG *pgtest.Container
 func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{
 		// Schemas Isolate wipes.
-		TruncateSchemas: []string{"identity", "platform"},
 		// Migration-seeded marketplace tier config — availability checks
 		// depend on its rows; Isolate must not wipe it (ADR 0065).
-		PreserveTables: []string{"platform.lead_tiers"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
 	})

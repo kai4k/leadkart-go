@@ -75,6 +75,10 @@ on:
         description: 'SLICES env var: how many jobs the package is dealt across (empty = the whole package).'
         type: string
         default: ''
+      race:
+        description: 'Go race flag for the task ("-race" or empty). The race detector roughly triples test time, so ci.yml sets it on the push to main only.'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -116,6 +120,7 @@ jobs:
           PKG: ${{ inputs.env-pkg }}
           SLICE: ${{ inputs.env-slice }}
           SLICES: ${{ inputs.env-slices }}
+          RACE: ${{ inputs.race }}
           # The server the step above starts, named as the Taskfile names it.
           # Empty for the jobs that never touch Postgres.
           LK_TEST_DATABASE_URL: ${{ inputs.needs-postgres && 'postgres://leadkart:leadkart_test@127.0.0.1:5433/leadkart_test?sslmode=disable' || '' }}

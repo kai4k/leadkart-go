@@ -161,8 +161,11 @@ tasks:
 
   ci:test:
     desc: 'Unit tests with race + shuffle + coverage + JUnit XML (CI flavor). Skips TestArch_* / TestMeta_*.'
+    vars:
+      # CI passes RACE=-race on the push to main only (ci.yml); a pull request skips it.
+      RACE: '{{.RACE | default ""}}'
     cmds:
-      - go tool gotestsum --junitfile=junit-unit.xml --format=testname -- -race -shuffle=on -coverprofile={{.COVER_OUT}} -skip "^Test(Arch|Meta)_" ./...
+      - go tool gotestsum --junitfile=junit-unit.xml --format=testname -- {{.RACE}} -shuffle=on -coverprofile={{.COVER_OUT}} -skip "^Test(Arch|Meta)_" ./...
 
   ci:test:arch:
     desc: 'Architecture tests + JUnit XML (CI flavor). Same package list as task test:arch via shared ARCH_TEST_PACKAGES var.'
@@ -201,6 +204,7 @@ tasks:
       PKG: '{{.PKG | default "./..."}}'
       SLICE: '{{.SLICE | default ""}}'
       SLICES: '{{.SLICES | default ""}}'
+      RACE: '{{.RACE | default ""}}'
     cmds:
       # The pattern is computed first and chained with &&: if listing the
       # tests fails the shard fails, instead of running with an empty -run
@@ -209,7 +213,7 @@ tasks:
       # listing compiles the same way and the run reuses that compile. Go keys
       # its build cache on the full flag set, so listing without them is a
       # second compile of the same package (-cover = the run's -coverprofile).
-      - '{{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -flags="-race -cover" -slice={{.SLICE}} -of={{.SLICES}} {{.PKG}})" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- -race -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}{{.PKG}}'
+      - '{{if .SLICES}}PATTERN="$(go run ./scripts/testshard -tags=integration -flags="{{.RACE}} -cover" -slice={{.SLICE}} -of={{.SLICES}} {{.PKG}})" && {{end}}go tool gotestsum --junitfile=junit-integration-{{.SHARD}}.xml --format=testname -- {{.RACE}} -shuffle=on -tags=integration -timeout=15m -coverprofile=coverage-integration-{{.SHARD}}.out {{if .SLICES}}-run "$PATTERN" {{end}}{{.PKG}}'
 
   test:int:pkg:
     desc: |

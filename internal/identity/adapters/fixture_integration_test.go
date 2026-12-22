@@ -37,7 +37,6 @@ func TestMain(m *testing.M) {
 		// Schemas Isolate wipes. inventory is included because a handful of
 		// older tests cross the FK boundary (legacy from when identity
 		// and inventory shared a migrations bundle).
-		TruncateSchemas: []string{"identity", "inventory"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
 	})

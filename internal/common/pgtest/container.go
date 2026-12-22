@@ -50,15 +50,7 @@ const (
 // App role credentials are fixed test-only constants (see top of file).
 // Not exposed via Config to keep the surface tight + satisfy arch-test
 // discipline (no password fields on non-input DTOs).
-type Config struct {
-	// TruncateSchemas is legacy: Isolate clones the template and wipes nothing,
-	// so it is read by no test run. Delete it with its callers.
-	TruncateSchemas []string
-
-	// PreserveTables is legacy for the same reason: a clone keeps every
-	// migration-seeded row.
-	PreserveTables []string
-}
+type Config struct{}
 
 // Container wraps the package's database + the app-role pool.
 // Created once per package via RunMain; returned by Pool() to every
@@ -194,7 +186,7 @@ func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 		server:   server,
 		ownerDSN: db.OwnerDSN,
 		appDSN:   db.AppDSN,
-		cfg:      normalizeConfig(cfg),
+		cfg:      cfg,
 	}, nil
 }
 
@@ -270,35 +262,6 @@ func applyMigrations(ctx context.Context, ownerDSN, migDir string) error {
 		return fmt.Errorf("goose up: %w", err)
 	}
 	return nil
-}
-
-// normalizeConfig prepends the universal "common" schema — the shared
-// watermill-sql outbox relay + cross-cutting infra every module reads and
-// writes (ADR 0064/0067) — to TruncateSchemas. Without it, per-module fixtures
-// (whose list names only their own schema) leave common.outbox un-truncated,
-// so its rows accumulate across tests and outbox-count assertions see stale
-// rows.
-func normalizeConfig(cfg Config) Config {
-	cfg.TruncateSchemas = dedupeSchemas(append([]string{"common"}, cfg.TruncateSchemas...))
-	return cfg
-}
-
-// dedupeSchemas removes duplicate schema names (preserving first-seen
-// order) so a `GRANT ... ON SCHEMA a, b` list never names a schema twice
-// — Postgres rejects "schema X specified more than once". Needed because
-// "app"/"common" are now prepended unconditionally and a package's Config
-// may also list them.
-func dedupeSchemas(in []string) []string {
-	seen := make(map[string]struct{}, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if _, ok := seen[s]; ok {
-			continue
-		}
-		seen[s] = struct{}{}
-		out = append(out, s)
-	}
-	return out
 }
 
 // findMigrationsDir walks up from the current working directory until

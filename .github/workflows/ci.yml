@@ -32,6 +32,9 @@ name: CI
 #            ├─ migrations-check
 #            └─ docker (build → smoke)
 #
+# RACE: the detector (about 3x the test time) runs only on the push to main.
+# A pull request runs the same tests without it, so the merge gate stays short.
+#
 # CRITICAL PATH: ~5-6 min (heaviest single job) vs old ~17 min serialized.
 # All Go test jobs run in parallel after `changes` — they share NO state,
 # each runner does its own checkout + go-setup. A compile failure surfaces
@@ -143,7 +146,7 @@ jobs:
     uses: ./.github/workflows/_lint.yml
 
   # ---------------------------------------------------------------------------
-  # unit — race + shuffle + coverage + JUnit. Skips arch/meta tests.
+  # unit — shuffle (+ race on the push to main) + coverage + JUnit. Skips arch/meta tests.
   # ---------------------------------------------------------------------------
   unit:
     name: Unit
@@ -156,6 +159,7 @@ jobs:
       junit-path: junit-unit.xml
       coverage-path: coverage.out
       coverage-artifact-name: coverage-unit
+      race: ${{ github.event_name == 'push' && '-race' || '' }}
 
   # ---------------------------------------------------------------------------
   # architecture — TestArch_* + TestMeta_* across all arch-test packages.
@@ -238,6 +242,7 @@ jobs:
       env-pkg: ${{ matrix.pkg }}
       env-slice: ${{ matrix.slice }}
       env-slices: ${{ matrix.slices }}
+      race: ${{ github.event_name == 'push' && '-race' || '' }}
       needs-docker: true
       needs-postgres: true
 
