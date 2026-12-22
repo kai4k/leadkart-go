@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; a handful of short tenant txs.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; a handful of short tenant txs.
 // arch-test:raw-sql-reason — an RLS proof must bypass the repository: it reads and writes the table with no WHERE clause, as the non-owner app role under each company's tenant scope.
 
 package adapters_test
@@ -23,6 +23,7 @@ import (
 
 // SQL-contract: row-level security on orders.dispatch_requests under the non-owner app role: no WHERE clause, yet another company's rows are invisible, cannot be written, and cannot be updated.
 func TestDispatchRequests_RLSIsolatesCompanies(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDispatchRequestRepository(pool, tx)

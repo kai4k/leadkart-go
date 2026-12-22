@@ -61,6 +61,7 @@ func signIn(t *testing.T, f e2eFixture, email, password, captcha string) (int, s
 // ADR 0093: in `required` mode sign-in takes a solved challenge, once, checked before anything
 // about the account.
 func TestE2E_Login_RequiredCaptcha(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.Identity.SignInCaptcha = config.CaptchaRequired
 		c.Identity.CaptchaKey = captchaTestKey
@@ -87,6 +88,7 @@ func TestE2E_Login_RequiredCaptcha(t *testing.T) {
 // With the default `off`, sign-in is as before: no captcha is asked for, and whatever a client
 // sends is not looked at. With no key there is no challenge to fetch.
 func TestE2E_Login_CaptchaOffChangesNothing(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	reg := f.registerAndLogin(t, "nocaptcha")
 	for _, captcha := range []string{"", "rubbish"} {

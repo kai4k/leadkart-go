@@ -49,6 +49,7 @@ func ringEntry(id string, fill byte) string {
 // Review sec1 I2: reseal moves every unrevoked factor to the front key, each with an audit row, and
 // status counts per key id; the secret opens under the new keyring after the old key leaves it.
 func TestMfaKeys_ResealMovesEveryFactorToTheFrontKeyAudited(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := sharedPG.Pool(t)
 	old, err := keyring(ringEntry("k0", 1))

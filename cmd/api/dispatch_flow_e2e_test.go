@@ -40,6 +40,7 @@ import (
 // dispatch(docket) → in-transit → delivered, then proves terminal-state 409
 // and idempotent re-create (200 already_existed).
 func TestE2E_Dispatch_ConsignmentLifecycle(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "dispatchflow")
 	tok := owner.AccessToken

@@ -79,6 +79,7 @@ func expiryOf(u ports.UserDto, name string) (time.Time, bool) {
 //     expired when it is saved. The form re-sends the name; the save answers 409 and
 //     the grant is NOT stored permanent.
 func TestE2E_Overrides_AStaleFormCannotChangeAccess(t *testing.T) {
+	t.Parallel()
 	clock := &wallClock{}
 	f := newE2EFixtureAt(t, clock.now)
 	owner := f.registerAndLogin(t, "ovver")
@@ -162,6 +163,7 @@ func TestE2E_Overrides_AStaleFormCannotChangeAccess(t *testing.T) {
 // the member is refused by rank whatever version they send, and the overrides
 // version is on the read only for callers shown the overrides.
 func TestE2E_Overrides_TheVersionIsShownAndCheckedOnlyForThoseWhoMayChangeThem(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "ovrank")
 	p := permission.IdentityPermissions

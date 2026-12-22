@@ -29,6 +29,7 @@ import (
 // call on Y is refused (the register is the only holder of the mark, and Y reads it); lifting it lets the call through. The list
 // and the detail of Y show the mark from the register.
 func TestDoNotContact_TheMarkOfARejectedContactReachesItsLiveTwin(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	mobile := uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -75,6 +76,7 @@ func TestDoNotContact_TheMarkOfARejectedContactReachesItsLiveTwin(t *testing.T) 
 // A mark racing a create of the number: the mark holds the number's lock while it writes the register, and the create queues
 // behind it (Postgres reports the second writer waiting on the lock); when the mark commits the create reads it and is refused.
 func TestDoNotContact_AMarkRacingACreateOfTheNumber(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	mobile := uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -137,6 +139,7 @@ func (h heldNumbers) UpdateByID(ctx context.Context, id donotcontact.ID, fn func
 // The lead stores the last change of its number's mark it applied (the register's version and the state), and a number's leads are
 // found by the number.
 func TestPlatformLeadRepository_StoresTheMarkItFollowedAndFindsLeadsByNumber(t *testing.T) {
+	t.Parallel()
 	f := newLeadFixture(t)
 	const mobile = "+919876543210" // the fixture's number
 	ids, err := f.repo.LeadIDsByMobile(t.Context(), mobile)

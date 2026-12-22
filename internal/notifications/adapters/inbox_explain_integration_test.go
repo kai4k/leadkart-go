@@ -4,7 +4,7 @@
 // table to give the planner realistic statistics (a recipient who dismissed nearly everything), which
 // no typed helper can do at that size.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 // `task ci:test:int -timeout=15m` bound execution.
 
 package adapters_test
@@ -29,6 +29,7 @@ import (
 // 40 live ones; 60 colleagues hold 30,000 more, most of them dismissed too (the daily stock and
 // receivable alerts are what people dismiss in bulk).
 func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)

@@ -22,6 +22,7 @@ import (
 // or assignments as a set, and never a sequential scan. A generic plan prices "tenant_id = $1" at
 // 1 / n_distinct(tenant_id), about one row beside the tail, so a company-led index looks as cheap as a key.
 func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	tid := w.owner.TenantID

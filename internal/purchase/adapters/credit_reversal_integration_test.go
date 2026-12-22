@@ -108,6 +108,7 @@ func race(ctx context.Context, t *testing.T, b openingBooks, first func(pg.Tenan
 // again under it and is refused already_reversed (never invalid_payment); the bill's outstanding is raised once and
 // the payment's money on account restored once.
 func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -138,6 +139,7 @@ func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
 // supplier's money lock; the application gets one reversal, and the payment ends cancelled with all its money on
 // account and its bills owing what they owed.
 func TestReverseCreditApplication_RacingACancellationWritesOne(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// reversalFirst holds the reversal's transaction open while the cancellation queues; else the other way
@@ -146,7 +148,7 @@ func TestReverseCreditApplication_RacingACancellationWritesOne(t *testing.T) {
 		{name: "the reversal first", reversalFirst: true},
 		{name: "the cancellation first"},
 	} {
-		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case races its own writers
+		// arch-test:serial — each case races its own writers
 		t.Run(tc.name, func(t *testing.T) {
 			b := newOpeningBooks(t)
 			ctx := t.Context()
@@ -189,6 +191,7 @@ func TestReverseCreditApplication_RacingACancellationWritesOne(t *testing.T) {
 // A refused cancellation (a blank reason, found after the applications gave their money back) writes nothing: the
 // payment, its bills, the applications and the outbox stay as they were (the transaction rolls back).
 func TestCancelPayment_RefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -225,6 +228,7 @@ func tenantEventTypes(t *testing.T, tid tenant.ID) []string {
 // A cancellation's facts reach the outbox in the order they happened: each bill owes again, each application is
 // reversed, and only then is the payment cancelled (one payment write, its event drained last).
 func TestCancelPayment_OutboxOrdersThePaymentLast(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -241,6 +245,7 @@ func TestCancelPayment_OutboxOrdersThePaymentLast(t *testing.T) {
 // Reversing a debit note's application through the real adapters: the note holds its credit again and the bill's
 // debit is put back (not a payment), both persisted.
 func TestReverseCreditApplication_DebitNotePersists(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
@@ -277,6 +282,7 @@ func TestReverseCreditApplication_DebitNotePersists(t *testing.T) {
 // Reversing an opening credit's application to an opening bill through the real adapters: the credit's applied
 // amount and the bill's payment are back where they were, persisted (the opening guard lets applied_paise move).
 func TestReverseCreditApplication_OpeningCreditPersists(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	credit := b.post(b.supplier, "", "2026-04-01", -12_000)

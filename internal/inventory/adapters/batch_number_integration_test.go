@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -49,6 +49,7 @@ func (r *stockRig) numberlessBatch(t *testing.T, productID product.ID, sourceKey
 // SQL-contract: uq_batches_product_number (the full index: NULLs are distinct, so it holds only a number that
 // is present), InsertBatches' NULLIF, UpdateBatchWithVersionCheck.
 func TestBatchRepository_NumberlessBatchesLandAndTakeTheirNumberLater(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	numbered := rig.importedBatch(t, pid, fullBatchSpec(), 0)
@@ -87,6 +88,7 @@ func TestBatchRepository_NumberlessBatchesLandAndTakeTheirNumberLater(t *testing
 // SQL-contract: the sellable CASEs, ListFefoForProduct, ListIncompleteBatchesForProduct, the
 // batch.batch_number filter and CompletenessBatchCounts.
 func TestNumberlessStock_CountsButNeverSells(t *testing.T) {
+	t.Parallel()
 	res := newReservationRig(t)
 	pool := repoFixture(t)
 	rig := &stockRig{ctx: res.ctx, tid: res.tid, actor: res.actor, products: adapters.NewProductRepository(pool, res.tx), batches: res.batches}
@@ -133,6 +135,7 @@ func TestNumberlessStock_CountsButNeverSells(t *testing.T) {
 //
 // SQL-contract: FirstHeldBatchMissingForInvoice.
 func TestNumberlessHold_NeverShipsOrInvoices(t *testing.T) {
+	t.Parallel()
 	res := newReservationRig(t)
 	pool := repoFixture(t)
 	rig := &stockRig{ctx: res.ctx, tid: res.tid, actor: res.actor, products: adapters.NewProductRepository(pool, res.tx), batches: res.batches}

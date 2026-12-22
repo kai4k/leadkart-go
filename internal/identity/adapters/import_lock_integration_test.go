@@ -25,6 +25,7 @@ import (
 )
 
 func TestGetManyByEmail_PersonWritersGoOnAndAnEmailChangeWaits(t *testing.T) {
+	t.Parallel()
 	r := newImportRig(t, repoFixture(t))
 	ps := awaiting(t, 2)
 	require.NoError(t, r.persons.AddMany(t.Context(), ps))

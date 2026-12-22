@@ -50,6 +50,7 @@ func assertAttributed(t *testing.T, rows [][2]string, operatorID, what string) {
 
 // A header-less suspend and a header-scoped deactivation carry the operator.
 func TestE2E_PlatformRoutes_DestructiveWritesCarryOperatorAttribution(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 

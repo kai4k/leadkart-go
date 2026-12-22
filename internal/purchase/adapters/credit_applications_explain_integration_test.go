@@ -99,6 +99,7 @@ func requireIndexReads(t *testing.T, plan, what string, want []string, keys ...s
 // No Seq Scan, no Sort. (A supplier or a source with less than a page of entries may be read whole and sorted by the
 // planner's choice, a bitmap read and a sort of a few dozen rows; the gate pins the shapes a sort would cost.)
 func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "cal"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -198,6 +199,7 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 // holds it (a SQL function with sub-selects is never inlined, so a plan of its call shows none of its reads; its
 // body is what runs, under a generic plan). Each index read fixes the company and the supplier; no Seq Scan, no Sort.
 func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "crd"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -237,6 +239,7 @@ func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
 // companies of 6,000 of each document over 200 suppliers, beside a tail of 5,000 small companies. A write names up to
 // a hundred targets; never a sequential scan of the company's bills or opening payables.
 func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "tsp"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -273,6 +276,7 @@ func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) 
 // small companies. A payment names up to a hundred targets; never a sequential scan of the company's bills or opening
 // payables.
 func TestTargetBalances_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "tbl"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -310,6 +314,7 @@ func TestTargetBalances_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
 // companies. Never a join of the company's reversals as one set (under a generic plan, a merge anti-join read every
 // reversal the company has: its whole history), never a sequential scan.
 func TestLiveCreditApplicationsBySource_ProbeTheirReversalsUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "lca"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

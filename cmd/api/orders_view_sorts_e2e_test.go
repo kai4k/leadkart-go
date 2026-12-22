@@ -25,6 +25,7 @@ var ordersViews = map[string][]string{
 }
 
 func TestE2E_Orders_ViewSorts(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	seen := 0
 	for _, spec := range ordersports.ListSpecs() {
@@ -72,6 +73,7 @@ func TestE2E_Orders_ViewSorts(t *testing.T) {
 }
 
 func TestE2E_Cheques_FiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	day := func(ago int) string { return time.Now().UTC().AddDate(0, 0, -ago).Format(time.DateOnly) }
 	record := func(number, bank string, amount int64, ago int) string {

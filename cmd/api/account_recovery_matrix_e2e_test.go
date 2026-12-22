@@ -200,6 +200,7 @@ func (f e2eFixture) raceTwo(t *testing.T, a, b func(ctx context.Context) (httpRe
 }
 
 func TestE2E_AccountRecovery_WhoMayChangeAMembersSignIn(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrwho")
 	reset := func(id string) string { return "/api/v1/users/" + id + "/password-resets" }
@@ -239,6 +240,7 @@ func TestE2E_AccountRecovery_WhoMayChangeAMembersSignIn(t *testing.T) {
 }
 
 func TestE2E_AccountRecovery_ForeignScopeAndPlatformRoutesAreRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrscope")
 	req := f.askEmailChange(t, w.execTok, freshAddress("scoped"))
@@ -287,6 +289,7 @@ func TestE2E_AccountRecovery_ForeignScopeAndPlatformRoutesAreRefused(t *testing.
 }
 
 func TestE2E_AccountRecovery_ANonDeciderLearnsNothingAboutARequest(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrhide")
 	other := f.registerAndLogin(t, "acrother")
@@ -325,6 +328,7 @@ func TestE2E_AccountRecovery_ANonDeciderLearnsNothingAboutARequest(t *testing.T)
 }
 
 func TestE2E_AccountRecovery_SupersedeLeaverAndPendingElsewhere(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrlife")
 
@@ -372,6 +376,7 @@ func TestE2E_AccountRecovery_SupersedeLeaverAndPendingElsewhere(t *testing.T) {
 }
 
 func TestE2E_AccountRecovery_StaffDecisions(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrstaff")
 	runEmailChangeNotices(t, f)
@@ -438,6 +443,7 @@ func TestE2E_AccountRecovery_StaffDecisions(t *testing.T) {
 // in the platform tenant only a super user decides, so only super users are told. A staff
 // member reads one request the way the queue lists it.
 func TestE2E_AccountRecovery_StaffAreToldOnlyOfTheRequestsTheyMayDecide(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	runEmailChangeNotices(t, f)
 	p := permission.IdentityPermissions
@@ -513,6 +519,7 @@ func TestE2E_AccountRecovery_StaffAreToldOnlyOfTheRequestsTheyMayDecide(t *testi
 }
 
 func TestE2E_AccountRecovery_AnAddressTakenBeforeTheApprovalKeepsTheRequestPending(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrtaken")
 	addr := freshAddress("contested")
@@ -530,6 +537,7 @@ func TestE2E_AccountRecovery_AnAddressTakenBeforeTheApprovalKeepsTheRequestPendi
 }
 
 func TestE2E_AccountRecovery_ApproveRacingCancelDecidesOnce(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrrace")
 	for round := range 3 {
@@ -570,6 +578,7 @@ func TestE2E_AccountRecovery_ApproveRacingCancelDecidesOnce(t *testing.T) {
 // pending, and a new request for the address is refused at creation (fix round 2). Nothing ever
 // makes two persons with the address.
 func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := newRecoveryWorld(t, f, "acruqa")
 	b := newRecoveryWorld(t, f, "acruqb")
@@ -634,6 +643,7 @@ func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(
 }
 
 func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrbudget")
 	stream := runEmailChangeNotices(t, f)
@@ -698,6 +708,7 @@ func TestE2E_AccountRecovery_ResetBudgetLockoutAndNoPasswordInTheOutbox(t *testi
 }
 
 func TestE2E_AccountRecovery_HomeCountsTheDecidableRequests(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrhome")
 	req := f.askEmailChange(t, w.execTok, freshAddress("home"))
@@ -784,6 +795,7 @@ func (f e2eFixture) wantMustChange(t *testing.T, what, addr, password string) {
 // ex-admin the person was back); C's initial password signs in and must be changed. The same
 // for an initial password never used, and for a company registered with P as its owner.
 func TestE2E_AccountRecovery_AReturningPersonSignsInOnlyWithTheJoiningCompanysPassword(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "acrleave")
 	c := f.registerAndLogin(t, "acrjoin")
@@ -851,6 +863,7 @@ func TestE2E_AccountRecovery_AReturningPersonSignsInOnlyWithTheJoiningCompanysPa
 // Re-review RR-M5: a temporary password past its lifetime (24 h by default) answers 403
 // temporary_password_expired over HTTP, so the mapping cannot regress to 401 or 500 unnoticed.
 func TestE2E_AccountRecovery_AnExpiredTemporaryPasswordIsRefusedWith403(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureAt(t, clock.now)
 	owner := f.registerAndLogin(t, "acrexpiry")

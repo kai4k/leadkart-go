@@ -30,6 +30,7 @@ func invMove(t *testing.T, f e2eFixture, tok, batchID, kind string, qty int) htt
 // a batch stores the last day of its printed month, set-apart units are never
 // available, a write-off is a state change that keeps the batch and its history.
 func TestE2E_Inventory_ExpiryMonthBucketsQuarantineAndWriteOff(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invexpiry").AccessToken
 	p := invCreateProduct(t, f, tok, "EXP-1", nil)
@@ -158,6 +159,7 @@ func syncInventoryReplica(t *testing.T, f e2eFixture, tok string) {
 // Review B3: stock past its printed expiry cannot leave as an outbound; it is set apart,
 // then returned to the maker or written off. Each step is a ledger row; nothing is deleted.
 func TestE2E_Inventory_ExpiredStockCanOnlyBeSetApartReturnedOrWrittenOff(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invexpdispose").AccessToken
 	p := invCreateProduct(t, f, tok, "EXP-DISP", nil)
@@ -203,6 +205,7 @@ func TestE2E_Inventory_ExpiredStockCanOnlyBeSetApartReturnedOrWrittenOff(t *test
 
 // Review S4: the retired gst_rate_bps is refused, not silently ignored with a success.
 func TestE2E_Inventory_RetiredFieldsAreRefusedNotIgnored(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invretired").AccessToken
 	p := invCreateProduct(t, f, tok, "RET-1", nil)

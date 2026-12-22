@@ -27,6 +27,7 @@ import (
 // Grant authority is the rank-hierarchy plan's (ADR 0069): the exempt-operator
 // ceiling is tenant.admin and everything it implies.
 func TestE2E_TenantScope_NonSuperOperatorIdentityWrites(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopenonsuper")
 	p := permission.IdentityPermissions
@@ -68,6 +69,7 @@ func TestE2E_TenantScope_NonSuperOperatorIdentityWrites(t *testing.T) {
 // Tenant registration needs platform.tenants.create on top of the platform
 // anchor: a non-super operator without it is 403.
 func TestE2E_TenantScope_RegisterTenantNeedsCreatePermission(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView, p.Platform.TenantsManage, p.Platform.UsersManage}, false)
@@ -84,6 +86,7 @@ func TestE2E_TenantScope_RegisterTenantNeedsCreatePermission(t *testing.T) {
 // tenant and never in the tenant the header names. (A member is the vehicle because a company
 // no longer writes roles: owner ruling 2026-11-25.)
 func TestE2E_TenantScope_TenantUserHeaderIgnoredOnWrite(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "ignwa")
 	b := f.registerAndLogin(t, "ignwb")
@@ -114,6 +117,7 @@ func TestE2E_TenantScope_TenantUserHeaderIgnoredOnWrite(t *testing.T) {
 // operator for scope purposes: the header is ignored and the request stays in
 // the session's tenant.
 func TestE2E_TenantScope_ImpersonationTokenHeaderIgnored(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "impa")
 	b := f.registerAndLogin(t, "impb")
@@ -142,6 +146,7 @@ func TestE2E_TenantScope_ImpersonationTokenHeaderIgnored(t *testing.T) {
 // (writes are read-only under a foreign header, so tenant A's own admin creates
 // the quotation); the data is invisible to the other tenant (RLS).
 func TestE2E_TenantScope_OrdersScopedRead(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "scopeorda")
 	b := f.registerAndLogin(t, "scopeordb")

@@ -5,12 +5,11 @@
 // the natural-key chunk ledger, the ledger row and the line in one transaction, and the identity
 // chunk events recorded through the real subscriber, command and repository.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:no-synctest — real Postgres round trips; virtual time cannot model them.
 //
-// arch-test:parallel-safe — every test mints FRESH tenant and import ids and both tables are
 // RLS-scoped, so tests are isolated by tenant.
 
 package adapters_test

@@ -23,6 +23,7 @@ const rolesNameUniqueAmongActive = 20261125000008
 // renames each inactive duplicate deterministically (its id appended) and keeps the row. ADR 0073
 // addendum 2026-11-25.
 func TestMigration_RolesNameUniqueAmongActive_DownRenamesInactiveDuplicates(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

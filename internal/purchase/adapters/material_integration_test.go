@@ -22,6 +22,7 @@ import (
 // GST 2.0: a material at the 40% slab is stored and read back (the column takes the slabs, migration
 // 20261130080007).
 func TestMaterialRepository_StoresTheFortyPercentSlab(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewMaterialRepository(purchasePool(t), pg.NewTransactor(purchasePool(t)))
 	tid := tenant.ID(ids.NewV7().String())
 	m, err := material.New(material.NewInput{ID: material.ID(ids.NewV7().String()), TenantID: tid, Actor: membership.ID(ids.NewV7().String()),

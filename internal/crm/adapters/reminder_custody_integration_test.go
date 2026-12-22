@@ -23,6 +23,7 @@ import (
 // holds pending reminders across companies and rewrites the stand-in of one assignee's PENDING
 // reminders only, in that company only; the assignee never changes.
 func TestReminderCustody_StandInIsWrittenOnPendingRowsOfOneAssigneeInOneCompany(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)

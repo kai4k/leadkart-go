@@ -25,6 +25,7 @@ import (
 )
 
 func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "dirfilt")
 	teamLeadRole := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.TeamLead)
@@ -118,6 +119,7 @@ func TestE2E_UsersList_FiltersForTheLeaverScreen(t *testing.T) {
 }
 
 func TestE2E_MemberNames_ResolveForGoodWithNothingElse(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "names")
 	elsewhere := f.registerAndLogin(t, "names2")

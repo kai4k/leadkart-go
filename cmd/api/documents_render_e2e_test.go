@@ -132,6 +132,7 @@ func newPrintFixtureObserved(t *testing.T, log *slog.Logger, opts ...otelhttp.Op
 }
 
 func TestE2E_Documents_RenderTestKind(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	owner, down := f.owner, f.down
 

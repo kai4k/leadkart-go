@@ -50,6 +50,7 @@ func (u afterCommitUoW) WithinTx(ctx context.Context, scope pg.TxScope, fn func(
 // not an error (a retry of a committed decision would be refused anyway). The GET is the same 404
 // it is to any stranger.
 func TestE2E_PermissionRequestDecision_HiddenFromADeciderAnswers204(t *testing.T) {
+	t.Parallel()
 	var (
 		mu                       sync.Mutex
 		deciderID, deciderTenant string // set once the decider exists; the hook deactivates it after the deny commits

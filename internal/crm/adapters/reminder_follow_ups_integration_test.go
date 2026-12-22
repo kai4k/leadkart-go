@@ -27,6 +27,7 @@ import (
 // The worklist pages to its end in both directions, for the company and for two owners read one at a time and
 // merged, with equal due times in the way: every reminder once, in the database's own order of the company read.
 func TestReminderRepository_ListFollowUpsPagesBothWays(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -84,6 +85,7 @@ func TestReminderRepository_ListFollowUpsPagesBothWays(t *testing.T) {
 // the unassigned pool's only when the scope names it; an empty scope reads nothing; no scope reads everything. Both
 // sorts, and every reminder once.
 func TestReminderRepository_ListFollowUpsHonoursTheLeadScope(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)

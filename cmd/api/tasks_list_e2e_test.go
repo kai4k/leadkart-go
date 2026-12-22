@@ -19,6 +19,7 @@ import (
 
 // W3 lists plan 5, E4: the task list's filters and its three orders over HTTP, paged one row at a time.
 func TestE2E_Tasks_FiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "tasksorts")
 	mk := func(name, roleName string) createdMember {
@@ -135,6 +136,7 @@ func TestE2E_Tasks_FiltersAndSorts(t *testing.T) {
 // W3 lists plan 5, E6: every view of the task list is a filter of one statement, so each answers
 // every sort.
 func TestE2E_Tasks_ViewSorts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "taskviews")
 	me := owner.MembershipID

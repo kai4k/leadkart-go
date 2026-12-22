@@ -26,6 +26,7 @@ import (
 // an explicit tenant_id lets the planner use the (tenant_id, lead_id, ...) indexes. Without it every
 // lead-detail open scans every company's rows. Checked as the app role under RLS on the shipped SQL.
 func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -69,8 +70,8 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 		{"sql/assignment_history.sql", "ListAssignmentHistoryPageByLead", "idx_assignment_history_tenant_lead_assigned", pageArgs},
 		{"sql/call_logs.sql", "ListCallLogIDsBySourceKeys", "uq_call_logs_source_key", keyArgs},
 	} {
-		// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			st := pgtest.ShippedStatement(t, tc.file, tc.name)
 			args := tc.args(st)
 			plans := map[string]func(pgx.Tx) (string, error){

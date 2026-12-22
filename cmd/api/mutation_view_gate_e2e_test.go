@@ -39,6 +39,7 @@ func (f e2eFixture) want204(t *testing.T, label string, r httpResp) {
 }
 
 func TestE2E_UserWrites_WithoutViewPermission_Answer204(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "viewgate")
 	p := permission.IdentityPermissions
@@ -72,6 +73,7 @@ func TestE2E_UserWrites_WithoutViewPermission_Answer204(t *testing.T) {
 }
 
 func TestE2E_TenantWrites_WithoutViewPermission_Answer204(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "tviewgate")
 	p := permission.IdentityPermissions

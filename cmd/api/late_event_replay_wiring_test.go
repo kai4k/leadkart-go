@@ -93,6 +93,7 @@ func (g gatedHandler) Handle(ctx context.Context, event any) error {
 }
 
 func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "lateevent")
 	tok := reg.AccessToken

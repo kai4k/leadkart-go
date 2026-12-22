@@ -42,6 +42,7 @@ import (
 //   - Argon2id hash round-trips against the supplied plaintext
 //   - Re-running is a free no-op (ON CONFLICT branches do their job)
 func TestSeedSuperAdmin_FreshDatabase(t *testing.T) {
+	t.Parallel()
 	const (
 		email     = "platform-admin@bootstrap.test"
 		password  = "BootstrapTestPassword!2026"
@@ -72,6 +73,7 @@ func TestSeedSuperAdmin_FreshDatabase(t *testing.T) {
 // bootstrap.super_admin_created row in the platform company naming the new person, membership and
 // role (never the email or the password). A re-run creates nobody and leaves no second row.
 func TestSeedSuperAdmin_CreatingTheSuperAdminIsAudited(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
@@ -125,6 +127,7 @@ func TestSeedSuperAdmin_CreatingTheSuperAdminIsAudited(t *testing.T) {
 // unique index (tenant_id, name) WHERE is_active: a second seed returns the same active role,
 // and an older INACTIVE role of the same name is never returned (a new active one is created).
 func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -188,6 +191,7 @@ func TestSeedSuperAdmin_RoleUpsertTargetsActiveNameIndex(t *testing.T) {
 // email, now someone else's) is refused loudly, and nothing is written: no platform membership,
 // no role, no login (a login is (company, email), ADR 0079 amendment of 2026-12-09).
 func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "former-superadmin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -216,6 +220,7 @@ func TestSeedSuperAdmin_RefusesAnExistingPersonWhoIsNotTheSuperAdmin(t *testing.
 // role assignment row remains): bootstrap never restores access, so a re-run refuses loudly,
 // names the deactivation, and writes nothing.
 func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -247,6 +252,7 @@ func TestSeedSuperAdmin_RefusesADeactivatedSuperAdmin(t *testing.T) {
 // cannot sign in, so bootstrap does not report success for them. It refuses loudly, names the
 // suspension, and writes nothing.
 func TestSeedSuperAdmin_RefusesAGloballySuspendedSuperAdmin(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -277,6 +283,7 @@ func TestSeedSuperAdmin_RefusesAGloballySuspendedSuperAdmin(t *testing.T) {
 // person is inactive (persons.is_active = false; membership and role untouched) is refused
 // loudly, naming the inactive person, and nothing is written.
 func TestSeedSuperAdmin_RefusesAnInactiveSuperAdminPerson(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -309,6 +316,7 @@ func TestSeedSuperAdmin_RefusesAnInactiveSuperAdminPerson(t *testing.T) {
 // membership; bootstrap must wait for it (it does not decide first), then see the revocation and
 // refuse, instead of granting the assignment back.
 func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -357,6 +365,7 @@ func TestSeedSuperAdmin_WaitsForAConcurrentRevokeAndRefuses(t *testing.T) {
 // commit, and must then read it (a new statement, a new snapshot) and carry on with that
 // tenant's id: not fail with "no rows".
 func TestSeedSuperAdmin_FirstRunOverlappingAnotherFirstRun(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -444,6 +453,7 @@ func (g *gatedLock) LockTenantAuthority(ctx context.Context, tenantID tenant.ID)
 // lock, bootstrap waits (it takes the same lock before the person row); the revocation then
 // commits and bootstrap sees it and refuses, never granting the role back.
 func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
+	t.Parallel()
 	const (
 		email    = "platform-admin@bootstrap.test"
 		password = "BootstrapTestPassword!2026"
@@ -525,6 +535,7 @@ func TestSeedSuperAdmin_WaitsForTheAPIsRevokeCommandAndRefuses(t *testing.T) {
 // case), so a differently cased address finds the person who has it: a company member there is
 // refused, and no second person differing only by case is created.
 func TestSeedSuperAdmin_CanonicalisesTheConfiguredAddress(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)
@@ -547,6 +558,7 @@ func TestSeedSuperAdmin_CanonicalisesTheConfiguredAddress(t *testing.T) {
 // against a real DB (paranoia: confirms no rows leak in when the
 // caller hands us empty creds).
 func TestSeedSuperAdmin_MissingEnv_NoOp(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	db := startTestDB(t, ctx)

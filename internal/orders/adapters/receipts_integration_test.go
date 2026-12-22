@@ -131,6 +131,7 @@ func (b moneyBooks) receivableOf(documentID string) receivableColumns {
 // refused without the customer's money lock, and outside a transaction. A reference the company has already is
 // refused; a transfer's reference (the source order's number) may repeat. Each receipt is one receipt_recorded.
 func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -210,6 +211,7 @@ func TestReceiptRepo_RoundTripAndDuplicateReference(t *testing.T) {
 // plan, beside a tail of 5,000 small companies, each read fixes the company and the order on that index alone: no Seq
 // Scan, no Sort.
 func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	earmarked := func(o *order.Order) ([]receipt.ID, int64) {
@@ -325,6 +327,7 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 // once it is reversed; a second reversal of it is ErrAlreadyReversed and writes nothing; the receipt's and the order's
 // lists answer both, oldest first. Each write is refused without the customer's money lock. One event per row.
 func TestAdvanceRefundRepo_RoundTrip(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -394,6 +397,7 @@ func advanceRefundSnapshot(f *advancerefund.Refund) advancerefund.Snapshot {
 // A caller without the customer's money lock is refused before it takes the receipt's row: while another transaction
 // holds the row, the refusal comes at once instead of waiting for it, and the mutator never runs.
 func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	rc := b.newReceipt(lead, nil)
@@ -423,6 +427,7 @@ func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T)
 // AC3b item 3: the operator person who recorded a receipt inside the company's operator scope round trips; a member's
 // receipt has none.
 func TestReceiptRepo_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	byStaff := b.newReceipt(lead, func(in *receipt.NewInput) { in.By, in.OperatorPersonID = "", uuid.NewString() })
@@ -439,6 +444,7 @@ func TestReceiptRepo_TheOperatorWhoRecordedItRoundTrips(t *testing.T) {
 // AC3b item 4: the receipts list names the order each receipt is earmarked to, in the one statement that reads the page
 // (no read per row); a receipt for no order has no number.
 func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -459,6 +465,7 @@ func TestReceiptList_NamesTheOrderOfEachRow(t *testing.T) {
 // AC3b item 15: every status a list can filter by is read from the stored state of the receipt, so a receipt in each state
 // answers to its own status and to no other (cancelled beats the rest; pending and held are a token's two states).
 func TestReceiptList_EveryStatusMapsFromItsStoredState(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)

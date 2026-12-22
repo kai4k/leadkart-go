@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 
 package adapters_test
@@ -22,6 +22,7 @@ import (
 
 // A note dispatching for 6 minutes is stalled; 4 minutes is not yet; a dispatched one never is, however old.
 func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
+	t.Parallel()
 	// this run's own clock: no other test or run counts these rows, nor this one theirs (round 3, N-4); an earlier
 	// run's rows stay, so the count is still read as a delta
 	stallNow := stallEra()

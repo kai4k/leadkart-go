@@ -77,6 +77,7 @@ func noticesOf(t *testing.T, f e2eFixture, tok, category string) []struct{ Categ
 }
 
 func TestE2E_Approvals_TheNearestApproverAndThenTheRequesterAreTold(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	runApprovalNotices(t, w.f)
 
@@ -125,6 +126,7 @@ func TestE2E_Approvals_TheNearestApproverAndThenTheRequesterAreTold(t *testing.T
 // whose orders.discounts.approve is revoked is passed by (the request goes on to the owner); an
 // accounts manager who may decide discounts only through a per-member grant is told, and decides.
 func TestE2E_Approvals_TheNoticeFollowsEffectivePermissions(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	runApprovalNotices(t, w.f)
 	approve := permission.IdentityPermissions.Orders.Discounts.Approve

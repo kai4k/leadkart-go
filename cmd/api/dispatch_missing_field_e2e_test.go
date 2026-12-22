@@ -23,6 +23,7 @@ import (
 // and a pincode. A customer without them answers 422 missing_field naming the customer, the address
 // first; the note stays pending; once filled, the same docket dispatches.
 func TestE2E_Dispatch_CustomerWithoutAddressOrPincode(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "dispaddr")
 	tok := owner.AccessToken

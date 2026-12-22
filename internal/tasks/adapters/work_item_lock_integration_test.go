@@ -44,6 +44,7 @@ func newLockFixture(t *testing.T) (*adapters.WorkItemRepository, tenant.ID, work
 // Review G4 scope I-2: a reassignment makes the reassigner the assigner AND the row keeps it, so
 // "assigned by me" follows the task out of the previous holder's hands.
 func TestWorkItemRepository_ReassignPersistsTheNewAssigner(t *testing.T) {
+	t.Parallel()
 	repo, tid, id, owner, now := newLockFixture(t)
 	target, mover := uuid.NewString(), uuid.NewString()
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, id, func(w *workitem.WorkItem) (bool, error) {
@@ -61,6 +62,7 @@ func TestWorkItemRepository_ReassignPersistsTheNewAssigner(t *testing.T) {
 // the same task cannot both read the open state: the second blocks until the first commits, then
 // sees the completed task and cannot cancel it (no lost update, no resurrected or mixed row).
 func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
+	t.Parallel()
 	repo, tid, id, owner, now := newLockFixture(t)
 	require.NoError(t, repo.UpdateByID(t.Context(), tid, id, func(w *workitem.WorkItem) (bool, error) {
 		return true, w.Start(owner, now)
@@ -117,6 +119,7 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 // Review G4 M-2: the dashboard counts take the list's rule: the scope's members plus "assigned by me";
 // nil members count the whole company, an empty set counts nobody.
 func TestWorkItemRepository_DashboardCountsFollowTheListRule(t *testing.T) {
+	t.Parallel()
 	repo, tid, _, owner, now := newLockFixture(t) // one pending task, assigned to and by owner
 	other := uuid.NewString()
 	count := func(members []string, by string) int {
@@ -134,6 +137,7 @@ func TestWorkItemRepository_DashboardCountsFollowTheListRule(t *testing.T) {
 
 // The tenant predicate is explicit on the load: another company's id is simply not found.
 func TestWorkItemRepository_OtherTenantsTaskIsNotFound(t *testing.T) {
+	t.Parallel()
 	repo, _, id, _, now := newLockFixture(t)
 	err := repo.UpdateByID(t.Context(), tenant.ID(uuid.NewString()), id, func(w *workitem.WorkItem) (bool, error) {
 		return true, w.Reassign(uuid.NewString(), uuid.NewString(), "", now)

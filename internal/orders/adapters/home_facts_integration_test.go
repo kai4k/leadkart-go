@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the Home reads of orders (home_facts.sql), run on real Postgres under RLS.
 // arch-test:raw-sql-reason — the plan gate seeds ten thousand orders with their invoices, payments and
 // receivables in four statements as the schema owner (the repositories insert one aggregate at a time, which
@@ -61,6 +61,7 @@ func seedPackedOrderAt(t *testing.T, repo *adapters.OrderRepository, tid tenant.
 }
 
 func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTenant(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
@@ -147,6 +148,7 @@ func TestHomeFacts_StateCountsQueuesAndRecent_FollowTheLeadRestrictionAndTheTena
 // Review RG1-M9: the owner Home's two "sold" numbers are one measure, the value of the lines
 // before tax, so the top-products bars and the team numbers of a month add up to the same.
 func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
@@ -193,6 +195,7 @@ func TestHomeFacts_TopProductsAndSalesBySeller_MeasureTheSameSold(t *testing.T) 
 // Review RG1-I5: a payment's business day is its instant at the company's offset, whatever the
 // database session's TimeZone (a managed Postgres in India often defaults to Asia/Kolkata).
 func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTimeZone(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
@@ -224,6 +227,7 @@ func TestHomeFacts_CollectedByDay_BucketsByTheBusinessDay_WhateverTheSessionTime
 }
 
 func TestHomeFacts_PolicyIsTheStoredOne_OrTheDefault(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	facts := adapters.NewHomeFacts(pool, pg.NewTransactor(pool))
 	got, err := facts.Policy(t.Context(), tenancy.ID(uuid.NewString()))
@@ -354,6 +358,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 // The Home statements as the application runs them, under RLS: the month count and the
 // invoice queue are served by the tenant/state/created indexes, never a sequential scan.
 func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tid := tenant.ID(uuid.NewString())
 	seedRealisticOrders(t, tid)
@@ -573,6 +578,7 @@ func TestHomeFacts_Statements_NeverSeqScan(t *testing.T) {
 // that day is 500 (the transfer neither adds nor takes away), and the recent payments list the payment only, for the
 // company and for a restricted scope.
 func TestHomeCollectedByDay_SkipsATransfer(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
@@ -609,6 +615,7 @@ func TestHomeCollectedByDay_SkipsATransfer(t *testing.T) {
 // moves money already counted and counts neither way. A receipt of another customer, a day earlier, is the company's
 // and outside the scope.
 func TestHomeCollectedByDay_CountsReceipts(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead, other := uuid.NewString(), uuid.NewString()
 	day := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
@@ -664,6 +671,7 @@ func TestHomeCollectedByDay_CountsReceipts(t *testing.T) {
 // that day, so the list reads newest first. An order transfer (its receipt and its transfer_out) and a cancelled receipt
 // are not listed. The company and a restricted scope answer the same rows.
 func TestHomeRecentPayments_OneOrderAcrossReceiptsAndCheques(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	d1, d2, d3 := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
@@ -786,6 +794,7 @@ func requireSortsOnlyBoundedRows(t *testing.T, plan, what string) {
 // Receipts of one day, recorded at the same instant, are told apart by id (`received_on DESC, id DESC`): with UUIDv7 ids
 // minted in order (what the wires mint), the last recorded comes first, in the company's list and a restricted scope's.
 func TestHomeRecentPayments_ReceiptsOfOneDayComeNewestMintedFirst(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	day := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)

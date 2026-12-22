@@ -26,6 +26,7 @@ import (
 // nothing twice, 201 leads is too_many_leads, and a reminder lands for the lead's owner (the caller when it has
 // none).
 func TestE2E_BulkLeadChanges_ScopeSkipsReplayAndLimit(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
 	})

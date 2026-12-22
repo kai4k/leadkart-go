@@ -86,9 +86,6 @@ func deviceRowCount(t *testing.T, m membership.ID) int {
 // The known browsers' statement and login.Counter agree on every sequence, for the registration, the
 // revert and the success clear. The statement is a second implementation of the rule the Counter
 // states; this is what stops them drifting.
-//
-// arch-test:parallel-safe — shared pgtest container; every case owns a fresh login and device digest,
-// so rows never overlap; no Isolate, no process-global state.
 func TestDeviceCounts_MatchTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -151,8 +148,6 @@ func TestDeviceCounts_MatchTheAggregatePolicy(t *testing.T) {
 }
 
 // Two browsers, or one browser on two logins, never share a row.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no Isolate.
 func TestDeviceCounts_EachBrowserAndLoginCountsOnItsOwnRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -181,8 +176,6 @@ func TestDeviceCounts_EachBrowserAndLoginCountsOnItsOwnRow(t *testing.T) {
 
 // Concurrent attempts on one browser's row are serialised: counts 1..N each seen exactly once (no lost
 // update) and the lock crossed by exactly one attempt.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no Isolate.
 func TestDeviceCounts_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -236,6 +229,7 @@ func TestDeviceCounts_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing.T) {
 //
 // arch-test:serial — the test holds a real row lock; it runs alone.
 func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	uow := pg.NewTransactor(pool)
 	devices := adapters.NewDeviceCountRepository(pool, uow)
@@ -281,8 +275,6 @@ func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T)
 
 // The company's admin reset of a login clears that login's browser rows, every browser, and no other
 // login's — another company's login of the same person included.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no Isolate.
 func TestDeviceCounts_AdminResetClearsOneLoginOnly(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -313,8 +305,6 @@ func TestDeviceCounts_AdminResetClearsOneLoginOnly(t *testing.T) {
 }
 
 // A change of password the person makes themselves is no admin reset: the browser rows stay.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no Isolate.
 func TestDeviceCounts_APasswordChangeByThePersonKeepsTheRows(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -340,6 +330,7 @@ func TestDeviceCounts_APasswordChangeByThePersonKeepsTheRows(t *testing.T) {
 //
 // arch-test:serial — counts the purge's own deletions; runs alone so no other test's rows are in it.
 func TestDeviceCounts_PurgeExpiredKeepsLiveRowsAndIsBounded(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
 	_, m := seedLogin(t, "dev-purge-"+ids.NewV7().String()[24:]+"@example.test")
@@ -375,8 +366,6 @@ func TestDeviceCounts_PurgeExpiredKeepsLiveRowsAndIsBounded(t *testing.T) {
 
 // The table holds a 32-byte keyed digest, never anything a device id could be read from: its columns
 // are the login, the digest and the count, and the digest the repository stores is the one it was given.
-//
-// arch-test:parallel-safe — reads the table's catalogue and one fresh row; no Isolate.
 func TestDeviceCounts_TheTableHoldsOnlyTheDigest(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)

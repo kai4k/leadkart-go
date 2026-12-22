@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:raw-sql-reason — seeds 30,000 accounts in one statement as the schema owner for realistic statistics; the
 //   repository writes one account at a time.
 
@@ -23,6 +23,7 @@ import (
 // generic, beside a realistic table (30,000 companies, a third with an end date, the allowance spread): each reads
 // exactly its own index, with no Seq Scan and no Sort (ADR 00NN, list sort and filter).
 func TestListLeadAccountsPage_UsesItsSortIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the table
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {

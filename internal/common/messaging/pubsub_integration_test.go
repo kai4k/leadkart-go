@@ -37,6 +37,7 @@ func (pubsubTestEvent) OccurredAt() time.Time { return time.Now().UTC() }
 // starts before the router) or while a handler is mid-flight at shutdown exists
 // nowhere afterwards, with no dead letter either (review H2).
 func TestPubSub_AnEventStaysInTheOutboxUntilASubscriberAcknowledgesIt(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	ctx := t.Context()
 
@@ -106,6 +107,7 @@ type messageHolder struct{ m *message.Message }
 // so the stuck event burns its small retry budget, is dead-lettered, and the next
 // event (another company's) is delivered, with no redelivery of the first.
 func TestRouter_AStuckHandlerDoesNotStopDeliveryForOtherCompanies(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	ctx := t.Context()
 	log := silentLog()

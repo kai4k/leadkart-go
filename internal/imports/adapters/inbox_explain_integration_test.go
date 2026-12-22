@@ -3,7 +3,7 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0081; Task 11 review I2): the Import inbox's reads
 // by parent and by id are planned under RLS with realistic statistics, each on its own index.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:raw-sql-reason — seeds 100,000 inbox rows as the schema owner (the plan, not the hold
@@ -34,6 +34,7 @@ import (
 // open inbox page (the list's default view) on idx_imports_inbox_rows_open_created, past the resolved rows.
 // Under a custom and a generic plan, never a scan of the company's inbox.
 func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -110,6 +111,7 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 // ListOpenInboxTwins (the hold's refresh probe) probes the open-twin unique index once per held row:
 // 500 held rows against a company of 20,000, under a custom and a generic plan, never a scan.
 func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

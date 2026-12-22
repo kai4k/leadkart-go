@@ -394,6 +394,7 @@ func (r txRig) tamper(t *testing.T, orderID, typ string, qty int) {
 // ----- proof 1: the dispatch moves note, order and stock together -------------------------
 
 func TestE2E_DispatchSaga_SuccessMovesNoteOrderAndStockTogether(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgok")
 	o, _, batchID := r.oneLine(t, "SG-OK", 20)
 
@@ -450,6 +451,7 @@ func TestE2E_DispatchSaga_SuccessMovesNoteOrderAndStockTogether(t *testing.T) {
 // ----- proof 2: Orders refuses ------------------------------------------------------------
 
 func TestE2E_DispatchSaga_OrdersRefusalFailsTheNote(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgord")
 
 	t.Run("an order without an invoice", func(t *testing.T) {
@@ -491,6 +493,7 @@ func TestE2E_DispatchSaga_OrdersRefusalFailsTheNote(t *testing.T) {
 // ----- proof 3: Inventory refuses and the order is given back -----------------------------
 
 func TestE2E_DispatchSaga_InventoryRefusalReversesTheOrder(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsginv")
 	for i, c := range []struct {
 		name, code string
@@ -530,6 +533,7 @@ func TestE2E_DispatchSaga_InventoryRefusalReversesTheOrder(t *testing.T) {
 // ----- proof 4: the next attempt ----------------------------------------------------------
 
 func TestE2E_DispatchSaga_AFailedNoteIsDispatchedOnTheNextAttempt(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgnext")
 	o, _, batchID := r.oneLine(t, "SG-NEXT", 20)
 	r.ageBatch(t, batchID)
@@ -595,6 +599,7 @@ func republishSaga(t *testing.T, r txRig, orderIDs ...string) int {
 }
 
 func TestE2E_DispatchSaga_RedeliveredStepsActOnce(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgredo")
 	ok, _, okBatch := r.oneLine(t, "SG-REDO-OK", 20)
 	bad, _, badBatch := r.oneLine(t, "SG-REDO-BAD", 20)
@@ -632,6 +637,7 @@ func TestE2E_DispatchSaga_RedeliveredStepsActOnce(t *testing.T) {
 }
 
 func TestE2E_DispatchSaga_AStaleRequestAfterAFailureShipsNothing(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgstale")
 	o, _, batchID := r.oneLine(t, "SG-STALE", 20)
 	r.ageBatch(t, batchID)
@@ -660,6 +666,7 @@ func TestE2E_DispatchSaga_AStaleRequestAfterAFailureShipsNothing(t *testing.T) {
 // ----- proof 6: callers racing ------------------------------------------------------------
 
 func TestE2E_DispatchSaga_ConcurrentDispatchesStartOneAttempt(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgconc")
 	for round := 0; round < 4; round++ {
 		o, _, batchID := r.oneLine(t, fmt.Sprintf("SG-CONC-%d", round), 20)
@@ -706,6 +713,7 @@ func TestE2E_DispatchSaga_ConcurrentDispatchesStartOneAttempt(t *testing.T) {
 }
 
 func TestE2E_DispatchSaga_CancelWhileDispatchingIsRefused(t *testing.T) {
+	t.Parallel()
 	// The shipment is held back at Orders' last step, so the order stays in dispatching.
 	g := newGates(orderssubscribers.HandlerOrderStockShipped)
 	r := newTxRigWith(t, "dsgcancel", fulfilmentOptions{wrap: g.wrap, handlerTimeout: time.Second})
@@ -730,6 +738,7 @@ func TestE2E_DispatchSaga_CancelWhileDispatchingIsRefused(t *testing.T) {
 }
 
 func TestE2E_DispatchSaga_ACancelledOrderFailsADispatchingNote(t *testing.T) {
+	t.Parallel()
 	// Orders has not yet taken the request when the order is cancelled.
 	g := newGates(orderssubscribers.HandlerDispatchRequested)
 	r := newTxRigWith(t, "dsgcancelled", fulfilmentOptions{wrap: g.wrap, handlerTimeout: time.Second})
@@ -757,6 +766,7 @@ func TestE2E_DispatchSaga_ACancelledOrderFailsADispatchingNote(t *testing.T) {
 // ----- proof 7: a stalled dispatch --------------------------------------------------------
 
 func TestE2E_DispatchSaga_AStalledDispatchIsSentAgain(t *testing.T) {
+	t.Parallel()
 	var swallow atomic.Bool
 	swallow.Store(true)
 	r := newTxRigWith(t, "dsgstall", fulfilmentOptions{wrap: func(h cqrs.EventHandler) cqrs.EventHandler {
@@ -831,6 +841,7 @@ func newShipHandler(pool *pgxpool.Pool) inventorycommand.ShipOrderForDispatchHan
 // opened a transaction while another is open would wait for a second connection that does not exist, and
 // would run into its deadline. The steps' own events still travel the real bus; no subscriber acts on them.
 func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing.T) {
+	t.Parallel()
 	steps := []string{
 		orderssubscribers.HandlerDispatchRequested, orderssubscribers.HandlerOrderStockShipped, orderssubscribers.HandlerOrderStockShipRefused,
 		inventorysubscribers.HandlerOrderDispatchStarted, dispatchsubscribers.HandlerOrderDispatched, dispatchsubscribers.HandlerOrderDispatchRefused,
@@ -957,6 +968,7 @@ func TestE2E_DispatchSaga_EachStepCommitsOnItsOwnOnAOneConnectionPool(t *testing
 // ----- proof 9: who asked travels with every step -----------------------------------------
 
 func TestE2E_DispatchSaga_CarriesTheActorAndTheImpersonationClaim(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgact")
 	o, _, _ := r.oneLine(t, "SG-ACT", 20)
 	_, sess := r.f.openImpersonation(t, r.tid)
@@ -1039,6 +1051,7 @@ func (p pausingBatches) UpdateByID(ctx context.Context, tid tenant.ID, id batch.
 }
 
 func TestE2E_DispatchSaga_ConcurrentDispatchAndReleasesLeaveTheOtherOrdersHold(t *testing.T) {
+	t.Parallel()
 	r := newTxRig(t, "dsgshare")
 	release := r.releaseHandler()
 
@@ -1112,6 +1125,7 @@ func TestE2E_DispatchSaga_ConcurrentDispatchAndReleasesLeaveTheOtherOrdersHold(t
 }
 
 func TestE2E_DispatchSaga_OppositeLineOrderDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
 	// The database may hand both orders their batches in the same order, so the first look is directed:
 	// ascending for one order, descending for the other. Without the id sort in the lock routine the two
 	// transactions take the two locks in opposite orders and deadlock (SQLSTATE 40P01); with it they queue.
@@ -1170,6 +1184,7 @@ func TestE2E_DispatchSaga_OppositeLineOrderDoesNotDeadlock(t *testing.T) {
 // ----- proof 12: the pack touches no stock ------------------------------------------------
 
 func TestE2E_DispatchSaga_ALateOrReplayedOrderPackedChangesNoStock(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "dispatchtx10")
 	tok := reg.AccessToken
@@ -1293,6 +1308,7 @@ func failOutboxInserts(t *testing.T, pool *pgxpool.Pool, on bool) {
 // while still pending, Orders refuses (order_not_dispatchable) and the note ends dispatch_failed with that code.
 // Only then does the cancel reach the note, which ends failed.
 func TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheNote(t *testing.T) {
+	t.Parallel()
 	var late atomic.Bool
 	late.Store(true)
 	r := newTxRigWith(t, "dsgcancelfirst", fulfilmentOptions{wrap: func(h cqrs.EventHandler) cqrs.EventHandler {
@@ -1340,6 +1356,7 @@ func TestE2E_DispatchSaga_OrdersRefusesACancelledOrderBeforeTheCancelReachesTheN
 // back; the note stays dispatching with nothing shipped. Once the fault is gone the same delivery ships the
 // hold once and the saga settles the note.
 func TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsOnce(t *testing.T) {
+	t.Parallel()
 	var idle atomic.Bool
 	idle.Store(true)
 	r := newTxRigWith(t, "dsgpivot", fulfilmentOptions{wrap: func(h cqrs.EventHandler) cqrs.EventHandler {

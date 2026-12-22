@@ -31,6 +31,7 @@ import (
 // name text under last_contacted the name is a residual: the first requests read their 1,000 entries and answer short pages; the pages put end to end are the
 // database's own order of the matches, none twice, none lost, in both directions.
 func TestLeadWalks_ResumeAfterABudgetInASegmentAndAtTheNullBoundary(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
@@ -84,6 +85,7 @@ func TestLeadWalks_ResumeAfterABudgetInASegmentAndAtTheNullBoundary(t *testing.T
 // (exact pages, up to 200 walks of at most 51 rows); with a residual (a name under a sort that does not serve it) the walks share the scan budget in one batch
 // while there are at most 1000 / (page + 1) of them; past either edge the company's walk runs alone with the team as a residual. Both sides of each edge.
 func TestLeadWalks_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
+	t.Parallel()
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
@@ -146,6 +148,7 @@ func TestLeadWalks_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 // last_contacted:asc (the null segment first). Every request answers a short page, has_more true, and a cursor that opens; the pages end at the
 // end of the list, and the ten are found.
 func TestLeadWalks_ANullSegmentEndingExactlyOnTheBudgetIssuesACursorThatOpens(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))

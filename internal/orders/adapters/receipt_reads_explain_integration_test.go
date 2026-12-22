@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
 // arch-test:raw-sql-reason — seeds 30,000 receipts, their 30,000 orders, the effects of the cancelled ones and a tail
 // of 5,000 small companies in bulk statements as the schema owner (foreign keys off: the plan, not the order graph, is
@@ -43,6 +43,7 @@ import (
 // The facts a row carries are a probe each of a primary key (the order's, the effect's), never a scan. Never a Seq Scan, and the
 // gate proves each Sort's input is under a Limit.
 func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "rcl"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

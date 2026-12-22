@@ -23,6 +23,7 @@ import (
 // read through (tenant, invoice, issued_at) under a custom and a generic plan, already in issue order,
 // with realistic statistics (5 companies, 6,000 notes each over 2,000 invoices).
 func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

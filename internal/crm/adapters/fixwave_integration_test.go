@@ -26,6 +26,7 @@ import (
 // (I-3, read back through the keyset), the custody projection is read through its index by the
 // ?responsible=me filter (I-4), and the stage-in filter narrows the lead list in SQL (M-5).
 func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -107,6 +108,7 @@ func TestFixWave_ReminderMoveTrailCustodyReadAndStageFilter(t *testing.T) {
 // A scope that resolves to nobody answers an empty page and runs no statement: the repository here holds no pool
 // and no transactor, so any statement (or any transaction) would be a nil dereference.
 func TestListFollowUps_ScopeOfNobodyRunsNoStatement(t *testing.T) {
+	t.Parallel()
 	reminders := adapters.NewReminderRepository(nil, nil)
 	tid := tenant.ID(ids.NewV7().String())
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {

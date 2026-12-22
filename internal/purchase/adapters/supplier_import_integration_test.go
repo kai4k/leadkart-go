@@ -29,6 +29,7 @@ var supplierImportedAt = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 // need, and a packing supplier: all land, the author is the operator, and ?missing= finds the
 // manufacturer and the trader by the licence they lack (controller ruling c2).
 func TestListSuppliers_MissingFilter(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)

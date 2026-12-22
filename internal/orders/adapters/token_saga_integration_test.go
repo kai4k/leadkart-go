@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every step is one short transaction on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; every step is one short transaction on t.Context().
 // arch-test:sql-contract — the token saga on real Postgres: a receipt recorded for an order, the order's answer in its
 // own transaction, the money side's hold or release under the customer's money lock, and the held token applied to the
 // invoice by the invoice's money step.
@@ -78,6 +78,7 @@ func (b moneyBooks) creditToApply(lead string) int64 {
 // the settlement releases it with that reason, kept as the person chose: the receipt's money is the customer's credit to
 // apply.
 func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -109,6 +110,7 @@ func TestTokenSaga_OrderCancelledWhileTokenPending(t *testing.T) {
 // bounced and the order went back to waiting for its token; the order never takes it. The answer is written once (the
 // key refuses a second).
 func TestTokenSaga_ARefusalSurvivesTheChequeBounce(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -157,6 +159,7 @@ func TestTokenSaga_ARefusalSurvivesTheChequeBounce(t *testing.T) {
 // by the invoice's issuer (an operator person here), dated the invoice's business day; the step handled again applies
 // nothing more.
 func TestTokenSaga_HeldTokenAppliedOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)

@@ -72,6 +72,7 @@ func (f platformE2E) verifiedContact(t *testing.T, op string, req platformports.
 
 // The console reads the whole contact and its calls; the list is oldest first and filters by state, by callback and by what staff type.
 func TestE2E_Supply_ContactDetailAndCalls(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	first, second := supplyForm("Alpha Pharma Traders"), supplyForm("Beta Pharma Traders")
@@ -156,6 +157,7 @@ func TestE2E_Supply_ContactDetailAndCalls(t *testing.T) {
 
 // A number a live contact or a lead holds is refused on create and on edit, naming the holder; a rejected one only warns.
 func TestE2E_Supply_DuplicateMobile(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	live := supplyForm("Live Pharma Traders")
@@ -251,6 +253,7 @@ func jsonHasField(body []byte, field string) bool {
 // The mark stops calls and verify, takes the lead off the marketplace (by event), is not undone by lifting it, and leaves a
 // purchase already made as it was.
 func TestE2E_Supply_DoNotContactUnlistsTheLead(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -333,6 +336,7 @@ func (f platformE2E) contactIDOfLead(t *testing.T, op, leadID string) string {
 
 // The same X-Command-Id answers the first answer and writes nothing again.
 func TestE2E_Supply_EditReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	c := f.createContact(t, op, supplyForm("Replay Pharma Traders"))
@@ -349,6 +353,7 @@ func TestE2E_Supply_EditReplayWritesOnce(t *testing.T) {
 }
 
 func TestE2E_Supply_DoNotContactSetAndLiftReplayWriteOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	c := f.createContact(t, op, supplyForm("Mark Replay Traders"))
@@ -408,6 +413,7 @@ func consoleRoutesInRouter(t *testing.T) []string {
 // Only platform staff holding the supply permission reach the console: a company, even with the permission in its token, and an
 // operator working inside a company's scope are refused, on every route. The table is checked against the router's route list.
 func TestE2E_Supply_OnlyPlatformStaffReachTheConsole(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	c := f.createContact(t, op, supplyForm("Guarded Pharma Traders"))
@@ -473,6 +479,7 @@ func (f platformE2E) mintPlatformTokenNoSupply(t *testing.T) string {
 
 // A lead may carry no product ranges or dosage forms, as a contact may: it is created, called, verified, browsed and bought.
 func TestE2E_Supply_ALeadWithNoRangesVerifiesBrowsesAndSells(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -508,6 +515,7 @@ func TestE2E_Supply_ALeadWithNoRangesVerifiesBrowsesAndSells(t *testing.T) {
 // Staff can close a contact that asked not to be contacted, even one still new: a rejection contacts nobody. The contact ends
 // rejected, the mark stays on it, and every later action on it answers its own code, never 500.
 func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	c := f.createContact(t, op, supplyForm("Asked Not To Call Traders")).ID
@@ -549,6 +557,7 @@ func TestE2E_Supply_ADoNotContactContactInTheQueueCanBeRejected(t *testing.T) {
 // Do-not-contact follows the number: rejecting a marked contact keeps the mark on its phone, so staff cannot register the number
 // again (or edit another contact onto it) until the mark is lifted on the contact that holds it.
 func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	req := supplyForm("Asked To Stop Traders")
@@ -589,6 +598,7 @@ func TestE2E_Supply_DoNotContactFollowsTheNumber(t *testing.T) {
 // Any word of a multi-word city or a hyphenated range finds the lead in the marketplace search, and the whole hyphenated
 // phrase does too.
 func TestE2E_Supply_ASearchFindsAnyWordOfACityOrARange(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -610,6 +620,7 @@ func TestE2E_Supply_ASearchFindsAnyWordOfACityOrARange(t *testing.T) {
 // Verify answers the contact at once; the worker step then publishes the lead, with the tier's defaults snapshotted and the
 // price override kept. The same X-Command-Id replays the first answer and writes one verification.
 func TestE2E_Supply_VerifyPublishesWithTierAndConsent(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	f.startPublishStep(t)
@@ -639,6 +650,7 @@ func TestE2E_Supply_VerifyPublishesWithTierAndConsent(t *testing.T) {
 
 // Reject takes a closed reason code and answers the contact; a call logs the consent answer; both replay once.
 func TestE2E_Supply_RejectAndCallReplayWriteOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	c := f.createContact(t, op, supplyForm("Reject Replay Traders"))

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful
 // of short tenant-scoped txs on one or two notification rows.
 
 package adapters_test
@@ -52,6 +52,7 @@ func sourcedNotification(t *testing.T, tid tenant.ID, recipient membership.ID, c
 // migration. Several branches each re-create that CHECK with their own additions; the migrations that
 // run last must hold the union (integration 2026-11-30).
 func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -80,6 +81,7 @@ func TestNotificationRepository_EveryCategoryIsStored(t *testing.T) {
 // TestNotificationRepository_RoundTripAndInbox pins Add → GetByID field survival
 // (incl. nullable created_by mapping), the recipient inbox list, and unread count.
 func TestNotificationRepository_RoundTripAndInbox(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -108,6 +110,7 @@ func TestNotificationRepository_RoundTripAndInbox(t *testing.T) {
 
 // INB-C1: the inbox statement leaves the dismissed notifications out unless the filter shows them.
 func TestNotificationRepository_InboxLeavesDismissedOutByDefault(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -141,6 +144,7 @@ func TestNotificationRepository_InboxLeavesDismissedOutByDefault(t *testing.T) {
 // TestNotificationRepository_NullCreatedByRoundTrips pins the system/cron path:
 // a notification with no human creator stores + reloads created_by as zero.
 func TestNotificationRepository_NullCreatedByRoundTrips(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -159,6 +163,7 @@ func TestNotificationRepository_NullCreatedByRoundTrips(t *testing.T) {
 // safety: a second sourced Add for the same (recipient, source, category) inside
 // the window is rejected with ErrDuplicateInDedupWindow.
 func TestNotificationRepository_DedupWindowSuppressesReplay(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -192,6 +197,7 @@ func TestNotificationRepository_DedupWindowSuppressesReplay(t *testing.T) {
 // TestNotificationRepository_MarkReadAndMarkAll pins the state transitions:
 // UpdateByID flips one to read; UpdateAllUnreadForRecipient bulk-clears.
 func TestNotificationRepository_MarkReadAndMarkAll(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -226,6 +232,7 @@ func TestNotificationRepository_MarkReadAndMarkAll(t *testing.T) {
 // (unread → read at the given time; read keeps its read_at; dismissed refuses and is unchanged), it
 // counts only the rows MarkRead changes, and it leaves another recipient's notifications alone.
 func TestNotificationRepository_ReadAllIsMarkReadOnEveryRow(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -287,6 +294,7 @@ func TestNotificationRepository_ReadAllIsMarkReadOnEveryRow(t *testing.T) {
 // before the router recorded the message, redelivered a day later): the unique index holds it, not the window. A lead
 // assigned to the same member again a day later is a new notice: that source keeps the window.
 func TestNotificationRepository_OneNoticePerSourceHoldsPastTheWindow(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
@@ -315,6 +323,7 @@ func TestNotificationRepository_OneNoticePerSourceHoldsPastTheWindow(t *testing.
 // every source type and category: a second notice with the same key a day later is refused exactly where the Go
 // function says the source does not repeat, and stored exactly where it does.
 func TestNotificationRepository_TheIndexPredicateAgreesWithRepeatsAfterTheWindow(t *testing.T) {
+	t.Parallel()
 	repo := newNotificationRepo(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)

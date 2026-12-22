@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_SalesGST_PlaceOfSupplyAndHeads(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "salesgst")
 	tok := owner.AccessToken

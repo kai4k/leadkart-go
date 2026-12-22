@@ -55,6 +55,7 @@ func (f e2eFixture) requireImpersonationRefused(t *testing.T, what, method, path
 // lifecycle commands and omni-search, and NOTHING changes; it is
 // still allowed on ordinary tenant routes, and dead once the session ends.
 func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoutesOpen(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "impreach")
 	operatorTok, sess := f.openImpersonation(t, tenantA.TenantID)
@@ -184,6 +185,7 @@ func TestE2E_Impersonation_RefusalList_RefusedWithStateUnchangedAndOrdinaryRoute
 // anyone a Company Owner, nor take or confer tenant.admin (the authority policy,
 // verified through the HTTP surface).
 func TestE2E_Impersonation_CannotChangeTheTenantsOwnership(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "impown")
 	member := f.createMember(t, tenantA, "impown-m")
@@ -209,6 +211,7 @@ func TestE2E_Impersonation_CannotChangeTheTenantsOwnership(t *testing.T) {
 // module: the act claim travels from the token to the outbox rows (act_operator_id
 // and the session's reason). Spot-checked across identity, inventory and tasks.
 func TestE2E_Impersonation_WritesInEveryModuleCarryTheOperator(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "impattr")
 	_, sess := f.openImpersonation(t, tenantA.TenantID)

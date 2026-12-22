@@ -22,6 +22,7 @@ import (
 // A receipt or a return note pending for 6 minutes is stalled; 4 minutes is not yet; a settled one never is,
 // however old. Counted across every company.
 func TestSagaStallPG_CountsOnlyPendingPastTheCutoff(t *testing.T) {
+	t.Parallel()
 	// this run's own clock: no other test or run counts these rows, nor this one theirs (round 3, N-4); an earlier
 	// run's rows stay, so the count is still read as a delta
 	stallNow := stallEra()

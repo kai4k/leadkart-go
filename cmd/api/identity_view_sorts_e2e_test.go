@@ -16,6 +16,7 @@ import (
 // W3 lists plan 5, E6: every view of an identity list answers each sort the list declares, or
 // refuses it as not offered.
 func TestE2E_Identity_ViewSorts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "identityviews")
 	views := map[string]map[string]string{ // route -> view -> the query that opens it

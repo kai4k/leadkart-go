@@ -22,6 +22,7 @@ import (
 // secret (review M2): an issuer under another signing secret and the same lockout key digests alike, and one
 // under another lockout key does not.
 func TestWiring_KnownBrowser_TheDigestIsKeyedByTheLockoutKeyNotTheSigningKey(t *testing.T) {
+	t.Parallel()
 	lockout := []byte("0123456789abcdef0123456789abcdef")
 	_, wiring := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.Identity.LockoutKey = base64.StdEncoding.EncodeToString(lockout)

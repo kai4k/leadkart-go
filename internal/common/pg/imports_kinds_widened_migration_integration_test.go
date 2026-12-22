@@ -22,6 +22,7 @@ const importsKindsWidenedMigration = 20261212000001
 // allowed before; the Down refuses while a row of a widened kind exists, and Down then Up is clean
 // once there is none.
 func TestMigration_ImportsKindsWidened(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

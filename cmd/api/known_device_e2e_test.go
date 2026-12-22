@@ -24,6 +24,7 @@ import (
 // a cookie and sends as X-Device-Token — still signs in, and is handed a renewed token. A refresh
 // answers no token. The stranger's own count is the login's, as before.
 func TestE2E_KnownBrowser_AStrangersLockLeavesTheOwnersBrowserSigningIn(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	owner := f.registerAndLogin(t, "knowndev")
 	// The password the fixture typed was set a moment ago; a sign-in trusts a browser only for a settled one.
@@ -104,6 +105,7 @@ func TestE2E_KnownBrowser_AStrangersLockLeavesTheOwnersBrowserSigningIn(t *testi
 // stranger's ten wrong passwords locked the login for every browser that is not trusted on it; the owner's
 // browser is, because the enrolment sign-in (a full sign-in with the person's own, settled password) trusted it.
 func TestE2E_KnownBrowser_StepUpUnderAStrangersLockNeedsTheBrowsersToken(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	identitytest.SettlePassword(t, f.Pool, staff.email)

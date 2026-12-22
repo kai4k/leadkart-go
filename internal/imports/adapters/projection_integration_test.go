@@ -6,7 +6,7 @@
 // forwarder whole and lands in the inbox, and a chunk event redelivered, or the same hold arriving
 // under a new chunk, leaves one open row.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution; the forwarder wait is a
 //   bounded select.
 //
@@ -74,6 +74,7 @@ const handlerTimeout = 5 * time.Second
 // outbox, drains it through the real forwarder, and applies what arrives: 500 open inbox rows, the
 // payloads byte for byte.
 func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — the forwarder drains the whole shared outbox, so it runs before the parallel tests resume.
 	r := newProjectionRig(t)
 	pool := importsPool(t)
@@ -158,8 +159,6 @@ func TestImports_LargestChunkEventFitsTheOutbox(t *testing.T) {
 
 // A chunk event delivered again (the broker redelivers; the same chunk id) changes nothing, and the same
 // hold arriving under a new chunk refreshes its open twin: one open row for the key either way.
-//
-// arch-test:parallel-safe — a fresh tenant and import ids, every table RLS-scoped, no shared outbox use.
 func TestImportInbox_ProjectionRedeliveryKeepsOneOpenRow(t *testing.T) {
 	t.Parallel()
 	r := newProjectionRig(t)
@@ -194,9 +193,6 @@ func TestImportInbox_ProjectionRedeliveryKeepsOneOpenRow(t *testing.T) {
 
 // A retry that releases thousands of waiting rows (a manufacturer with its products) is one handler
 // attempt: the listing, the grouping and the release events (500 rows each) fit the router's bound.
-//
-// arch-test:parallel-safe — a fresh tenant and import ids, every table RLS-scoped; the outbox rows it
-// counts are its own tenant's.
 func TestImportInbox_CascadeOfThousandsOfRowsFitsOneAttempt(t *testing.T) {
 	t.Parallel()
 	r := newProjectionRig(t)
@@ -229,8 +225,6 @@ func TestImportInbox_CascadeOfThousandsOfRowsFitsOneAttempt(t *testing.T) {
 // ADR 0067: the apply is idempotent on its own, not only behind the chunk ledger. One chunk applied
 // twice with the ledger bypassed (apply handler called directly, nothing recorded) adds each held row
 // once: the open ones on the twin index, the resolved ones on the row id.
-//
-// arch-test:parallel-safe — a fresh tenant and import ids, every table RLS-scoped.
 func TestImportInbox_ApplyingOneChunkTwiceWithoutTheLedgerHoldsEachRowOnce(t *testing.T) {
 	t.Parallel()
 	r := newProjectionRig(t)

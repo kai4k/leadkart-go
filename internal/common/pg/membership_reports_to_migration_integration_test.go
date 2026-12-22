@@ -32,6 +32,7 @@ func seedMembership(ctx context.Context, t *testing.T, db *sql.DB, tenantID stri
 // recorded; afterwards the database refuses a self-loop; Down drops the
 // constraint and restores exactly the recorded loop.
 func TestMigration_MembershipReportsToNotSelf(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

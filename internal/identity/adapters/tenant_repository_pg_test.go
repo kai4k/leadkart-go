@@ -18,11 +18,8 @@
 //   - SQLSTATE 23505 → tenant.ErrSlugTaken translation via the unique
 //     index on tenants.slug.
 //
-// PARALLELISM POLICY: tests that read outbox emissions via the
-// per-package subscriber fixture (newOutboxFixture) are SERIAL + use
-// sharedPG.Isolate(t) — the forwarder reads across every tenant
-// + parallel fixtures would race on FOR UPDATE SKIP LOCKED. Tests that
-// only touch tenant-scoped rows stay t.Parallel() under RLS isolation.
+// PARALLELISM POLICY: every test is t.Parallel() on its own clone database,
+// so the outbox forwarder of newOutboxFixture reads only that test's rows.
 
 package adapters_test
 
@@ -71,9 +68,9 @@ func newTenant(t *testing.T) *tenant.Tenant {
 // Watermill subscriber — same code path as production. The aggregate
 // round-trip (slug / status) is covered by tenanttest.FakeRepository.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 
@@ -95,11 +92,6 @@ func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
 // SQL-contract: SQLSTATE 23505 on the unique tenants.slug index is
 // translated to tenant.ErrSlugTaken. Does not observe outbox emissions,
 // so stays t.Parallel() under RLS isolation.
-//
-// arch-test:parallel-safe — shared pgtest container + fresh tenant_id
-// per test (newTenant uses ids.NewV7); RLS isolates rows by tenant so
-// the duplicate-slug collision is self-contained. No Isolate, no
-// cross-tenant scan, no process-global mutation.
 func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -128,9 +120,8 @@ func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 // SQL-contract: UpdateByID also enqueues an outbox row (tenant_activated.v1)
 // in the same tx as the row UPDATE. Watermill-sql two-row-per-mutation
 // invariant for both INSERT and UPDATE paths — verified subscriber-side.
-//
-// arch-test:no-parallel — subscriber-fixture test; uses Isolate.
 func TestTenantRepository_UpdateByID_PersistsActivatedOutboxEventInSameTx(t *testing.T) {
+	t.Parallel()
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 

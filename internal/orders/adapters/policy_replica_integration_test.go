@@ -3,13 +3,12 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the version-guarded upsert and
 // the read of orders.policy_replica against real Postgres under RLS.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:no-synctest — the deadlock guard waits on a real pgx pool against a real
 // Postgres; virtual time cannot model a connection wait.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant_id and the table is
 // RLS-scoped, so tests are isolated by tenant.
 
 package adapters_test

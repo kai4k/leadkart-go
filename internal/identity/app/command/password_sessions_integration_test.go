@@ -1,10 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the package-level
+// arch-test:no-timeout-needed — per-test clone database; the package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
 //
-// arch-test:parallel-safe — every test registers its own tenant + person with a
-//   unique email; no cross-test rows are read.
 //
 // arch-test:no-synctest — real Postgres transactions and real row locks; the
 //   race test exercises the database's concurrency, which a virtual clock cannot model.

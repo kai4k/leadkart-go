@@ -197,6 +197,7 @@ func assertLockCountdown(t *testing.T, what string, got int, crossStart, done ti
 // for twelve sequential wrong passwords (the tenth locks) and for the correct
 // password after the lock.
 func TestE2E_Login_EveryAddressKindAnswersIdenticallyThroughTheRealChain(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	kinds := seedLoginKinds(t, f)
 	const attempts = 12
@@ -256,6 +257,7 @@ func TestE2E_Login_EveryAddressKindAnswersIdenticallyThroughTheRealChain(t *test
 // wrong password; every answer is compared with the same attempt of an unknown
 // address that only ever got short wrong passwords.
 func TestE2E_Login_OverlongPasswordAnswersLikeAWrongPasswordOnEveryAddressKind(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	kinds := seedLoginKinds(t, f)
 	overlong := strings.Repeat("x", 1025)
@@ -290,6 +292,7 @@ func TestE2E_Login_OverlongPasswordAnswersLikeAWrongPasswordOnEveryAddressKind(t
 // The same ten simultaneous wrong logins, per kind: nine 401s and one 423, with
 // identical bodies and headers, whatever the address is.
 func TestE2E_Login_ConcurrentWrongPasswordsAnswerIdenticallyForEveryAddressKind(t *testing.T) {
+	t.Parallel()
 	// One person may have one password check running and eight waiting (ADR 0068 D11
 	// addendum 2), so a tenth simultaneous attempt on one account can be refused
 	// 503 before it is counted. The subject here is the account's counter, not the
@@ -354,6 +357,7 @@ func TestE2E_Login_ConcurrentWrongPasswordsAnswerIdenticallyForEveryAddressKind(
 // existence oracle if only some did), and the other password routes refuse too,
 // through the production wiring. Releasing the slots restores service.
 func TestE2E_PasswordRoutes_Answer503WhenTheArgonGateIsSaturated(t *testing.T) {
+	t.Parallel()
 	f, wiring := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.Argon2 = config.Argon2Config{MaxConcurrent: 2, QueueTimeout: 100 * time.Millisecond}
 	})
@@ -433,6 +437,7 @@ func TestE2E_PasswordRoutes_Answer503WhenTheArgonGateIsSaturated(t *testing.T) {
 // another person behind the SAME address is served; and with anonymous work filling its
 // share, a signed-in change-password still gets a slot.
 func TestE2E_PasswordWork_IsFairPerPersonAndSignedInWorkKeepsItsShare(t *testing.T) {
+	t.Parallel()
 	f, wiring := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.Argon2 = config.Argon2Config{MaxConcurrent: 6, QueueTimeout: 100 * time.Millisecond, MaxPerPerson: 1, ReservedAuthenticated: 2}
 	})
@@ -524,6 +529,7 @@ func TestE2E_PasswordWork_IsFairPerPersonAndSignedInWorkKeepsItsShare(t *testing
 // per PERSON: the sixth guess is 429 with a Retry-After, before any password work;
 // another person is unaffected, and so is the same person's different client address.
 func TestE2E_ChangePassword_IsLimitedPerPerson(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	a := f.registerAndLogin(t, "cpa")
 	b := f.registerAndLogin(t, "cpb")
@@ -562,6 +568,7 @@ func retryAfter429(t *testing.T, r httpResp) int {
 // the same key runs twice, is never answered from a stored record, and nothing is
 // written to the idempotency table (login answers carry plaintext refresh tokens).
 func TestE2E_CommandID_IsIgnoredOnCredentialRoutesAndNothingIsStored(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	admin := f.registerAndLogin(t, "idem")
 	key := uuid.NewString()

@@ -188,6 +188,7 @@ func publishLeadPurchased(t *testing.T, pubsub *gochannel.GoChannel, tenantID, p
 // for tenant A; asserts the row lands with tenant_id=A AND is
 // invisible to a tenant=B RLS context.
 func TestH4_SubscriberTenantScoping_LandsUnderCorrectTenant_RLSIsolated(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
@@ -224,6 +225,7 @@ func TestH4_SubscriberTenantScoping_LandsUnderCorrectTenant_RLSIsolated(t *testi
 // EXACT SAME envelope twice. The inbox dedup MUST short-circuit the
 // second delivery; ListPage MUST show exactly ONE lead.
 func TestH9_DoubleDeliveryIdempotent(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 

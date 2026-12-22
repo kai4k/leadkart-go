@@ -20,6 +20,7 @@ const returnToMakerMigration = 20261124000004
 // TestMigration_ReturnToMakerDownWorksOnData: once a return_to_maker row exists the Down must
 // still run (review L3) and it must not delete a ledger row (ADR 0071). Up again is clean.
 func TestMigration_ReturnToMakerDownWorksOnData(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

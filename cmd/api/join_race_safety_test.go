@@ -38,6 +38,7 @@ const joinRaceRounds = 5
 //
 // The existing person has LEFT their home company: current nowhere.
 func TestSafety_ConcurrentJoinsOfOnePersonIntoTwoCompanies(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "joina")
 	b := f.registerAndLogin(t, "joinb")

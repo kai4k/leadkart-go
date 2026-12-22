@@ -6,10 +6,6 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test; RLS isolates rows by tenant so parallel
-//   runs cannot see each others state. Brandur "Postgres at scale" +
-//   TDL Wild Workouts canon.
 //
 // arch-test:raw-sql-reason — TestFlow_RegisterDuplicateActiveEmail_
 //   Blocked intentionally bypasses the adapter with a direct SELECT

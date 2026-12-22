@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — deposit slips, their cheques and the one-open-slip rule on real Postgres under RLS.
 // arch-test:raw-sql-reason — seeds 100,000 slips in one statement as the schema owner (FK triggers off: the plan, not the
 // slip graph, is under test) and plans the SHIPPED list statement.
@@ -47,6 +47,7 @@ func (f fixedBank) BankAccount(_ context.Context, _ tenant.ID, id string) (comma
 // A slip is made, changed while draft, deposited with its cheques and cleared but one, all in single
 // transactions; a cheque is on one open slip; a slip with a cheque that cannot be deposited changes nothing.
 func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	cheques := adapters.NewChequeRepository(pool, tx)
@@ -169,6 +170,7 @@ func seedSlipLists(t *testing.T, account string) uuid.UUID {
 // The slip list walks idx_orders_deposit_slips_list in order with no sort and a primary-key probe per
 // row for its count, under a custom and a generic plan, with realistic statistics (5 companies, 20,000 slips each).
 func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	// every slip its own account
 	tid := seedSlipLists(t, "gen_random_uuid()")
 
@@ -182,6 +184,7 @@ func TestDepositSlipList_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 // The filtered slip page (ADR 0089) walks the same index, every filter only thinning the walk, for a company
 // that banks with three accounts. The reader plans it custom.
 func TestDepositSlipList_FiltersWalkItsIndex(t *testing.T) {
+	t.Parallel()
 	tid := seedSlipLists(t, "md5('ds-a' || (g % 5) || '-' || (g / 5 % 3))::uuid")
 	st := pgtest.ShippedStatement(t, "sql/deposit_slips.sql", "ListDepositSlipsFilteredPage")
 	var account uuid.UUID

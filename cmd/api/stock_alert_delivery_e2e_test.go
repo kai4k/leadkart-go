@@ -77,6 +77,7 @@ func inbox(t *testing.T, f e2eFixture, tok string) []struct{ Category, Title, Bo
 // expired-on-hand alert) reaches a REAL user's inbox through the whole path: scan,
 // outbox, forwarder, router, Notifications, the recipient resolved from Identity.
 func TestE2E_StockAlerts_AnExpiryAlertReachesTheCompanyAdministrator(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tx := pg.NewTransactor(f.Pool)
 	log := silentLogger()
@@ -209,6 +210,7 @@ func TestE2E_StockAlerts_AnExpiryAlertReachesTheCompanyAdministrator(t *testing.
 // Review G2 mutant: alerts go to ACTIVE members only. A deactivated member who holds the
 // role stops being an addressee; the owner still is.
 func TestE2E_StockAlerts_RecipientsAreActiveMembersOnly(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tx := pg.NewTransactor(f.Pool)
 	holders := holdersRecipients{holders: identityadapters.NewPermissionHolderReader(f.Pool, tx)}

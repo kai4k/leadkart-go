@@ -47,6 +47,7 @@ func startGotenberg(t *testing.T) *adapters.Gotenberg {
 }
 
 func TestGotenberg_ConvertAndMerge(t *testing.T) {
+	t.Parallel()
 	g := startGotenberg(t)
 	index, err := os.ReadFile(filepath.Join("render", "testdata", "golden", "kit-sample.html"))
 	require.NoError(t, err)

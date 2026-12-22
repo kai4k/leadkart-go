@@ -20,6 +20,7 @@ import (
 // Review G4 final M-10: a reminder-move history row is keyed to its reminder and lead by the SAME
 // company, so no row can ever name another company's reminder or lead.
 func TestReminderAssignmentHistory_CannotNameAnotherCompanysReminderOrLead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

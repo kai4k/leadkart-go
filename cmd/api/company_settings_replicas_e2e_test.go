@@ -210,6 +210,7 @@ func equalPolicies(t *testing.T, a, b commercepolicy.Policy) bool {
 }
 
 func TestE2E_CompanySettings_AChangeReachesBothReplicasAndReplayIsHarmless(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	// Orders starts LATE: it misses the first versions, as if their events had dead-lettered.
 	stack := startPolicyStack(t, f.Pool, true)

@@ -35,6 +35,7 @@ func labelsOf(l csports.ScheduleClassesDto) []string {
 // class cannot be newly set on a product but one that carries it keeps it, and the mode
 // cannot go off while a product carries one.
 func TestE2E_DrugSchedule_TheCompanyOwnsTheClassListAndTheModeRules(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "drugsched")
 	tok := reg.AccessToken
@@ -174,6 +175,7 @@ func TestE2E_DrugSchedule_TheCompanyOwnsTheClassListAndTheModeRules(t *testing.T
 // The company may deactivate every default class; the product form then has none to pick, and
 // every class is still there under status=all (nothing is deleted).
 func TestE2E_DrugSchedule_EveryClassCanBeDeactivatedAndNoneIsDeleted(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "drugsched2").AccessToken
 	all := csClassList(t, f, tok).Items
@@ -198,6 +200,7 @@ func TestE2E_DrugSchedule_EveryClassCanBeDeactivatedAndNoneIsDeleted(t *testing.
 // Review G2 mutant: the class list is company data guarded by tax.manage on every write.
 // A member without it is refused on create, rename, deactivate and reactivate (403), and the list is untouched.
 func TestE2E_DrugSchedule_ClassWritesNeedTheTaxManagePermission(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "classgate")
 	// An admin-tier role holding company_settings.manage but NOT tax.manage: the nearest

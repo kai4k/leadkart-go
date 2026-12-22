@@ -55,7 +55,6 @@ func run(t *testing.T, url, migrations string) *pgtest.Server {
 	return s
 }
 
-// arch-test:parallel-safe — own throwaway server.
 func TestServer_KeepsTheTemplateUntilAnEarlierMigrationChanges(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -86,7 +85,6 @@ func TestServer_KeepsTheTemplateUntilAnEarlierMigrationChanges(t *testing.T) {
 	}
 }
 
-// arch-test:parallel-safe — own throwaway server.
 func TestServer_DropsOnlyTheClonesOfRunsThatDied(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -113,7 +111,6 @@ func TestServer_DropsOnlyTheClonesOfRunsThatDied(t *testing.T) {
 	}
 }
 
-// arch-test:parallel-safe — own throwaway server.
 func TestServer_APermanentServerRefusesEmptyDatabases(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -130,8 +127,6 @@ func TestServer_APermanentServerRefusesEmptyDatabases(t *testing.T) {
 }
 
 // Packages run side by side on the one server: they must end up sharing one template.
-//
-// arch-test:parallel-safe — own throwaway server.
 func TestServer_RunsStartingTogetherBuildOneTemplate(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
@@ -158,8 +153,6 @@ func TestServer_RunsStartingTogetherBuildOneTemplate(t *testing.T) {
 }
 
 // Every branch with its own migrations adds a template; the server keeps only the latest used.
-//
-// arch-test:parallel-safe — own throwaway server.
 func TestServer_KeepsABoundedNumberOfTemplates(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)

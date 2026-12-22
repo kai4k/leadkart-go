@@ -78,8 +78,7 @@ type Lead struct {
 }
 
 // SeedLeads writes one row per fixture, each in its own tenant-scoped
-// transaction, and registers nothing: callers clean up with
-// [github.com/leadkart/leadkart-go/internal/common/pgtest.GiveBack].
+// transaction, and registers nothing: the test's clone database is dropped when it ends.
 func SeedLeads(ctx context.Context, t testing.TB, pool *pgxpool.Pool, leads ...Lead) {
 	t.Helper()
 	tx := pg.NewTransactor(pool)

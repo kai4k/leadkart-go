@@ -2,8 +2,11 @@
 
 // arch-test:raw-sql-reason — wires a reporting line by hand: the import's manager-depth read needs the
 // chain to exist before the read, and the org route is a separate write that fires its own events.
-// arch-test:parallel-safe — its own traced pool on the shared pgtest container, a fresh tenant and
-//   fresh persons per test; reads are tenant-scoped.
+//
+// SQL-CONTRACT COVERAGE (plan 2026-12-07, Plan 2 fix round 1, I1): the bulk import's reads cost a
+// fixed number of statements whatever the chunk holds. ListByEmails hydrates every found member's
+// roles and overrides with one statement each (never one per member), and the depth of every
+// existing manager is one recursive statement.
 // arch-test:no-timeout-needed — a handful of statements per test on t.Context().
 //
 // SQL-CONTRACT COVERAGE (plan 2026-12-07, Plan 2 fix round 1, I1): the bulk import's reads cost a

@@ -28,6 +28,7 @@ import (
 // never a scan of the persons table. (A trigram or lower() index cannot serve it behind row-level security:
 // those operators are not leakproof, so the search stays a filter over the company's members.)
 func TestDirectorySearch_StaysInsideTheCompanyUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

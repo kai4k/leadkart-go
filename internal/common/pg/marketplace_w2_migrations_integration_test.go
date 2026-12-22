@@ -21,6 +21,7 @@ const beforeMarketplaceW2Migrations = 20261229010000
 // TestMigration_MarketplaceW2DownGuards (review M1): the Down of the purchase-link and verification-consent migrations undoes them while
 // they hold nothing, and refuses (rolling forward instead) once a purchase link exists, as the uploads' does (ADR 0071).
 func TestMigration_MarketplaceW2DownGuards(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -86,6 +87,7 @@ func TestMigration_MarketplaceW2DownGuards(t *testing.T) {
 // The Down of the verification-consent migration refuses while a call holds a consent answer (the column is the staff's record of what the
 // contact agreed to); the column stays.
 func TestMigration_VerificationConsentDownRefusesWhileAnAnswerIsKept(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

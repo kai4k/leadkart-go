@@ -55,6 +55,7 @@ func (f e2eFixture) sendOnceThenReplay(t *testing.T, method, path, token, comman
 }
 
 func TestE2E_DrugLicences_Lifecycle(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t) // behind the public chain: the replays need the idempotency inbox
 	owner := f.registerAndLogin(t, "druglic")
 	base := drugLicencesURL(owner.TenantID)
@@ -108,6 +109,7 @@ func TestE2E_DrugLicences_Lifecycle(t *testing.T) {
 // LeadKart staff keep a company's licences as they keep its statutory section, and the licence names
 // the staff person as its author.
 func TestE2E_DrugLicences_OperatorInScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "druglicop")
 	op := f.mintPlatformToken(t, "")

@@ -4,9 +4,6 @@
 //   pgtest container; pgxpool internal conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` already bound execution.
 //
-// arch-test:parallel-safe — every Test* uses a unique (handler_name,
-//   message_id) tuple as the inbox-dedup key, so parallel runs cannot
-//   collide on the dedup row.
 
 package messaging_test
 

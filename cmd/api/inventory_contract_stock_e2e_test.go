@@ -90,6 +90,7 @@ func invWantIDs(t *testing.T, label string, got map[string]map[string]any, want 
 // TestE2E_Inventory_ProductStockTotalsAndFilters: the product list and detail
 // carry the stock totals and the earliest expiry, and the list filters on them.
 func TestE2E_Inventory_ProductStockTotalsAndFilters(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invstock").AccessToken
 	now := time.Now().UTC()

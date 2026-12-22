@@ -25,6 +25,7 @@ func wantNoStore(t *testing.T, what string, r httpResp) {
 }
 
 func TestE2E_Mfa_SecretsAndTokensAreNeverCached(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
@@ -54,6 +55,7 @@ func TestE2E_Mfa_SecretsAndTokensAreNeverCached(t *testing.T) {
 // Review sec2 minors: a reset of someone's factor needs the operator's step-up in the last five
 // minutes, and a staff target's factor is a super user's only.
 func TestE2E_MfaReset_NeedsAFreshStepUpAndASuperUserForStaff(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, _, _ := f.enrolledStaff(t)
 	p := permission.IdentityPermissions

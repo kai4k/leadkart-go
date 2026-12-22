@@ -40,12 +40,13 @@ func (c fixedCandidates) DueReminders(context.Context, time.Time, int) ([]jobs.D
 // The notice is the outbox's crm.reminder_due.v1; a reminder not yet inside its lead window and one the real scan
 // lists as a candidate are told apart by the real scanner.
 func TestReminderDueScan_TwoRunnersNotifyOnce(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	lead := f.lead(t, ctx)
 	assignee := ids.NewV7().String()
 	// the test's own clock, years before any other test's reminders: the scan lists every company's reminders in due order under one limit, so a
-	// shared container's earlier-due rows must not be able to fill it before these are read
+	// earlier-due rows of other tenants must not be able to fill it before these are read
 	now := time.Date(2001, 5, 6, 7, 8, 9, 0, time.UTC)
 	mk := func(due time.Time) reminder.ID {
 		r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), f.tid, lead, assignee, assignee, due, "call", due.Add(-time.Hour))
@@ -113,6 +114,7 @@ func (p platformBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 // The all-companies due scan reads its own partial index in due order, with no Sort and no Seq Scan, whatever the
 // plan mode (the scan is a platform read: custom and generic).
 func TestReminderDueScan_StatementReadsItsOwnIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "d", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, due_notified_at)
 		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,

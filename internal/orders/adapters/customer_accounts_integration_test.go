@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — customer accounts, the credit exposure read and the credit gate on real Postgres under RLS.
 // arch-test:raw-sql-reason — counts the append-only history and plans the SHIPPED exposure statement as the schema owner.
 
@@ -51,6 +51,7 @@ func intPtr(v int) *int { return &v }
 // An account is stored once a person sets something; every change appends a history row, a stale
 // version is refused, and a customer nobody set anything for reads as all defaults.
 func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
@@ -98,6 +99,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 // The exposure is what the customer owes now: the open receivables, their oldest due date, the part
 // past a cutoff; nothing of another company.
 func TestCustomerExposure_OpenReceivables(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
@@ -134,6 +136,7 @@ func TestCustomerExposure_OpenReceivables(t *testing.T) {
 // oldest due date) and who has an account, longest overdue first, then those who owe nothing; a lead
 // scope narrows it; another company's rows never show.
 func TestCustomerAccounts_ListOwingFirstThenAccountsOnly(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
@@ -189,6 +192,7 @@ func TestCustomerAccounts_ListOwingFirstThenAccountsOnly(t *testing.T) {
 // token, pending) and a cancelled receipt are no credit, so a customer with only those is not listed. A lead scope
 // narrows the credit arms too.
 func TestCustomerAccountsList_NetBalanceAndCreditToApply(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	owing, advance, earmarked, cancelled := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, owing, openingAt{"2026-05-10", 80_000})
@@ -228,6 +232,7 @@ func TestCustomerAccountsList_NetBalanceAndCreditToApply(t *testing.T) {
 // The list's filters (ADR 0089): the stored hold, a bill past due, and a net balance over the limit that applies (the
 // customer's own, else the company default; 0 is none). An advance comes off the balance before the limit is judged.
 func TestCustomerAccounts_FiltersReturnExactlyTheirRows(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	late, current, advanced, quiet := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	openings := adapters.NewOpeningReceivableRepository(b.pool, b.tx)
@@ -274,6 +279,7 @@ func TestCustomerAccounts_FiltersReturnExactlyTheirRows(t *testing.T) {
 // sub-selects is never inlined, so its body is planned here too, on this gate's statistics: both arms on their partial
 // indexes, fixing the company and the customer.
 func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -426,6 +432,7 @@ func tokenPaidOrder(t *testing.T, tx *pg.Transactor, tid tenant.ID, lead string,
 // run at the same time: the customer's money lock serialises them, so exactly one is confirmed and the
 // other is held. Without the lock both read an exposure of nothing and both pass.
 func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -468,6 +475,7 @@ func TestConfirmOrder_ConcurrentConfirmsOfOneCustomerRespectTheLimit(t *testing.
 // in advance asks for no credit (RCV-I5). Unpaid but for its held token, the 94,500 order asks 69,500 and breaks a
 // 60,000 limit; paid in full in advance (the rest by a cleared cheque), the same confirm goes through.
 func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -494,6 +502,7 @@ func TestConfirmOrder_AnAdvanceIsNotCredit(t *testing.T) {
 // overdue opening bill of 40,000 and the confirm goes through; it does not cover one of 60,000, and the hold answers the
 // credit to apply (50,000) and the exposure net of it (60,000 − 50,000: the order itself is token_paid, not unbilled).
 func TestConfirmOrder_OverdueHoldCountsCreditToApply(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		overdue int64
@@ -531,6 +540,7 @@ func TestConfirmOrder_OverdueHoldCountsCreditToApply(t *testing.T) {
 // and less the receipts it holds as its token; the credit to apply is orders.customer_credit_to_apply_paise (an advance
 // on account); the open bills stay gross; TotalPaise nets the credit.
 func TestCustomerExposure_NetsTheCreditToApplyAndTheHeldTokens(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	confirmed, _ := b.heldTokenOn(b.newOrder(lead), b.confirmed)        // a token of 3,000 held
@@ -558,6 +568,7 @@ func TestCustomerExposure_NetsTheCreditToApplyAndTheHeldTokens(t *testing.T) {
 // by its invoice key. The credit to apply is orders.customer_credit_to_apply_paise; a SQL function with sub-selects is
 // never inlined, so its body is planned here too, on this gate's statistics: both arms on their partial indexes.
 func TestCustomerExposure_PlanGate(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -659,6 +670,7 @@ func TestCustomerExposure_PlanGate(t *testing.T) {
 // change by a member moves on from version 1. Joined to the caller's transaction, a failure later in it
 // leaves no account.
 func TestCustomerAccount_AddManyImported(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
@@ -723,6 +735,7 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 // that leaves its terms to the company default, a customer with no account and another company's
 // account are not answered.
 func TestCustomerAccount_ListTermsDays(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
@@ -763,6 +776,7 @@ func accountOrigin(t *testing.T, key string) bulkimport.Origin {
 // writes nothing (the chunk's other accounts included); another company may use the same key; the
 // known keys answer the lead and the import that landed each, and nothing for a key not there.
 func TestCustomerAccountRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCustomerAccountRepository(pool, tx)
@@ -811,6 +825,7 @@ func TestCustomerAccountRepository_SourceKeyIsUnique(t *testing.T) {
 // A customer is registered when an account is stored for them, not when an update merely ran: a
 // function that answers "persist" without changing anything stores nothing and announces nothing.
 func TestCustomerAccount_RegisteredOnlyWhenStored(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewCustomerAccountRepository(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(uuid.NewString())

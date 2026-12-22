@@ -110,6 +110,7 @@ func openingChunk() []orderscommand.ImportOpeningReceivableRow {
 // nothing twice; a rerun under another import answers each posted row already_there; and a re-export
 // whose keys drifted is a clash with the posted records, never a second posting.
 func TestE2E_OpeningReceivablesBulk_PostsOnceAndTheRerunPostsNothing(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "openrecv")
 
 	dry := w.send(t, true, uuid.Nil, uuid.NewString(), openingChunk()...)

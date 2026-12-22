@@ -24,6 +24,7 @@ import (
 // RW3-1: the statement that names the companies of a page is a primary-key probe per id under a custom
 // and a generic plan, on a realistically sized, analysed table.
 func TestListTenantNamesByIDs_IsAPrimaryKeyProbe(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

@@ -22,6 +22,7 @@ import (
 // The follow-ups worklist on the wired stack: overdue, today and upcoming on the company's day, each row naming
 // its lead, found by the lead's phone, and the retired `assignee` filter refused.
 func TestE2E_FollowUps_TodayOverdueUpcoming(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	f := newE2EFixtureAt(t, func() time.Time { return now })
 	owner := f.registerAndLogin(t, "followups")

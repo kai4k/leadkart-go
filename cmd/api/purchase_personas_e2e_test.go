@@ -73,6 +73,7 @@ func (r purchaseRig) heldBill(t *testing.T, enteredBy string) (grn, bill string)
 }
 
 func TestE2E_Purchase_PersonaGates(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, godown := r.persona(t, "godown", role.SystemRoles.Tenant.DispatchExecutive)
 	_, accountsExec := r.persona(t, "acctexec", role.SystemRoles.Tenant.AccountsExecutive)
@@ -128,6 +129,7 @@ func TestE2E_Purchase_PersonaGates(t *testing.T) {
 
 // ADR 0074: a member who may release a held bill but not read bills gets 204, and the release commits.
 func TestE2E_Purchase_WriterWithoutReadAnswers204(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, bill := r.heldBill(t, r.tok)
 	pu := permission.IdentityPermissions.Purchase
@@ -140,6 +142,7 @@ func TestE2E_Purchase_WriterWithoutReadAnswers204(t *testing.T) {
 
 // Another company's bill, goods receipt and challan are 404, to read and to write.
 func TestE2E_Purchase_CrossTenantIsNotFound(t *testing.T) {
+	t.Parallel()
 	a := newPurchaseRig(t)
 	grn, bill := a.heldBill(t, a.tok)
 	st, out := a.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton X"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)})

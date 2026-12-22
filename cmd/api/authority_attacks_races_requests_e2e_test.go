@@ -53,6 +53,7 @@ func (w *attackWorld) denyIfPending(t *testing.T, id string) {
 // requester's deactivation: the grant exists exactly when the request is approved;
 // (3) an approval races the approver losing the permission it needs: same.
 func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	x := p.Inventory.Catalog.Manage
@@ -134,6 +135,7 @@ func TestAttack_Races_ApprovalsAreAtomicAndBounded(t *testing.T) {
 // assigning it; (2) a permission edit races an assignment by a member who may
 // assign the role only as it was; (3) a re-level races a manager change of a holder.
 func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -220,6 +222,7 @@ func TestAttack_Races_RolesAgainstTheirHoldersAndLinks(t *testing.T) {
 // victim surfaces as a 500; (2) a global suspension races reactivating the other owner of the only owner's
 // tenant: the tenant never ends without an active owner who can act.
 func TestAttack_Races_PersonsAgainstTheirMemberships(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -367,6 +370,7 @@ func ownerRoleOf2(w *attackWorld, tenantID, opTok string, t *testing.T) string {
 // temporary password (ADR 0079 amendment, 2026-12-09: a login is (company, email)); the other
 // company's login is untouched, and each temporary password signs in to its own company only.
 func TestAttack_Persons_ReactivatingWhileActiveElsewhereLeavesTheOtherLogin(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	m := f.createMember(t, w.owner, "twotenants")

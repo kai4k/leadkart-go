@@ -1,10 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the package-level
+// arch-test:no-timeout-needed — per-test clone database; the package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
 //
-// arch-test:parallel-safe — the test seeds its own tenant, persons (unique emails), roles and
-//   memberships; every read is bound to that tenant by row-level security.
 
 // Review FA-I4 over a real database: the Home's approvals summary counts exactly the requests the
 // authority policy lets the caller decide. Its count and rows come from ONE statement that applies

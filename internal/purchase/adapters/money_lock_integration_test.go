@@ -76,6 +76,7 @@ func (b openingBooks) holdApply(p payment.ID, x bill.ID, amount int64) (pid uint
 // Two money writes of one supplier that share no row (two payments, two bills) still queue: the supplier's money is
 // one aggregate under one lock. Both commit; neither is a deadlock victim.
 func TestMoneyLock_TwoMoneyWritesOfOneSupplierQueue(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p1, p2 := b.paid(b.supplier, 1, 5_000, paidDay), b.paid(b.supplier, 2, 5_000, paidDay)
@@ -101,6 +102,7 @@ func TestMoneyLock_TwoMoneyWritesOfOneSupplierQueue(t *testing.T) {
 
 // Money writes of two suppliers never wait for each other: the second commits while the first still holds its lock.
 func TestMoneyLock_TwoSuppliersNeverWait(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	other := b
@@ -130,6 +132,7 @@ func TestMoneyLock_TwoSuppliersNeverWait(t *testing.T) {
 // not_same_party from an unlocked read while that supplier's own writer holds the row. Were it locked first, two
 // writers each naming the other's row would wait for each other (40P01).
 func TestMoneyLock_ARowOfAnotherSupplierIsNeverWaitedFor(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	other := b
@@ -160,6 +163,7 @@ func TestMoneyLock_ARowOfAnotherSupplierIsNeverWaitedFor(t *testing.T) {
 
 // The money lock is transaction-scoped: taken outside a transaction it would end at once, so it is refused.
 func TestMoneyLock_OutsideATransactionIsRefused(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	err := adapters.NewSupplierMoneyLock(purchasePool(t)).LockMoney(t.Context(), b.tid, b.supplier.String())
 	require.ErrorIs(t, err, adapters.ErrNoTx)
@@ -170,6 +174,7 @@ func TestMoneyLock_OutsideATransactionIsRefused(t *testing.T) {
 // writes nothing; under the lock it is written. A change of no money on the same rows (a debit note's credit-note
 // reference) needs no lock.
 func TestMoneyLock_MoneyChangedWithoutTheLockIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	for _, tc := range []struct {
 		name string
@@ -217,7 +222,7 @@ func TestMoneyLock_MoneyChangedWithoutTheLockIsRefused(t *testing.T) {
 			}, func() int64 { return b.unappliedOf(note.ID()) }
 		}},
 	} {
-		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		// arch-test:serial — each case stands its own company
 		t.Run(tc.name, func(t *testing.T) {
 			b := newOpeningBooks(t)
 			write, money := tc.arrange(b)
@@ -236,7 +241,7 @@ func TestMoneyLock_MoneyChangedWithoutTheLockIsRefused(t *testing.T) {
 		})
 	}
 
-	// arch-test:serial — integration tests on the shared container are serial (TD1b)
+	// arch-test:serial — the subtests take their locks one after the other
 	t.Run("no money on the row", func(t *testing.T) {
 		b := newOpeningBooks(t)
 		note := b.shortNote(1, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC))
@@ -286,6 +291,7 @@ func (b openingBooks) recordPayment() command.RecordPaymentHandler {
 // supplier edit holds the row FOR NO KEY UPDATE; the inserts of a money write (a payment, its applications) take only
 // their foreign key's KEY SHARE on it, which does not conflict. The payment commits while the edit holds the row.
 func TestMoneyLock_AMoneyWriteNeverWaitsForASupplierEdit(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	x := b.billOwing(1, 8_000)
@@ -384,6 +390,7 @@ func (b openingBooks) openingBillOn(number string, on time.Time, open int64) ope
 // nothing and waits for nothing; W then settles O2 and commits. Were O2 locked first, the fill's write would wait on
 // the unique index for W's rewrite of O1 while W waited for O2: 40P01.
 func TestMoneyLock_ADuplicateNumberFillNeverWaitsForAMoneyWrite(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	pool := purchasePool(t)
@@ -443,6 +450,7 @@ func (*heldChecks) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDa
 // supplier's money rows the transaction changes; a second supplier is checked once too, and the next transaction
 // checks again. The first check is a real read: without the lock the change is still refused.
 func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := b
 	other.supplier = b.newSupplier()
@@ -496,6 +504,7 @@ func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
 // transaction runs on the same connection as the last; whether the last committed or rolled back, a money write
 // without the lock is still refused.
 func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  error // what the first transaction returns: nil commits, an error rolls back
@@ -503,7 +512,7 @@ func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
 		{name: "after a commit", end: nil},
 		{name: "after a rollback", end: errors.New("abandoned")},
 	} {
-		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		// arch-test:serial — each case stands its own company
 		t.Run(tc.name, func(t *testing.T) {
 			b := newOpeningBooks(t)
 			x := b.billOwing(1, 8_000)
@@ -540,6 +549,7 @@ func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
 // M5 (lane A review): an insert that creates a supplier's money (a payment, a credit application, a debit note) is
 // refused without the supplier's money lock, and writes nothing; under the lock it is written.
 func TestMoneyLock_MoneyInsertedWithoutTheLockIsRefused(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	for _, tc := range []struct {
 		name string
@@ -570,7 +580,7 @@ func TestMoneyLock_MoneyInsertedWithoutTheLockIsRefused(t *testing.T) {
 			return insert, func() int { return found(repo.GetByID(b.t.Context(), b.tid, d.ID())) }
 		}},
 	} {
-		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		// arch-test:serial — each case stands its own company
 		t.Run(tc.name, func(t *testing.T) {
 			b := newOpeningBooks(t)
 			insert, count := tc.arrange(b)
@@ -620,12 +630,13 @@ func (r pausingNotes) UpdateByID(ctx context.Context, tid tenant.ID, id debitnot
 // locked before the money lock, the failure would hold the note and wait for the lock while the apply held the lock
 // and waited for the note.
 func TestMoneyLock_ADebitNoteFailureAndAnApplyOfItQueue(t *testing.T) {
+	t.Parallel()
 	for _, failFirst := range []bool{true, false} {
 		name := "the apply first"
 		if failFirst {
 			name = "the failure first"
 		}
-		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		// arch-test:serial — each case stands its own company
 		t.Run(name, func(t *testing.T) {
 			b := newOpeningBooks(t)
 			ctx := t.Context()

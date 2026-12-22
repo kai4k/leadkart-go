@@ -65,6 +65,7 @@ func (f reminderLockFixture) reminder(t *testing.T, ctx context.Context, lead cr
 // connection saw only committed state, so the move looped on the same page and held two pool
 // connections), and paging with the returned cursor covers every row of more than one page.
 func TestReminderRepository_ListPagePendingJoinsTheAmbientTransaction(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	assignee := uuid.NewString()
@@ -100,6 +101,7 @@ func TestReminderRepository_ListPagePendingJoinsTheAmbientTransaction(t *testing
 // a reminder while its assignee marks it sent cannot resurrect it: the second writer waits for the
 // first, then sees the sent reminder and is refused.
 func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	assignee, heir := uuid.NewString(), uuid.NewString()

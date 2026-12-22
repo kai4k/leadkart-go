@@ -16,6 +16,7 @@ import (
 // The Payments > Customers list over HTTP (ADR 0089): a phone prefix and a GSTIN find the customer through its lead,
 // and the account filters narrow the same list.
 func TestE2E_Customers_Filters(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "custfilters").AccessToken
 	lead := func(name, phone, gstin string) string {

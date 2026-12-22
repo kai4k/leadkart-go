@@ -20,6 +20,7 @@ import (
 // A company that has not bought a lead never reads who it is: not in the list, not in the detail, not through a search or
 // a filter (finding I7: the browse once sent the full name and the pincode of leads nobody had bought).
 func TestE2E_Marketplace_BrowseNeverShowsWhoAnUnboughtLeadIs(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	const (
@@ -91,6 +92,7 @@ func TestE2E_Marketplace_BrowseNeverShowsWhoAnUnboughtLeadIs(t *testing.T) {
 
 // Every offered sort walks the leads in pages, each once; a cursor of another sort and a sort that is not offered are 400.
 func TestE2E_Marketplace_BrowseSortsAndPages(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	want := map[string]bool{}
@@ -155,6 +157,7 @@ func TestE2E_Marketplace_BrowseSortsAndPages(t *testing.T) {
 // My purchases shows what was paid beside the list price, and the allowance statement the same use with the lead masked; a
 // declined request is not a line and its kind is not offered.
 func TestE2E_Marketplace_MyPurchasesShowsFreeWithListPrice(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -209,6 +212,7 @@ func TestE2E_Marketplace_MyPurchasesShowsFreeWithListPrice(t *testing.T) {
 // An operator reads a company's allowance statement and purchases inside its scope only as a super user; another operator,
 // holding the same permissions, is refused.
 func TestE2E_Wallet_ReadUnderOperatorScopeIsSuperOnly(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	company := f.id.registerAndLogin(t, "walletscope")
 	perms := []string{permission.IdentityPermissions.Marketplace.Wallet.Read, permission.IdentityPermissions.Marketplace.Purchases.Read}

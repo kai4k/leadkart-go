@@ -64,6 +64,7 @@ func seedReminderCompanies(t *testing.T, prefix, reminders string) {
 }
 
 func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "g", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
 		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
@@ -91,6 +92,7 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 // The lead page's closed reminders (sent or cancelled, newest closed first): the read is served by the
 // (tenant, lead, closed instant, id) index under a custom AND a generic plan, never a scan of the table.
 func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "c", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, sent_at, marked_sent_by_membership_id)
 		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
@@ -165,6 +167,7 @@ func followUpWalkRow(t *testing.T, name string, tenantID uuid.UUID, desc bool, i
 // for a member, one lead owner's, the pool's, and one lead's range of the lead index; the reader runs custom plans (JoinTxPgxTenantSnapshot), so
 // the statement's `walk` selector folds away.
 func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	// 6 companies x 10,000 pending reminders: 400 assignees each, 1 in 20 held for a stand-in
 	seedReminderCompanies(t, "r", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id, lead_owner_membership_id)
@@ -220,6 +223,7 @@ func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
 // no Sort, no join, no Seq Scan, the rows it reads are the page's (51), and the buffers it touches are a page's, not
 // the company's (the shape this replaces read the whole pending set: 82,342 buffers for 3 rows).
 func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "b", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
 		SELECT gen_random_uuid(), md5($1::text ||'t0')::uuid, md5($1::text ||'l' || ((g % 500) * 6))::uuid, md5($1::text ||'a' || (g % 400))::uuid,
@@ -315,6 +319,7 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 // company's walk, the leads (lead_id = ANY) a residual of it, so a search that names a handful of the company's leads reads up to the scan budget
 // and answers the short page it has. The "a lead" rows of TestFollowUps_WalksReadTheirIndex gate the walks up to the cap, one per lead.
 func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "q", `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at, responsible_membership_id, lead_owner_membership_id)
 		SELECT gen_random_uuid(), md5($1::text ||'t' || (g % 6))::uuid, md5($1::text ||'l' || (g % 3000))::uuid, md5($1::text ||'a' || (g % 400))::uuid,

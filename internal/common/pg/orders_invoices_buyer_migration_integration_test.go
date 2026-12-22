@@ -23,6 +23,7 @@ const invoiceBuyerSnapshotMigration = 20261231400005
 // refuses once one does. The refusal is run by a role that row-level security binds, so it holds only while the guard
 // declares itself platform-wide.
 func TestOrdersInvoicesMigration_BuyerSnapshotDownGuard(t *testing.T) {
+	t.Parallel()
 	db, owner, dir := invoiceBuyerSnapshotDB(t)
 	ctx := t.Context()
 	if err := goose.DownToContext(ctx, db, dir, invoiceBuyerSnapshotMigration-1); err != nil {
@@ -37,6 +38,7 @@ func TestOrdersInvoicesMigration_BuyerSnapshotDownGuard(t *testing.T) {
 
 // An invoice still uncommitted when the rollback starts is not lost: the Down takes the table lock before it looks.
 func TestOrdersInvoicesMigration_BuyerSnapshotDownWaitsForAnIssue(t *testing.T) {
+	t.Parallel()
 	db, owner, dir := invoiceBuyerSnapshotDB(t)
 	ctx := t.Context()
 	issue, err := db.BeginTx(ctx, nil)

@@ -156,6 +156,7 @@ func wantSecondFactorSession(t *testing.T, s ports.LoginResponse) {
 }
 
 func TestE2E_Login_StaffWithoutFactorMustEnrol(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	if f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired) == "" {
@@ -164,6 +165,7 @@ func TestE2E_Login_StaffWithoutFactorMustEnrol(t *testing.T) {
 }
 
 func TestE2E_Login_EnrolConfirmAnswersSessionAndTenCodes(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
@@ -178,6 +180,7 @@ func TestE2E_Login_EnrolConfirmAnswersSessionAndTenCodes(t *testing.T) {
 }
 
 func TestE2E_Login_StaffWithFactorNeedsCode(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	staff := f.registerStaff(t, false)
 	secret := seedFactor(t, w, staff.personID)
@@ -190,6 +193,7 @@ func TestE2E_Login_StaffWithFactorNeedsCode(t *testing.T) {
 }
 
 func TestE2E_Login_WrongCodeCountsTowardLockout(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	staff := f.registerStaff(t, false)
 	seedFactor(t, w, staff.personID)
@@ -221,6 +225,7 @@ func TestE2E_Login_WrongCodeCountsTowardLockout(t *testing.T) {
 }
 
 func TestE2E_Login_ChallengeExpiresAfterFiveWrongCodes(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	staff := f.registerStaff(t, false)
 	secret := seedFactor(t, w, staff.personID)
@@ -238,6 +243,7 @@ func TestE2E_Login_ChallengeExpiresAfterFiveWrongCodes(t *testing.T) {
 }
 
 func TestE2E_Login_RecoveryCodeSignsInOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
@@ -259,6 +265,7 @@ func TestE2E_Login_RecoveryCodeSignsInOnce(t *testing.T) {
 }
 
 func TestE2E_Login_CompanyMemberIsNotAsked(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	co := f.registerOnly(t, "plain")
 	identitytest.ClearMustChangePassword(t, f.Pool, co.Email)
@@ -296,6 +303,7 @@ func (f e2eFixture) memberJoinsStaff(t *testing.T, staffToken string) (createdMe
 }
 
 func TestE2E_Login_MfaThenCompanyChoice(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	two := f.activeInTwo(t)
 	secret := seedFactor(t, w, two.person.personID)
@@ -317,6 +325,7 @@ func TestE2E_Login_MfaThenCompanyChoice(t *testing.T) {
 // code opens no session there (it answers the company choice), yet a second good code on the same
 // challenge (the authenticator's next step) is refused as a spent challenge and mints no second choice.
 func TestE2E_Login_AMultiCompanyChallengeIsUsedOnce(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	two := f.activeInTwo(t)
 	secret := seedFactor(t, w, two.person.personID)
@@ -336,6 +345,7 @@ func TestE2E_Login_AMultiCompanyChallengeIsUsedOnce(t *testing.T) {
 }
 
 func TestE2E_Login_OptionalModeAsksOnlyEnrolled(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	staff := f.registerStaff(t, false)
 	if r := f.loginRaw(t, staff.email, staff.password); r.status != http.StatusOK {
@@ -346,6 +356,7 @@ func TestE2E_Login_OptionalModeAsksOnlyEnrolled(t *testing.T) {
 }
 
 func TestE2E_Login_EnrolThenCompanyChoiceKeepsCodes(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	owner := f.registerStaff(t, false)
 	m, alphaID := f.memberJoinsStaff(t, f.enrolledStaffToken(t, owner))
@@ -364,6 +375,7 @@ func TestE2E_Login_EnrolThenCompanyChoiceKeepsCodes(t *testing.T) {
 }
 
 func TestE2E_Login_EnrolThenMustChangeKeepsCodes(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, true)
 	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
@@ -374,6 +386,7 @@ func TestE2E_Login_EnrolThenMustChangeKeepsCodes(t *testing.T) {
 }
 
 func TestE2E_Login_EnrolmentSameChallengeSameFactor(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
@@ -385,6 +398,7 @@ func TestE2E_Login_EnrolmentSameChallengeSameFactor(t *testing.T) {
 }
 
 func TestE2E_Login_EnrolmentNewChallengeRevokesTheOld(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	old := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)

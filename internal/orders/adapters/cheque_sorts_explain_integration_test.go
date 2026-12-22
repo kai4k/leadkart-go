@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:raw-sql-reason — seeds 116,000 cheques as the schema owner (FK triggers off: the plan, not the cheque
 // graph, is under test) for realistic statistics.
 
@@ -27,6 +27,7 @@ import (
 // plans custom: every filter is optional). One customer and a rep's scope read the customer index and sort what it returns,
 // bounded by that customer's or that scope's cheques.
 func TestChequeSorts_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

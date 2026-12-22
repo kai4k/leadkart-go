@@ -1,9 +1,10 @@
 //go:build integration
 
-// arch-test:parallel-safe — the feed test uses a fresh tenant on the shared pgtest container; every row
-// it writes carries that tenant's id, and every read filters on it. The plan gate is serial (it
-// changes the shared statistics) and gives its rows back.
-// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 A3, 5.1): the company feed filtered by actor (a membership, active
+// or not), by time (from inclusive, to exclusive), both; an actor that is not the company's matches
+// nothing; the platform-access rows stay out; and the actor-filtered statement reads the
+// (tenant_id, user_id, occurred_at_utc) index, not the whole company's rows.
 // arch-test:raw-sql-reason — the feed's rows are written by the audit middleware in production;
 // the test inserts them directly with chosen actors, actions and times, which no repository can.
 //
@@ -11,6 +12,7 @@
 // or not), by time (from inclusive, to exclusive), both; an actor that is not the company's matches
 // nothing; the platform-access rows stay out; and the actor-filtered statement reads the
 // (tenant_id, user_id, occurred_at_utc) index, not the whole company's rows.
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 
 package adapters_test
 
@@ -103,6 +105,7 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 // The actor-filtered feed statement, as it ships (WalkAuditEventsByActor, planned for one member's
 // person), must read the (tenant_id, user_id, occurred_at_utc) index.
 func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // serial: it ANALYZEs a shared table
+	t.Parallel()
 	pool := repoFixture(t)
 	tn, member, user := ids.NewV7(), ids.NewV7(), ids.NewV7()
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))

@@ -19,6 +19,7 @@ import (
 // W3 lists plan 5, E3: a saved view over HTTP — private and team visibility, the default, the
 // creator-or-admin archive and the refusals.
 func TestE2E_Identity_SavedViews(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "savedviews")
 	mk := func(name, roleName string) createdMember {
@@ -113,6 +114,7 @@ func TestE2E_Identity_SavedViews(t *testing.T) {
 // Each of the four saved-view writes, sent twice under one X-Command-Id, answers the first answer
 // again and writes once.
 func TestE2E_Identity_SavedViewWritesReplay(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	tok := f.registerAndLogin(t, "savedviewreplay").AccessToken
 	const list = "identity.permission_requests"

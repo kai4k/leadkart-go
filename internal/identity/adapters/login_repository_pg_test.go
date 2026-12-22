@@ -1,9 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — the shared pgtest container (per package); pgxpool timeouts and
+// arch-test:no-timeout-needed — the per-test clone database; pgxpool timeouts and
 //   the package-level test timeout bound execution.
 //
-// arch-test:parallel-safe — every test seeds its own tenant, person and membership.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062) of LoginRepository (ADR 0079 amendment, 2026-12-09: a login is
 // (company, email), one identity.membership_logins row per membership): the Argon2id PHC string

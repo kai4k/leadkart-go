@@ -30,6 +30,7 @@ type leadListPage struct {
 }
 
 func TestE2E_LeadList_FiltersSortsAndCursorKey(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "leadlist")
 	tok := owner.AccessToken

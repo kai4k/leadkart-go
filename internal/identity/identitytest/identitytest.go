@@ -44,7 +44,7 @@ type Person struct {
 // cannot miss a NOT NULL the schema grew later, and cannot seed a row the
 // application could not itself produce. Persons are global, not tenant-scoped:
 // no tenant transaction is needed, exactly as the sign-up path writes them.
-// Callers clean up with [github.com/leadkart/leadkart-go/internal/common/pgtest.GiveBack].
+// The test's clone database is dropped when it ends.
 func SeedPerson(t testing.TB, pool *pgxpool.Pool, p Person) string {
 	t.Helper()
 	if p.ID == "" {

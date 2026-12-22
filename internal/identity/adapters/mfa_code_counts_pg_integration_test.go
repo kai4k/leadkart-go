@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool internal conn
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool internal conn
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres and row locks; the counts read the clock they are given.
@@ -46,6 +46,7 @@ func newCodeCounts(t *testing.T) *adapters.MfaCodeCountsPG {
 
 // SQL-contract: the statements and the domain's rule ([mfa.CodeCount]) agree step by step (round 4).
 func TestMfaCodeCountsPG_HonoursTheContract(t *testing.T) {
+	t.Parallel()
 	t.Run("code counts contract", func(t *testing.T) { // arch-test:serial — one contract; its cases share one database
 		identitytest.MfaCodeCountsContract(t, newCodeCounts(t), countedPerson)
 	})
@@ -54,6 +55,7 @@ func TestMfaCodeCountsPG_HonoursTheContract(t *testing.T) {
 // SQL-contract: a person with no row has nothing counted and no lock, and a code of theirs cannot be
 // registered: the attempt fails rather than run uncounted.
 func TestMfaCodeCountsPG_ACodeThatCannotBeCountedIsRefused(t *testing.T) {
+	t.Parallel()
 	counts, person := newCodeCounts(t), mfaPerson(t)
 	if got, err := counts.Get(t.Context(), person); err != nil || got != (mfa.CodeCount{}) {
 		t.Fatalf("no row: %+v (%v), want zero", got, err)
@@ -67,6 +69,7 @@ func TestMfaCodeCountsPG_ACodeThatCannotBeCountedIsRefused(t *testing.T) {
 // its own number, the tenth alone sets the lock, and everyone else is refused with that lock. The same again
 // once the lock is over: ten more, one lock of twice the time.
 func TestMfaCodeCountsPG_ParallelCodesNeverPassTheGuessesLeft(t *testing.T) {
+	t.Parallel()
 	counts := [2]*adapters.MfaCodeCountsPG{newCodeCounts(t), newCodeCounts(t)}
 	person := countedPerson(t)
 	const codes = 60
@@ -117,6 +120,7 @@ func TestMfaCodeCountsPG_ParallelCodesNeverPassTheGuessesLeft(t *testing.T) {
 // factor was reset must not read "holds a second factor" from the cache. The same reset takes the count of
 // wrong codes and their lock back to zero (round 4).
 func TestMfaResetHandler_EvictsTheGuardAndEndsTheCodeLock(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	r := newMfaRig(t)

@@ -28,6 +28,7 @@ import (
 // by the trigram index (the table is not behind row-level security, so a trigram predicate may be an index
 // condition there).
 func TestTenantsPageRead_UsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

@@ -14,6 +14,7 @@ import (
 // TestE2E_RegisterTenant_RequiresPlatformOperator — tenant onboarding is
 // operator-only (ADR 0053 "no public sign-up surface"; ADR 0068 D6).
 func TestE2E_RegisterTenant_RequiresPlatformOperator(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	body := ports.RegisterTenantRequest{Slug: "gate-co", LegalName: "Gate Co Pvt Ltd", DisplayName: "Gate",
 		AdminEmail: "gate-admin@e2e.test", AdminPassword: "Gate-Admin-2026!x", AdminFirstName: "Gate", AdminLastName: "Admin"}

@@ -1,6 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0077): a handover round-trips with its nullable fields, results are
+// written once per kind (a redelivery changes nothing), the latest handover of a member is the one
+// read, and another company sees nothing.
 // arch-test:no-timeout-needed — each test is a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0077): a handover round-trips with its nullable fields, results are

@@ -26,6 +26,7 @@ import (
 // exactly like the header door: the company's whole activity feed is the most sensitive read a
 // support person makes.
 func TestE2E_PlatformAccess_PathTenantRoutesNeedAReasonAndLeaveARow(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "pathentered")
@@ -90,6 +91,7 @@ func TestE2E_PlatformAccess_PathTenantRoutesNeedAReasonAndLeaveARow(t *testing.T
 // commerce policy inside the company (X-Tenant-Id plus a reason): 200, and one platform-access row
 // naming the route. No platform permission writes the policy: the PATCH under the same scope is 403.
 func TestE2E_PlatformAccess_OperatorReadsTheCommercePolicyButCannotWriteIt(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "policyread")
@@ -123,6 +125,7 @@ func TestE2E_PlatformAccess_OperatorReadsTheCommercePolicyButCannotWriteIt(t *te
 }
 
 func TestE2E_PlatformAccess_ReasonRowAndWhoMayRead(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "entered")

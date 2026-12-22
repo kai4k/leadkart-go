@@ -98,6 +98,7 @@ func seedDocuments(ctx context.Context, t *testing.T, db *sql.DB) documentRows {
 }
 
 func TestDocumentsMigration_AppendOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db := documentsDB(t)
 	r := seedDocuments(ctx, t, db)
 	for _, q := range []string{
@@ -122,6 +123,7 @@ func TestDocumentsMigration_AppendOnly(t *testing.T) {
 }
 
 func TestDocumentsMigration_Checks(t *testing.T) {
+	t.Parallel()
 	ctx, db := documentsDB(t)
 	r := seedDocuments(ctx, t, db)
 	member := uuid.NewString()
@@ -150,6 +152,7 @@ func TestDocumentsMigration_Checks(t *testing.T) {
 }
 
 func TestDocumentsMigration_RLS(t *testing.T) {
+	t.Parallel()
 	ctx, db := documentsDB(t)
 	r := seedDocuments(ctx, t, db)
 	other := uuid.NewString()
@@ -175,6 +178,7 @@ func TestDocumentsMigration_RLS(t *testing.T) {
 
 // The Down refuses while a row exists (ADR 0071) and is clean once the schema is empty.
 func TestDocumentsMigration_DownRefusesWhileRowsExist(t *testing.T) {
+	t.Parallel()
 	ctx, db := documentsDB(t)
 	seedDocuments(ctx, t, db)
 	if err := pg.EnsureGooseDialect(); err != nil {

@@ -2,7 +2,9 @@
 
 // arch-test:raw-sql-reason — drives every value at the status CHECK itself to prove the constraint
 // admits three and refuses the rest; the constraint is the subject, so the write must be raw.
-// arch-test:parallel-safe — a fresh tenant and person per test on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0079): the status CHECK of identity.tenant_memberships admits the
+// three states of a membership and nothing else.
 // arch-test:no-timeout-needed — two single-statement writes on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0079): the status CHECK of identity.tenant_memberships admits the

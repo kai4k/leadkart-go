@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — one short tenant-scoped transaction on the shared pgtest container.
+// arch-test:no-timeout-needed — one short tenant-scoped transaction on the per-test clone database.
 // arch-test:raw-sql-reason — pins the database's own foreign-key refusal: the repository's insert reads the order
 // and so never reaches the constraint, only a raw insert does.
 
@@ -21,6 +21,7 @@ import (
 // TestPaymentsForeignKey_RefusesARowForAnUnknownOrder pins the foreign key from orders.payments to orders.orders: the
 // database itself refuses a payment whose order does not exist for the tenant, whatever the repository checks.
 func TestPaymentsForeignKey_RefusesARowForAnUnknownOrder(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tid := uuid.NewString()
 	err := pg.NewTransactor(pool).WithinTxPgxTenant(t.Context(), tid, func(ctx context.Context, tx pgx.Tx) error {

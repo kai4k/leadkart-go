@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped txs.
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped txs.
 
 package adapters_test
 
@@ -60,6 +60,7 @@ func seedQuotationAt(t *testing.T, repo *adapters.QuotationRepository, tid tenan
 }
 
 func TestOrderReader_ListOrders(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
@@ -130,6 +131,7 @@ func TestOrderReader_ListOrders(t *testing.T) {
 }
 
 func TestQuotationReader_ListQuotations(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewQuotationRepository(pool, tx)
@@ -172,6 +174,7 @@ func TestQuotationReader_ListQuotations(t *testing.T) {
 // The lead of an order is read under the caller's tenant: another company's order is not found,
 // and so is one that does not exist.
 func TestLeadOfOrderReader_UnderRLS(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)

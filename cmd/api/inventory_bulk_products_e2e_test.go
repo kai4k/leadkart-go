@@ -18,6 +18,7 @@ import (
 // Bulk deactivate and reactivate (W3 lists plan 5, B6): the selected medicines change, the rest are skipped by
 // name, and the same X-Command-Id replays the stored answer.
 func TestE2E_BulkProducts(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	tok := f.registerAndLogin(t, "bulkmeds").AccessToken
 	a := invCreateProduct(t, f, tok, "BULK-A", nil)

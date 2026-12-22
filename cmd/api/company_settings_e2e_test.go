@@ -79,6 +79,7 @@ func csTokenAt(t *testing.T, f e2eFixture, reg registeredTenant, rank int, perms
 }
 
 func TestE2E_CompanySettings_ReadsDefaultsPatchesAndKeepsHistory(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-flow")
 	tok := reg.AccessToken
@@ -165,6 +166,7 @@ func TestE2E_CompanySettings_ReadsDefaultsPatchesAndKeepsHistory(t *testing.T) {
 }
 
 func TestE2E_CompanySettings_RefusalsNameTheSettingWithStableCodes(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cs-refuse").AccessToken
 	patch := func(v int64, reason string, changes map[string]map[string]any) httpResp {
@@ -218,6 +220,7 @@ func TestE2E_CompanySettings_RefusalsNameTheSettingWithStableCodes(t *testing.T)
 // settings. A grant below the tier is inert; the permission split between
 // manage and tax.manage is enforced per changed key.
 func TestE2E_CompanySettings_OnlyTheAdminTierChangesThem(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-tier")
 	p := permission.IdentityPermissions.CompanySettings
@@ -257,6 +260,7 @@ func TestE2E_CompanySettings_OnlyTheAdminTierChangesThem(t *testing.T) {
 }
 
 func TestE2E_CompanySettings_GSTRateListStartsEmptyAndDeactivatesNeverDeletes(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-gst")
 	tok := reg.AccessToken
@@ -327,6 +331,7 @@ func TestE2E_CompanySettings_GSTRateListStartsEmptyAndDeactivatesNeverDeletes(t 
 }
 
 func TestE2E_CompanySettings_TenantsDoNotSeeEachOther(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "cs-iso-a")
 	b := f.registerAndLogin(t, "cs-iso-b")
@@ -347,6 +352,7 @@ func TestE2E_CompanySettings_TenantsDoNotSeeEachOther(t *testing.T) {
 // prefix the invoices printed this financial year is refused for the credit notes (their serials would
 // print the same numbers again), even after the invoices moved to another prefix.
 func TestE2E_CompanySettings_APrefixTheInvoicesPrintedIsRefusedForCreditNotes(t *testing.T) {
+	t.Parallel()
 	// The business clock (after the fixtures' GST confirmation date of 30 October 2026) decides the
 	// financial year both of the printed numbers and of the series a prefix is judged against.
 	at := time.Date(2026, time.November, 2, 6, 30, 0, 0, time.UTC)

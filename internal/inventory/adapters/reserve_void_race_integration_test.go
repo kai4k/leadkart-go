@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds the one wait, and the holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds the one wait, and the holder is released.
 
 package adapters_test
 
@@ -65,7 +65,8 @@ const stockRequestsWait = "%inventory.stock_requests%"
 //   - the void holds r1: the reserve queues, fails on the key once the void commits, reads r1 again and answers Voided,
 //     holding nothing.
 func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
-	// arch-test:serial — an integration test on the shared container (serial by default); each subtest holds a transaction open
+	t.Parallel()
+	// arch-test:serial — each subtest holds a transaction open
 	t.Run("the reserve holds the request: the void queues, then its retry releases the hold", func(t *testing.T) {
 		rig := newReservationRig(t)
 		p, b := rig.seedStockedBatch(t, 100)

@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_Users_DirectorySearch(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "usersearch")
 	priya := f.createMember(t, owner, "priya") // priya-<token> <generated last name>, priya-<token>@e2e.test

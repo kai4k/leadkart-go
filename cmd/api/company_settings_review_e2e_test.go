@@ -20,6 +20,7 @@ import (
 // tenant does not have, and the history shows that support made the change
 // WITHOUT handing the raw operator person id to tenant readers (review M5, L5).
 func TestE2E_CompanySettings_AnImpersonatedChangeIsAttributedToSupportNotToAFakeMember(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-imp")
 	_, sess := f.openImpersonation(t, reg.TenantID)
@@ -49,6 +50,7 @@ func TestE2E_CompanySettings_AnImpersonatedChangeIsAttributedToSupportNotToAFake
 // The tax gate on a GST rate edit: a caller with the manage permission only is
 // refused (review M7).
 func TestE2E_CompanySettings_EditingAGSTRateNeedsTheTaxPermission(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-ratepatch")
 	p := permission.IdentityPermissions.CompanySettings
@@ -69,6 +71,7 @@ func TestE2E_CompanySettings_EditingAGSTRateNeedsTheTaxPermission(t *testing.T) 
 // A rate edit that names a field it cannot change is refused, not a 200 that
 // does nothing; a settings group named twice is refused too (review M4).
 func TestE2E_CompanySettings_BodiesAreStrict(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-strict")
 	rate := csDecode[csports.GSTRateChangedDto](t, f.authedJSON(t, http.MethodPost, csRates, reg.AccessToken,
@@ -89,6 +92,7 @@ func TestE2E_CompanySettings_BodiesAreStrict(t *testing.T) {
 // wins and the rest are 409, never a 500 (the row lock serialises them; review
 // M7: the shipped test raced at version 0, where the INSERT serialises savers).
 func TestE2E_CompanySettings_ConcurrentSavesOnASeededRowAreConflictsNotErrors(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "cs-race")
 	version := csDecode[csports.SettingsDto](t, f.authedJSON(t, http.MethodPatch, csSettings, reg.AccessToken,

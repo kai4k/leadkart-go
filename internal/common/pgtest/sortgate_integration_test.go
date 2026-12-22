@@ -66,6 +66,7 @@ func sortgateTable(t *testing.T) string {
 // Sort the row did not count, a counted Sort with no stated bound or whose input no LIMIT bounds (a label is not a bound) and a row with no plan mode; the
 // row that states its plan exactly passes, in both modes.
 func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
 	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
@@ -256,6 +257,7 @@ func TestSortGate_FailsOnASeqScanAndOnAnotherIndex(t *testing.T) {
 // The judgement of an analysed plan, handed plans no database makes: a scan that read rows and dropped them counts
 // them, a Seq Scan is refused, and a scan that stays within the bound passes.
 func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
+	t.Parallel()
 	scan := func(kind string, rows, removed int) string {
 		return fmt.Sprintf(`{"Node Type": %q, "Relation Name": "items", "Actual Rows": %d, "Rows Removed by Filter": %d, "Actual Loops": 1}`, kind, rows, removed)
 	}
@@ -310,6 +312,7 @@ func TestSortFindings_CountsRowsReadAndRefusesASeqScan(t *testing.T) {
 // index-only scan, whatever the rounding of EXPLAIN's per-loop averages), a whole-table count reads every tuple, and the row's budget is
 // judged on that number.
 func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
 	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
@@ -341,6 +344,7 @@ func TestReadsUnder_CountsTheIndexEntriesAWalkRead(t *testing.T) {
 // A parallel plan's workers count their reads in their own backends, which the transaction's counters never see: ReadsUnder refuses a plan
 // with a Gather or Gather Merge (a list read is never parallel) instead of reporting the leader's share as the statement's reads.
 func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
 	ctx := t.Context()
@@ -365,6 +369,7 @@ func TestReadsUnder_RefusesAParallelPlan(t *testing.T) {
 // exists to catch), a constant the planner probes the index for costs the execution only its own reads, and a bitmap scan counts the entries
 // it collected, not the heap tuples it then fetched.
 func TestReadsUnder_CountsFilteredSeeksProbedConstantsAndBitmapScans(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
 	ctx := t.Context()
@@ -410,6 +415,7 @@ func readsUnder(t testing.TB, db pgtest.Beginner, tenantID string, mode pgtest.P
 // read fewer entries than it says it stepped over (a missed count) or more (a filter inside the seek) is refused, and so is one that read
 // exactly its steps when the seed left dead ones only if the row says none.
 func TestReadsUnder_HoldsAWalkToItsOwnStepCount(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
 	walk := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "WalkItemsByNote")
@@ -442,6 +448,7 @@ func TestReadsUnder_HoldsAWalkToItsOwnStepCount(t *testing.T) {
 // would let the dead entries be killed, and the count fall under steps + D), and the live steps stay within the budget and its look-ahead row
 // whatever D is. A row with a step column and no budget to judge it against is refused, not passed over.
 func TestScanReadFindings_DeadEntriesAreExactAndLiveStepsStayInTheBudget(t *testing.T) {
+	t.Parallel()
 	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(100)}, ScanBudget: 100, StepsColumn: "n", DeadEntries: 7}
 	exact := row
 	exact.DeadEntriesExact = true
@@ -478,6 +485,7 @@ func TestScanReadFindings_DeadEntriesAreExactAndLiveStepsStayInTheBudget(t *test
 // A plan over a table whose statistics do not describe it proves nothing: the gate refuses a table never analysed and one that grew after its
 // last ANALYZE, and passes the table analysed after its seed.
 func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db, owner := ownerConn(t), ownerConn(t)
 	byName := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsByName")
@@ -535,6 +543,7 @@ func TestSortGate_RefusesAPlanOverStatisticsThatDoNotDescribeTheTable(t *testing
 // What the gate may trust is what its own test seeded and analysed, and nothing it merely finds analysed: another test's table, a table
 // vacuumed and never analysed, a table of the same name in another schema, and a table reached only through a Bitmap Index Scan or a SubPlan.
 func TestStaleStatistics_TrustsOnlyWhatTheTestSeededAndAnalysed(t *testing.T) {
+	t.Parallel()
 	sortgateTable(t)
 	owner, db := ownerConn(t), ownerConn(t)
 	ctx := t.Context()
@@ -588,6 +597,7 @@ func TestStaleStatistics_TrustsOnlyWhatTheTestSeededAndAnalysed(t *testing.T) {
 // A walk with no residual keeps every entry it reads, so it stops at its page, whatever the budget it is allowed: the row states PageReads (the
 // row's own page_size argument, a page and its look-ahead row) and a walk that read on to the budget fails it, which the budget alone (1,000) would pass.
 func TestScanReadFindings_HoldsAWalkWithNoResidualToItsPage(t *testing.T) {
+	t.Parallel()
 	row := pgtest.SortGateRow{Name: "r", Named: map[string]any{"scan_budget": int32(1000), "page_size": int32(51)}, ScanBudget: 1000, PageReads: 51}
 	for reads, wantFindings := range map[int64]int{1: 0, 51: 0, 52: 1, 1001: 1} {
 		if got := pgtest.ScanReadFindings(pgtest.Reading{Reads: reads}, row); len(got) != wantFindings {
@@ -604,6 +614,7 @@ func TestScanReadFindings_HoldsAWalkWithNoResidualToItsPage(t *testing.T) {
 // A walk answers the rows it read, flagged matched or not, and returns the row it stopped at even when nothing matched: MinRows is met by that row alone,
 // so a row whose seed puts no match within the walk would pass it. MinMatched counts the rows flagged matched, which is what "the seed matches" means.
 func TestSortGate_MinMatchedCountsTheRowsTheWalkMatched(t *testing.T) {
+	t.Parallel()
 	company := sortgateTable(t)
 	db := ownerConn(t)
 	st := pgtest.ShippedStatement(t, "testdata/sortgate.sql", "ListItemsWithAMatchedFlag")
@@ -625,10 +636,11 @@ func TestSortGate_MinMatchedCountsTheRowsTheWalkMatched(t *testing.T) {
 	}
 }
 
-// Review m3: Seeded no longer trusts its caller. Statistics written before the test began (another test's ANALYZE, a give-back's VACUUM FULL
+// Review m3: Seeded no longer trusts its caller. Statistics written before the test began (another test's ANALYZE
 // ANALYZE) are refused with the transaction that wrote them; the test's own ANALYZE after its start is accepted; a table with no statistics at all is
 // left to the gate that plans over it.
 func TestSeeded_RefusesStatisticsAnotherTestWrote(t *testing.T) {
+	t.Parallel()
 	sortgateTable(t) // the schema
 	owner := ownerConn(t)
 	ctx := t.Context()
@@ -664,6 +676,7 @@ func TestSeeded_RefusesStatisticsAnotherTestWrote(t *testing.T) {
 // Review n1: LoopFindings judges the loops of the probe node (a probe that finds nothing reads nothing, so only its loops count it), by an upper bound or
 // exactly, and refuses a plan that never reads the index it names.
 func TestLoopFindings_CountsTheProbesOfAnIndex(t *testing.T) {
+	t.Parallel()
 	plan := `[{"Plan": {"Node Type": "Limit", "Plans": [{"Node Type": "Index Only Scan", "Index Name": "idx_probe", "Actual Loops": 2500}]}}]`
 	for name, tc := range map[string]struct {
 		bound pgtest.LoopBound

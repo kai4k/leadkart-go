@@ -35,6 +35,7 @@ func TestMain(m *testing.M) {
 // connection to: a planner switch or a tenant left on a pooled connection made later plan gates
 // pass or fail by test order.
 func TestPool_HandsAReleasedConnectionBackWithDefaultSettings(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := sharedPG.Pool(t)
 	conn, err := pool.Acquire(ctx)
@@ -85,6 +86,7 @@ func TestPool_HandsAReleasedConnectionBackWithDefaultSettings(t *testing.T) {
 // succeeded inside it, and the next test's Begin joined that transaction instead of starting one and
 // planned on a snapshot that kept every row the run had deleted visible.
 func TestPool_HandsAConnectionLeftInATransactionBackWithoutIt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	conn, err := sharedPG.Pool(t).Acquire(ctx)
 	if err != nil {

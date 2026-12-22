@@ -21,6 +21,7 @@ const identityMfaKeptMigration = 20261220020006
 // or replaced, never deleted. After the migration the application role reads, inserts and updates both
 // tables but holds no DELETE; Down gives DELETE back and Up takes it again.
 func TestMigration_MfaTablesKept(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

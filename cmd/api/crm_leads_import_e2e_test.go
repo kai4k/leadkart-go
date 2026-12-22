@@ -55,6 +55,7 @@ func (r *conformanceRig) importLeads(t *testing.T, rows ...crmcommand.ImportLead
 // become a note and a reminder after the chunk, a row held for a clash reaches the Import inbox, the same
 // X-Command-Id replays the stored answer and writes nothing twice, and a rerun finds every key there.
 func TestE2E_LeadsImport_DryRunCommitNextStepHeldRowAndReplay(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	rows := []crmcommand.ImportLeadRow{
 		{Key: "L1", Name: "Asha Pharma", Phone: "9829011111", Pincode: "302001", AddressLine1: "Shop 4", State: "Rajasthan", Stage: "Interested",

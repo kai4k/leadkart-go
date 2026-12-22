@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the platform-scope keyset
 // listing of tenants with a stored policy, against real Postgres.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — tenants are minted per test and the assertions only
-// concern the tenants the test created.
 
 package adapters_test
 

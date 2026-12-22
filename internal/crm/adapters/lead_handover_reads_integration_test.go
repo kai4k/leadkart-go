@@ -78,6 +78,7 @@ func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UU
 // AND a generic plan (no other index of either table stands in, no sequential scan), in companies of
 // 10,000 leads whose history is mostly single assignments.
 func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	company, batch, leaver, cands := seedHandoverBook(t, "hx")
 	// a reminder's lead is one probe by id, by one of exactly the two unique keys that start with it
@@ -125,6 +126,7 @@ func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 // the plan's receivers, every candidate's open leads, the leaver's reminders on others' leads (each with
 // that lead's holder) and what stays with the leaver.
 func TestHandoverLeadReads_AnswerWhatTheRowsSay(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	company, batch, leaver, cands := seedHandoverBook(t, "hr")
 	pool := sharedPG.Pool(t)

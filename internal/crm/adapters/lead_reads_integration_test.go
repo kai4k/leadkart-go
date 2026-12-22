@@ -28,6 +28,7 @@ import (
 // The questions other modules ask of CRM's leads answer for the company in the transaction only: a lead of
 // another company is not found, its assignee not held, its key not taken.
 func TestCrmReaders_UnderRLS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid, other := ids.NewV7().String(), ids.NewV7().String()
 	pool := crmRepoFixture(t)
@@ -94,6 +95,7 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 // nothing, and an insert of A's tenant id is refused (42501). B's own session sees B's own row, so the empty
 // answers are the policy's and not an empty table's.
 func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	a, b := ids.NewV7().String(), ids.NewV7().String()
 	pool := crmRepoFixture(t)

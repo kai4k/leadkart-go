@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; statements run on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; statements run on t.Context().
 
 package adapters_test
 
@@ -64,6 +64,7 @@ func batchIDs(bs ...*batch.Batch) []string {
 }
 
 func TestBatchRegister_FiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	one := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	two := rig.product(t, product.Spec{DosageForm: "Tablet"})
@@ -95,6 +96,7 @@ func TestBatchRegister_FiltersAndSorts(t *testing.T) {
 }
 
 func TestBatchRegister_PagesAcrossUndatedBatches(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	one := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	june := batch.ImportSpec{ExpiryDate: monthEnd(2027, time.June)}
@@ -121,6 +123,7 @@ func TestBatchRegister_PagesAcrossUndatedBatches(t *testing.T) {
 }
 
 func TestBatchRegister_ABatchWithoutAnMRPIsNotSellable(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	one := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	december := monthEnd(2026, time.December)

@@ -3,10 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the company's bank accounts and their keyset list against
 // real Postgres under RLS (the list's plan is in bank_account_explain_integration_test.go).
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — tenants are minted per test and every assertion concerns only them.
 
 package adapters_test
 

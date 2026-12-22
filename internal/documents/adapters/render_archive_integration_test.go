@@ -54,6 +54,7 @@ func (noCopyLabels) CopyLabels(context.Context, tenant.ID, kind.Slug) ([]string,
 
 // The shipped template is printed by the real renderer and kept by the real store under Object Lock.
 func TestRenderDocument_ArchivesTheRealPDFUnderObjectLock(t *testing.T) {
+	t.Parallel()
 	renderer := startGotenberg(t)
 	s := startStore(t)
 	store := s.bucket(t, "archive", minio.Compliance, 8)

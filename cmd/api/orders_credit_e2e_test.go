@@ -127,6 +127,7 @@ func receivableOf(t *testing.T, f e2eFixture, tok, invoiceID string) ordersports
 // account): the invoice owes less by what was applied and counts it as applied in; each receipt keeps what is left on
 // account; the customer's receipts list newest first, the token's included.
 func TestE2E_OrdersReceipt_WithAndWithoutBills(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rctbills")
 	tok := owner.AccessToken
@@ -224,6 +225,7 @@ func openingIDs(t *testing.T, f e2eFixture, tenantID string) map[string]string {
 // 500. Undoing the newer's application gives the credit 1,500 back and the newer owes 2,000 again; the answer is the
 // credit again.
 func TestE2E_OrdersOpeningCreditAppliedOldestFirstThenUndone(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "opcredit")
 	tok := w.owner.AccessToken
 	w.commit(t, uuid.New(),
@@ -278,6 +280,7 @@ func TestE2E_OrdersOpeningCreditAppliedOldestFirstThenUndone(t *testing.T) {
 // pending, the order goes back to quotation_approved by event, and the step then reads applied. The event path is
 // paused across the cancel, so its answer is the pending step and never a race with the order's.
 func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "rctcancel").AccessToken
 	events := startOrderEventStack(t, f.Pool)
@@ -325,6 +328,7 @@ func TestE2E_OrdersReceiptCancellationWithOrderChoice(t *testing.T) {
 // refund names its reversal; a second reversal is 409 already_reversed, a reversal of the reversal 409
 // reversal_not_reversible.
 func TestE2E_OrdersAdvanceRefund(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rctrefund")
 	tok := owner.AccessToken
@@ -363,6 +367,7 @@ func TestE2E_OrdersAdvanceRefund(t *testing.T) {
 // Every credit write, sent twice under one X-Command-Id, writes once and answers the second time with the first answer,
 // marked as a replay: a receipt, an application, its reversal, a receipt's cancel, a refund and its reversal.
 func TestE2E_OrdersCreditWrites_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	owner := f.registerAndLogin(t, "rctreplay")
 	tok := owner.AccessToken
@@ -452,6 +457,7 @@ func postOpeningBill(t *testing.T, f e2eFixture, owner registeredTenant, lead st
 // Final contract review I1: a customer that is not there is 404 lead_not_found on both credit writes for a caller who
 // sees the whole company (the owner), and nothing is written.
 func TestE2E_OrdersCreditWrites_UnknownCustomerForTheWholeCompany(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rctghost")
 	known := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
@@ -487,6 +493,7 @@ func TestE2E_OrdersCreditWrites_UnknownCustomerForTheWholeCompany(t *testing.T) 
 // Outside the caller's lead scope (ADR 0075): the receipts list omits a receipt, its GET is 404, and every credit write
 // is 404 before any 409 or 422 (each body below would be refused otherwise) and writes nothing.
 func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rctscope")
 	p := permission.IdentityPermissions.Orders
@@ -626,6 +633,7 @@ func TestE2E_OrdersReceipts_LeadScope(t *testing.T) {
 // each a UUID. The customer's credits list each receipt's money on account, oldest first, and their sum is the
 // customer account's credit to apply.
 func TestE2E_OrdersCreditReads(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "creditreads")
 	tok := owner.AccessToken
@@ -723,6 +731,7 @@ func businessToday() string { return expiry.BusinessDay(time.Now(), 330).Format(
 // amount, keep_as_advance and refund; a cancel that names a choice from the list is accepted, and once cancelled the
 // order holds nothing a cancel decides, so the read has no held money.
 func TestE2E_OrdersReadsHeldMoneyAndItsCancelChoices(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "heldmoney").AccessToken
 	orderPath := ordersApprovedOrder(t, f, tok)
@@ -752,6 +761,7 @@ func TestE2E_OrdersReadsHeldMoneyAndItsCancelChoices(t *testing.T) {
 // an order that is not cancelled has nothing to retry. The notice of a receipt cancel's order step that did not fail has
 // nothing to dismiss, and a reason outside 10 to 500 characters is refused before anything is written.
 func TestE2E_OrdersTryAgainOfAStalledStep(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "tryagain").AccessToken
 	events := startOrderEventStack(t, f.Pool)
@@ -818,6 +828,7 @@ func TestE2E_OrdersTryAgainOfAStalledStep(t *testing.T) {
 // order takes the cancel once (the same step twice in the outbox applies once) and the retry then has nothing pending
 // (409 not_pending). A receipt that was not cancelled and one that is not there have nothing to try again.
 func TestE2E_OrdersTryAgainOfAReceiptCancel(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "rctcanretry").AccessToken
 	events := startOrderEventStack(t, f.Pool)
@@ -859,6 +870,7 @@ func TestE2E_OrdersTryAgainOfAReceiptCancel(t *testing.T) {
 // it and the receipt's history still shows the failed step and who dismissed it and why. The same command id again is the
 // first answer replayed and writes nothing; another id finds nothing left to dismiss (409 not_pending).
 func TestE2E_OrdersDismissesAFailedOrderStep(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil) // the public chain: the command id is replayed there
 	tok := f.registerAndLogin(t, "rctdismiss").AccessToken
 	events := startOrderEventStack(t, f.Pool)
@@ -927,6 +939,7 @@ func TestE2E_OrdersDismissesAFailedOrderStep(t *testing.T) {
 // the status / method / date filters, a text search over the number and the reference, a cursor that keeps its sort, and
 // the refusals (a sort the list does not have, a cursor of another sort, a status it has not, a text too short).
 func TestE2E_OrdersReceiptsListSortFilterSearchAndCursor(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "rctlist").AccessToken
 	lead := f.leadFor(t, tok)
@@ -1001,6 +1014,7 @@ func TestE2E_OrdersReceiptsListSortFilterSearchAndCursor(t *testing.T) {
 // received_at; one after the business day is 422 paid_on date_in_future; one before the money came in is 422 paid_on
 // before_money; paid_on beside received_at, and a day that is no date, are refused.
 func TestE2E_OrdersRefundNamesTheDayItWasPaid(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startFulfilmentStack(t, f.Pool)
 	tok := f.registerAndLogin(t, "refundday").AccessToken
@@ -1050,6 +1064,7 @@ func TestE2E_OrdersRefundNamesTheDayItWasPaid(t *testing.T) {
 // not run reads stalled once it waited past the saga's stall time; the retry asks again and the order then reads not stalled
 // (so the person sees the retry did something), until it has waited that long again.
 func TestE2E_OrdersTryAgainOfACancellationRestartsItsStallClock(t *testing.T) {
+	t.Parallel()
 	var skew atomic.Int64
 	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
 	tok := f.registerAndLogin(t, "cancelclock").AccessToken
@@ -1091,6 +1106,7 @@ func TestE2E_OrdersTryAgainOfACancellationRestartsItsStallClock(t *testing.T) {
 // and answers 200 (never not_pending), and the read then says it is waiting afresh. The stock release waits because this
 // stack leaves out Inventory's answer ([inventorysubscribers.HandlerReleaseOnOrderReopened]).
 func TestE2E_OrdersEveryStalledStateHasATryAgain(t *testing.T) {
+	t.Parallel()
 	var skew atomic.Int64
 	f := newE2EFixtureClocks(t, time.Now, func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }, false, 0, 0, nil)
 	tok := f.registerAndLogin(t, "everystall").AccessToken

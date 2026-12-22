@@ -22,6 +22,7 @@ import (
 // An operator holding only the route's permission (no platform.tenants.view)
 // gets the same answer with the matching header as without it.
 func TestE2E_PathTenantRoutes_MatchingHeaderEqualsNoHeader(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	v := f.registerAndLogin(t, "pathhdr")
@@ -45,6 +46,7 @@ func TestE2E_PathTenantRoutes_MatchingHeaderEqualsNoHeader(t *testing.T) {
 
 // A header naming a different tenant than the URL stays a 400 conflict.
 func TestE2E_PathTenantRoutes_ConflictingHeaderIs400(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	a := f.registerAndLogin(t, "pathcfa")
@@ -68,6 +70,7 @@ func TestE2E_PathTenantRoutes_ConflictingHeaderIs400(t *testing.T) {
 // gate's 403 for an existing, an unknown and a suspended tenant alike, with the
 // matching header and without it.
 func TestE2E_PathTenantRoutes_ZeroPermissionAnswerIsUniform(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	existing := f.registerAndLogin(t, "pathuni1")

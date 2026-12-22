@@ -27,6 +27,7 @@ import (
 // a scope of 200, of 201 and of all 300 customers, each
 // paged to its end in every sort, equal to the scope's receipts sorted here.
 func TestReceiptList_AWideScopeReadsWhatTheWalkPerCustomerReads(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

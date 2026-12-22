@@ -52,6 +52,7 @@ func canonicalJSON(t *testing.T, raw []byte) string {
 }
 
 func TestE2E_TenantMutations_AnswerTheUpdatedTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tn := f.registerAndLogin(t, "tenantdto")
 	op := f.mintPlatformTokenWith(t, nil, true)
@@ -80,6 +81,7 @@ func TestE2E_TenantMutations_AnswerTheUpdatedTenant(t *testing.T) {
 }
 
 func TestE2E_PersonMutations_AnswerTheUpdatedPerson(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tn := f.registerAndLogin(t, "persondto")
 	op := f.mintPlatformTokenWith(t, nil, true)
@@ -97,6 +99,7 @@ func TestE2E_PersonMutations_AnswerTheUpdatedPerson(t *testing.T) {
 }
 
 func TestE2E_PermissionRequestDecisions_AnswerTheRequest(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "prdto")
 	exec := f.createMember(t, owner, "prexec")

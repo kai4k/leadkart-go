@@ -70,6 +70,7 @@ func sendCustomers(t *testing.T, f e2eFixture, token string, req bulkimport.Land
 }
 
 func TestE2E_CustomersBulk_DryRunThenCommitThenRerun(t *testing.T) {
+	t.Parallel()
 	f, owner := newCustomersWorld(t)
 	runImportLog(t, f)
 	token := owner.AccessToken

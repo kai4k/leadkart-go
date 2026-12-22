@@ -33,6 +33,7 @@ import (
 )
 
 func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(sharedPG.Pool(t))
 	repo := adapters.NewShareLinkRepository(tx)
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
@@ -75,6 +76,7 @@ func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 }
 
 func TestShareLinks_ReadsUseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	const seed, renditions, table = "shl", "documents.renditions", "documents.share_links"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

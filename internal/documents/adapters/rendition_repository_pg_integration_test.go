@@ -32,6 +32,7 @@ import (
 )
 
 func TestRenditionRepository_RoundTripAndFirstWins(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool(t)))
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
 	key := rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 3, Variant: rendition.VariantShare, ParamsKey: "a..b"}
@@ -100,6 +101,7 @@ func (s *sharedObjects) Get(_ context.Context, key string) (io.ReadCloser, int64
 }
 
 func TestRender_TwoRacersShareOneRendition(t *testing.T) {
+	t.Parallel()
 	arrived := &sync.WaitGroup{}
 	arrived.Add(2)
 	world := raceWorld{arrived: arrived}

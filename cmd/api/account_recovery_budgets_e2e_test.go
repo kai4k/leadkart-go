@@ -20,6 +20,7 @@ import (
 // swapped in) cmd/api's wiring of a route fails its subtest: the handlers cannot be built
 // without a budget, and this proves the one built is the one config sizes.
 func TestE2E_AccountRecovery_EveryBudgetedRouteAnswers429WithRetryAfter(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := newRecoveryWorld(t, f, "acrbudgets")
 	defaults := config.Defaults().RateLimit

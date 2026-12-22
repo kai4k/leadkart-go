@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool internal conn
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool internal conn
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres planner and statements; no time-dependent logic.
@@ -42,8 +42,6 @@ func trustRowCount(t *testing.T, m membership.ID) int {
 
 // A trust is read back at the password epoch it was written at, a login the browser is not trusted on is
 // absent, a renewal moves the epoch, and a login with no row is skipped.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no Isolate.
 func TestDeviceTrust_RoundTripsTheEpochAndRenews(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -74,8 +72,6 @@ func TestDeviceTrust_RoundTripsTheEpochAndRenews(t *testing.T) {
 
 // A right password deletes the browser's counter row: a counter is not a record, and a deleted row leaves
 // no zero row for the purge to sort.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no Isolate.
 func TestDeviceCounts_ARightPasswordDeletesTheRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -95,6 +91,7 @@ func TestDeviceCounts_ARightPasswordDeletesTheRow(t *testing.T) {
 //
 // arch-test:serial — counts the purge's own deletions; runs alone so no other test's rows are in it.
 func TestDeviceTrust_PurgeKeepsTheRenewedAndIsBounded(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	devices := adapters.NewDeviceCountRepository(pool, pg.NewTransactor(pool))
 	_, m := seedLogin(t, "trust-purge-"+ids.NewV7().String()[24:]+"@example.test")
@@ -127,6 +124,7 @@ func TestDeviceTrust_PurgeKeepsTheRenewedAndIsBounded(t *testing.T) {
 // Serial on purpose: the gate bulk-loads rows and runs ANALYZE as the owner; the planner statistics are
 // shared by every test (see keyset_explain_integration_test.go).
 func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -187,8 +185,6 @@ func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
 // The read ignores a trust last renewed more than 180 days ago, whether or not the purge job has run (F7
 // re-review N6): the token's own life is renewed by any login's sign-in, so a login whose trust was last
 // renewed long ago must not count while the worker is down.
-//
-// arch-test:parallel-safe — shared pgtest container; fresh login and digests; no Isolate.
 func TestDeviceTrust_TheReadIgnoresATrustOlderThanTheTokensLife(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)

@@ -22,6 +22,7 @@ import (
 // edited, re-levelled, emptied or deleted by it (403 insufficient_rank, before role_in_use), and nothing
 // changes.
 func TestAttack_PlatformActors_ImpersonationActsOnEveryHolder(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f, own := w.f, w.owner.AccessToken
 	p := permission.IdentityPermissions
@@ -52,6 +53,7 @@ func TestAttack_PlatformActors_ImpersonationActsOnEveryHolder(t *testing.T) {
 // The level ladder for an impersonation session (Admin-equivalent, rank 10): it cannot create or re-level a
 // role to its own level or above, and a level outside [1, 99] is role_invalid.
 func TestAttack_PlatformActors_ImpersonationLevelLadder(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	session := w.impersonationToken(t)
 	shell := "/api/v1/roles/" + w.roles[shellRoleName]
@@ -73,6 +75,7 @@ func TestAttack_PlatformActors_ImpersonationLevelLadder(t *testing.T) {
 // custom role, nor delete or restore a role that carries it: tenant.admin is conferred and removed only with
 // platform.tenants.ownership.
 func TestE2E_PlatformOperator_WithoutOwnership_CannotTouchTenantAdminOnARole(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "opnoown")
 	p := permission.IdentityPermissions
@@ -117,6 +120,7 @@ func TestE2E_PlatformOperator_WithoutOwnership_CannotTouchTenantAdminOnARole(t *
 // platform.roles.manage) creates, edits and deletes a role inside the platform tenant, as before the
 // ruling; a company owner still cannot (G2l S1).
 func TestE2E_PlatformTenantOwner_ManagesLeadKartRoles(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	platform := f.registerPlatformTenant(t)
 	company := f.registerAndLogin(t, "acmeown")

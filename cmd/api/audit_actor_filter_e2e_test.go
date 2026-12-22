@@ -25,6 +25,7 @@ import (
 )
 
 func TestE2E_Audit_TenantFeedFiltersByActorAndTime(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "auditactor")
 	exec := f.createMember(t, owner, "auditactor-x")

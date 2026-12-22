@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; a handful of short tenant txs.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; a handful of short tenant txs.
 
 package adapters_test
 
@@ -56,6 +56,7 @@ func invoicedOrderIn(t *testing.T, repo *adapters.OrderRepository, tid tenant.ID
 
 // SQL-contract: the JSONB items round-trip, the row-locked UpdateByID, and the (tenant, id) primary key scoping a read to its company.
 func TestDispatchRequestRepository_RoundTripAndUpdate(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewDispatchRequestRepository(pool, pg.NewTransactor(pool))
 	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
@@ -86,6 +87,7 @@ func TestDispatchRequestRepository_RoundTripAndUpdate(t *testing.T) {
 
 // SQL-contract: the (tenant_id, id) primary key refuses a second row for an attempt (23505 mapped to ErrAlreadyExists).
 func TestDispatchRequestRepository_AddTwiceConflicts(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewDispatchRequestRepository(pool, pg.NewTransactor(pool))
 	tid, actor := tenant.ID(uuid.NewString()), membership.ID(uuid.NewString())
@@ -114,6 +116,7 @@ func (failingEnqueuer) EnqueueInTx(context.Context, ...integrationevents.Event) 
 // order update leaves neither the row nor the state.
 // SQL-contract: the order update, the ledger insert and the outbox rows share one transaction; the state CHECK admits dispatching.
 func TestDispatchRequest_StartIsAtomicWithTheOrder(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	orders, requests := adapters.NewOrderRepository(pool, tx), adapters.NewDispatchRequestRepository(pool, tx)
@@ -155,6 +158,7 @@ func TestDispatchRequest_StartIsAtomicWithTheOrder(t *testing.T) {
 
 // SQL-contract: the refused row passes the decision CHECK (reason set, decided_at set), the order goes back to invoiced through the state CHECK, and a second delivery is answered from the row.
 func TestDispatchRequest_ReverseAgainstPostgres(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	orders, requests := adapters.NewOrderRepository(pool, tx), adapters.NewDispatchRequestRepository(pool, tx)

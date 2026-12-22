@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short statements.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short statements.
 // arch-test:sql-contract — the Home reads of inventory (home_facts.sql), run on real Postgres under RLS.
-// arch-test:parallel-safe — every test mints a FRESH tenant and the tables are RLS-scoped; the plan
-//   gate is serial (it changes the shared statistics) and so runs before the parallel ones.
 // arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
 
@@ -136,8 +134,7 @@ func TestHomeFacts_StockAlerts_CountPerKind_AndNameTheFirstFew(t *testing.T) {
 // and 6,000, so a company-led index looks as cheap as a key (with a tail of 200 three-product companies
 // a product probe that also fixed the company still held its key; with this one it walked
 // idx_products_tenant_created_keyset). The companies are md5('io' || 0..5020), the company the gate
-// reads is md5('io0'); the rows, their pages and their statistics go back with the test (seedOwner, one
-// give-back). It returns the company and five of its products, the names a Home row asks for.
+// reads is md5('io0'); the rows, their pages and their statistics go with the test's clone database. It returns the company and five of its products, the names a Home row asks for.
 func seedRealisticStock(t *testing.T) (string, []string) {
 	t.Helper()
 	ctx := t.Context()
@@ -184,6 +181,7 @@ func seedRealisticStock(t *testing.T) (string, []string) {
 // is read with the company fixed (never a walk of every company's rows with the company as a filter),
 // and a Sort appears only where the statement needs one.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tid, products := seedRealisticStock(t)
 

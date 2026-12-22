@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — recording a receipt and applying credit on real Postgres under the customer's money lock:
 // the receipt, its number, the applications and the receivables they move commit or roll back together, and two
 // writers of one customer's credit queue.
@@ -64,6 +64,7 @@ func toInvoice(inv *invoice.Invoice, amount int64) creditapplication.Line {
 // number, a duplicate reference (the company's unique index), rolls the whole write back, its number included (F22):
 // nothing of it lands, and the next receipt is RCT-0002.
 func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -109,6 +110,7 @@ func TestRecordReceipt_AppliesAtEntryOnRealBooks(t *testing.T) {
 // An invoice paid in full by cheque, then given a credit note, owes less than nothing: its credit is a source. Applied
 // to the customer's other invoice, the source's receivable has it applied out and owes 0; the target's applied in.
 func TestApplyCredit_OverpaidInvoiceIsASource(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, paid := b.invoicedAndOpen(lead)
@@ -139,6 +141,7 @@ func TestApplyCredit_OverpaidInvoiceIsASource(t *testing.T) {
 // money lock behind the first, then reads the receipt as the first left it and is refused exceeds_credit. Nothing of
 // the refused write lands.
 func TestApplyCredit_ConcurrentWritersOfOneReceiptQueue(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv1 := b.invoicedAndOpen(lead)
@@ -173,6 +176,7 @@ func TestApplyCredit_ConcurrentWritersOfOneReceiptQueue(t *testing.T) {
 // An invoice issued whose receivable has not opened yet (its money step not run) is refused receivable_opening, never
 // "not found": as a target on its line, and as a source. Once its receivable opens, the same apply goes through.
 func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, issued := b.invoiced(lead)
@@ -203,6 +207,7 @@ func TestApplyCredit_AnInvoiceStillOpeningOnRealBooks(t *testing.T) {
 // unlocked read of the documents' customers and the read under the money lock take the offset from it, and neither
 // reads the policy again.
 func TestApplyCredit_ReadsThePolicyOncePerWrite(t *testing.T) {
+	t.Parallel()
 	b, counter := tracedMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -229,8 +234,9 @@ func TestApplyCredit_ReadsThePolicyOncePerWrite(t *testing.T) {
 // exceeds_outstanding and lands nothing; asking what is left settles the invoice to 0. Nothing but the lock keeps an
 // invoice from being over-applied (its outstanding may go below zero by design).
 func TestApplyCredit_ConcurrentWritersOfOneTargetQueue(t *testing.T) {
+	t.Parallel()
 	for name, second := range map[string]int64{"more than is left": 50_000, "what is left": 0} {
-		// arch-test:serial — each pair holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — each pair holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()

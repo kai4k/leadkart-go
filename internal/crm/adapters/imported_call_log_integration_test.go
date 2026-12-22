@@ -24,6 +24,7 @@ import (
 // Imported calls land in one statement under their source keys, read back with who and when; a key taken
 // again is ErrSourceKeyTaken and writes nothing; ListIDsBySourceKeys names what a key holds.
 func TestCallLogRepository_ImportedCallsKeepTheirKeyAndRefuseARepeat(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	leads, calls := adapters.NewCrmLeadRepository(pool, tx), adapters.NewCallLogRepository(pool, tx)

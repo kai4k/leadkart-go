@@ -60,6 +60,7 @@ func (f e2eFixture) seedPricedProduct(t *testing.T, tenantID string, mrp, listRa
 // invoice (gapless number) → invoice read → payments list, asserting status
 // codes, wire shapes, and the money math at each hop.
 func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
+	t.Parallel()
 	// The invoice number prints the financial year of the business day, so the test runs on a fixed
 	// business clock, never the wall clock: 31 March 2025, 19:00 UTC is already 1 April in India, the
 	// first day of financial year 2025-26.
@@ -217,6 +218,7 @@ func TestE2E_Orders_QuoteToInvoiceLifecycle(t *testing.T) {
 // Cancel while the order is `dispatching` (409 order_dispatch_in_progress) needs the dispatch saga running, so
 // it is proven in TestE2E_DispatchSaga_CancelWhileDispatchingIsRefused (dispatch_saga_e2e_test.go).
 func TestE2E_Orders_CancelAndGuards(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "orderscancel")
 	tok := owner.AccessToken

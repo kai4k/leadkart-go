@@ -22,6 +22,7 @@ import (
 )
 
 func TestFileRepository_RoundTripsPerCompany(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewFileRepository(pg.NewTransactor(sharedPG.Pool(t)))
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
 	for _, author := range []file.Author{

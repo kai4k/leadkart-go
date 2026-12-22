@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_PlatformManagedNames_NeverOnACompany_AlwaysRemovable(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "managednames")
 	own := owner.AccessToken

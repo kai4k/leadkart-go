@@ -17,6 +17,7 @@ import (
 // order. The reader moved here from common/refdata (conformance L0 fix round 1): Inventory is its one
 // consumer. The rows asserted are the BRD Appendix C.5 seed of migration 20260605000002.
 func TestProductCategoryReader_ListsTheReferenceTableInCategoryOrder(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 

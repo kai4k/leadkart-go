@@ -21,6 +21,7 @@ import (
 )
 
 func TestE2E_RemovedErasureRoutes_AreGone(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	v := f.registerAndLogin(t, "gone")
 	su := f.mintPlatformTokenWith(t, nil, true)
@@ -47,6 +48,7 @@ func TestE2E_RemovedErasureRoutes_AreGone(t *testing.T) {
 }
 
 func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "lifeonly")
 	m := f.createMember(t, owner, "lifemember")

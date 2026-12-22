@@ -39,6 +39,7 @@ func (o tokenOrder) receiptRequest(t *testing.T, amount int64) ordersports.Recor
 }
 
 func TestE2E_CreditSale_QuoteToInvoiceWithoutAToken(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "creditsale")
 	tok := owner.AccessToken
@@ -84,6 +85,7 @@ func TestE2E_CreditSale_QuoteToInvoiceWithoutAToken(t *testing.T) {
 }
 
 func TestE2E_CreditSale_PercentAdvanceFlow(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o := newTokenOrder(t, f, "percent-advance")
 	startOrderEventStack(t, f.Pool)
@@ -111,6 +113,7 @@ func TestE2E_CreditSale_PercentAdvanceFlow(t *testing.T) {
 }
 
 func TestE2E_CreditSale_OverrideWaivesTheAdvance(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o := newTokenOrder(t, f, "waived-advance")
 	due := percentAdvance(t, o)
@@ -124,6 +127,7 @@ func TestE2E_CreditSale_OverrideWaivesTheAdvance(t *testing.T) {
 }
 
 func TestE2E_CreditSale_WritesReplayOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil) // the public chain: it holds the X-Command-Id replay
 	o := newTokenOrder(t, f, "credit-replay")
 	startOrderEventStack(t, f.Pool)

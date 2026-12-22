@@ -24,6 +24,7 @@ import (
 // The workbook importer reads a batch's maker by supplier id (a landed manufacturer key) or by its
 // exact name, case and outer spaces ignored, only within the company.
 func TestSupplierFacts_ByIDAndByExactName(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
@@ -56,6 +57,7 @@ func TestSupplierFacts_ByIDAndByExactName(t *testing.T) {
 // A supplier an import landed is read by its source key, only within the company: RLS keeps another
 // company's supplier of the same key out of the answer.
 func TestSupplierFactsReader_ByKeyUnderRLS(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)

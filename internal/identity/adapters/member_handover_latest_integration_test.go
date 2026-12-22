@@ -34,6 +34,7 @@ import (
 // A page of members: the latest handover of each that has one (the newest of two), its results
 // attached, nothing for a member who never left, nothing from another company.
 func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tx := pg.NewTransactor(pool)
 	persons, members := adapters.NewPersonRepository(pool, tx), adapters.NewMembershipRepository(pool, tx)
@@ -98,6 +99,7 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 // The page's handover reads are served by their indexes under a custom AND a generic plan, in a table
 // of 30,000 handovers over 20 companies: never a scan of either table.
 func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

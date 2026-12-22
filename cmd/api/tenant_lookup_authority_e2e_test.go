@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_TenantLookup_CrossTenantNeedsOperatorAuthority(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "lookupb")
 	p := permission.IdentityPermissions
@@ -44,6 +45,7 @@ func TestE2E_TenantLookup_CrossTenantNeedsOperatorAuthority(t *testing.T) {
 // TenantDto of their own tenant through the slug lookup (authentication-only);
 // tenants/{id} already refused them. Now both agree.
 func TestE2E_TenantLookup_ZeroPermissionMemberRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "lookupown")
 	_, memberTok := f.createMemberAndLogin(t, owner, "lookupmember")
@@ -59,6 +61,7 @@ func TestE2E_TenantLookup_ZeroPermissionMemberRefused(t *testing.T) {
 // A tenant admin sees its own tenant and nothing else, with the enumeration-safe
 // answer (an empty list) for any other slug.
 func TestE2E_TenantLookup_TenantAdminSeesOnlyOwnTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "lookupa")
 	b := f.registerAndLogin(t, "lookupb2")

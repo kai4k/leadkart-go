@@ -20,6 +20,7 @@ const alertEmissionTiersMigration = 20261124000002
 // TestMigration_AlertEmissionTiersDownWorksOnData: one batch can raise two tiers on one
 // date; Down must still restore the old (tenant, kind, subject, date) key (review S10).
 func TestMigration_AlertEmissionTiersDownWorksOnData(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

@@ -23,6 +23,7 @@ import (
 // lift a platform staff member's managed revoke. Without the middleware in newServer the platform
 // tenant would be treated as a company and the lift would succeed (204).
 func TestPlatformTenantWiring_ResolverIdReachesTheActorOverHTTP(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	resolve := ports.NewPlatformTenantResolver(slog.New(slog.NewTextHandler(io.Discard, nil)), f.app)
 	if got := resolve(t.Context()); got != "" {

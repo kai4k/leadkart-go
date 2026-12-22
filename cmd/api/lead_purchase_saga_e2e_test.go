@@ -186,6 +186,7 @@ func createdID(t *testing.T, r httpResp) string {
 }
 
 func TestE2E_Marketplace_BuyFreeEndToEnd(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -214,6 +215,7 @@ func TestE2E_Marketplace_BuyFreeEndToEnd(t *testing.T) {
 }
 
 func TestE2E_Marketplace_ExhaustedAllowanceRefusesTheNextPurchase(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -233,6 +235,7 @@ func TestE2E_Marketplace_ExhaustedAllowanceRefusesTheNextPurchase(t *testing.T) 
 }
 
 func TestE2E_Marketplace_EarlyRefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -253,6 +256,7 @@ func TestE2E_Marketplace_EarlyRefusalWritesNothing(t *testing.T) {
 }
 
 func TestE2E_Marketplace_PaidModeUnavailable(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	lead := f.verifiedLead(t, op, "Paid Pharmacy")
@@ -266,6 +270,7 @@ func TestE2E_Marketplace_PaidModeUnavailable(t *testing.T) {
 }
 
 func TestE2E_Marketplace_UnlistedIs404SoldOutIs409(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -300,6 +305,7 @@ func TestE2E_Marketplace_UnlistedIs404SoldOutIs409(t *testing.T) {
 }
 
 func TestE2E_Marketplace_GetPurchaseOnlyTheBuyerWithoutRead(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -322,6 +328,7 @@ func TestE2E_Marketplace_GetPurchaseOnlyTheBuyerWithoutRead(t *testing.T) {
 }
 
 func TestE2E_Marketplace_PurchaseReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -346,6 +353,7 @@ func TestE2E_Marketplace_PurchaseReplayWritesOnce(t *testing.T) {
 // "Try again" re-sends a pending purchase's request by its id (ADR 0086 section 5). Both requests reach the account,
 // which answers the purchase once: one use of the allowance, one confirmed purchase.
 func TestE2E_Marketplace_TryAgainChargesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	lead := f.verifiedLead(t, op, "Retry Pharmacy")
@@ -400,6 +408,7 @@ const (
 
 // C1, loss 1: the request never reached the account. Try again sends it; the purchase confirms, charged once.
 func TestE2E_Marketplace_LostRequestHealsByTryAgain(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseSteps(t, f.Pool, stepConfirm, stepFail) // nobody answers requests
 	op := f.mintPlatformOperatorToken(t)
@@ -421,6 +430,7 @@ func TestE2E_Marketplace_LostRequestHealsByTryAgain(t *testing.T) {
 // C1, loss 2: the account charged, but its answer never reached the lead. Try again makes the account repeat the recorded
 // answer: the lead confirms, and the company is charged once.
 func TestE2E_Marketplace_LostChargeAnswerHealsByTryAgain(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseSteps(t, f.Pool, stepCharge, stepFail) // nobody applies a charge
 	op := f.mintPlatformOperatorToken(t)
@@ -444,6 +454,7 @@ func TestE2E_Marketplace_LostChargeAnswerHealsByTryAgain(t *testing.T) {
 // charges the first and declines the second; the decline's answer is lost. Try again repeats it: the second purchase fails,
 // the slot is released, and nothing more is charged, even after staff raise the allowance.
 func TestE2E_Marketplace_LostDeclineAnswerHealsByTryAgain(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	first := f.verifiedLead(t, op, "Decline One Pharmacy")
@@ -498,6 +509,7 @@ func TestE2E_Marketplace_LostDeclineAnswerHealsByTryAgain(t *testing.T) {
 // A charge whose answer cannot be queued rolls back with it: no ledger entry and no allowance used stay behind, so Try
 // again charges it afresh (the ledger is unique on the purchase and would otherwise hide the lost answer).
 func TestE2E_Marketplace_AnAnswerThatCannotBeQueuedLeavesNoEntry(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	b := f.buyerWithAllowance(t, "rollbackbuyer", 3)
 	tx := pg.NewTransactor(f.Pool)
@@ -531,6 +543,7 @@ func (failingOutbox) EnqueueInTx(context.Context, ...integrationevents.Event) er
 // An operator scoped into a company by X-Tenant-Id reads that company's purchase, as it reads its wallet: the read uses
 // the effective tenant, not the operator's own.
 func TestE2E_Marketplace_AnOperatorScopedByHeaderReadsThePurchase(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -550,6 +563,7 @@ func TestE2E_Marketplace_AnOperatorScopedByHeaderReadsThePurchase(t *testing.T) 
 // A Try again on a confirmed purchase publishes the lead to the buyer's CRM again while the CRM link is not recorded; the CRM
 // ingests by purchase id, so the buyer still has one CRM lead for it, and the allowance is not spent again.
 func TestE2E_Marketplace_TryAgainOnAConfirmedPurchaseLeavesOneCRMLead(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)

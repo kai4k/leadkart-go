@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_EveryList_RefusesAPageSizeThatIsNotAPositiveInteger(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "pagesize")
 	auditor := mintOperatorJWTExact(t, f, "0190a000-0000-7000-8000-0000000000e1",

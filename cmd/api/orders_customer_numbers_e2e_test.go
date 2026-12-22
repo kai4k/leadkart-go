@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_OrdersCustomerNamesNumbersAndSearch(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "ordernames")
 	tok := owner.AccessToken
@@ -121,6 +122,7 @@ func TestE2E_OrdersCustomerNamesNumbersAndSearch(t *testing.T) {
 // Two "Sharma" customers: one is the Sales Executive's, one a colleague's. The executive searching
 // "sharma" finds their own customer's quotation only; the owner (whole company) finds both.
 func TestE2E_CustomerSearch_StaysInsideTheCallersScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "searchscope")
 	exec := f.createMember(t, owner, "exec")

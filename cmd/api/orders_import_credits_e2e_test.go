@@ -54,6 +54,7 @@ func oneCustomerImport(t *testing.T, w *openingReceivablesWorld) uuid.UUID {
 // 400, named by the documents' numbers and the customer's name; an unknown import is 404 import_not_found and an id
 // that is no UUID 400 invalid_id; nothing is written (the receivables stand).
 func TestE2E_OrdersImportCreditPreview(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "impreview")
 	tok := w.owner.AccessToken
 	importID := oneCustomerImport(t, w)
@@ -125,6 +126,7 @@ func (w *openingReceivablesWorld) applications(t *testing.T) int {
 // older bill owes nothing, the newer 400; the answer counts what was written. The same fingerprint confirmed again under
 // another command id applies nothing (409 nothing_to_apply), and a malformed fingerprint is a 422 on the field.
 func TestE2E_OrdersImportCredits_PreviewThenCommit(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "imcommit")
 	tok := w.owner.AccessToken
 	importID := oneCustomerImport(t, w)
@@ -165,6 +167,7 @@ func TestE2E_OrdersImportCredits_PreviewThenCommit(t *testing.T) {
 
 // A confirm replayed under its X-Command-Id answers the stored 200 and writes once.
 func TestE2E_OrdersImportCredits_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "imreplay")
 	tok := w.owner.AccessToken
 	importID := oneCustomerImport(t, w)
@@ -186,6 +189,7 @@ func TestE2E_OrdersImportCredits_ReplayWritesOnce(t *testing.T) {
 // A receipt recorded against one of the import's bills after the preview moves the customer: the confirm skips and lists
 // it as changed, writes nothing, and a fresh preview proposes it afresh.
 func TestE2E_OrdersImportCredits_AMovedCustomerIsSkippedThenProposedAfresh(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "immoved")
 	tok := w.owner.AccessToken
 	importID := oneCustomerImport(t, w)
@@ -213,6 +217,7 @@ func TestE2E_OrdersImportCredits_AMovedCustomerIsSkippedThenProposedAfresh(t *te
 
 // LeadKart staff confirm inside an impersonation session: the applications are the operator's, with no member.
 func TestE2E_OrdersImportCredits_OperatorAuthor(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "imoper")
 	importID := oneCustomerImport(t, w)
 	p := permission.IdentityPermissions
@@ -236,6 +241,7 @@ func TestE2E_OrdersImportCredits_OperatorAuthor(t *testing.T) {
 // other waits on the lock (never a deadlock or a 5xx), the confirm either applies the customer or skips it as changed,
 // and no bill owes below zero and the credit is never overdrawn.
 func TestE2E_OrdersImportCredits_ARacingReceiptNeverOverdrawsTheCredit(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "imrace")
 	tok := w.owner.AccessToken
 	importID := oneCustomerImport(t, w)
@@ -308,6 +314,7 @@ func (w *openingReceivablesWorld) addCustomer(t *testing.T, key, assignee string
 // M6: the caller's lead scope over HTTP. A sales member who sees only their own customers is proposed only those, and
 // confirming the owner's fingerprint (which covers every customer) applies only theirs, listing nobody else.
 func TestE2E_OrdersImportCredits_LeadScopeOverHTTP(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "imscope")
 	owner := w.owner
 	p := permission.IdentityPermissions.Orders
@@ -387,6 +394,7 @@ func (w *openingReceivablesWorld) seedBig(t *testing.T, conn *pgx.Conn, importID
 // A big import is confirmed in as many answers as its time budget needs, each applying exactly what the person saw:
 // following next_fingerprint until nothing remains applies every customer once. The durations are logged.
 func TestE2E_OrdersImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
+	t.Parallel()
 	const customers = 612
 	w := newOpeningReceivablesWorld(t, "imbig")
 	tok := w.owner.AccessToken
@@ -422,6 +430,7 @@ func TestE2E_OrdersImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
 
 // I3 on a real database: one credit of 101.00 against 101 bills of 1.00 is applied, as two batches, never skipped.
 func TestE2E_OrdersImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "im101")
 	tok := w.owner.AccessToken
 	importID := uuid.New()
@@ -448,6 +457,7 @@ func TestE2E_OrdersImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T) {
 // first batch remains (no application, no moved balance, no event), the customer is listed failed, and once the fault is
 // gone the same fingerprint applies the customer in full.
 func TestE2E_OrdersImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivablesWorld(t, "im2nd")
 	tok := w.owner.AccessToken
 	importID := uuid.New()

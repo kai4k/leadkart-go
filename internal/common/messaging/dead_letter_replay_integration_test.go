@@ -140,6 +140,7 @@ var fastRetry = messaging.RetryConfig{MaxRetries: 5, InitialInterval: 10 * time.
 // another company's event waited minutes in production. A timed-out event now gets one
 // more attempt and is dead-lettered: the lane is held for two attempts per stuck event.
 func TestRouter_ThreeStuckEventsDoNotHoldTheLaneForTheirWholeRetryBudget(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const timeout = 300 * time.Millisecond
 	var stuckAttempts atomic.Int32
@@ -180,6 +181,7 @@ func TestRouter_ThreeStuckEventsDoNotHoldTheLaneForTheirWholeRetryBudget(t *test
 // replay delivers it, the handler succeeds once, the inbox holds one row, the dead letter
 // is kept, and nothing is replayed twice.
 func TestDeadLetterReplay_ATimedOutEventIsDeliveredOnceTheBlockClears(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const handler = "test.replay.once.Handler"
 	var blocked atomic.Bool
@@ -240,6 +242,7 @@ func TestDeadLetterReplay_ATimedOutEventIsDeliveredOnceTheBlockClears(t *testing
 // The person and the act claim a message was produced under survive its dead letter and its replay: the
 // handler of the replayed event sees them (design X4E §7; a saga step that timed out resumes as the same person).
 func TestDeadLetterReplay_KeepsTheActorOfTheProducer(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const handler = "test.replay.actor.Handler"
 	var blocked atomic.Bool
@@ -294,6 +297,7 @@ func TestDeadLetterReplay_KeepsTheActorOfTheProducer(t *testing.T) {
 // A message that times out every time is replayed a bounded number of times, then left
 // in common.dead_letter for a person; every dead letter and every replay stays.
 func TestDeadLetterReplay_IsBounded(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const handler = "test.replay.bounded.Handler"
 	var attempts atomic.Int32
@@ -331,6 +335,7 @@ func TestDeadLetterReplay_IsBounded(t *testing.T) {
 // the handler that timed out: another handler on the same topic that dead-lettered for its
 // own reason is not run again.
 func TestDeadLetterReplay_OnlyATimeoutIsReplayedAndOnlyForItsHandler(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const stuck, poisoned = "test.replay.target.Stuck", "test.replay.target.Poisoned"
 	var mu sync.Mutex
@@ -383,6 +388,7 @@ func TestDeadLetterReplay_OnlyATimeoutIsReplayedAndOnlyForItsHandler(t *testing.
 // delivered again automatically, however it dead-lettered: applying a stale event to an
 // order that has moved on corrupts stock. Its dead letter stays for a person.
 func TestDeadLetterReplay_AHandlerThatIsNotMarkedReplaySafeIsNeverReplayed(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const handler = "test.replay.optin.Handler"
 	var runs atomic.Int32
@@ -423,6 +429,7 @@ func TestDeadLetterReplay_AHandlerThatIsNotMarkedReplaySafeIsNeverReplayed(t *te
 // are what stop the later runs; without them an event reaches the outbox twice. Many dead
 // letters make the runs walk the same list at once, so they collide.
 func TestDeadLetterReplay_ConcurrentRunsReplayEachDeadLetterOnce(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const handler = "test.replay.concurrent.Handler"
 	const letters, runs = 40, 12
@@ -484,6 +491,7 @@ func TestDeadLetterReplay_ConcurrentRunsReplayEachDeadLetterOnce(t *testing.T) {
 // fixed) is never replayed by the job; ReplayNow (the runbook's replay-dead-letter) delivers it, once, through the
 // inbox, with the dead letter kept; another handler's dead letter is refused. Not run without Docker.
 func TestDeadLetterReplay_ReplayNowDeliversAReplaySafeHandlersNonTimeoutDeadLetter(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	const handler = "test.replay.now.Handler"
 	var broken atomic.Bool

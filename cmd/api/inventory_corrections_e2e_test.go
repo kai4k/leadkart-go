@@ -37,6 +37,7 @@ func e2eBatch(t *testing.T, f e2eFixture, tok, batchID string) map[string]any {
 }
 
 func TestE2E_BatchCorrection_BeforeAndAfterUse(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "batchcorr").AccessToken
 	p := invCreateProduct(t, f, tok, "CORR-1", nil)
@@ -81,6 +82,7 @@ func TestE2E_BatchCorrection_BeforeAndAfterUse(t *testing.T) {
 }
 
 func TestE2E_BatchCorrection_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t) // behind the public chain: the replays need the idempotency inbox
 	admin := f.registerAndLogin(t, "batchreplay")
 	tok := admin.AccessToken
@@ -96,6 +98,7 @@ func TestE2E_BatchCorrection_ReplayWritesOnce(t *testing.T) {
 }
 
 func TestE2E_ProductCorrection_AndOwnBrand(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t) // behind the public chain: the replay needs the idempotency inbox
 	admin := f.registerAndLogin(t, "productcorr")
 	tok := admin.AccessToken

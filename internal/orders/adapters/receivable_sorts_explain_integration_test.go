@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:sql-contract — the Due list's sorts and filters on real Postgres under RLS.
 // arch-test:raw-sql-reason — seeds receivables as the schema owner (FK triggers off: the list's order, not the
 // invoice graph, is under test) and spreads the plan gate's amounts and issue dates.
@@ -29,6 +29,7 @@ import (
 // Every offered sort of the Due list pages in one order over invoices and opening receivables alike (the stored
 // outstanding, not the billed amount), and each filter returns exactly its rows.
 func TestReceivableSorts_OrderAndPagesAgree(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	store := adapters.NewReceivableStore(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(uuid.NewString())
@@ -117,6 +118,7 @@ func TestReceivableSorts_OrderAndPagesAgree(t *testing.T) {
 // whole and by due range, never sorting; one customer and a rep's scope read the customer index and sort what it
 // returns. That the default sort still walks the open-due index is TestReceivablesList_UsesTheOpenDueIndex.
 func TestReceivableSorts_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	owner, tid, today, customers := seedReceivableBook(t)
 	// amounts and issue dates that differ, as a real book's do (the seed gives every open bill one amount and instant)
 	_, err := owner.Exec(t.Context(), `UPDATE orders.receivables

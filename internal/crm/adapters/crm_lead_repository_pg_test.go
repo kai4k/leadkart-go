@@ -17,8 +17,8 @@
 // coverage moved to [crmleadtest.FakeRepository]. ListPage index gate
 // stays in keyset_explain_integration_test.go.
 //
-// PARALLELISM POLICY: outbox-observing tests use newCrmOutboxFixture
-// + sharedPG.Isolate(t) + NO t.Parallel (strict-TDL outbox rule).
+// PARALLELISM POLICY: every test is t.Parallel() on its own clone database,
+// outbox-observing tests included (newCrmOutboxFixture).
 
 package adapters_test
 
@@ -72,9 +72,8 @@ func newSnapshot(t *testing.T, purchaseID, platformLeadID, buyer string) crmlead
 // per ADR 0008. Verified end-to-end: production CRM forwarder drains
 // the outbox + the in-process Watermill subscriber receives the event.
 // Strict TDL canon per ADR 0062 Amendment 1.
-//
-// arch-test:no-parallel — subscriber-fixture test; uses Isolate.
 func TestCrmLeadRepository_Add_PersistsAndEmitsOutbox(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 

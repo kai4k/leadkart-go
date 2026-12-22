@@ -26,6 +26,7 @@ import (
 // over 2000 characters, hidden (404, as a lead that does not exist) from a rep whose scope does not hold the lead,
 // and there is no route that edits or removes one.
 func TestE2E_LeadNotes_WriteListReplayScopeAndNoEditOrDelete(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
 	})

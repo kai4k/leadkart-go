@@ -36,6 +36,7 @@ func importedSupplier(t *testing.T, tid tenant.ID, name, gstin string, inactive 
 // A chunk's suppliers go in as one statement: an inactive one may share a live one's GSTIN, a second
 // live one may not (and then nothing of the chunk is written), and the live GSTINs read back by id.
 func TestSupplierRepository_AddManyAndTheLiveGSTINs(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
@@ -85,6 +86,7 @@ func (h heldRows) HeldRow(_ context.Context, _ tenant.ID, id uuid.UUID) (bulkimp
 // A retry reads the held row, lands it under the import that held it in its own transaction (the record
 // carries the key and the import), holds nothing and says Retry; the same row again is already there.
 func TestImportSuppliers_ARetryLandsTheHeldRowUnderItsImport(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)

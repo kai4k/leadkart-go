@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_PermissionRequests_ApproveAndCancelNeverMix(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	x := permission.IdentityPermissions.Inventory.Catalog.Manage
 	exec2 := w.mid(t, "exec2")

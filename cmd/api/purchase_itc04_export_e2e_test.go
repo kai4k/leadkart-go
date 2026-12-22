@@ -42,6 +42,7 @@ func oneExportRow(t *testing.T, r purchaseRig) writeAuditRow {
 }
 
 func TestE2E_ITC04Export_LeavesOneExportRow(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 
 	got := r.f.authedJSON(t, http.MethodGet, itc04File+itc04Query(), r.tok, nil)
@@ -62,6 +63,7 @@ func TestE2E_ITC04Export_LeavesOneExportRow(t *testing.T) {
 }
 
 func TestE2E_ITC04Export_ASearchTextIsNeverRecorded(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	const phone = "9876543210"
 
@@ -79,6 +81,7 @@ func TestE2E_ITC04Export_ASearchTextIsNeverRecorded(t *testing.T) {
 }
 
 func TestE2E_ITC04Export_NeedsTheExportPermission(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, executive := r.persona(t, "purchexec", role.SystemRoles.Tenant.PurchaseExecutive)
 
@@ -93,6 +96,7 @@ func TestE2E_ITC04Export_NeedsTheExportPermission(t *testing.T) {
 }
 
 func TestE2E_ITC04Export_RefusedInsideOperatorScope(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	operator := mintOperatorJWT(t, r.f, "", nil, true)
 
@@ -108,6 +112,7 @@ func TestE2E_ITC04Export_RefusedInsideOperatorScope(t *testing.T) {
 }
 
 func TestE2E_ITC04Export_RefusedToImpersonation(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, session := r.f.openImpersonation(t, r.reg.TenantID)
 

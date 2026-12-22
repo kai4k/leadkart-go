@@ -2,7 +2,7 @@
 
 // arch-test:raw-sql-reason — the author CHECK (chk_orders_receipts_one_author) is the database's own guard behind the domain: receipt.New refuses both authors or neither before any typed repository path reaches SQL, so only a raw INSERT can prove the constraint itself.
 //
-// arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped statements.
+// arch-test:no-timeout-needed — per-test clone database; a handful of short tenant-scoped statements.
 
 package adapters_test
 
@@ -19,6 +19,7 @@ import (
 // Every receipt has exactly one author (chk_orders_receipts_one_author): a member or the LeadKart staff person who recorded it
 // inside the company's operator scope, never both, never neither (review I5).
 func TestReceipts_ExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	insert := func(member, operator any) error {
 		return b.tx.WithinTxPgxTenant(b.ctx, b.tid.String(), func(ctx context.Context, tx pgx.Tx) error {

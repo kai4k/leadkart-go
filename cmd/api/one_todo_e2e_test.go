@@ -27,6 +27,7 @@ import (
 // (call_logged_test.go) and Tasks' registration by the worker's wiring test; here the wire carries the window, a bad
 // window is 422, and no work item exists for the lead after a call with a window or a conversion.
 func TestE2E_CallbackMakesOneToDo(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
 	})
@@ -55,6 +56,7 @@ func TestE2E_CallbackMakesOneToDo(t *testing.T) {
 
 // A conversion raises no work item: the follow-up after a sale is a CRM reminder or nothing (D3).
 func TestE2E_ConversionMakesNoWorkItem(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
 	})

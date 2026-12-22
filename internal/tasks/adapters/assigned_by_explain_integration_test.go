@@ -25,6 +25,7 @@ import (
 // by me" needs an index on (tenant_id, assigned_by_membership_id) or its OR arm cannot be an index
 // scan. Checked on the shipped ListWorkItemsPage, as the orders list indexes were.
 func TestWorkItemList_AssignedByArmUsesTheTenantAssignerIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

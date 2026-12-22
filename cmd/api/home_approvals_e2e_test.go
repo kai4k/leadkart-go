@@ -24,6 +24,7 @@ import (
 )
 
 func TestE2E_HomeSummary_ApprovalsAreTheCallersApproverQueue(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -86,6 +87,7 @@ func TestE2E_HomeSummary_ApprovalsAreTheCallersApproverQueue(t *testing.T) {
 // neither the Administrator's queue nor their count; a member who has left can still be denied, so
 // their request stays in both. The owner's count covers everyone but the owner.
 func TestE2E_HomeSummary_ApprovalsCountOnlyWhatTheCallerMayDecide(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	p := permission.IdentityPermissions

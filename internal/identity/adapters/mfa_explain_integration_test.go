@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool internal conn
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool internal conn
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres planner; no time-dependent logic.
@@ -29,6 +29,7 @@ import (
 // revoked factor (spent or replaced) and ten live codes on every live one. Nearly every live factor
 // sits under the front key, a few under the one before it.
 func TestMfaReads_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

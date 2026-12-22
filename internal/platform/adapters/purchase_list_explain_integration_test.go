@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:raw-sql-reason — seeds 3,000 leads, 3,000 purchases and 2,000 ledger entries in a few statements as the
 //   schema owner, copied from one real row each, for realistic statistics; the repositories write one row at a time.
 
@@ -20,6 +20,7 @@ import (
 // others and 2,000 ledger lines among the declined. Each reads the company's own index in order, with no Seq Scan and no Sort,
 // with no filter, a state or kind filter and a search, beside the lead's key and the policy's one by lead: no index is added for these lists.
 func TestPurchaseListStatements_WalkTheirIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	w := newPurchaseWorld(t) // the real rows to copy: a company's purchases and ledger lines
 	owner := ownerConn(t)

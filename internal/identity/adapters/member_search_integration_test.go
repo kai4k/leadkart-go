@@ -1,14 +1,11 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest
-// container, RLS isolation; every name carries a per-test marker.
-// arch-test:no-timeout-needed — each test is a handful of single-statement queries
-// on t.Context() (bounded by the test run's own deadline).
-
 // Identity fix round 2, M9: the member picker offers only people who can be
 // assigned a lead. The SQL filters (active person, not globally
 // suspended, active membership, this tenant) were pinned only by end-to-end
 // tests that plain `go test ./...` never runs.
+// arch-test:no-timeout-needed — each test is a handful of single-statement queries
+// on t.Context() (bounded by the test run's own deadline).
 
 package adapters_test
 

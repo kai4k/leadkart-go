@@ -1,0 +1,9 @@
+//go:build integration
+
+package adapters
+
+import "testing"
+
+func TestSerialByAccident(t *testing.T) {
+	_ = t
+}

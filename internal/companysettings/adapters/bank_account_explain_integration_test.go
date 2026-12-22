@@ -3,7 +3,7 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062, ADR 0038): the keyset list of the company's bank accounts
 // is planned under RLS with realistic statistics.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:raw-sql-reason — seeds 50,000 accounts as the schema owner (FK triggers off: the plan, not the tenant
@@ -28,6 +28,7 @@ import (
 // generic plan, with realistic statistics (5 companies, 10,000 accounts each: far more than any real company,
 // beside 5,000 companies of one account).
 func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

@@ -314,6 +314,7 @@ func (r *conformanceRig) suppliersToPayables(t *testing.T) {
 // A held product fixed in the inbox is landed by Inventory's own retry route, and the batch waiting on
 // it lands through the cascade; the log lines settle on what landed.
 func TestImportInbox_RetryResubmitsToTheOwningModule(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	r.productsToBatches(t)
 	if open := inboxRows(t, r.f, r.owner.AccessToken, "batches", "open"); len(open) != 0 {
@@ -325,6 +326,7 @@ func TestImportInbox_RetryResubmitsToTheOwningModule(t *testing.T) {
 // modules: customers -> accounts -> receivables (CRM -> Orders), and, within a module, a product -> its
 // batches and a supplier -> its payables.
 func TestImportInbox_CascadeCrossesModules(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	r.customersToReceivables(t)
 	r.suppliersToPayables(t)
@@ -354,6 +356,7 @@ func (f *failInboxOnce) AddMany(ctx context.Context, rows ...*importsinbox.Row) 
 // Every held row reaches the inbox even when the apply of its chunk event crashes once: the event is
 // delivered again, the chunk applied whole, no row lost and none twice (crash window W2).
 func TestImportInbox_EveryHeldRowArrives(t *testing.T) {
+	t.Parallel()
 	var flaky *failInboxOnce
 	r := newConformanceRig(t, conformanceOpts{wrapInbox: func(in importsinbox.Repository) importsinbox.Repository {
 		flaky = &failInboxOnce{Repository: in}
@@ -386,6 +389,7 @@ func TestImportInbox_EveryHeldRowArrives(t *testing.T) {
 // A release delivered again lands nothing twice: the batch the cascade landed keeps its one opening
 // movement and its stock, and the log line and the inbox row stay as they were.
 func TestImportInbox_RedeliveredReleaseLandsNothingTwice(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	impB := r.productsToBatches(t)
 	resolved := inboxRows(t, r.f, r.owner.AccessToken, "batches", "resolved")
@@ -464,6 +468,7 @@ func TestImportInbox_RedeliveredReleaseLandsNothingTwice(t *testing.T) {
 // connection, so a chunk, a retry and a cascade that asked for a second connection while holding the
 // first would never return.
 func TestImports_NoChunkOpensASecondConnection(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{oneConnection: true})
 	within(t, 90*time.Second, "the catalogue chunks and their cascade", r, func() { r.productsToBatches(t) })
 	within(t, 90*time.Second, "the customers chunks and their cascade", r, func() { r.customersToReceivables(t) })
@@ -560,6 +565,7 @@ func wantLandedOnce(t *testing.T, got []outcome, again func() bulkimport.Landed)
 
 // Concurrent commits of one supplier key land it once.
 func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
+	t.Parallel()
 	t.Run("suppliers", func(t *testing.T) { // arch-test:serial — each starts its own Postgres and log router
 		r := newConformanceRig(t, conformanceOpts{})
 		row := purchasecommand.ImportSupplierRow{Key: "S1", Name: "Medisun Labs", State: "27", DrugLicence: bulkDrugLicence}
@@ -602,6 +608,7 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 // The watchdog releases a step that waits for a connection: with the importing pool's only connection held
 // by the test, a chunk's request blocks, and the step fails within the bound instead of hanging.
 func TestWithin_ReleasesAStepBlockedOnTheConnection(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{oneConnection: true})
 	held, err := r.importPool.Acquire(t.Context())
 	if err != nil {

@@ -20,6 +20,7 @@ const purchaseDocumentStatesMigration = 20261212090005
 // primary key (tenant, receipt, line) and the live-key partial unique index is the duplicate guard; Down restores
 // the old primary key and drops the column, and Up again is clean.
 func TestMigration_PurchaseDocumentStates_ReceiptKeys(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

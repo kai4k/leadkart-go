@@ -21,6 +21,7 @@ const notesCustomerLeadMigration = 20261127200003
 // no backfill from Orders' table, a development database holding notes is recreated), a note without a
 // lead is refused, one with a lead is accepted, and Down then Up is clean.
 func TestMigration_DispatchNotesCustomerLead(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

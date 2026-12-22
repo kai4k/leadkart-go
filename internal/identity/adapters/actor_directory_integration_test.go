@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation;
-// every name carries a per-test marker.
 // arch-test:no-timeout-needed — each call is a single statement on t.Context() (bounded by the test
 // run's own deadline).
 

@@ -21,6 +21,7 @@ import (
 // order) with 404, and orders.payments has a tenant-scoped foreign key to
 // orders.orders behind it, so no payment row can belong to no order.
 func TestE2E_Orders_PaymentForUnknownOrderIs404(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "payunknown").AccessToken
 	otherTok := f.registerAndLogin(t, "payother").AccessToken

@@ -87,6 +87,7 @@ func (f e2eFixture) tenantStatus(t *testing.T, v registeredTenant) string {
 // A platform-tenant member with ZERO permissions is refused on every mutating
 // and cross-tenant platform route, with and without X-Tenant-Id; nothing changes.
 func TestWiring_PlatformGates_ZeroPermissionMemberRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	for _, rt := range platformGateRoutes() {
@@ -132,6 +133,7 @@ func (f e2eFixture) assertPersonNamesUnchanged(t *testing.T, what string, v regi
 // The reported Critical, in its minimal form: deactivate another tenant's user
 // through the header as a platform member with no permissions.
 func TestWiring_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	v := f.registerAndLogin(t, "deactvictim")
@@ -145,6 +147,7 @@ func TestWiring_PlatformGates_DeactivateViaHeaderRefusedAndUniform(t *testing.T)
 // A zero-permission member sending a foreign tenant in the header gets the SAME
 // 403 whether the tenant exists, is unknown or is suspended: no enumeration oracle.
 func TestWiring_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	zero := mintOperatorJWTExact(t, f, "", nil, false)
 	active := f.registerAndLogin(t, "unifactive")
@@ -170,6 +173,7 @@ func TestWiring_PlatformGates_ScopeForbiddenIsUniform(t *testing.T) {
 // An operator holding exactly the right permission succeeds; the same holder
 // of a DIFFERENT platform permission does not.
 func TestWiring_PlatformGates_RightPermissionSucceeds(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	scope := p.Platform.TenantsView
@@ -215,6 +219,7 @@ func TestWiring_PlatformGates_RightPermissionSucceeds(t *testing.T) {
 // tenant.admin of an ordinary tenant is not a platform actor: every platform
 // route stays 403 (tenant.admin never implies platform-reserved names).
 func TestWiring_PlatformGates_TenantAdminRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	admin := f.registerAndLogin(t, "gateadmin")
 	victim := f.registerAndLogin(t, "gatevict2")

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
 // arch-test:raw-sql-reason — seeds 20,000 medicines, their stock facts and batches and a tail of 5,000 small companies in bulk
 // statements as the schema owner (foreign keys off: the plan, not the product graph, is under test) for realistic statistics.
@@ -30,6 +30,7 @@ import (
 // hash of the medicines. The gated company holds 8,000 medicines (one in
 // ten with no sellable batch), beside four of 3,000 and a tail of 5,000 companies of one medicine each.
 func TestProductSorts_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	const seed = "psw"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -37,9 +38,7 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
 	// The pages these walks are priced on are the pages this seed writes, so the gate takes the tables' storage too:
-	// TRUNCATE, because a give-back's VACUUM FULL cannot reclaim a page while any transaction of any package's
-	// database is open (measured 2026-12-22) and the walks below then lose to a plan priced at several times the
-	// live size (this gate failed exactly so, 11 rows of it, beside the other packages' transactions).
+	// TRUNCATE, so the walks below are priced on the live size and not on pages a clone inherited from the template.
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// medicine g of the gated company when g < 8,000, else of one of the four others

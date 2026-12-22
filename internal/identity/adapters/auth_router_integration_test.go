@@ -1,9 +1,8 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — the shared pgtest container (per package); pgxpool timeouts and
+// arch-test:no-timeout-needed — the per-test clone database; pgxpool timeouts and
 //   the package-level test timeout bound execution.
 //
-// arch-test:parallel-safe — fresh tenants and a fresh person per test; nothing shared is written.
 //
 // SQL-CONTRACT COVERAGE (ADR 0062): the sign-in lookups of AuthRouterPG (ADR 0079) — the person by
 // email with every CURRENT membership and its login (one round trip, LEFT JOINs, ordered by the

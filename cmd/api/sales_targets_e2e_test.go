@@ -91,6 +91,7 @@ func nodesByID(b ordersports.SalesTargetsResponse) map[string]ordersports.SalesT
 }
 
 func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
+	t.Parallel()
 	now := monthOn(15)
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
@@ -211,6 +212,7 @@ func TestE2E_SalesTargets_TheTreeTheVersionsAndTheRules(t *testing.T) {
 // nobody else: not the owner, not a manager above or beside them (404). The Administrator tier
 // sets anyone it outranks, never the owner; nobody sets their own.
 func TestE2E_SalesTargets_WhoMaySet_FollowsTheTreeAndTheRank(t *testing.T) {
+	t.Parallel()
 	now := monthOn(15)
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
@@ -273,6 +275,7 @@ func TestE2E_SalesTargets_WhoMaySet_FollowsTheTreeAndTheRank(t *testing.T) {
 // Review TGR-I2: a member who may set targets but not read orders gets the write committed and
 // answered 204, never the board the GET would refuse them.
 func TestE2E_SalesTargets_ASaveByACallerWhoCannotReadIsAnswered204(t *testing.T) {
+	t.Parallel()
 	now := monthOn(15)
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
@@ -292,6 +295,7 @@ func TestE2E_SalesTargets_ASaveByACallerWhoCannotReadIsAnswered204(t *testing.T)
 
 // Review TGR-I7: a quarter spread over its months is one save: all of the months or none.
 func TestE2E_SalesTargets_ASaveAcrossMonthsIsAllOrNone(t *testing.T) {
+	t.Parallel()
 	now := monthOn(15)
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
@@ -335,6 +339,7 @@ func TestE2E_SalesTargets_ASaveAcrossMonthsIsAllOrNone(t *testing.T) {
 // Review TGR-I6: an order is credited to the customer's rep, whoever keyed it. The owner keys an
 // order for a customer assigned to the rep: the rep's achieved is the order, the owner's nothing.
 func TestE2E_SalesTargets_AnOrderIsCreditedToTheCustomersRep(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}
@@ -368,6 +373,7 @@ func TestE2E_SalesTargets_AnOrderIsCreditedToTheCustomersRep(t *testing.T) {
 // Review TGR-I4: from day 25 the owner's Home counts the people a target is for who have none for
 // next month: the members who sell, never the owner, never a dispatcher, never a leaver.
 func TestE2E_SalesTargets_TheHomeCountsThePeopleWhoSell(t *testing.T) {
+	t.Parallel()
 	now := monthOn(26)
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return now })
 	c := targetsClient{f: f, t: t}

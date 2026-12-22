@@ -27,6 +27,7 @@ import (
 // Every filter returns exactly the leads it names, under the default sort, in one company beside another's
 // leads that match everything.
 func TestListLeads_FiltersReturnExactlyTheirRows(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
@@ -105,8 +106,8 @@ func TestListLeads_FiltersReturnExactlyTheirRows(t *testing.T) {
 	}
 	sort := listquery.Sort{Key: "created", Dir: listquery.Desc}
 	for _, tc := range cases {
-		// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			page, err := repo.ListSorted(tctx, tenant.ID(tid.String()), tc.filter, sort, pagination.Cursor{}, 50)
 			require.NoError(t, err)
 			got := make([]string, 0, len(page.Items))

@@ -308,6 +308,7 @@ func confirmedOrderOn(t *testing.T, f e2eFixture, tok, productID, sku string) (o
 }
 
 func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "packexpired")
 	tok := reg.AccessToken
@@ -394,6 +395,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 // month ends, and the bus is the production one. The order stays packed and can be cancelled;
 // the refused events wait in the dead letters for a person.
 func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "invlate")
 	tok := reg.AccessToken
@@ -475,6 +477,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 // on expired stock. Here the manual invoice waits behind a held lock on the order row, the
 // month ends, the lock is released, and the invoice is refused.
 func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "invlock")
 	tok := reg.AccessToken

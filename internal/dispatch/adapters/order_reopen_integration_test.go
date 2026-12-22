@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds the one wait, and the holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds the one wait, and the holder is released.
 
 package adapters_test
 
@@ -54,6 +54,7 @@ func (u holdingUoW) WithinTx(ctx context.Context, scope pg.TxScope, fn func(ctx 
 // never reopened, and refuses to run outside a transaction (it is read and written under the order's note lock), as the
 // lock itself does.
 func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderReopenRepository(pool)
@@ -86,6 +87,7 @@ func TestOrderReopenRepository_KeepsTheLaterReopen(t *testing.T) {
 // Apply credit plan 2 T8 review minor 3, on a real Postgres: the cancel record keeps the first cancel of an order, answers
 // false for an order never cancelled, and refuses to run outside a transaction (it is read under the order's note lock).
 func TestOrderCancellationRepository_KeepsTheFirstCancel(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderCancellationRepository(pool)
@@ -120,6 +122,7 @@ func TestOrderCancellationRepository_KeepsTheFirstCancel(t *testing.T) {
 // open when the first pack's create arrives. The create queues on the order's note lock, and once the withdraw commits it
 // sees the reopen and lands its older pack's note withdrawn, never pending for an order back at quotation.
 func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	notes, reopens, lock := adapters.NewConsignmentNoteRepository(pool, tx), adapters.NewOrderReopenRepository(pool), adapters.NewOrderNotesLocker(pool)

@@ -39,7 +39,7 @@ const (
 	ownerPasswdLit = "leadkart_test" //nolint:gosec // hardcoded test-only role; ephemeral container
 )
 
-// Config configures the shared container's bootstrap for THIS test package.
+// Config configures the template bootstrap for THIS test package.
 //
 // The application role's privileges are NOT configured here: migration
 // 20260606000001 grants leadkart_app everything the application needs, and
@@ -197,8 +197,8 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 // binary's own runs without autovacuum, as docker/compose.testdb.yml does: its ANALYZE fired mid-run
 // on the tables the plan gates share (identity role_assignments, roles, memberships, the audit log),
 // so a gate's statistics depended on the wall clock. Every gate gathers its own as the owner
-// (Container.Analyze) and gives its rows, pages and statistics back (Container.GiveBack); nothing
-// else in a test run needs vacuuming.
+// (Container.Analyze) on its own clone, which is dropped with the test; nothing else in a test run
+// needs vacuuming.
 func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
 	return &Container{server: NewServer(), cfg: cfg, live: map[string]*testDB{}}, nil
 }

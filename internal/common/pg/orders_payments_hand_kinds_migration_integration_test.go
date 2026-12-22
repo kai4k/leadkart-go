@@ -30,6 +30,7 @@ const insertKindPayment = `INSERT INTO orders.payments (id, tenant_id, order_id,
 // T1's orders_payments_transfer_check). The hand full payment and the token kind are refused by
 // orders_payments_kinds_check.
 func TestOrdersPaymentsMigration_ChequeKindsOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersPaymentsHandKinds)
 	tenant, cheque := uuid.NewString(), uuid.NewString()
 	for _, c := range []struct {
@@ -65,6 +66,7 @@ func TestOrdersPaymentsMigration_ChequeKindsOnly(t *testing.T) {
 // Pre-launch nothing is converted: the Up refuses while a token payment or a hand full payment exists, and changes
 // nothing; a cleared cheque line does not stop it. The Down widens the kinds again and the Up runs once more.
 func TestOrdersPaymentsMigration_HandKindsUpRefusesTheRetiredRows(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, beforeOrdersPaymentsHandKinds)
 	tenant := uuid.NewString()
 	constraintExists := func() bool {

@@ -39,6 +39,7 @@ func addStock(m *material.Material) (bool, error) {
 }
 
 func TestMaterialRepository_WriteWithoutTheLockIsRefused(t *testing.T) {
+	t.Parallel()
 	repo, _, m := newCarton(t)
 	err := repo.UpdateByID(t.Context(), m.TenantID(), m.ID(), addStock)
 	require.ErrorIs(t, err, material.ErrMaterialLockNotHeld)
@@ -49,6 +50,7 @@ func TestMaterialRepository_WriteWithoutTheLockIsRefused(t *testing.T) {
 
 // A second stock write of the company queues on the lock, then applies on top of the first.
 func TestMaterialLock_SecondWriterQueues(t *testing.T) {
+	t.Parallel()
 	repo, tx, m := newCarton(t)
 	lock := adapters.NewMaterialLock(purchasePool(t))
 	write := func(ctx context.Context) error {
@@ -89,6 +91,7 @@ func TestMaterialLock_SecondWriterQueues(t *testing.T) {
 
 // The database refuses a cancelled receipt without its time and a cancelling one without its attempt.
 func TestMigration_GoodsReceiptCancelChecks(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx)
 	g := b.received(repo, 1, "DC-CHK")

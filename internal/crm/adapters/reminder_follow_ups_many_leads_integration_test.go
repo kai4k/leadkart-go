@@ -28,6 +28,7 @@ import (
 // AC3b fix wave 3 (N4): the reminders of a search that found more than adapters.MaxLeadSeeks leads (one read over them) are the same reminders,
 // in the same order, as the seek per lead answers: both sides of the cap, with owners named and with "mine", both sorts, paged to the end.
 func TestFollowUps_ALeadSearchOfManyLeadsAnswersWhatSeeksPerLeadAnswer(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	leads := adapters.NewCrmLeadRepository(pool, tx)

@@ -33,6 +33,7 @@ func (f e2eFixture) approverQueue(t *testing.T, token string) ports.ListPermissi
 }
 
 func TestE2E_ApproverQueue_CanApproveIsWhatApproveAnswers(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -84,6 +85,7 @@ func TestE2E_ApproverQueue_CanApproveIsWhatApproveAnswers(t *testing.T) {
 // Lead holds crm.leads.assign only through a 3-day approved override; the grant
 // they approve for a report expires no later.
 func TestE2E_PermissionRequests_ApprovalNeverOutlivesTheApproversGrant(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	// a name the Team Lead role does not hold (it holds crm.leads.assign since ADR 0076, which would
@@ -146,6 +148,7 @@ func (f e2eFixture) requestElevationFor(t *testing.T, token, perm string, days i
 // both grants are present afterwards (each approval writes on the row as it is
 // when it takes the lock, never on a stale copy).
 func TestE2E_PermissionRequests_ConcurrentApprovalsForOneRequesterAllLand(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	p := permission.IdentityPermissions

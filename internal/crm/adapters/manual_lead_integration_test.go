@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — every call uses t.Context() (cancelled when the test ends) against the
 // package's shared testcontainer, whose startup is bounded in TestMain.
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.
-// arch-test:parallel-safe — the race inside TestCreateLead_ConcurrentSamePhone is INTERNAL (goroutines against
-// one fresh tenant); the test itself stays serial like every other integration test in this package.
 // arch-test:raw-sql-reason — seeds 60,000 leads in one statement as the schema owner and reads the plan of
 // the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate at a time.
 
@@ -82,6 +80,7 @@ func handProfile(phone string) crmlead.Profile {
 // LB-3 and LB-4 on a real database: the lead, its first assignment and the history row land together;
 // a second lead with the phone is refused with its holder; an edit is stamped and persists.
 func TestManualLead_CreateEditAndPhoneRefusal(t *testing.T) {
+	t.Parallel()
 	w := newManualLeadWorld(t)
 	ctx := t.Context()
 	creator, editor := uuid.NewString(), uuid.NewString()
@@ -118,6 +117,7 @@ func TestManualLead_CreateEditAndPhoneRefusal(t *testing.T) {
 // Two creates racing past the look-up with one phone: the database's guard lets exactly one in and the
 // other is refused as a duplicate (with or without the holder), never stored twice.
 func TestCreateLead_ConcurrentSamePhone(t *testing.T) {
+	t.Parallel()
 	w := newManualLeadWorld(t)
 	const racers = 6
 	results := make(chan error, racers)
@@ -145,6 +145,7 @@ func TestCreateLead_ConcurrentSamePhone(t *testing.T) {
 // The phone look-up before a create or an edit is a point read on (tenant, phone), under a custom and a
 // generic plan.
 func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ph") // gives the seed back, with its pages and statistics, when the test ends (RG2-M9)
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)

@@ -50,6 +50,7 @@ func (f e2eFixture) wantUserBody(t *testing.T, label string, r httpResp, wantSta
 }
 
 func TestE2E_UserMutations_AnswerTheUpdatedUser(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "userdto")
 	tok := owner.AccessToken

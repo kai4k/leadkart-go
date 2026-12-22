@@ -34,6 +34,7 @@ import (
 )
 
 func TestE2E_Notifications_AManualAddTellsTheManager(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "newreport")
 	manager := f.createMember(t, owner, "boss")

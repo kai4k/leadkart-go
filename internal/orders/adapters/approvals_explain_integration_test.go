@@ -24,6 +24,7 @@ import (
 // and a generic plan, with realistic statistics (5 companies, 40,000 write-offs over 8,000 orders):
 // the cursor predicate (issued_at, id) > (…) and the ORDER BY are the index's own order.
 func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -72,6 +73,7 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 // the conversion gate, the supersede on revise, reject and convert) through (tenant, quotation,
 // revision, created_at, id) WHERE discount.
 func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

@@ -26,6 +26,7 @@ import (
 // that misses a field invoicing needs, the company's state first, then the customer's; the order
 // stays packed and no invoice exists; once both are filled the same order is invoiced.
 func TestE2E_Invoice_CompanyOrCustomerWithoutState(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "invstate")
 	tok := owner.AccessToken

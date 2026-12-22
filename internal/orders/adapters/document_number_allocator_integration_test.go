@@ -1,9 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; the allocator runs one
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; the allocator runs one
 // millisecond upsert inside short UoW txs.
-// arch-test:parallel-safe — the racers of TestDocumentNumberAllocator_ConcurrentCreatesAreUniqueAndGapFree
-// are INTERNAL goroutines against one fresh tenant; the test itself stays serial.
 
 package adapters_test
 
@@ -43,6 +41,7 @@ func allocateDoc(t *testing.T, tx *pg.Transactor, tid tenant.ID, kind documentnu
 
 // LB-8: each (company, kind) counts from 1 on its own.
 func TestDocumentNumberAllocator_CountsPerCompanyAndKind(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
 
@@ -57,6 +56,7 @@ func TestDocumentNumberAllocator_CountsPerCompanyAndKind(t *testing.T) {
 // document_number_sequences_kind_check with their own kind (write_off, deposit_slip); the last
 // migration holds the union (integration 2026-11-30).
 func TestDocumentNumberAllocator_EveryKindIsCounted(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	tid := tenant.ID(uuid.NewString())
 	for _, k := range []documentnumber.Kind{
@@ -70,6 +70,7 @@ func TestDocumentNumberAllocator_EveryKindIsCounted(t *testing.T) {
 // The gap-free guarantee: a transaction that allocates and then fails hands its number back, so the next
 // document takes it and the sequence has no hole.
 func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 	tid := tenant.ID(uuid.NewString())
@@ -88,6 +89,7 @@ func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.
 
 // Allocating outside a transaction would leak a number on any later rollback, so it is refused.
 func TestDocumentNumberAllocator_NeedsATransaction(t *testing.T) {
+	t.Parallel()
 	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 	_, err := alloc.Allocate(t.Context(), tenant.ID(uuid.NewString()), documentnumber.KindSalesOrder)
 	require.ErrorIs(t, err, adapters.ErrNoTx)
@@ -96,6 +98,7 @@ func TestDocumentNumberAllocator_NeedsATransaction(t *testing.T) {
 // Concurrent creates of one kind queue on the counter's row lock: every number is distinct and the set
 // is exactly 1..N, with no hole under contention.
 func TestDocumentNumberAllocator_ConcurrentCreatesAreUniqueAndGapFree(t *testing.T) {
+	t.Parallel()
 	const racers, perRacer = 8, 5
 	tx := pg.NewTransactor(ordersPool(t))
 	tid := tenant.ID(uuid.NewString())

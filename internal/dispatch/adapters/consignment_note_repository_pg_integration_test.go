@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
 // SQL-contract coverage (ADR 0062, TDL Test Pyramid):
@@ -8,9 +8,6 @@
 //   - UpdateByID status transition persists the mutable lifecycle columns.
 //   - UNIQUE(tenant_id, order_id) 23505 → ErrAlreadyExistsForOrder.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant_id and the table
-// is RLS-scoped, so tests are isolated by tenant (the canon RLS-parallel
-// pattern; no Isolate, no process-global mutation, own testcontainer).
 
 package adapters_test
 

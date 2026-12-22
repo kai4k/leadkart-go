@@ -39,6 +39,7 @@ func (w *attackWorld) overridesFor(t *testing.T, tok, id string) *ports.UserPerm
 // a save that re-sends what the read returned changes nothing (a time-bound
 // grant keeps its expiry and cannot be extended), and nobody else sees them.
 func TestE2E_C1_UserReadReturnsOverridesAndASaveCannotErase(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	f := w.f
@@ -136,6 +137,7 @@ func jsonList(in []string) string {
 // C1 visibility: only a caller who holds the permission AND may act on the member
 // sees the field; everyone else gets the user without it, never an error.
 func TestE2E_C1_OverridesAreShownOnlyToCallersWhoMayChangeThem(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	norole, exec, exec2 := w.mid(t, "norole"), w.mid(t, "exec"), w.mid(t, "exec2")
 	rows := []struct {
@@ -172,6 +174,7 @@ func TestE2E_C1_OverridesAreShownOnlyToCallersWhoMayChangeThem(t *testing.T) {
 // C3: the member picker. Active members of the caller's own tenant, by name,
 // for whoever may reassign leads; nothing but id, name and designation.
 func TestE2E_C3_MemberSearch(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	search := func(tok, qs string) httpResp {
@@ -287,6 +290,7 @@ func TestE2E_C3_MemberSearch(t *testing.T) {
 // C4: a deactivated member can be listed (?status=left) and so found again;
 // the default listing is unchanged; the first page carries the chip counts.
 func TestE2E_C4_UsersListStatusFilter(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	own := w.owner.AccessToken
@@ -391,6 +395,7 @@ func familyOf(t *testing.T, token string) string {
 
 // I1: "sign out other devices" keeps the device that asked.
 func TestE2E_I1_SignOutOtherDevicesKeepsThisOne(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "i1")
 	m := f.createMember(t, owner, "i1dev")
@@ -441,6 +446,7 @@ func TestE2E_I1_SignOutOtherDevicesKeepsThisOne(t *testing.T) {
 
 // A refreshed token names the same session.
 func TestE2E_I1_RefreshKeepsTheFamilyClaim(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "i1r")
 	before := familyOf(t, owner.AccessToken)
@@ -458,6 +464,7 @@ func TestE2E_I1_RefreshKeepsTheFamilyClaim(t *testing.T) {
 
 // I7: a blank audit reason opens nothing; a padded one is stored trimmed.
 func TestE2E_I7_ImpersonationReasonIsMeasuredAfterTrimming(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "i7")
 	platformTok := f.mintPlatformToken(t, "")
@@ -488,6 +495,7 @@ func TestE2E_I7_ImpersonationReasonIsMeasuredAfterTrimming(t *testing.T) {
 // replace that re-sends an unchanged stored value (even one stored with padding
 // before this rule) stays accepted.
 func TestE2E_I5_NamesAreStoredTrimmed(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "i5")
 
@@ -549,6 +557,7 @@ func TestE2E_I5_NamesAreStoredTrimmed(t *testing.T) {
 // C7 + I6: invalid_slug and invalid_email name their field (the status and the
 // code are unchanged).
 func TestE2E_C7_I6_InvalidEmailNamesItsField(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "i6")
 	decodeErr := func(r httpResp) ports.ErrorResponse {
@@ -577,6 +586,7 @@ func TestE2E_C7_I6_InvalidEmailNamesItsField(t *testing.T) {
 // M1: the profile fields have a server cap (designation and department 120, status
 // message 280, characters after trimming): too_long, named, nothing written.
 func TestE2E_M1_ProfileFieldsAreCapped(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "m1")
 	m := f.createMember(t, owner, "m1member")
@@ -615,6 +625,7 @@ func TestE2E_M1_ProfileFieldsAreCapped(t *testing.T) {
 // Item 9: a GSTIN whose embedded PAN is not the supplied PAN names the field
 // (it used to be a field-less 422 tenant_invalid), and nothing is written.
 func TestE2E_GSTPANMismatchNamesItsField(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "gstpan")
 	path := "/api/v1/tenants/" + owner.TenantID + "/statutory"
@@ -647,6 +658,7 @@ func TestE2E_GSTPANMismatchNamesItsField(t *testing.T) {
 // a 400 on every route. This runs behind the REAL public chain (buildPublicChain):
 // the refusal is a chain middleware, not a handler's job.
 func TestE2E_FixRound2_BadBytesInAQueryAre400OnEveryRoute(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	own := f.registerAndLogin(t, "badq").AccessToken
 	for _, route := range []string{"/api/v1/users/search?q=", "/api/v1/inventory/products?search=", "/api/v1/users?cursor=", "/api/v1/roles?x="} {
@@ -670,6 +682,7 @@ func TestE2E_FixRound2_BadBytesInAQueryAre400OnEveryRoute(t *testing.T) {
 // Identity fix round 2 (M3, M5): a character limit counts characters, and a misspelt
 // key in an optional body is refused.
 func TestE2E_FixRound2_CharacterLimitsAndStrictOptionalBodies(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	own := w.owner.AccessToken

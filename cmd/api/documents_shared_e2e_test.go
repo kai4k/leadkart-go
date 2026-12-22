@@ -43,6 +43,7 @@ func (f printFixture) opened(t *testing.T, token, client string) httpResp {
 }
 
 func TestE2E_ShareLinks_CreateOpenRevoke(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	link, revocations := f.sharedLink(t)
 
@@ -73,6 +74,7 @@ func TestE2E_ShareLinks_CreateOpenRevoke(t *testing.T) {
 }
 
 func TestSharedDocument_RateLimitedPerClient(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	// A different token each time: the limit is the client's, whatever it asks for.
 	for i := range 10 {
@@ -106,6 +108,7 @@ func (b *syncBuffer) String() string {
 
 // The token opens the document to whoever holds it, so no log line and no span carries it.
 func TestE2E_ShareLinks_TokenStaysOutOfLogsAndSpans(t *testing.T) {
+	t.Parallel()
 	var logs syncBuffer
 	spans := tracetest.NewSpanRecorder()
 	f := newPrintFixtureObserved(t, slog.New(slog.NewJSONHandler(&logs, nil)),

@@ -24,6 +24,7 @@ const gstSlabChecksMigration = 20261130080007
 // retired 12% is refused by the database (23514), a slab is taken; the Down restores the old bounds and
 // the Up runs again.
 func TestMigration_GSTRateColumnsTakeOnlyTheSlabs(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

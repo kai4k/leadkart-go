@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:raw-sql-reason — seeds 5,000 leads, their contacts and 3,000 purchases in a few statements as the schema
 //   owner, copied from one real row each, for realistic statistics; the repositories write one lead at a time.
 
@@ -30,6 +30,7 @@ import (
 // it bought), with no Seq Scan and no Sort. It is the gate that lets migration 20261226010005 drop the six indexes no
 // browse statement reads.
 func TestBrowseStatements_WalkTheirSortIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	tenantSeed := seedBrowseGate(t)
 
@@ -174,6 +175,7 @@ var browseTiers = []struct {
 // leakproof, so a keyset over an expression ran as a Filter and each page re-read the pages before it; and a plan that is an ordered
 // walk at the first page can be a Sort of every remaining row at the next, or at another table size, which no first-page gate sees.
 func TestBrowseStatements_SeekAtAMidListCursor(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	tenantSeed := seedBrowseGate(t)
 	owner := ownerConn(t)
@@ -344,7 +346,6 @@ var exclusiveOpenIndex = map[string]string{
 // The mid-cursor rule refuses what it exists to refuse: a Sort that read more than a page, one over a Seq Scan or over an unlisted index, an
 // analysed plan that is not the planned one, an ordered walk whose scan does not seek or reads another index; and accepts a Sort whose scans
 // measured at most a page through a listed index set, seeking or reading a small set whole.
-// arch-test:parallel-safe — a pure function over literal plan strings: no database, no process-global state, no side effects.
 func TestMidCursorFindings_RefuseWhatReadsMoreThanAPageUnderASort(t *testing.T) {
 	t.Parallel()
 	scan := func(index, cond string) string {

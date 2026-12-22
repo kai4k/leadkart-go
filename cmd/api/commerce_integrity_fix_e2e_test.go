@@ -34,6 +34,7 @@ const nul = "bad\x00value"
 // a NUL in the pack's carrier name was worse: 204, order packed, and the
 // consignment note then failed on every delivery of the event.
 func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "nultext").AccessToken
 	want := func(stage string, r httpResp, code string) {
@@ -178,6 +179,7 @@ func TestE2E_Commerce_NULInTextIs422NeverA500(t *testing.T) {
 // first call answered, marked as a replay: every order command below is replayed
 // the same way.
 func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	tok := f.registerAndLogin(t, "idem204").AccessToken
 	orderPath := ordersApprovedOrder(t, f, tok)
@@ -216,6 +218,7 @@ func TestE2E_Idempotency_A204CommandIsReplayed(t *testing.T) {
 // value AT each limit is accepted and stored (it used to be refused: the domain
 // counted bytes, 3 per letter), and one character more is a 422, not a 500.
 func TestE2E_Inventory_LimitsCountCharactersNotBytes(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "hindilimits").AccessToken
 	dev := func(n int) string { return strings.Repeat("क", n) }

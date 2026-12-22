@@ -32,6 +32,7 @@ import (
 // Index Only Scan, never a scan of the history (5 companies of 5,000 settled documents each, a few pending
 // among them, beside 5,000 companies of one document).
 func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

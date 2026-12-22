@@ -26,6 +26,7 @@ import (
 // the members they may assign TASKS to (their team, by the Tasks scope), the default lead picker stays
 // refused, and a caller who holds neither is refused for both.
 func TestE2E_MemberPicker_ForTasksIsGatedByTheTaskReassignPermission(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "pickertask")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
@@ -80,6 +81,7 @@ func TestE2E_MemberPicker_ForTasksIsGatedByTheTaskReassignPermission(t *testing.
 }
 
 func TestE2E_MemberPicker_OffersOnlyWhoTheCallerMayAssignTo(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "pickreach")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

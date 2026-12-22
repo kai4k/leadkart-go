@@ -71,6 +71,7 @@ func (b moneyBooks) recordOnAccount(lead string, amount int64, day time.Time) *r
 // invoice's business day) and what it holds; oldest date first; the sum is the customer's credit to apply
 // (orders.customer_credit_to_apply_paise).
 func TestCustomerCredits_EveryKindOfCredit(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead) // its token applied at the invoice: no credit
@@ -141,6 +142,7 @@ func TestCustomerCredits_EveryKindOfCredit(t *testing.T) {
 // the reason and the author (a member, or LeadKart support); the numbers are the documents' as people know them (the
 // receipt's RCT-0001, the opening's own, the invoice's). A page of one names the next.
 func TestCreditApplicationLists_OnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)

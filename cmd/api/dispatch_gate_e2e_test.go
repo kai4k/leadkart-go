@@ -37,6 +37,7 @@ import (
 )
 
 func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "dispgate")
 	tok := reg.AccessToken
@@ -149,6 +150,7 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 }
 
 func TestE2E_Dispatch_ACancelledOrderKeepsItsInvoiceButIsNeverShipped(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "dispcancel").AccessToken
 	orderID := invoicedOrderID(t, f, tok, "GATE-CANCEL")

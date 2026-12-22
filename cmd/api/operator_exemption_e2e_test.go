@@ -32,6 +32,7 @@ import (
 const ownershipRequired = "ownership_authority_required"
 
 func TestE2E_OperatorExemption_OwnershipNeedsItsOwnPermission(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions
 	b := f.registerAndLogin(t, "ownership")
@@ -158,6 +159,7 @@ func (f e2eFixture) addSeededRoleMember(t *testing.T, owner registeredTenant, pr
 }
 
 func TestE2E_OperatorExemption_StillBoundByOwnerGuardsAndSuperAdmin(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions
 	b := f.registerAndLogin(t, "exempt-bounds")
@@ -194,6 +196,7 @@ func TestE2E_OperatorExemption_StillBoundByOwnerGuardsAndSuperAdmin(t *testing.T
 // Inside the platform tenant itself an operator is an ordinary member: rank
 // decides, the exemption and the ownership gate do not apply.
 func TestE2E_OperatorExemption_InsideThePlatformTenantFollowsRank(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	plat := f.registerPlatformTenant(t)
 	p := permission.IdentityPermissions

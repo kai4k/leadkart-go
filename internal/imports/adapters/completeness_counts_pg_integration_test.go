@@ -1,8 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:no-synctest — real Postgres round trips; virtual time cannot model them.
-// arch-test:parallel-safe — the test mints FRESH tenant and import ids and the table is RLS-scoped.
 
 package adapters_test
 

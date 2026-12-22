@@ -1,12 +1,14 @@
 //go:build integration
 
-// arch-test:parallel-safe — a fresh tenant on the shared pgtest container; every row and every read carries its id.
-// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
+//
+// SQL-CONTRACT COVERAGE (W3-5 L28): the company feed filtered by module (from the route of an edge write row,
+// from the action prefix of an event row) and by record (the ids in the row's path).
 // arch-test:raw-sql-reason — the feed's rows are written by the audit middleware in production; the test
 // inserts them directly with chosen actions, payloads and times, which no repository can.
 //
 // SQL-CONTRACT COVERAGE (W3-5 L28): the company feed filtered by module (from the route of an edge write row,
 // from the action prefix of an event row) and by record (the ids in the row's path).
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 
 package adapters_test
 

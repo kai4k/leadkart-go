@@ -109,6 +109,7 @@ func (w *ownerWorld) readSorted(t *testing.T, scope []string, sort listquery.Sor
 // The create path writes the lead's owner on the new reminder (the lead the handler has locked): a scope that names
 // the owner reads it, a scope that names another member or the pool does not.
 func TestCreateReminder_ProjectsTheLeadOwnerOnTheNewReminder(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	ann, bob := uuid.NewString(), uuid.NewString()
 	owned, pooled := w.lead(t, ann, 1), w.lead(t, "", 2)
@@ -132,6 +133,7 @@ func TestCreateReminder_ProjectsTheLeadOwnerOnTheNewReminder(t *testing.T) {
 // The projection writes the lead's owner from the lead, now, whatever event brought it: replayed, repeated or late, the
 // same value; only the lead's pending reminders; one lead only.
 func TestReminderLeadOwnerProjection_FollowsTheLeadAndIsReplaySafe(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	ann, bob := uuid.NewString(), uuid.NewString()
 	lead, other := w.lead(t, ann, 1), w.lead(t, ann, 2)
@@ -156,6 +158,7 @@ func TestReminderLeadOwnerProjection_FollowsTheLeadAndIsReplaySafe(t *testing.T)
 // Visibility never rests on the projection: a lead reassigned away from the rep before the projection has run is not
 // shown to the rep, the lead's new owner sees it once the projection has run.
 func TestListFollowUps_ALeadReassignedAwayBeforeTheProjectionRanIsNotShown(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	rep, bob := uuid.NewString(), uuid.NewString()
 	kept, moved := w.lead(t, rep, 1), w.lead(t, rep, 2)
@@ -175,6 +178,7 @@ func TestListFollowUps_ALeadReassignedAwayBeforeTheProjectionRanIsNotShown(t *te
 // A page whose rows the scope check drops is not refilled: it answers short; a page left short still
 // carries the next cursor, so walking the cursors ends at every visible reminder and none that was dropped.
 func TestListFollowUps_AShortPageStillCarriesTheCursor(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	rep, bob := uuid.NewString(), uuid.NewString()
 	moved, kept := w.lead(t, rep, 1), w.lead(t, rep, 2)

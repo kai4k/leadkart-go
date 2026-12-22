@@ -7,9 +7,6 @@
 // arch-test:no-synctest - the row-lock test crosses two real Postgres
 //   transactions; a virtual clock cannot order a lock wait.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + a fresh tenant_id per test bound via tenancy.WithID(); RLS isolates
-//   rows by tenant so parallel runs cannot see each others state.
 //
 // SQL-CONTRACT COVERAGE for this file: ListPendingInTenant (the approver
 // queue's source, ADR 0069 A6) returns only the tenant's PENDING requests,

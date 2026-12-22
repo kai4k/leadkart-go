@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is bounded by the test's context.
+// arch-test:no-timeout-needed — per-test clone database; every call is bounded by the test's context.
 // arch-test:sql-contract — on real Postgres: the live token money of an order is what its receipt or cheque line still
 // pays, and a credit sale's confirm racing a token receipt queues on the order's row, the token then refused.
 
@@ -35,6 +35,7 @@ func (b moneyBooks) liveTokenPaise(o *order.Order) int64 {
 // The advance gate counts a token at what its money still pays: a receipt its amount until it is cancelled, a cheque
 // line its amount until the cheque is returned.
 func TestOrderMoney_LiveTokenPaise(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	t.Run("a token receipt", func(t *testing.T) {
 		b := newMoneyBooks(t)
@@ -63,6 +64,7 @@ func TestOrderMoney_LiveTokenPaise(t *testing.T) {
 // A credit sale confirms from quotation_approved while a token receipt recorded for it is still unanswered: the order's
 // answer queues on the order's row behind the confirm, then refuses the token, so the money is released, not lost.
 func TestConfirmOrder_CreditSaleAndTokenRaceQueueOnTheOrder(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	storeCreditPolicy(t, b.tx, b.tid, 100_000_000)
 	o := b.newOrder(uuid.NewString())

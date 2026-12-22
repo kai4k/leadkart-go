@@ -86,6 +86,7 @@ func createAppRole(t *testing.T, db *sql.DB) {
 // TestMigrationsApplyCleanly verifies the migration set lands without error
 // against a fresh Postgres 17 instance — the floor for everything else.
 func TestMigrationsApplyCleanly(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	applyMigrations(t, dsn)
 
@@ -252,6 +253,7 @@ func TestMigrationsApplyCleanly(t *testing.T) {
 // multi-tenancy model: with `app.tenant_id = X`, SELECT against
 // identity.tenant_memberships returns ONLY tenant X's rows.
 func TestRLSIsolatesTenants(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 
 	db, err := sql.Open("pgx", dsn)
@@ -381,6 +383,7 @@ func TestRLSIsolatesTenants(t *testing.T) {
 // index is gone), the lookup of a person's Active memberships keeps a plain partial
 // index, and one membership per person per tenant still holds.
 func TestActiveInSeveralTenants(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	applyMigrations(t, dsn)
 
@@ -516,6 +519,7 @@ func hasPriv(t *testing.T, db *sql.DB, q string, args ...any) bool {
 // on every table, sequence and function of every application schema, and with
 // nothing more.
 func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -713,6 +717,7 @@ func TestAppRoleHasPrivilegesOnEveryApplicationTable(t *testing.T) {
 // force for the role (migration-seeded config tables such as platform.lead_tiers
 // are readable by design, so row counts are not asserted).
 func TestAppRoleCanReadEveryApplicationTableUnderRLS(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -748,6 +753,7 @@ func TestAppRoleCanReadEveryApplicationTableUnderRLS(t *testing.T) {
 // architecture gate reads migration text; this reads the catalog, so a spelling
 // the regexp does not see cannot hide an owner-bypassable table.
 func TestEveryRLSTableForcesRLSInTheCatalog(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -771,6 +777,7 @@ const appRoleGrantsMigration = 20260606000001
 // no leadkart_app role the migration is a no-op: TestMigrationsApplyCleanly
 // runs the whole set without one.
 func TestAppRoleGrantsMigration_DownThenUpIsIdempotent(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -855,6 +862,7 @@ func seedTwoTenantsWithPermissionRequests(t *testing.T, db *sql.DB) (tenantA, te
 // the pooled connection, and a raw `current_setting(...)::boolean` in a policy
 // raises 22P02 (a 500 plus an existence signal for foreign ids).
 func TestRLS_PermissionRequestsTenantReadAfterPlatformTxOnSameConnection(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -914,6 +922,7 @@ func TestRLS_PermissionRequestsTenantReadAfterPlatformTxOnSameConnection(t *test
 // / app.is_platform() (NULLIF + COALESCE). The sweep keeps the class from
 // returning with a new table.
 func TestRLS_NoPolicyUsesRawCurrentSetting(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	applyMigrations(t, dsn)
 	db, err := sql.Open("pgx", dsn)
@@ -967,6 +976,7 @@ func appRoleConn(t *testing.T, dsn string) *pgx.Conn {
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestVerifyApplicationPrivileges_PassesOnMigratedDatabase(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -985,6 +995,7 @@ func TestVerifyApplicationPrivileges_PassesOnMigratedDatabase(t *testing.T) {
 // the role does not exist yet. Creating the role afterwards leaves it with
 // nothing, and the check must say so (and not leak the DSN).
 func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	applyMigrations(t, dsn) // no leadkart_app yet: the grants migration is a no-op
 	db, err := sql.Open("pgx", dsn)
@@ -1042,6 +1053,7 @@ func TestVerifyApplicationPrivileges_FailsWhenRoleWasCreatedAfterMigrating(t *te
 // A single missing table privilege is named (INSERT on the audit log; DELETE on it is
 // no longer held by anyone, ADR 0071).
 func TestVerifyApplicationPrivileges_NamesTheFirstMissingPrivilege(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1064,6 +1076,7 @@ func TestVerifyApplicationPrivileges_NamesTheFirstMissingPrivilege(t *testing.T)
 // audit trail included, and the start-up check passed. A role that holds more than the
 // append-only tables allow is refused, in production and elsewhere.
 func TestVerifyApplicationPrivileges_RefusesExtraPrivilegesOnAppendOnlyTables(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1107,6 +1120,7 @@ func TestVerifyApplicationPrivileges_RefusesExtraPrivilegesOnAppendOnlyTables(t 
 // pass. The check now asserts the schemas and RLS helpers exist and points at
 // `migrate up`.
 func TestVerifyApplicationPrivileges_FailsOnUnmigratedDatabase(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1129,6 +1143,7 @@ func TestVerifyApplicationPrivileges_FailsOnUnmigratedDatabase(t *testing.T) {
 // A role with too much privilege silently switches row-level security off.
 // Production refuses to start; every other environment logs a warning and runs.
 func TestVerifyApplicationPrivileges_RefusesAnOverPrivilegedRoleInProduction(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1179,6 +1194,7 @@ func TestVerifyApplicationPrivileges_RefusesAnOverPrivilegedRoleInProduction(t *
 // River's tables are part of the contract: a role that lost DML on river_job
 // fails the check at boot, and the ledger table (owner-only) is not required.
 func TestVerifyApplicationPrivileges_CoversRiverTables(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1216,6 +1232,7 @@ const phantomFailuresMigration = 20261120000004
 // dropped by Down and recreated by Up again, and the start-up privilege check
 // passes with it present.
 func TestLoginPhantomFailuresMigration_UpDownUpAndGrants(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1272,6 +1289,7 @@ const dropEmailLinkColumnsMigration = 20261203020001
 // back with Down and go again with Up, and the start-up privilege check passes
 // without them.
 func TestPersonsDropEmailLinkColumnsMigration_UpDownUp(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1326,6 +1344,7 @@ const clientBindingMigration = 20261120000006
 // a NOT NULL smallint defaulting to 0, both usable by the application role, both
 // dropped by Down and recreated by Up, with the start-up privilege check passing.
 func TestRefreshTokensClientBindingMigration_UpDownUpAndGrants(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -1383,6 +1402,7 @@ const deadLetterReplayMigration = 20261125000004
 // UPDATE and DELETE on them again after Down (the base grants' state), and Up again takes
 // them away.
 func TestDeadLetterReplayMigration_DownGivesBackWhatUpTookAway(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

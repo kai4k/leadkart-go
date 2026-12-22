@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:raw-sql-reason — seeds 116,000 orders as the schema owner (FK triggers off: the plan, not the order
 // graph, is under test) for realistic statistics.
 
@@ -32,6 +32,7 @@ var orderStatementOf = map[string]string{
 // dispatched flag never sort. One customer and a rep's scope read the customer index and sort what it returns, bounded
 // by that customer's or that scope's rows (as TestListPages_WalkTheirIndexes).
 func TestOrderSorts_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

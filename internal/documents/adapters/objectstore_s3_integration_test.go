@@ -74,6 +74,7 @@ func (s testStore) bucket(t *testing.T, name string, mode minio.RetentionMode, y
 }
 
 func TestS3ObjectStore_PutGetAndNoOverwrite(t *testing.T) {
+	t.Parallel()
 	s := startStore(t)
 	store := s.bucket(t, "locked", minio.Compliance, 8)
 	const key = "t/a/renditions/b.pdf"
@@ -99,6 +100,7 @@ func TestS3ObjectStore_PutGetAndNoOverwrite(t *testing.T) {
 }
 
 func TestS3ObjectStore_CheckRetention(t *testing.T) {
+	t.Parallel()
 	s := startStore(t)
 	cases := []struct {
 		name, bucket string

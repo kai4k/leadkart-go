@@ -77,6 +77,7 @@ func (f e2eFixture) capabilitiesTenant(t *testing.T, token string) string {
 }
 
 func TestE2E_CompanyChoice_FullFlow(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -120,6 +121,7 @@ func TestE2E_CompanyChoice_FullFlow(t *testing.T) {
 // Review T4-6 M1: two choices with one token at the same instant open one session; the other is
 // refused as expired (the person row orders them, never a deadlock or a 500).
 func TestE2E_CompanyChoice_ConcurrentReplayOpensOneSession(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -157,6 +159,7 @@ func TestE2E_CompanyChoice_ConcurrentReplayOpensOneSession(t *testing.T) {
 // Review T4-6 M2: the listing checks the token like the choice does. A password change since the
 // token was issued lists nothing: 401 company_choice_expired, the choice's own answer.
 func TestE2E_CompanyChoice_PasswordChangeExpiresTheListing(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -177,6 +180,7 @@ func TestE2E_CompanyChoice_PasswordChangeExpiresTheListing(t *testing.T) {
 }
 
 func TestE2E_CompanyChoice_ExpiredToken(t *testing.T) {
+	t.Parallel()
 	clock := &wallClock{}
 	f := newE2EFixtureAt(t, clock.now)
 	w := f.activeInTwo(t)
@@ -200,6 +204,7 @@ func TestE2E_CompanyChoice_ExpiredToken(t *testing.T) {
 // company's login is untouched: its password now proves that company alone, and the temporary
 // password proves A alone.
 func TestE2E_Activations_ActiveElsewhereIssuesThisCompanysLogin(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -222,6 +227,7 @@ func TestE2E_Activations_ActiveElsewhereIssuesThisCompanysLogin(t *testing.T) {
 // another company leaves the other company's login, even a temporary one: its password signs
 // straight in to that company, still to be changed.
 func TestE2E_SwitchOff_KeepsTheLoginOfAPersonActiveElsewhere(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w, _ := f.joinedTwo(t) // A's password is temporary: must change at first sign-in
 	f.wantStatus(t, "switch off in B", f.switchOff(t, w.b.AccessToken, w.membershipB), http.StatusOK)
@@ -248,6 +254,7 @@ func (f e2eFixture) chooseCompany(t *testing.T, w twoCompanies, membershipID str
 // pending email-change request (it belongs to the company it was asked in); the other company's
 // login, a temporary password included, and that company's session stay.
 func TestE2E_SwitchOff_CancelsTheDepartingCompanysRequestOfAPersonActiveElsewhere(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)

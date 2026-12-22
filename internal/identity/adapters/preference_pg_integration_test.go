@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short statements.
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short statements.
 //
 // arch-test:raw-sql-reason — the CHECK-constraint case must insert a value the repository's own
 // types can never produce, so it goes around the repository on purpose.
@@ -33,6 +33,7 @@ func seedPersonID(t *testing.T) preference.PersonID {
 }
 
 func TestPreferenceRepository_AddGetUpdateRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	pid := seedPersonID(t)
@@ -64,6 +65,7 @@ func TestPreferenceRepository_AddGetUpdateRoundTrip(t *testing.T) {
 }
 
 func TestPreferenceRepository_UpdateNoOpAndMissing(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	pid := seedPersonID(t)
@@ -86,6 +88,7 @@ func TestPreferenceRepository_UpdateNoOpAndMissing(t *testing.T) {
 }
 
 func TestPreferenceRepository_SecondAddIsAlreadyExists(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	pid := seedPersonID(t)
@@ -95,6 +98,7 @@ func TestPreferenceRepository_SecondAddIsAlreadyExists(t *testing.T) {
 }
 
 func TestPreferenceRepository_RowsArePerPerson(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	repo := adapters.NewPreferenceRepository(pool, pg.NewTransactor(pool))
 	a, b := seedPersonID(t), seedPersonID(t)
@@ -107,6 +111,7 @@ func TestPreferenceRepository_RowsArePerPerson(t *testing.T) {
 }
 
 func TestPreferenceTable_CheckConstraintsRefuseUnlistedValues(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	for _, col := range []string{"palette", "mode", "dock", "density", "transparency"} {
 		pid := seedPersonID(t)

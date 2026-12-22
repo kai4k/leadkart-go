@@ -112,6 +112,7 @@ func seedOwner(t *testing.T) (*membership.Membership, string) {
 // factor, the codes' lock, the stamps and the sessions through the staff reset's own code, keeps the
 // password, leaves an audit row with no actor, and prints no email, secret or reason.
 func TestMfaReset_ResetsOnePersonAndLeavesThePasswordAlone(t *testing.T) {
+	t.Parallel()
 	ctx, pool := t.Context(), sharedPG.Pool(t)
 	tx := pg.NewTransactor(pool)
 	m, factorID := seedOwner(t)

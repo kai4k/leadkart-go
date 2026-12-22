@@ -85,6 +85,7 @@ func seedHandoverTasks(t *testing.T, seed string) (company, batch, leaver uuid.U
 // LVR-I5, LVR-I7, LVR-M3, LVR-M5: every read of a hand-over of tasks is exactly its own indexes under a
 // custom AND a generic plan (no other index stands in, no sequential scan).
 func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	company, batch, leaver, cands := seedHandoverTasks(t, "tx")
 	cases := map[string][]string{
@@ -119,6 +120,7 @@ func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 // The reads answer what the rows say: the batch's moves from the leaver, every candidate's open tasks,
 // the leaver's tasks on leads others own (each with that owner), and what this job leaves counted.
 func TestHandoverTaskReads_AnswerWhatTheRowsSay(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	company, batch, leaver, cands := seedHandoverTasks(t, "tr")
 	pool := sharedPG.Pool(t)

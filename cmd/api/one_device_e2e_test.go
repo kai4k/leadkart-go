@@ -23,6 +23,7 @@ const capabilitiesPath = "/api/v1/auth/me/capabilities"
 // its refresh answers 401 refresh_rejected with reason session_replaced, and the new
 // device works.
 func TestE2E_OneDevice_ASignInEndsTheOtherDevice(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	laptop := f.registerAndLogin(t, "onedevice")
 	if r := f.authedJSON(t, http.MethodGet, capabilitiesPath, laptop.AccessToken, nil); r.status != http.StatusOK {
@@ -60,6 +61,7 @@ func TestE2E_OneDevice_ASignInEndsTheOtherDevice(t *testing.T) {
 // so the signed-out token answers 401 session_replaced on its very next request (the
 // cached guard was warm). "Sign out my other devices" keeps this one working.
 func TestE2E_OneDevice_SigningOutEndsTheAccessTokenAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "signout-now")
 	refused := func(t *testing.T, step, token string) {
@@ -97,6 +99,7 @@ func TestE2E_OneDevice_SigningOutEndsTheAccessTokenAtOnce(t *testing.T) {
 // serialise on the person row, and the one that commits last is the one session left.
 // Exactly one of the returned access tokens works; every other answers session_replaced.
 func TestE2E_OneDevice_RacingSignInsLeaveExactlyOneSession(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "onedevice-race")
 	const racers = 4

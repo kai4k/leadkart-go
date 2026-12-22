@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
 // arch-test:raw-sql-reason — seeds 30,000 supplier payments, their suppliers and a tail of 5,000 small companies in bulk
 // statements as the schema owner (foreign keys off: the plan, not the supplier graph, is under test) for realistic statistics.
@@ -34,6 +34,7 @@ import (
 // (tenant, supplier, sort key, id) index and the cancelled ones their partial index, each with the keyset in its Index Cond. The gate counts
 // the reads exactly (pgtest.ReadsUnder) and holds them to the statement's own step count.
 func TestPaymentList_UsesItsIndexPerSort(t *testing.T) {
+	t.Parallel()
 	const seed = "pyl"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

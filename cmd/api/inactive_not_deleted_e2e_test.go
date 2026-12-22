@@ -51,6 +51,7 @@ func containsID(ids []string, id string) bool {
 }
 
 func TestE2E_Product_InactiveNotDeleted(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "prodinact").AccessToken
 	keep := invCreateProduct(t, f, tok, "KEEP-1", nil)
@@ -144,6 +145,7 @@ func (f e2eFixture) effectivePermissions(t *testing.T, token string) []string {
 }
 
 func TestE2E_Role_InactiveNotDeleted(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "roleinact")
 	tok := owner.AccessToken

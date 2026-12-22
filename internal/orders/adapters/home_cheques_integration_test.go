@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; one bounded seed statement and short reads.
+// arch-test:no-timeout-needed — per-test clone database; one bounded seed statement and short reads.
 // arch-test:sql-contract — the Home's cheque counters and first rows on real Postgres under RLS.
 // arch-test:raw-sql-reason — seeds 100,000 cheques and 4,000 returns as the schema owner (FK triggers off: the plan, not the
 // register graph, is under test) and plans the SHIPPED statements.
@@ -67,6 +67,7 @@ func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 // cheques in play, the first cheque to deposit by the in-hand date index with no sort, the notices through
 // the bounced cheque and its return. A sequential scan fails; a rep's scope is planned too.
 func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	owner, tid := seedChequeCompanies(t)
 	ctx := t.Context()
 	today := time.Now().UTC().Truncate(24 * time.Hour)
@@ -155,6 +156,7 @@ func TestHomeCheques_Statements_UseTheirIndexes(t *testing.T) {
 // The adapter's answer is what the statements say: the counters, the first cheque to deposit and the
 // bounced cheque whose notice is due, inside a company's own rows.
 func TestHomeCheques_ReadsTheRegister(t *testing.T) {
+	t.Parallel()
 	owner, tid := seedChequeCompanies(t)
 	ctx := t.Context()
 	pool := ordersPool(t)
@@ -210,6 +212,7 @@ func TestHomeCheques_ReadsTheRegister(t *testing.T) {
 // of the primary key (tenant_id, id) per asked id under the custom and the generic plan, as GetReceiptsByIDs does: no
 // Seq Scan, no other index, the key always fixing tenant_id.
 func TestChequesByIDs_ProbeThePrimaryKey(t *testing.T) {
+	t.Parallel()
 	_, tid := seedChequeCompanies(t)
 	st := pgtest.ShippedStatement(t, "sql/cheques.sql", "ListChequesByIDs")
 	ids := []string{uuid.NewString(), uuid.NewString()}

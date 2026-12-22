@@ -26,6 +26,7 @@ type tailRow struct {
 // turn over the template (never one row repeated), every uuid but tenant_id renamed per company, NULLs
 // kept, identity columns left to their defaults.
 func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
+	t.Parallel()
 	owner := ownerConn(t)
 	ctx := t.Context()
 	const table = "pgtest_tail.rows"

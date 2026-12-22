@@ -32,6 +32,7 @@ func roleLevels() map[string]int {
 // every persona creates roles at levels that are invalid (0, negative, 100, huge,
 // omitted) or at or above its own rank. Nothing may be created.
 func TestAttack_Roles_CreateCannotReachOrPassOwnRank(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	var rows []attack
 	n := 0
@@ -70,6 +71,7 @@ func TestAttack_Roles_CreateCannotReachOrPassOwnRank(t *testing.T) {
 // command: a persona edits, re-levels, re-parents, empties or deletes each role at
 // or above its own level, and the Company Owner role at any level.
 func TestAttack_Roles_EditsFollowTheLadder(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	var rows []attack
@@ -115,6 +117,7 @@ func TestAttack_Roles_EditsFollowTheLadder(t *testing.T) {
 // platform-reserved name and a requestable name the persona does not hold are
 // refused; so are unknown, empty and oddly spelt names.
 func TestAttack_Roles_GrantCeiling(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	shell := w.roles[shellRoleName]

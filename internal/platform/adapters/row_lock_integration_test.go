@@ -32,6 +32,7 @@ import (
 
 // A lead with one slot left sells it once: the second company's request waits for the first's, then finds the lead sold out.
 func TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot(t *testing.T) {
+	t.Parallel()
 	f := newLeadFixture(t)
 	now := time.Date(2026, 12, 18, 6, 0, 0, 0, time.UTC)
 	if err := f.update(func(l *platformlead.PlatformLead) error {
@@ -97,6 +98,7 @@ func TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot(t *testing.T) {
 
 // A company with one free purchase left spends it once: the second purchase's answer waits for the first's, then is declined.
 func TestLeadAccountRepository_UpdateByIDLocksTheAllowance(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewLeadAccountRepository(pool, tx)

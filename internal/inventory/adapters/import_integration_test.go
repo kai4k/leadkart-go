@@ -1,8 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped
 // statements on a fresh tenant.
-// arch-test:parallel-safe — every test mints a fresh tenant; the tables are RLS-scoped.
 
 package adapters_test
 

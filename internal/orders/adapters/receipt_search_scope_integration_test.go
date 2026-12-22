@@ -29,6 +29,7 @@ import (
 // range 4: each of those reads gets its page (the count and the key reads apply the scope, the customer, the order, the status, the
 // method and the dates before their LIMIT), and the company-wide read of the same text fills its page of the walk.
 func TestReceiptList_ATextThatStartsManyNumbersIsNoRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
 	scoped, other, order := uuid.New(), uuid.New(), uuid.New()
@@ -91,6 +92,7 @@ func TestReceiptList_ATextThatStartsManyNumbersIsNoRefusal(t *testing.T) {
 // read of the text "RCT-1000" that fills its first pages with the broad prefix's matches must still reach the complete number's receipt when paged
 // to the end, in both date orders (the oldest and the newest first), and answer each receipt once.
 func TestReceiptList_ACompleteNumberAmongABroadPrefixIsFoundPagedToTheEnd(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid, customer := uuid.New(), uuid.New()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

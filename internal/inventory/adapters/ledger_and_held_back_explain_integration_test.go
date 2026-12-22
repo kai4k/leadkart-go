@@ -81,7 +81,7 @@ func ledgerIndexes(t *testing.T, mode string, got []string) {
 // seedOwner opens the owner connection a plan gate seeds through, and gives what it seeded (matched by
 // tenant) back when the test ends, with its pages and statistics: the rows land in the package's shared
 // tables, whose statistics every later gate reads (RG2-M9). The gate's companies are md5(tenantSeed || g)
-// for g in [0, companies), so one give-back (one DELETE and one VACUUM FULL per table) covers them all.
+// for g in [0, companies), so the clone is dropped with the test.
 func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
@@ -97,6 +97,7 @@ func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string)
 // a custom and a generic plan, beside a long tail of small companies (a tail of 5,000 one-product
 // companies was also measured green, 2026-12-14).
 func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "lt", 206, "inventory.stock_movements", "inventory.batches")
 	// 6 companies x 10 products x 1,000 movements, 3 batches per product
@@ -146,6 +147,7 @@ func TestProductLedgerRead_UsesItsKeysetIndexUnderCustomAndGenericPlans(t *testi
 // never a scan of the company's batches from the start. Beside a long tail of small companies, as the
 // Home and price gates (a tail of 5,000 one-product companies was also measured green, 2026-12-14).
 func TestQuarantinedProductsRead_UsesThePartialIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "qt", 206, "inventory.batches", "inventory.products")
 	// 6 companies x 2,000 products with one batch each; one product in 100 holds quarantined units

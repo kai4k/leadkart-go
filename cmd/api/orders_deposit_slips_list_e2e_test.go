@@ -21,6 +21,7 @@ import (
 )
 
 func TestE2E_DepositSlip_ListFilters(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	f, owner := w.f, w.owner.AccessToken
 	day := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)

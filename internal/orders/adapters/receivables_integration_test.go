@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables projection and the Home reads over it, on real Postgres under RLS.
 // arch-test:raw-sql-reason — the lock test takes, as a second transaction, the KEY SHARE lock a
 //   foreign-key insert takes; no repository statement takes it explicitly.
@@ -91,6 +91,7 @@ func clearedChequeLine(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transacto
 // What customers owe is kept as a projection written in the same transaction as the
 // invoice, the payment and the credit note, so the Home never scans every invoice.
 func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
@@ -155,6 +156,7 @@ func TestReceivables_FollowInvoicePaymentsAndCreditNotes_AndAgeByDefaultTerms(t 
 // writers against each other and against nothing else: a foreign-key insert of a money row of the order (a payment, a
 // write-off, an allocation, which takes a KEY SHARE lock on it) does not queue behind an order transaction.
 func TestReceivables_TheOrderLock_SerialisesTheWritersOnly(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	ctx := t.Context()
 	tid := tenant.ID(uuid.NewString())

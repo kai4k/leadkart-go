@@ -24,6 +24,7 @@ import (
 // invoice number from another supplier is another bill.
 // SQL-contract: the unique key uq_purchase_bills_tenant_invoice_supplier raises the 23505 the repository maps to bill.ErrDuplicate.
 func TestBillRepository_TheSameSupplierInvoiceTwiceIsADuplicate(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewBillRepository(purchasePool(t), b.tx)
 	billDate := time.Date(2026, 5, 20, 0, 0, 0, 0, time.UTC)
@@ -51,6 +52,7 @@ func TestBillRepository_TheSameSupplierInvoiceTwiceIsADuplicate(t *testing.T) {
 //
 // SQL-contract: the live-only partial unique index uq_purchase_bills_live_invoice.
 func TestBillRepository_SameInvoiceAfterCancelIsAccepted(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewBillRepository(purchasePool(t), b.tx)
 	first := b.billOwing(1, 8_000)

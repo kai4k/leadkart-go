@@ -116,6 +116,7 @@ ORDER  BY occurred_at_utc, id`, route, name, value)
 // A Super Admin's platform write (global suspend) leaves exactly one row: the operator, the platform
 // route's act claim, the answer, and the Super Admin and platform flags.
 func TestE2E_WriteAudit_APlatformWriteLeavesOneFlaggedRow(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	company := f.registerAndLogin(t, "auditsuspend")
 	member := f.createMember(t, company, "suspended")
@@ -141,6 +142,7 @@ func TestE2E_WriteAudit_APlatformWriteLeavesOneFlaggedRow(t *testing.T) {
 // A module write (a CRM lead edit) leaves exactly one row naming the member, the company and the
 // answer; a refused edit of the same lead leaves its own one row with the refusal's code.
 func TestE2E_WriteAudit_ALeadEditLeavesOneRow(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "auditlead")
 	created := f.authedJSON(t, http.MethodPost, "/api/v1/crm/leads", owner.AccessToken,
@@ -179,6 +181,7 @@ func TestE2E_WriteAudit_ALeadEditLeavesOneRow(t *testing.T) {
 // An operator's write into a foreign company leaves ONE row (ADR 0087 decision 3): platform.scope.write
 // with the company entered and the reason, and the platform-access trail lists it.
 func TestE2E_WriteAudit_AForeignScopeWriteLeavesOneRowInTheTrail(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "auditforeign")
@@ -218,6 +221,7 @@ func TestE2E_WriteAudit_AForeignScopeWriteLeavesOneRowInTheTrail(t *testing.T) {
 // An Import inbox edit through the public chain leaves exactly one row (with its X-Command-Id and the
 // request's correlation id), and the inbox row itself records its editor.
 func TestE2E_WriteAudit_AnInboxEditLeavesOneRowAndItsEditor(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		apps := wireImporting(depsOf(pool, time.Now))
 		return crmapp.Application{}, apps.Orders, []serverOption{withPurchase(apps.Purchase), withImports(apps.Imports),
@@ -299,6 +303,7 @@ func writeAuditRowsByTarget(t *testing.T, pool *pgxpool.Pool, route, key, value 
 // the operator, the session, the company, the reason and the Super Admin flag), and each edge row
 // names the session and the company.
 func TestE2E_WriteAudit_AnImpersonationSessionLeavesItsEventsAndTargets(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	company := f.registerAndLogin(t, "auditimpersonated")
 	const operatorID = "0190a000-0000-7000-8000-0000000000e4"
@@ -387,6 +392,7 @@ func impersonationEndEvents(t *testing.T, pool *pgxpool.Pool, sessionID string) 
 // at once: one identity.impersonation_ended.v1, end_reason stamp_rotated, with the operator's Super
 // Admin flag the session kept, no janitor tick needed. Using the token again ends nothing more.
 func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	company := f.registerAndLogin(t, "auditimplicitend")
 	const operatorID = "0190a000-0000-7000-8000-0000000000e5"
@@ -415,6 +421,7 @@ func TestE2E_Impersonation_AStampRotationEndsTheSessionWithItsReason(t *testing.
 // one api.write row (stage before_routing) naming the owner, the company and the route; the first,
 // routed create is its own row.
 func TestE2E_WriteAudit_AVerifiedRefusalBeforeRoutingLeavesOneRow(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
 	})
@@ -450,6 +457,7 @@ func TestE2E_WriteAudit_AVerifiedRefusalBeforeRoutingLeavesOneRow(t *testing.T) 
 // Review AUD N-3: a refused impersonation start names the company it tried, vetted (a canonical
 // UUID); a target that is not one names nothing.
 func TestE2E_WriteAudit_ARefusedImpersonationStartNamesTheCompanyItTried(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	const operatorID = "0190a000-0000-7000-8000-0000000000e6"
 	op := mintOperatorJWTExact(t, f, operatorID, []string{permission.IdentityPermissions.Platform.ImpersonationManage,
@@ -493,6 +501,7 @@ func (c *e2eClock) advance(d time.Duration) {
 // operator's session list after the expiry is empty and leaves the outbox unchanged. The janitor's
 // tick writes its one end event, reason expired; a second tick writes nothing more.
 func TestE2E_Impersonation_AnExpiredSessionEndsAtTheJanitorOnly(t *testing.T) {
+	t.Parallel()
 	clock := &e2eClock{}
 	f := newE2EFixtureAt(t, clock.now)
 	company := f.registerAndLogin(t, "auditexpiredend")

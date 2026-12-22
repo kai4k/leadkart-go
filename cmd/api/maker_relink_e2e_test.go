@@ -65,6 +65,7 @@ func (r *conformanceRig) manufacturerOf(t *testing.T, productID string) string {
 // The product that named a held maker lands without it; fixing the supplier in the inbox and retrying
 // it lands the supplier, and Inventory's subscriber links the product's maker to it.
 func TestE2E_ImportMakerRelink_AHeldMakerLandsAndTheProductIsLinked(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	productID, landSupplier := r.heldMakerWorld(t)
 	if got := r.manufacturerOf(t, productID); got != "" {
@@ -76,6 +77,7 @@ func TestE2E_ImportMakerRelink_AHeldMakerLandsAndTheProductIsLinked(t *testing.T
 
 // A maker a person set by hand before the supplier landed is kept: the link never overwrites it.
 func TestE2E_ImportMakerRelink_AMakerSetByHandIsKept(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	productID, landSupplier := r.heldMakerWorld(t)
 	res := r.f.doWithHeaders(t, http.MethodPatch, "/api/v1/inventory/products/"+productID, r.owner.AccessToken,
@@ -129,6 +131,7 @@ func (r *conformanceRig) batchOf(t *testing.T, batchID string) batchMakerView {
 // the inbox and retrying it sets the batch's supplier and maker as the import would have, and the batch is
 // complete.
 func TestE2E_ImportMakerRelink_BatchIsCompleteOnceItsHeldMakerLands(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	batchID, landSupplier := r.heldMakerBatchWorld(t)
 	before := r.batchOf(t, batchID)
@@ -147,6 +150,7 @@ func TestE2E_ImportMakerRelink_BatchIsCompleteOnceItsHeldMakerLands(t *testing.T
 
 // A maker a person named on the batch by hand before the supplier landed is kept, and no supplier is linked.
 func TestE2E_ImportMakerRelink_BatchMakerNamedByHandIsKept(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	batchID, landSupplier := r.heldMakerBatchWorld(t)
 	res := r.f.doWithHeaders(t, http.MethodPatch, "/api/v1/inventory/batches/"+batchID, r.owner.AccessToken,

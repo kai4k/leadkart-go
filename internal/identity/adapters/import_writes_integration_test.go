@@ -1,6 +1,12 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons (unique emails) per test on the shared pgtest container; reads are tenant- or person-scoped.
+//
+// SQL-CONTRACT COVERAGE (plan 2026-12-07, Plan 2 Task 2): the bulk import's writes. Credential-less
+// persons and imported Inactive memberships round-trip (password_hash NULL, import_id, roles,
+// manager); a chunk is ONE INSERT per table whatever its size (unnest, never COPY); the duplicate
+// lookup is confined to one tenant by its own predicate even under the platform scope; the
+// active-tenants read counts Active memberships only; a person already in the tenant refuses the
+// whole batch; the members list narrows by import.
 // arch-test:no-timeout-needed — a handful of statements per test on t.Context().
 //
 // SQL-CONTRACT COVERAGE (plan 2026-12-07, Plan 2 Task 2): the bulk import's writes. Credential-less

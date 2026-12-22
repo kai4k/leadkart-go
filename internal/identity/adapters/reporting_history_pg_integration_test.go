@@ -1,6 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 L12): an appended row round-trips with its nullable fields, the
+// list is newest first and keyset-paged, a tenant sees only its own rows, a row cannot name a
+// member of another company (the composite foreign keys), and the rows ride the caller's transaction.
 // arch-test:no-timeout-needed — each test is a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 L12): an appended row round-trips with its nullable fields, the

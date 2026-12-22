@@ -30,6 +30,7 @@ import (
 // A leads-workbook lead lands at its stage with its lost reason, product ranges, dosage forms and the next
 // step its row named; PendingSteps reads that step back and ClearStep forgets it, idempotently.
 func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -83,12 +84,14 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 // owners look like: imported leads spread over eight members (a few pages each), or one member holding most of
 // them (several pages).
 func TestImportedLeadsRead_SpreadOverManyOwners(t *testing.T) {
+	t.Parallel()
 	rows := importedSliceRows(t, "il", `md5('ia' || ((g / 10) % 8))::uuid`)
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
+	t.Parallel()
 	rows := importedSliceRows(t, "ic", `CASE WHEN (g / 10) % 10 < 8 THEN md5('ia0')::uuid ELSE md5('ia' || ((g / 10) % 30))::uuid END`)
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(t), rows)
@@ -97,6 +100,7 @@ func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
 // A member holding less than a page of imported leads (thirty members share the slice): the walk is the same plan, never the
 // planner's pick between a walk and a sort of the member's rows (which flipped with the stats sample under -shuffle).
 func TestImportedLeadsRead_ASmallBookWalksUnderAPage(t *testing.T) {
+	t.Parallel()
 	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 30) % 60))::uuid`)
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
 	pgtest.SortGate(t, sharedPG.Pool(t), rows)
@@ -137,6 +141,7 @@ func importedSliceRows(t *testing.T, tag, assignee string) []pgtest.SortGateRow 
 // A customer and a lead may carry the same source key (one key space per import kind); a second lead with the
 // key is ErrSourceKeyTaken, and each read names its kind.
 func TestLeadRepository_AKeyIsUniquePerImportKind(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -165,6 +170,7 @@ func TestLeadRepository_AKeyIsUniquePerImportKind(t *testing.T) {
 // FilersOf names, per lead, its current owner and its creator (the follow-up author's fallbacks), only for leads of
 // the company asked: another company's lead and an unknown id are absent.
 func TestLeadRepository_FilersOfNamesOwnerAndCreator(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
@@ -193,6 +199,7 @@ func TestLeadRepository_FilersOfNamesOwnerAndCreator(t *testing.T) {
 // One member's imported leads page newest first through the seek walk: every lead of the member once, none of another member's,
 // the cursor the ordinary statement issues, each page filtered like any list (a stage filter drops the rest).
 func TestImportedLeadsRead_AMembersBookPagesNewestFirst(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())

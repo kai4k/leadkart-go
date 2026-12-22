@@ -24,6 +24,7 @@ import (
 // A lead's closed reminders on a real database: sent and cancelled ones only, newest closed first,
 // keyset-paged without skipping or repeating a row, and never another company's or lead's.
 func TestReminderRepository_ListClosedByLeadPagesNewestClosedFirst(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)

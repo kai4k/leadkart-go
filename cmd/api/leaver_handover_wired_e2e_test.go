@@ -202,6 +202,7 @@ func (w handoverWorld) handover(t *testing.T) *ports.UserHandoverDto {
 const leaverReason = "पुणे शाखा में चली गईं — moved to the Pune office"
 
 func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	stack := startHandoverStack(t, f.Pool, true)
 	w := newHandoverWorld(t, f, "wired")
@@ -302,6 +303,7 @@ func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing
 }
 
 func TestE2E_LeaverHandover_AStalledHandoverNeedsAttentionAndARetryFinishesIt(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	stack := startHandoverStack(t, f.Pool, false) // the worker is down: nothing reports
 	w := newHandoverWorld(t, f, "stalled")

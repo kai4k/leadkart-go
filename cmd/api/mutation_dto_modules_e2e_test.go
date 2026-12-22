@@ -25,6 +25,7 @@ import (
 )
 
 func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "orderdto")
 	tok := owner.AccessToken
@@ -75,6 +76,7 @@ func TestE2E_OrderWrites_AnswerTheGETBody(t *testing.T) {
 }
 
 func TestE2E_OrderWrites_WithoutReadPermission_Answer204(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "orderview")
 	p := permission.IdentityPermissions.Orders
@@ -96,6 +98,7 @@ func TestE2E_OrderWrites_WithoutReadPermission_Answer204(t *testing.T) {
 }
 
 func TestE2E_TaskWrites_AnswerTheGETBodyAnd204WithoutRead(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "taskdto")
 	tok := owner.AccessToken
@@ -124,6 +127,7 @@ func TestE2E_TaskWrites_AnswerTheGETBodyAnd204WithoutRead(t *testing.T) {
 }
 
 func TestE2E_ProductWrites_AnswerTheGETBodyAnd204WithoutRead(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "invdto")
 	tok := owner.AccessToken

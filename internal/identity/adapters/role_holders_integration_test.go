@@ -34,6 +34,7 @@ import (
 // from the company's own roles and assignments by index under a custom and a generic plan, with
 // realistic statistics (60 companies, 600 members each, eight roles each, one in seven gone).
 func TestPermissionHolders_RankedHoldersAreOneIndexedRead(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -147,6 +148,7 @@ var rankedHoldersIndexes = []string{
 // C4-1: the holder count is one grouped read inside the company: it counts active members only, and
 // walks the company's own assignments by index under a custom and a generic plan.
 func TestRoleHolders_CountActiveMembersPerRoleByIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

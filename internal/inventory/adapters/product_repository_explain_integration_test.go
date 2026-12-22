@@ -32,6 +32,7 @@ import (
 // package's other tests' shadow: the planner is right to sort 200 rows on a table that small, so the gate
 // asserted a plan no production table produces (found 2026-12-23: the generic plan Seq Scanned and sorted).
 func TestKeysetProductsPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "pt", 206, "inventory.products")
 	// 6 companies x 200 products, one created_at a minute apart inside each company (the keyset's sort value)

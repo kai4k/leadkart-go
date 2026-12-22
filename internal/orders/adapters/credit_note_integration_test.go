@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; short
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; short
 // tenant-scoped txs only.
 
 package adapters_test
@@ -128,6 +128,7 @@ func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteReposito
 //
 // (d) credit notes (returns) stack freely and list in issue order.
 func TestCreditNoteRepository_RoundTripAndCancellationUniqueness(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	repo := adapters.NewCreditNoteRepository(ordersPool(t), tx)
 	tid := tenant.ID(uuid.NewString())

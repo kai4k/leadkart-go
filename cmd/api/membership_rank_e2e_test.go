@@ -34,6 +34,7 @@ func (f e2eFixture) wantForbidden(t *testing.T, what string, r httpResp, status 
 // with insufficient_rank when the actor does not outrank the target, and the
 // refused call changes nothing.
 func TestE2E_MembershipCommands_ActOnlyDownTheLadder(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "ladder")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

@@ -99,6 +99,7 @@ func crossingRegistration(t *testing.T, f e2eFixture, lo, hi string, session fun
 // One-step sign-in: MIXED when the person holds two logins with different passwords and the browser is trusted
 // on one only (its right password counts on the browser's rows; the other login counts on its own).
 func TestSafety_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	a := f.registerAndLogin(t, "lockorda")
 	b := f.registerAndLogin(t, "lockordb")
@@ -140,6 +141,7 @@ func TestSafety_KnownBrowser_AMixedSessionLocksLoginsInMembershipOrder(t *testin
 // The second step of a challenge that offered two companies, with the browser trusted on the lower login only:
 // the success clear writes the higher login's own row, the re-proof reads both in company-name order.
 func TestSafety_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	two := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)
@@ -197,6 +199,7 @@ func TestSafety_KnownBrowser_AMixedSecondStepLocksLoginsInMembershipOrder(t *tes
 // The company choice: the target's re-read, then the offered logins in company-name order. The company named
 // first is the higher login here (it joined the person later), and it is the one chosen.
 func TestSafety_CompanyChoice_LocksLoginsInMembershipOrder(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	two := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)

@@ -31,6 +31,7 @@ func queryOne[T any](ctx context.Context, t *testing.T, dsn, sql string, args ..
 // One server, one database per test: each is migrated, carries production's grants, is invisible to
 // its siblings and is gone when its test ends.
 func TestServer_GivesEachTestItsOwnMigratedDatabase(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	srv := pgtest.NewServer()
@@ -74,6 +75,7 @@ func TestServer_GivesEachTestItsOwnMigratedDatabase(t *testing.T) {
 // Migration tests start from an empty database; the roles they make are cluster-wide, so they go
 // with the database or the next test would not start as on a fresh server.
 func TestServer_EmptyDatabaseTakesItsRolesWithIt(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	srv := pgtest.NewThrowawayServer()

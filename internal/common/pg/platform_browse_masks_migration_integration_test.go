@@ -25,6 +25,7 @@ var browseMasksDroppedIndexes = []string{"idx_pl_verified_keyset", "idx_pl_state
 // The browse migration adds the two masked columns and drops the six indexes no browse statement reads; its Down puts the
 // indexes back and removes the columns, and the Up runs again.
 func TestMigration_BrowseMasksAddsColumnsAndDropsUnusedIndexes(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

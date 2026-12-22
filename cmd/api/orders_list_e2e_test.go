@@ -88,6 +88,7 @@ func listOrders(t *testing.T, f e2eFixture, tok, qs string, hdr map[string]strin
 }
 
 func TestE2E_OrdersList_Quotations(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "qlist")
 	tok := owner.AccessToken
@@ -158,6 +159,7 @@ func TestE2E_OrdersList_Quotations(t *testing.T) {
 }
 
 func TestE2E_OrdersList_Orders(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "olist")
 	tok := owner.AccessToken
@@ -210,6 +212,7 @@ func TestE2E_OrdersList_Orders(t *testing.T) {
 }
 
 func TestE2E_OrdersList_TenantScopeAndPermissions(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "scopea")
 	b := f.registerAndLogin(t, "scopeb")

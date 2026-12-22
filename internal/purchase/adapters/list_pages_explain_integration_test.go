@@ -67,6 +67,7 @@ import (
 // index's own predicate, never a Filter, so no read passes rows the page skips (fix rounds 1b, 1c). The
 // master data lists (masterData) are exempt by the controller's ruling of round 1c.
 func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -425,6 +426,7 @@ func sortsTheWalk(n pgtest.PlanNode) bool {
 // (TestPurchaseListPages_ReadTheirPageInOrder) plans the custom plan only; this is what makes that the
 // plan production runs. Each read runs inside a tenant transaction, so the mode it set is still visible.
 func TestPurchaseListReaders_PlanCustom(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tr := pg.NewTransactor(pool)
 	base := adapters.NewReader(pool, tr)
@@ -536,6 +538,7 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 // and of the company; orders in a state and awaiting goods, of one supplier and of the company; one job
 // worker's open challans.
 func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := purchasePool(t)
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -732,6 +735,7 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 // supplier, planned at the average supplier's per-seek estimate; a higher estimate favours the walk (the
 // LIMIT discounts it), so the walk holds at the gate's estimate and at these.
 func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

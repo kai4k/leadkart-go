@@ -38,6 +38,7 @@ import (
 // another tenant's rows. Identity writes the operator scope tree uses stay
 // writable.
 func TestE2E_TenantScope_ForeignWritesReadOnlyByDefault(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "rowrite")
 	p := permission.IdentityPermissions
@@ -72,6 +73,7 @@ func TestE2E_TenantScope_ForeignWritesReadOnlyByDefault(t *testing.T) {
 // The notifications inbox is the caller's own: the header is ignored there, so
 // an operator reads its own inbox instead of a 403 evaluated in the scoped tenant.
 func TestE2E_TenantScope_NotificationsIgnoreHeader(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "notifscope")
 	p := permission.IdentityPermissions
@@ -119,6 +121,7 @@ func (f e2eFixture) seedNotification(t *testing.T, tenantID, membershipID, title
 // PATCH /tenants/{id}/... on a suspended tenant: the path is authoritative, so
 // the write behaves the same with and without a matching header.
 func TestE2E_TenantScope_PathWriteOnSuspendedTenantIgnoresHeaderState(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "pathsusp")
 	p := permission.IdentityPermissions
@@ -140,6 +143,7 @@ func TestE2E_TenantScope_PathWriteOnSuspendedTenantIgnoresHeaderState(t *testing
 // An anchored operator writing to tenant B through the PATH alone (no header)
 // leaves the same durable attribution as a header-scoped write.
 func TestE2E_TenantScope_PathOnlyWriteCarriesOperatorAttribution(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "pathattr")
 	operatorID := ids.NewV7().String()
@@ -171,6 +175,7 @@ func TestE2E_TenantScope_PathOnlyWriteCarriesOperatorAttribution(t *testing.T) {
 // A non-super operator sending an unknown tenant on a MUTATING ignored route
 // (tenant registration) is neither blocked nor validated by the header.
 func TestE2E_TenantScope_IgnoredRouteWriteWithNonSuperOperator(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsCreate}, false)
@@ -185,6 +190,7 @@ func TestE2E_TenantScope_IgnoredRouteWriteWithNonSuperOperator(t *testing.T) {
 
 // Permission requests reject the header on submit, list and cancel as well.
 func TestE2E_TenantScope_PermissionRequestSubmitListCancelRejectScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "prscope")
 	memberToken, reqID, _ := f.pendingRequestIn(t, b, "prmember")

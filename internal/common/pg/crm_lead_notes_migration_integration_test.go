@@ -21,6 +21,7 @@ const insertLeadNote = `INSERT INTO crm.lead_notes (id, tenant_id, lead_id, body
 // (migration 20261225010002), TRUNCATE too; the body is 1 to 2000 characters; an import and its source key come
 // together and name one note; the lead exists in the same company.
 func TestCrmLeadNotesMigration_AppendOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db, conn := receiptsDB(t)
 	tenant, lead, by, note := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	ownerRow(ctx, t, db, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)

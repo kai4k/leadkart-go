@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_ProfileEdit_OtherMembersAreRankGated(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "profile-rank")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

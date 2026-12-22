@@ -380,6 +380,7 @@ var wantFirstRun = map[string]sheetCounts{
 // the product whose SKU clashed lands it and the batch that waited for it; the receivables list the
 // customers' opening bills, aged by their due date.
 func TestE2E_WorkbookImport_FreshCompany(t *testing.T) {
+	t.Parallel()
 	f, company := newWorkbookWorld(t)
 	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
 	// The worker seeds the new company's policy, the statutory GST rates included (0, 5, 18, 40%), and
@@ -805,6 +806,7 @@ func waitForImports(t *testing.T, f e2eFixture, token string, kinds []string, ru
 // run as on the commit (which names the record as well); the customer lands without the phone, its note
 // naming the first row on both passes; and every row of the dry run equals the commit's.
 func TestE2E_WorkbookImport_RepeatsAcrossChunks(t *testing.T) {
+	t.Parallel()
 	f, company := newWorkbookWorld(t)
 	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
 	inventory := inventoryadapters.NewPolicyReplicaRepository(f.Pool, pg.NewTransactor(f.Pool))

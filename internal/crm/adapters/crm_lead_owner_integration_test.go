@@ -56,6 +56,7 @@ func waitingCustomer(t *testing.T, tid tenant.ID, name, phone, importer string, 
 // ListPendingOwnersOfCrmLeads, ListCrmLeadsForUpdate + UpdateCrmLeadOwners, InsertAssignmentHistories and
 // the owner arm of ListCustomerCrmLeadsPage's missing filter.
 func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)
@@ -156,6 +157,7 @@ func TestOwnerWaits_LandWaitAndClaim(t *testing.T) {
 //
 // SQL-contract: UpdateCrmLead writes the cleared keys; ListCrmLeadIDsByPendingOwners skips the lead.
 func TestOwnerWaits_AHandAssignmentEndsTheWait(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
@@ -181,6 +183,7 @@ func TestOwnerWaits_AHandAssignmentEndsTheWait(t *testing.T) {
 //
 // SQL-contract: chk_crm_leads_pending_owner_unowned, _mobile, _email; idx_crm_leads_pending_owner_*.
 func TestOwnerWaits_TheSchemaHoldsTheRules(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
@@ -260,6 +263,7 @@ func waitForLockWait(t *testing.T, pool *pgxpool.Pool, statement string) {
 // SQL-contract: ListPendingOwnersOfCrmLeads and ListCrmLeadsForUpdate (FOR UPDATE, re-checked after the
 // wait) against GetCrmLeadByIDForUpdate.
 func TestOwnerWaits_AHandAssignmentAndAClaimRace(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewCrmLeadRepository(pool, tx)

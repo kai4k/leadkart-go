@@ -52,6 +52,7 @@ var readBack = map[string]string{"custom": "batches_pkey", "generic": "uq_batche
 // the gate with -run "Keyset|SourceKey": the last analyse had counted 3 rows, the planner priced the product
 // at 1 row, and a Seq Scan was the cheaper plan).
 func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := seedOwner(t, "kt", 206, "inventory.batches")
 	// 6 companies x 4 products, one of each size: a region (without an expiry, dated) holds that many

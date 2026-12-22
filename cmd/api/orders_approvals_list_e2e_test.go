@@ -18,6 +18,7 @@ import (
 // The approvals boxes over real HTTP and Postgres (ADR 0089): longest waiting first, both directions paged,
 // requester and asked-on filters.
 func TestE2E_Approvals_ListFiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	ask := func(bps int32) string {
 		r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+w.quote(t, bps)+"/discount-approvals", w.repTok,

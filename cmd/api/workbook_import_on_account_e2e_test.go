@@ -41,6 +41,7 @@ import (
 // commit names its record too). The receivable scan then alerts the overdue opening bills, never an
 // on-account receipt (a payment against one: TestE2E_OpeningReceivablePayments_RefusesAnOnAccountReceipt).
 func TestE2E_WorkbookImport_OnAccountEntriesAndBillsWithoutANumber(t *testing.T) {
+	t.Parallel()
 	f, company := newWorkbookWorld(t)
 	runImportLog(t, f, companyPolicyHandlers(f.Pool)...)
 	tx := pg.NewTransactor(f.Pool)

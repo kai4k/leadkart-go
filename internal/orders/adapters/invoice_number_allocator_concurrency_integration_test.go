@@ -1,11 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the racers run
+// arch-test:no-timeout-needed — per-test clone database; the racers run
 // millisecond row-locked UPDATEs, total wall time well under a second.
-
-// arch-test:parallel-safe — concurrency is INTERNAL to the test (goroutines
-// against one fresh tenant); the test itself stays serial like every other
-// integration test in this package.
 
 package adapters_test
 
@@ -34,6 +30,7 @@ import (
 // duplicate and no gap. Mirrors the inventory stock-contention precedent
 // (log_stock_movement_contention_integration_test.go).
 func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *testing.T) {
+	t.Parallel()
 	const (
 		racers     = 8
 		perRacer   = 5
@@ -91,6 +88,7 @@ func TestInvoiceNumberAllocator_ConcurrentAllocationsAreUniqueAndGapless(t *test
 // commits, A's number (the next serial) prints the new prefix, never the one it could have read before
 // it waited: INV/…/00001 then TAX/…/00002, never TAX then INV.
 func TestInvoiceNumberAllocator_ThePrefixIsReadAfterTheCounterLock(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	alloc := adapters.NewInvoiceNumberAllocator(pool)

@@ -21,6 +21,7 @@ const identityImpersonationSessionsKeptMigration = 20261220020004
 // never deleted. After the migration the application role reads, inserts and updates the table but
 // holds no DELETE; Down gives DELETE back and Up takes it again.
 func TestMigration_ImpersonationSessionsKept(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_DataCompleteness_GateAndWiring(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "complete")
 	get := func(tok string, hdr map[string]string) httpResp {

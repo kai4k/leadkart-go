@@ -20,6 +20,7 @@ import (
 )
 
 func TestRenditions_KeyReadUsesItsIndex(t *testing.T) {
+	t.Parallel()
 	const seed, table = "rnd", "documents.renditions"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

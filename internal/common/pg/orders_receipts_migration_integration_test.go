@@ -104,6 +104,7 @@ func requireRefused(t *testing.T, what string, err error, want, constraint strin
 // number may repeat). The application role may insert and update a receipt, never delete one (ADR 0071). The number
 // series takes `receipt` and `refund`, and no unknown kind.
 func TestOrdersReceiptsMigration_ReceiptChecks(t *testing.T) {
+	t.Parallel()
 	ctx, db, conn := receiptsDB(t)
 	tenant, customer, order := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	base := receiptRow{tenant: tenant, customer: customer, amount: 8000, onAccount: 8000}
@@ -274,6 +275,7 @@ const insertOrdersApplication = `INSERT INTO orders.credit_applications (id, ten
 // reads, never updates or deletes; an application is reversed once, by a row with a reason; one author; the orders
 // kinds only (a receipt, an opening or an invoice as the source; an invoice or an opening as the target).
 func TestOrdersCreditApplicationsMigration_AppendOnly(t *testing.T) {
+	t.Parallel()
 	ctx, _, conn := receiptsDB(t)
 	tenant, party := uuid.NewString(), uuid.NewString()
 	first, src, tgt, by, self := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -357,6 +359,7 @@ const insertAdvanceRefund = `INSERT INTO orders.advance_refunds (id, tenant_id, 
 // why, and a refund is reversed once. One author; any method a refund is paid by (a cheque too, never an order
 // transfer); the receipt it pays back exists.
 func TestOrdersAdvanceRefundsMigration_AppendOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db, conn := receiptsDB(t)
 	tenant, customer, receipt, by := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	row := func(id string, number any, method string, reverses any, reason string, member, operator any) []any {
@@ -412,6 +415,7 @@ const insertCancelOutcome = `INSERT INTO orders.order_cancel_settlements (tenant
 // above zero (keep as advance: nothing refunded; refund: nothing kept; none: neither); a failed settlement (F18) says
 // why and moves nothing, a settled one gives no reason; one author; the order exists.
 func TestOrdersCancelSettlementsMigration_OnePerOrder(t *testing.T) {
+	t.Parallel()
 	ctx, db, conn := receiptsDB(t)
 	tenant, order, by := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	ownerRow(ctx, t, db, insertCancelSettlement, tenant, order, "keep_as_advance", 5000, 0, by, nil)
@@ -495,6 +499,7 @@ func (r receivableRow) args() []any {
 // The receivables projection adds up with the applications: outstanding = billed - received - credited - written off
 // + charges - applied in (credit set against the document) + applied out (the document's own credit used).
 func TestOrdersReceivablesMigration_AddsUpWithApplications(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
 	tenant, customer := uuid.NewString(), uuid.NewString()
 	for _, c := range []struct {
@@ -525,6 +530,7 @@ func TestOrdersReceivablesMigration_AddsUpWithApplications(t *testing.T) {
 // an opening bill is a receipt applied to it), so orders.payments.opening_receivable_id and its index are gone and an
 // order is required.
 func TestOrdersPaymentsMigration_PaysAnOrderOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
 	err := ownerErr(ctx, t, db, `INSERT INTO orders.payments (id, tenant_id, order_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
 		VALUES (gen_random_uuid(), gen_random_uuid(), NULL, 'refund', 'neft', 100, now(), now(), gen_random_uuid())`)
@@ -548,6 +554,7 @@ const insertTransferPayment = `INSERT INTO orders.payments (id, tenant_id, order
 // such a payment is an order transfer; a cheque never carries one. A transfer carries no external reference, so the
 // company's unique reference index never sees one.
 func TestOrdersPaymentsMigration_TransferOut(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
 	tenant := uuid.NewString()
 	// one transfer stands; a second of the same company, also without a reference, stands beside it
@@ -580,6 +587,7 @@ func TestOrdersPaymentsMigration_TransferOut(t *testing.T) {
 // Pre-launch, a database is recreated, never backfilled: the Up refuses while a payment names an opening receivable,
 // and changes nothing; once none does, it runs.
 func TestOrdersReceiptsMigration_UpRefusesPaymentsOnOpenings(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, beforeOrdersReceipts)
 	ownerRow(ctx, t, db, `INSERT INTO orders.payments (id, tenant_id, order_id, opening_receivable_id, kind, method, amount_paise, received_at, recorded_at, recorded_by_membership_id)
 		VALUES (gen_random_uuid(), gen_random_uuid(), NULL, gen_random_uuid(), 'full', 'neft', 100, now(), now(), gen_random_uuid())`)
@@ -603,6 +611,7 @@ func TestOrdersReceiptsMigration_UpRefusesPaymentsOnOpenings(t *testing.T) {
 // A rollback never destroys business records (ADR 0071): the Down refuses while a receipt, an application, an advance
 // refund or a cancel settlement exists, and runs on an empty schema, which then migrates up again.
 func TestOrdersReceiptsMigration_DownRefusesWithRows(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, ordersReceiptsKept)
 	tenant, by := uuid.NewString(), uuid.NewString()
 	for _, c := range []struct {
@@ -642,6 +651,7 @@ func TestOrdersReceiptsMigration_DownRefusesWithRows(t *testing.T) {
 // released earmark's money is the customer's again) and the credit of its receivables below zero (an opening credit,
 // an overpaid invoice); another customer's, or another company's, never counts.
 func TestOrdersCreditToApply_SumsReceiptsAndCredits(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersReceiptsKept)
 	tenant, customer, order := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	mine := receiptRow{tenant: tenant, customer: customer}
@@ -699,6 +709,7 @@ func TestOrdersCreditToApply_SumsReceiptsAndCredits(t *testing.T) {
 // inlined, so a plan of its call shows none of its reads; its body is planned as the catalogue holds it. Each index
 // read fixes the company and the customer; no Seq Scan, no Sort. No hints, no enable_* switch.
 func TestOrdersCreditToApply_ReadsThePartialIndexes(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -798,6 +809,7 @@ const insertReceiptOrderEffect = `INSERT INTO orders.receipt_order_effects (tena
 // role (UPDATE and DELETE are 42501, migration 20261217010013), a failed step says why and an applied one does not, the
 // reason and the order's state are in their sets, and the order and the receipt exist.
 func TestOrdersReceiptOrderEffectsMigration_AppendOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db, conn := receiptsDB(t)
 	tenant, receipt, order, by := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	ownerRow(ctx, t, db, insertReceiptOrderEffect, tenant, receipt, order, "failed", "order_moved_on", "invoiced", by)

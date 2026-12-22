@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_Quotations_FiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	f, owner := w.f, w.owner.AccessToken
 	// oldest first: the dearest, the cheapest (8% off, so it waits for its approval), the middle one

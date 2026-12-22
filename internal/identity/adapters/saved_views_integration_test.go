@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every test uses the shared pgtest container; the package-level test
+// arch-test:no-timeout-needed — every test uses the per-test clone database; the package-level test
 // timeout bounds execution and every statement carries the test's context.
 //
 // arch-test:raw-sql-reason — sets a member's reports_to and status, and seeds views in bulk for the
@@ -94,6 +94,7 @@ func (w viewWorld) choose(by string, view savedview.ID) error {
 }
 
 func TestSavedViews_MineAndTeam(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	head, rep, peer := w.member(t, "head"), w.member(t, "rep"), w.member(t, "peer")
 	w.reportsTo(t, head, w.owner.MembershipID)
@@ -130,6 +131,7 @@ func TestSavedViews_MineAndTeam(t *testing.T) {
 }
 
 func TestSavedViews_TeamViewOutlivesTheCreator(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	head, rep := w.member(t, "head"), w.member(t, "rep")
 	w.reportsTo(t, head, w.owner.MembershipID)
@@ -142,6 +144,7 @@ func TestSavedViews_TeamViewOutlivesTheCreator(t *testing.T) {
 }
 
 func TestSavedViews_OneDefaultPerList(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	rep := w.member(t, "rep")
 	w.reportsTo(t, rep, w.owner.MembershipID)
@@ -167,6 +170,7 @@ func TestSavedViews_OneDefaultPerList(t *testing.T) {
 }
 
 func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	// the rows, their pages and their statistics go back: 20,000 views of one company would price every
 	// later read of this table, and the gate plans on the compact table it seeded
@@ -190,6 +194,7 @@ func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
 }
 
 func TestSavedViews_StorageHoldsOneNamePerListAndTheDefaultInItsCompany(t *testing.T) {
+	t.Parallel()
 	w := newViewWorld(t)
 	rep := w.member(t, "rep")
 	one := w.save(t, rep, "Hot leads", "private")

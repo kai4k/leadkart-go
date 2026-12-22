@@ -22,8 +22,8 @@ const crmRemindersLeadOwnerMigration = 20261221010009
 // lead-owner projection initialises it, so a pending reminder written before it reads as its lead's owner, not as a
 // pool reminder. A reminder of an unowned lead stays NULL, and so does one that is no longer pending (the projector
 // maintains pending rows only). Down then Up works.
-// arch-test:parallel-safe — own database (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_RemindersLeadOwnerFillsPendingRows(t *testing.T) {
+	t.Parallel()
 	t.Run("as the container superuser", func(t *testing.T) {
 		t.Parallel()
 		remindersLeadOwnerFills(t, false)

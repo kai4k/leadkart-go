@@ -128,6 +128,7 @@ func (r purchaseRig) liveApplication(t *testing.T, source, target string) string
 // A payment settles one bill at entry and leaves the rest on account; the money on account is applied to the
 // next bill later, and that application undone: the bill owes again and the money is back on account.
 func TestE2E_PurchaseCreditApplications_PaymentOnAccountThenApplyThenUndo(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, bills := r.creditBills(t, 20, 20) // 105000 each
 	a, b := bills[0], bills[1]
@@ -183,6 +184,7 @@ func TestE2E_PurchaseCreditApplications_PaymentOnAccountThenApplyThenUndo(t *tes
 // An opening credit imported from the old books and a debit note that names no bill both settle an opening bill;
 // each answers its own GET.
 func TestE2E_PurchaseCreditApplications_ImportedOpeningCreditAndBilllessDebitNote(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	tid := tenant.ID(r.reg.TenantID)
 	billed := purchaseDay().AddDate(0, -2, 0)
@@ -245,6 +247,7 @@ func TestE2E_PurchaseCreditApplications_ImportedOpeningCreditAndBilllessDebitNot
 // Each credit write retried under its X-Command-Id answers its first answer again, marked a replay, and writes
 // once: the apply, the reversal and the cancellation.
 func TestE2E_PurchaseCreditApplications_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	// served through main's public chain: the X-Command-Id replay is its idempotency middleware's
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return crmapp.Application{}, wireOrders(depsOf(pool, nil)), []serverOption{withPurchase(wirePurchase(depsOf(pool, time.Now)))}
@@ -285,6 +288,7 @@ func TestE2E_PurchaseCreditApplications_ReplayWritesOnce(t *testing.T) {
 // it keeps its number with cancelled_at and the reason, it leaves the supplier's money on account and is no source
 // any more; a second cancel is 409 already_cancelled.
 func TestE2E_PurchasePaymentCancellation(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, bills := r.creditBills(t, 20, 20)
 	a, b := bills[0], bills[1]
@@ -323,6 +327,7 @@ func TestE2E_PurchasePaymentCancellation(t *testing.T) {
 // A credit or money write's field refusal names its field on the wire, as orders' does: an empty reason, a line of
 // nothing, a reason past its limit.
 func TestE2E_PurchaseMoneyFieldRefusalsNameTheirField(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, bills := r.creditBills(t, 20, 20)
 	p := r.pay(t, 150000, toBill(bills[0], 50000))
@@ -349,6 +354,7 @@ func TestE2E_PurchaseMoneyFieldRefusalsNameTheirField(t *testing.T) {
 // A text past its limit inside an indexed line names the line's field, the code the stable too_long (an error code
 // never carries an index); a top-level text keeps its own <field>_too_long.
 func TestE2E_PurchaseDebitNoteLineTextNamesItsField(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, billID := r.billedBatch(t)
 	st, out := r.post(t, "/debit-notes", purchaseports.DebitNoteRequest{SupplierID: r.supplierID, BillID: billID, Reason: "short",
@@ -374,6 +380,7 @@ func TestE2E_PurchaseDebitNoteLineTextNamesItsField(t *testing.T) {
 // status / method / date filters, a text search over the number, the reference and the supplier's name, a cursor that keeps
 // its sort, and the refusals.
 func TestE2E_PurchasePaymentsListSortFilterSearchAndCursor(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	day := func(back int) string { return purchaseDay().AddDate(0, 0, -back).Format(time.DateOnly) }
 	pay := func(amount int64, method, ref string, back int) string {

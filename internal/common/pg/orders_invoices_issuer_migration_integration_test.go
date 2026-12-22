@@ -24,6 +24,7 @@ const insertIssuedInvoice = `INSERT INTO orders.invoices (id, tenant_id, order_i
 // (migration 20261217010004): both set and neither set are refused (23514 orders_invoices_issuer_check); an operator's
 // invoice stores the person with no membership, a member's the membership with no person.
 func TestOrdersInvoicesMigration_IssuerPair(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

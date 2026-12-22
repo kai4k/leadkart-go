@@ -96,6 +96,7 @@ func liveIDs(t *testing.T, apps []*creditapplication.Application) []creditapplic
 // An application is read back whole; it stands until its reversal is written, which names it, and the source's
 // live list then leaves it out.
 func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
@@ -147,6 +148,7 @@ func TestCreditApplicationRepo_AddReadAndLive(t *testing.T) {
 // Two reversals of one application, both built while it stood: the unique key turns the second into
 // ErrAlreadyReversed, and nothing of it is written (no row, no event).
 func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
@@ -175,6 +177,7 @@ func TestCreditApplicationRepo_SecondReversalIsAlreadyReversed(t *testing.T) {
 
 // One write of three applications is one purchase.credit_applied.v1, its items in the order the write named them.
 func TestCreditApplicationRepo_AddDrainsOneOutboxRow(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewCreditApplicationRepository(purchasePool(t), b.tx)
 	source := ids.NewV7().String()
@@ -218,6 +221,7 @@ func creditEventsOf[E integrationevents.TenantScoped](t *testing.T, tid tenant.I
 // A cancelled payment is read back cancelled (when, why, by whom), with purchase.payment_cancelled.v1 written in
 // the same transaction; the money it had on account is unchanged.
 func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
@@ -255,6 +259,7 @@ func TestPaymentRepo_CancellationRoundTrips(t *testing.T) {
 // LeadKart staff cancel inside the company's operator scope with no membership there (ADR 0080): the payment is read
 // back cancelled by the operator person, no member named.
 func TestPaymentRepo_OperatorCancellationRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	payments := adapters.NewPaymentRepository(purchasePool(t), b.tx)
@@ -273,6 +278,7 @@ func TestPaymentRepo_OperatorCancellationRoundTrips(t *testing.T) {
 // A debit note's credit not yet applied is written by its insert (a short note issued at once with no bill) and by
 // its updates (a goods return issued later, then part applied), and read back.
 func TestDebitNoteRepo_UnappliedRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
@@ -309,6 +315,7 @@ func TestDebitNoteRepo_UnappliedRoundTrips(t *testing.T) {
 // An opening credit's applied amount moves with its outstanding, under the guard that keeps the imported values
 // written once, and is read back.
 func TestOpeningPayableRepo_AppliedRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	advance := b.post(b.supplier, "", "2026-04-01", -12_000)
@@ -337,6 +344,7 @@ func TestOpeningPayableRepo_AppliedRoundTrips(t *testing.T) {
 // idx_purchase_credit_apps_source, and each reversal probed through uq_purchase_credit_applications_reverses.
 // Never a sequential scan.
 func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -496,6 +504,7 @@ func (u holdingUoW) WithinTenantTx(ctx context.Context, tenantID string, fn func
 // on the supplier's money lock (it is queued behind the first, as Postgres reports it), then finds 4,000 left and is
 // refused exceeds_credit; the money on account never goes below zero and its bill is untouched.
 func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -543,6 +552,7 @@ func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
 // bill, settled under its lock before the refusal, the payment's money on account, the applications and the outbox
 // all stay as they were (the transaction rolls back).
 func TestApplyCredit_RefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p := b.paidAdvance(10_000)
@@ -575,6 +585,7 @@ func TestApplyCredit_RefusalWritesNothing(t *testing.T) {
 // An opening credit applied to an opening bill through the real adapters: the credit's applied amount and the
 // bill's payment persist (the opening guard trigger lets applied_paise move, F2), and one application is written.
 func TestApplyCredit_OpeningCreditPersists(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	credit := b.post(b.supplier, "", "2026-04-01", -12_000)
@@ -602,6 +613,7 @@ func TestApplyCredit_OpeningCreditPersists(t *testing.T) {
 // An issued debit note with no bill applied to a bill through the real adapters: the note's unapplied amount and the
 // bill's debit persist, and one application is written.
 func TestApplyCredit_DebitNotePersists(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	notes := adapters.NewDebitNoteRepository(purchasePool(t), b.tx)
@@ -660,6 +672,7 @@ func (r pausingBills) UpdateByID(ctx context.Context, tid tenant.ID, id bill.ID,
 // queued for O while B queued for X: 40P01). B settles X and commits; A then takes the lock, refuses O (a credit
 // opening is no target) and writes nothing.
 func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	pool := purchasePool(t)
@@ -713,6 +726,7 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 // M1 (final review): a payment entered with its applications reaches the outbox cause before effect: the payment
 // is recorded first, then each bill it pays in full, then its applications.
 func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 5_000)
@@ -738,6 +752,7 @@ func TestRecordPayment_OutboxOrdersThePaymentFirst(t *testing.T) {
 // payment, written before its lines are settled, the first bill, settled before the refusal, the applications and
 // the outbox all stay as they were (the transaction rolls back).
 func TestRecordPayment_RefusalWritesNothing(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	first, second := b.billOwing(1, 5_000), b.billOwing(2, 3_000)
@@ -782,6 +797,7 @@ func (b openingBooks) paymentRows() int {
 // repositories read them: a bill's review hold, date and outstanding, an opening payable's kind, open amount, date and
 // outstanding. Another company's row, an unknown id and an id that is no uuid answer nothing.
 func TestTargetBalances_AreTheTargetsOwn(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := newOpeningBooks(t)
 	pool := purchasePool(t)
@@ -817,6 +833,7 @@ func TestTargetBalances_AreTheTargetsOwn(t *testing.T) {
 // nothing (no payment row, no bill settled, no outbox row). An empty reference repeats freely, and so does a
 // reference another company recorded.
 func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	other := newOpeningBooks(t)
 	pool := purchasePool(t)
@@ -858,6 +875,7 @@ func TestRecordPayment_ARepeatedReferenceIsRefused(t *testing.T) {
 // O1 (controller ruling 2026-12-16): one live payment per reference. A payment keyed wrong is cancelled and recorded
 // again with the same UTR: the cancelled one's reference does not count. A second live one is refused.
 func TestRecordPayment_ACancelledPaymentsReferenceMayBeRecordedAgain(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	pool := purchasePool(t)
 	record := command.NewRecordPaymentHandler(b.tx, adapters.NewSupplierMoneyLock(pool), adapters.NewTargetPartyReader(pool, b.tx), adapters.NewPaymentRepository(pool, b.tx),

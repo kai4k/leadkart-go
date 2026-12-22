@@ -30,6 +30,7 @@ import (
 // units, an expiry the company may still sell), never an expired, sold-out or wholly held batch, and
 // not the newest one; 0 when nothing can ship; an inactive product is answered inactive.
 func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
+	t.Parallel()
 	r := newStockRig(t)
 	pool := repoFixture(t)
 	reader := adapters.NewProductReader(pool, pg.NewTransactor(pool))
@@ -81,8 +82,9 @@ func TestProductPrices_TheLowestMRPOfWhatCanShip(t *testing.T) {
 // batches come through idx_batches_product (product, then the expiry bound) and no other index, never a
 // Seq Scan, never a Sort (MIN needs no order).
 func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	// companies md5('pp' || 0..5) are the big six, md5('pp' || 6..205) the tail: one give-back covers both
+	// companies md5('pp' || 0..5) are the big six, md5('pp' || 6..205) the tail: the clone is dropped with the test
 	owner := seedOwner(t, "pp", 206, "inventory.batches", "inventory.products")
 	for _, seed := range []string{
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,
@@ -125,8 +127,9 @@ func TestProductPrices_IsOneIndexedReadUnderCustomAndGenericPlans(t *testing.T) 
 // sql/home_facts.sql), no company-led index can serve it. Every products read is a unique-key probe, the
 // prices' batches come through idx_batches_product alone, no Seq Scan, no Sort.
 func TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	// md5('pk0') is the company, md5('pk' || 1..5000) the tail: one give-back covers both
+	// md5('pk0') is the company, md5('pk' || 1..5000) the tail: the clone is dropped with the test
 	owner := seedOwner(t, "pk", 5001, "inventory.batches", "inventory.products")
 	for _, seed := range []string{
 		`INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps,

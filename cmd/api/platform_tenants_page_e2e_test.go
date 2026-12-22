@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_PlatformTenants_PageFilterSearchAndCounts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "pageacme")
 	b := f.registerAndLogin(t, "pageglobex")

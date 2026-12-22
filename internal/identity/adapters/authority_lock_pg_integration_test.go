@@ -34,6 +34,7 @@ const lockHangGuard = 30 * time.Second
 // the holder's lock (by the holder's pid), the other tenant's transaction commits while the holder
 // is open, and the queued one gets the lock once the holder commits.
 func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	uow := pg.NewTransactor(pool)
 	lock := adapters.NewAuthorityLockPG()
@@ -80,6 +81,7 @@ func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
 }
 
 func TestAuthorityLockPG_RefusesToRunOutsideATransaction(t *testing.T) {
+	t.Parallel()
 	lock := adapters.NewAuthorityLockPG()
 	if err := lock.LockTenantAuthority(t.Context(), tenant.ID(ids.NewV7().String())); err == nil {
 		t.Fatal("LockTenantAuthority outside a UnitOfWork transaction returned nil: the lock would release immediately and protect nothing")

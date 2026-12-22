@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_RegisterTenant_InvalidInputIsRefusedNotA500_NothingWritten(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	op := f.mintPlatformTokenWith(t, nil, true)

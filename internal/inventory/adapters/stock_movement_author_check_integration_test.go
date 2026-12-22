@@ -2,7 +2,7 @@
 
 // arch-test:raw-sql-reason — the author CHECK (chk_stock_movements_one_author) is the database's own guard behind the domain: stockmovement refuses both authors or neither before any typed repository path reaches SQL, so only a raw INSERT can prove the constraint itself.
 //
-// arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped statements.
+// arch-test:no-timeout-needed — per-test clone database; a handful of short tenant-scoped statements.
 
 package adapters_test
 
@@ -25,6 +25,7 @@ import (
 // Every stock movement has exactly one author (chk_stock_movements_one_author): a membership or the
 // LeadKart staff person of an operator import, never both, never neither (review m9).
 func TestStockMovements_ExactlyOneAuthor(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pool := repoFixture(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})

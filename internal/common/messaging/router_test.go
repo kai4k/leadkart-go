@@ -70,6 +70,7 @@ func runRouter(t *testing.T, r *messaging.Router) func() {
 }
 
 func TestRouter_FullStack_TenantContextAndAuditAndIdempotency(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	receiver := messaging.NewIdempotentReceiver(pool)
 	auditW := audit.NewWriter(pool, silentLog(), time.Now)
@@ -198,6 +199,7 @@ func TestRouter_FullStack_TenantContextAndAuditAndIdempotency(t *testing.T) {
 // metadata, the AuditMiddleware projects them onto the corresponding
 // audit_log_entry columns.
 func TestRouter_AuditMiddleware_PopulatesActFields_WhenMessageMetadataCarriesActClaim(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	receiver := messaging.NewIdempotentReceiver(pool)
 	auditW := audit.NewWriter(pool, silentLog(), time.Now)
@@ -288,6 +290,7 @@ func TestRouter_AuditMiddleware_PopulatesActFields_WhenMessageMetadataCarriesAct
 // hot path) must not leak NULL → uuid.Nil round-trips into the audit
 // columns.
 func TestRouter_AuditMiddleware_LeavesActFieldsEmpty_WhenNoMetadata(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	receiver := messaging.NewIdempotentReceiver(pool)
 	auditW := audit.NewWriter(pool, silentLog(), time.Now)
@@ -367,6 +370,7 @@ func TestRouter_AuditMiddleware_LeavesActFieldsEmpty_WhenNoMetadata(t *testing.T
 }
 
 func TestRouter_HandlerError_DoesNotRecordInbox_AuditMarksFailure(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	receiver := messaging.NewIdempotentReceiver(pool)
 	auditW := audit.NewWriter(pool, silentLog(), time.Now)
@@ -507,6 +511,7 @@ func waitDeadLetter(t *testing.T, pool *pgxpool.Pool, messageID string) (reason,
 // common.dead_letter table — never redelivered indefinitely (the original
 // P0). The inbox stays clean so a DLQ replay can reprocess it.
 func TestRouter_PermanentFailure_DeadLetters(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
 	t.Cleanup(func() { _ = pubsub.Close() })
@@ -561,6 +566,7 @@ func TestRouter_PermanentFailure_DeadLetters(t *testing.T) {
 // dead-letters on the FIRST failure — no retry budget burned, no 5×-retry
 // waste on an error that can never succeed.
 func TestRouter_NonRetryableError_DeadLettersImmediately(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
 	t.Cleanup(func() { _ = pubsub.Close() })
@@ -598,6 +604,7 @@ func TestRouter_NonRetryableError_DeadLettersImmediately(t *testing.T) {
 // from the message metadata onto the handler's context (design X4E §7), for every handler, so a saga step
 // writes as the person who started it.
 func TestRouter_RestoresTheActorOfTheProducer(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
 	t.Cleanup(func() { _ = pubsub.Close() })

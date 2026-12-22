@@ -24,6 +24,7 @@ import (
 )
 
 func TestE2E_CrmLeads_TeamScopeFollowsPermissions(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "crmscope")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

@@ -1,6 +1,8 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 V11): the names lookup answers a switched-off and a left member, leaves out an
+// id of another company and an unknown id, and returns the display name and the status only.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 V11): the names lookup answers a switched-off and a left member, leaves out an

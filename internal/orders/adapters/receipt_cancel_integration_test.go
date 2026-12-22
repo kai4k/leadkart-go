@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
 // arch-test:raw-sql-reason — the plan gate seeds the order money tables in bulk (no typed helper writes 30,000 rows a table
 // beside a 5,000-company tail) and plans the shipped statements over them.
 // arch-test:sql-contract — undoing an application, cancelling a receipt (and its order's step), refunding an advance
@@ -103,6 +103,7 @@ func (b moneyBooks) reversalsOf(a *creditapplication.Application) int {
 // Two reversals of one application race: the second queues on the customer's money lock, reads the application under it
 // (F7) and is refused already_reversed; one reversal stands, and the receipt got its money back once. Both ways round.
 func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -130,6 +131,7 @@ func TestReverseCreditApplication_RacingReversalsWriteOne(t *testing.T) {
 // Two reversals of one advance refund race: the second queues, then is already_reversed; one reversal row, the receipt's
 // money back on account once.
 func TestReverseAdvanceRefund_RacingReversalsWriteOne(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	id := b.receiptWith(lead, 4_000, nil, 0)
@@ -160,6 +162,7 @@ func TestReverseAdvanceRefund_RacingReversalsWriteOne(t *testing.T) {
 // whichever is second reads what the first left. The cancel first: the reversal finds the application reversed. The
 // reversal first: the cancel finds no live application and cancels. One reversal row either way, never 40P01.
 func TestMoneyLock_ReceiptCancelAndReversalOfItsApplicationQueue(t *testing.T) {
+	t.Parallel()
 	for _, cancelFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the cancel first", false: "the reversal first"}[cancelFirst]
 		// arch-test:serial — integration: each pair holds the customer's money lock on the shared database
@@ -203,6 +206,7 @@ func TestMoneyLock_ReceiptCancelAndReversalOfItsApplicationQueue(t *testing.T) {
 // One receipt with 5,000 on account: a refund of 5,000 and an application of 5,000 race, both ways round. They queue on
 // the customer's money lock; the second is exceeds_credit and writes nothing.
 func TestRefundAdvance_RacesAnApplicationOfOneReceipt(t *testing.T) {
+	t.Parallel()
 	for _, refundFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the refund first", false: "the application first"}[refundFirst]
 		// arch-test:serial — integration: each pair holds the customer's money lock on the shared database
@@ -254,6 +258,7 @@ func (b moneyBooks) receiptOf(id receipt.ID) *receipt.Receipt {
 // order invoiced whose receivable has not opened yet frees its cleared cheque and its held token; the receipt being
 // cancelled is left out when asked; the cheques allocated to it still in hand are listed, a cleared one is not.
 func TestMoneyOnOrder_MeasuresTheMoneyTheCancelFreesOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	money := adapters.NewOrderMoney(b.pool, b.tx)
@@ -348,6 +353,7 @@ func (b moneyBooks) reload(o *order.Order, steps ...func(*order.Order) error) *o
 // with the money choice and records the step applied, its order state cancelled. The order stores its money choice; a
 // redelivery records nothing more; the order's cancelled event names the operator person.
 func TestApplyReceiptCancel_CancelOrderOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -401,6 +407,7 @@ func TestApplyReceiptCancel_CancelOrderOnRealBooks(t *testing.T) {
 // The decision ledger on real books: written once in the order's transaction (ErrNoTx outside one), a second outcome for
 // one receipt is ErrAlreadyRecorded, and a failed outcome round trips with its reason and the order's state.
 func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -441,6 +448,7 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 //
 // No Seq Scan and no Sort anywhere.
 func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "omr"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -636,6 +644,7 @@ func (b moneyBooks) requireStep(o *order.Order, token receipt.ID, status receipt
 // quotation_approved (both choices it offered leave token_paid), never left token_paid on money that is gone, and is not
 // cancelled. A redelivery records nothing more.
 func TestApplyReceiptCancel_MoneyChangedOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, token := b.heldTokenOn(b.newOrder(lead))
@@ -657,6 +666,7 @@ func TestApplyReceiptCancel_MoneyChangedOnRealBooks(t *testing.T) {
 // step records failed / order_moved_on with the order's state (invoiced); the order is not cancelled and only its ref to
 // the cancelled receipt goes.
 func TestApplyReceiptCancel_OrderMovedOnOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, token := b.heldTokenOn(b.newOrder(lead), b.confirmed)
@@ -675,9 +685,10 @@ func TestApplyReceiptCancel_OrderMovedOnOnRealBooks(t *testing.T) {
 // queue on P whichever goes first, and both commit; 40P01 never. The cheque came after the cancel, so the step finds
 // the money changed either way: in hand (the step first) or cleared (the clearance first).
 func TestMoneyLock_ReceiptCancelStepAndChequeClearanceOfItsCustomerQueue(t *testing.T) {
+	t.Parallel()
 	for _, stepFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the step holds O and P", false: "the clearance holds P"}[stepFirst]
-		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
@@ -729,6 +740,7 @@ func (b moneyBooks) orderEffects(o *order.Order) []query.ReceiptEffectView {
 // before the step) reads failed / order_moved_on with the order's state, and the order's receipt_effects list it with the
 // receipt's number.
 func TestReceiptRead_OrderEffectAndTheOrdersReceiptEffects(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, token := b.heldTokenOn(b.newOrder(uuid.NewString()))
 	require.Nil(t, b.receiptRead(token).OrderEffect, "a held token not cancelled has no order step")
@@ -762,6 +774,7 @@ func TestReceiptRead_OrderEffectAndTheOrdersReceiptEffects(t *testing.T) {
 // AC3b B: a failed notice is dismissed once, with who and why; the order read stops listing it, the receipt's own history still
 // shows both the failed outcome and the dismissal, and the failed row is never touched.
 func TestReceiptEffectDismissal_RoundTripAndTheOrderReadStopsListingIt(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	token := b.tokenReceipt(o, 1_000)
@@ -793,6 +806,7 @@ func TestReceiptEffectDismissal_RoundTripAndTheOrderReadStopsListingIt(t *testin
 // AC3b B: a token receipt's retry restarts only its stall clock: the list reads pending_since from the retry, the receipt's own
 // created_at stays.
 func TestReceiptRepo_ARetryRestartsTheStallClock(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	r := b.newReceipt(o.CustomerLeadID().String(), func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
@@ -810,6 +824,7 @@ func TestReceiptRepo_ARetryRestartsTheStallClock(t *testing.T) {
 // AC3b part 3: a cancelled receipt keeps its word to its order (the choice, what was shown, the refund instruction and the
 // actor) and when it was last sent; a retry restarts only that moment, and the list's stall clock reads it.
 func TestReceiptRepo_ACancelKeepsItsWordToTheOrderAndARetryRestartsTheClock(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	r := b.newReceipt(o.CustomerLeadID().String(), func(in *receipt.NewInput) { in.OrderID = o.ID().String() })
@@ -838,6 +853,7 @@ func TestReceiptRepo_ACancelKeepsItsWordToTheOrderAndARetryRestartsTheClock(t *t
 // AC3b fix wave m6: the dismissals table itself accepts a dismissal of any step, so the domain is the guard: an applied step
 // read back from the database is refused (ErrNothingToDismiss), and no dismissal is written for it.
 func TestReceiptEffectDismissal_AnAppliedStepIsRefusedByTheDomain(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	token := b.tokenReceipt(o, 1_000)

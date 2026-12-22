@@ -55,6 +55,7 @@ func (b openingBooks) postImported(sup supplier.ID, importID string, withCredit 
 // credit are not read; a paid bill is not read; an import nobody posted is settlement.ErrImportNotFound; the party read
 // answers the one supplier.
 func TestPurchaseImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	reader := adapters.NewImportCredits(purchasePool(t), b.tx)
 	mine, other := uuid.NewString(), uuid.NewString()
@@ -126,6 +127,7 @@ func seedPurchaseImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 // ImportCreditDocuments and ImportHasOpenings idx_purchase_opening_payables_import (company and import),
 // ImportPartyCreditDocuments one of the supplier indexes (company and supplier), never the import's. No Seq Scan, no Sort.
 func TestPurchaseImportCreditDocuments_UsesTheImportIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "picd"
 	owner, tid := seedPurchaseImportGate(t, seed)
 	var importID, party string

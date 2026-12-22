@@ -100,6 +100,7 @@ func wantCode(t *testing.T, what string, r httpResp, status int, code string) {
 
 // TestE2E_Approvals_AClientPriceIsRefused_TheMasterPricesTheLine is the price-integrity proof.
 func TestE2E_Approvals_AClientPriceIsRefused_TheMasterPricesTheLine(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	for field, value := range map[string]any{"unit_sale_paise": 1, "unit_mrp_paise": 99999999, "gst_rate_bps": 0, "sku": "FREE"} {
 		body := map[string]any{"customer_lead_id": w.customer, "items": []map[string]any{{"product_id": w.product, "quantity": 2, field: value}}}
@@ -124,6 +125,7 @@ func TestE2E_Approvals_AClientPriceIsRefused_TheMasterPricesTheLine(t *testing.T
 // stored; the typed rate's discount is measured from the master's list rate and counts against the
 // typist's own limit (the lead's 8% converts, a rate above the list is refused).
 func TestE2E_Approvals_ATypedRate(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	typed := func(rate int64) map[string]any {
 		return map[string]any{"customer_lead_id": w.customer, "items": []map[string]any{{"product_id": w.product, "quantity": 2, "unit_rate_paise": rate}}}
@@ -150,6 +152,7 @@ func TestE2E_Approvals_ATypedRate(t *testing.T) {
 // TestE2E_Approvals_DiscountWalk: the rep's 8% needs approval; only their lead may give it; a
 // revision supersedes it.
 func TestE2E_Approvals_DiscountWalk(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	q := w.quote(t, 800)
 	wantCode(t, "convert above the rep's limit", w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/approve", w.repTok, nil), http.StatusConflict, "discount_approval_required")
@@ -221,6 +224,7 @@ func TestE2E_Approvals_DiscountWalk(t *testing.T) {
 // own limit covers it, converts the quotation directly; the request is superseded in the same
 // transaction, so it leaves the lead's decide box and can no longer be approved.
 func TestE2E_Approvals_ConvertingByActingEmptiesTheBox(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	q := w.quote(t, 800)
 	r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: "matching the distributor's rate"})
@@ -247,6 +251,7 @@ func TestE2E_Approvals_ConvertingByActingEmptiesTheBox(t *testing.T) {
 // whether a typed rate is taken from them: the rep's 5% and no typed rate, the lead's 8% and a typed
 // rate; a member who cannot quote is refused.
 func TestE2E_Approvals_PricingRules(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	read := func(tok string) ordersports.QuotationPricingRulesDto {
 		t.Helper()
@@ -271,6 +276,7 @@ func TestE2E_Approvals_PricingRules(t *testing.T) {
 // loses orders.quotations.manage (a revoke); with only read permissions left they still see their own
 // request and take it back.
 func TestE2E_Approvals_ARequesterWhoLostTheAskingPermissionStillWithdraws(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	q := w.quote(t, 800)
 	r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: "matching the distributor's rate"})
@@ -293,6 +299,7 @@ func TestE2E_Approvals_ARequesterWhoLostTheAskingPermissionStillWithdraws(t *tes
 // TestE2E_Approvals_AboveTheLeadsLimit: the lead's 8% does not cover 10%; the owner (no limit
 // below the cap) may decide it, and nobody may ask above the company cap.
 func TestE2E_Approvals_AboveTheLeadsLimit(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	q := w.quote(t, 1000)
 	r := w.f.authedJSON(t, http.MethodPost, w.quotes+"/"+q+"/discount-approvals", w.repTok, ordersports.RequestDiscountApprovalRequest{Reason: "a large chain wants 10% off"})
@@ -328,6 +335,7 @@ func TestE2E_Approvals_AboveTheLeadsLimit(t *testing.T) {
 // (any of quotations.manage, write_offs.manage, discounts.approve, write_offs.approve): a member who
 // may neither ask nor decide is refused before the decide rule runs.
 func TestE2E_Approvals_TheRoutesNeedAnApprovalsPermission(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	nobody := w.f.createMember(t, w.owner, "nobody")
 	tok := w.f.loginToken(t, nobody.email, nobody.password)
@@ -348,6 +356,7 @@ func TestE2E_Approvals_TheRoutesNeedAnApprovalsPermission(t *testing.T) {
 // TestE2E_Approvals_WriteOffWalk: an accounts executive's write-off goes to the accounts manager
 // and posts in their transaction; the manager's ₹500 posts at once; never above the outstanding.
 func TestE2E_Approvals_WriteOffWalk(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "writeoffs")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

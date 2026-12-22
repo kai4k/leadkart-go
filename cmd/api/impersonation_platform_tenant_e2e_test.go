@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_Impersonation_PlatformTenantTargetIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	platform := f.registerPlatformTenant(t)
 	p := permission.IdentityPermissions

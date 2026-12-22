@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 
 package messaging_test
@@ -21,6 +21,7 @@ import (
 // The gauge counts, per handler, the dead letters of the last 30 days that no replay took: a replayed one
 // and one 31 days old are not counted.
 func TestDeadLetterGauges_CountsOnlyUnreplayedInTheWindow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := sharedPG.Pool(t)
 	now := time.Now().UTC().Truncate(time.Second)

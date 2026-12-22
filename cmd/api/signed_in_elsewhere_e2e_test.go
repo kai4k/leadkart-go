@@ -84,6 +84,7 @@ func elsewhereNotices(t *testing.T, f e2eFixture, tok string) []elsewhereNotice 
 // earlier one) and only B is told, its notice opening the member in Team; A's session stays. A switch
 // of the new B session onto A then ends A's earlier session and tells A alone.
 func TestE2E_SignedInElsewhere_OnlyTheLoginsCompanyIsTold(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	runSignedInElsewhereNotices(t, f)
 	w := f.activeInTwo(t) // one password proves both: the choice, then a switch

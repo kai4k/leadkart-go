@@ -25,6 +25,7 @@ const followUpsBulkURL = "/api/v1/crm/follow-ups/bulk"
 // raises its last contact; a row that names the lead already there lands at once; the same X-Command-Id replays
 // the stored answer; and the same key again is already_there.
 func TestE2E_FollowUpsImport_WaitsForItsLeadThenLandsAndRaisesLastContact(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	waiting := crmcommand.ImportFollowUpRow{Key: "F1", LeadKey: "L1", Date: "2026-12-01 15:30", Outcome: "Connected", Notes: "spoke to the owner"}
 	imp := uuid.New()

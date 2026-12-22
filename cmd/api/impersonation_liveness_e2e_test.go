@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_Impersonation_EndedSessionIsDeadOnEveryRoute(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 	p := permission.IdentityPermissions

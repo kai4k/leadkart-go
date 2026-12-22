@@ -140,6 +140,7 @@ func (o reopenE2E) released(t *testing.T) {
 // A confirmed order sent back to quotation releases its stock by saga and, once the release is answered, reserves again
 // on its reconfirm (a new reservation request); the first confirm replayed afterwards reserves nothing.
 func TestE2E_ReopenedOrderReservesAgainOnReconfirm(t *testing.T) {
+	t.Parallel()
 	o := newReopenE2E(t, "reopen-reserve", false)
 	token := o.payAndConfirm(t, 1)
 	first := o.reservationRequest(t)
@@ -174,6 +175,7 @@ func TestE2E_ReopenedOrderReservesAgainOnReconfirm(t *testing.T) {
 // A packed order sent back to quotation withdraws its note; packed again with another carrier, the same note is pending
 // with the new carrier: one note for the order.
 func TestE2E_ReopenedPackedOrderRepacksItsNote(t *testing.T) {
+	t.Parallel()
 	o := newReopenE2E(t, "reopen-repack", true)
 	token := o.payAndConfirm(t, 1)
 	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)

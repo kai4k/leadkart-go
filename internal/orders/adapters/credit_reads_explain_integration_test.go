@@ -170,6 +170,7 @@ func gateKey(t *testing.T, owner *pgx.Conn, seed, tag string, g int) string {
 // key, a receipt's, an invoice's, or an opening's receivable (where its number lives), one per document named, never a
 // table's rows.
 func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "cal"
 	owner, tid := creditReadsGate(t, seed)
 	party, source, target := gateKey(t, owner, seed, "c", 0), gateKey(t, owner, seed, "r", 0), gateKey(t, owner, seed, "inv", 810)
@@ -255,6 +256,7 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 // opening credit's bill date by a probe of the opening's key: the customer's live credits only, never its history of
 // receipts and bills. Under a custom and a generic plan; no Seq Scan, no Sort.
 func TestCustomerCredits_ReadsThePartialIndexes(t *testing.T) {
+	t.Parallel()
 	const seed = "ccr"
 	owner, tid := creditReadsGate(t, seed)
 	customer := gateKey(t, owner, seed, "c", 5)

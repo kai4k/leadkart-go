@@ -31,6 +31,7 @@ func (f platformE2E) catalogueLead(t *testing.T, op, id string) platformports.Ca
 // An unlisted lead leaves the browse of a company that does not hold it and comes back when staff relist it; the catalogue still
 // shows it, with the reason.
 func TestE2E_Catalogue_UnlistHidesFromBrowse(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -84,6 +85,7 @@ func TestE2E_Catalogue_UnlistHidesFromBrowse(t *testing.T) {
 
 // The catalogue names the companies that bought a lead, and refuses a limit below them.
 func TestE2E_Catalogue_BuyersNamed(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -126,6 +128,7 @@ func TestE2E_Catalogue_BuyersNamed(t *testing.T) {
 
 // A re-verification moves the lead by event; the tiers are readable by verifiers and set by the catalogue's holders only.
 func TestE2E_Catalogue_ReverifyAndTiers(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -167,6 +170,7 @@ func TestE2E_Catalogue_ReverifyAndTiers(t *testing.T) {
 
 // Every write of the catalogue is idempotent through X-Command-Id: the replay answers the first answer and writes once.
 func TestE2E_Catalogue_WritesReplayOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -196,6 +200,7 @@ func TestE2E_Catalogue_WritesReplayOnce(t *testing.T) {
 // Only platform staff holding the catalogue permission reach the catalogue: a company is refused, and a verifier may read the tiers
 // but not set them.
 func TestE2E_Catalogue_OnlyStaffWithThePermission(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	buyer := f.buyerWithAllowance(t, "catnope", 1)

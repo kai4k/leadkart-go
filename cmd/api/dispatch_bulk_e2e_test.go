@@ -17,6 +17,7 @@ import (
 // One call dispatches the selected notes, each on its own docket; a note that cannot move and one that
 // does not exist are skipped by code, and the retried command replays the first answer.
 func TestE2E_Dispatch_BulkDispatch(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	tok := f.registerAndLogin(t, "bulkdispatch").AccessToken
 

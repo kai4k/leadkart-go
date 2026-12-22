@@ -124,6 +124,7 @@ func wantNote(t *testing.T, what string, l bulkimport.Landed, field, code, origi
 
 // Brief test 1: a member holds the mobile, so the commit assigns the customer and the dry run says so.
 func TestE2E_OwnerImport_AMemberHoldingTheMobileOwnsTheCustomerOnCommit(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	member := r.mustAddMember(t, "holder", "9829011111")
 
@@ -146,6 +147,7 @@ func TestE2E_OwnerImport_AMemberHoldingTheMobileOwnsTheCustomerOnCommit(t *testi
 // Brief test 2: nobody holds the mobile, so the customer lands unowned, noted and missing its owner;
 // giving a member that mobile (the profile update) assigns it.
 func TestE2E_OwnerImport_ACustomerWaitsForTheMemberGivenTheMobile(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	dry, res := r.importCustomers(t, ownedCustomer("C1", "9876522222", "9829022222", ""))
 	for what, l := range map[string]bulkimport.Landed{"dry run": dry[0], "commit": res[0]} {
@@ -166,6 +168,7 @@ func TestE2E_OwnerImport_ACustomerWaitsForTheMemberGivenTheMobile(t *testing.T) 
 // Brief test 3, the other order of arrival: the customer names its owner by email and mobile, nobody holds
 // either; the team import brings the member, and the customer is theirs.
 func TestE2E_OwnerImport_ACustomerWaitsForTheTeamImport(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	email := "rep-" + ids.NewV7().String()[28:] + "@owner.test"
 	_, res := r.importCustomers(t, ownedCustomer("C1", "9876533333", "", strings.ToUpper(email)))
@@ -188,6 +191,7 @@ func TestE2E_OwnerImport_ACustomerWaitsForTheTeamImport(t *testing.T) {
 // the member joined, and the member's own event found nothing waiting yet). The chunk's customers_imported
 // claims the customer once it commits. The rig runs the relink on the chunk event only, so no member event can be what claims it.
 func TestE2E_OwnerImport_AMemberWhoJoinedMidChunkClaimsTheCustomer(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{ownerChunksOnly: true})
 	member := r.mustAddMember(t, "midchunk", "9829044444")
 	tx := pg.NewTransactor(r.importPool)
@@ -223,6 +227,7 @@ func (staleDirectory) OwnerKeysOf(context.Context, tenant.ID, []string) (map[str
 // Brief test 4: a member who left keeps the number but matches nothing; the number is free for a current
 // member, who then gets the customer.
 func TestE2E_OwnerImport_ALeaverMatchesNothing(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	leaver := r.mustAddMember(t, "leaver", "9829055555")
 	r.f.wantStatus(t, "the member leaves", r.f.authedJSON(t, http.MethodPost, "/api/v1/users/"+leaver+"/departures", r.owner.AccessToken,
@@ -244,6 +249,7 @@ func TestE2E_OwnerImport_ALeaverMatchesNothing(t *testing.T) {
 // has consumed the member's profile update, then the chunk of a customer imported after it (the import's own
 // match and its chunk claim), round 2, review N-2.
 func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	_, res := r.importCustomers(t, ownedCustomer("C1", "9876566666", "9829066666", ""))
 	m := r.f.createMember(t, r.owner, "selfset")
@@ -274,6 +280,7 @@ func TestE2E_OwnerImport_AMembersOwnMobileClaimsNothingUntilAnAdminSavesIt(t *te
 // Lane OW round 1 (ruling 3): an admin changing a member's sign-in email gives them the customers waiting on
 // the new address, as a member arriving with it would be.
 func TestE2E_OwnerImport_AnAdminsEmailChangeClaims(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	addr := "readdressed-" + ids.NewV7().String()[28:] + "@owner.test"
 	_, res := r.importCustomers(t, ownedCustomer("C1", "9876577777", "", addr))
@@ -287,6 +294,7 @@ func TestE2E_OwnerImport_AnAdminsEmailChangeClaims(t *testing.T) {
 // Brief test 5: a mobile is one current member's: a second member is refused 409 mobile_taken, whether
 // added, updated or imported with it.
 func TestE2E_Member_ADuplicateMobileIs409(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	r.mustAddMember(t, "first", "9829066666")
 
@@ -311,6 +319,7 @@ func TestE2E_Member_ADuplicateMobileIs409(t *testing.T) {
 
 // Brief test 6: the member picker never answers a phone; the team manager's own read does.
 func TestE2E_Member_ThePickerNeverShowsAPhone(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	member := r.mustAddMember(t, "pickme", "9829077777")
 

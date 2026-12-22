@@ -37,6 +37,7 @@ func manualLeadFor(t *testing.T, tid tenant.ID, p crmlead.Profile) *crmlead.CrmL
 
 // The rules round-trip with each rule's rotation position, advance under the update's lock, and a company without rules is not found.
 func TestDistributionRepository_RulesRoundTripAndTheRotationAdvances(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewDistributionRepository(pool, pg.NewTransactor(pool))
 	tid, a, b, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -76,6 +77,7 @@ func TestDistributionRepository_RulesRoundTripAndTheRotationAdvances(t *testing.
 
 // A lead is decided once; the open-lead count skips converted and lost leads; the facts read what routing decides on.
 func TestDistributionRepository_PicksOpenLeadsAndFacts(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDistributionRepository(pool, tx)
@@ -138,6 +140,7 @@ func (c *capture) EnqueueInTx(_ context.Context, evs ...integrationevents.Event)
 // A burst of leads decided before any assignment lands is held to the cap: the picks already made count as the member's open leads, so
 // with a cap of one over two members the third lead of a batch finds both full and stays in the pool.
 func TestRouteLead_TheCapHoldsAcrossABurst(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDistributionRepository(pool, tx)
@@ -170,6 +173,7 @@ func TestRouteLead_TheCapHoldsAcrossABurst(t *testing.T) {
 // A customer that waits for the member its workbook named says so in its routing facts; and an assignment that only fills an empty
 // owner leaves it waiting, so the member who arrives later still gets it.
 func TestDistributionRepository_ACustomerAwaitingItsOwnerIsNotRoutedOrAssigned(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewDistributionRepository(pool, tx)
@@ -207,6 +211,7 @@ func (anyMember) IsCurrentMember(context.Context, tenancy.ID, string) (bool, err
 
 // Two first writes of a company's rules: the second finds the first and is told so, writing nothing.
 func TestDistributionRepository_ASecondFirstWriteIsErrExists(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewDistributionRepository(pool, pg.NewTransactor(pool))
 	tid, a, by := tenant.ID(ids.NewV7().String()), uuid.NewString(), uuid.NewString()

@@ -46,6 +46,7 @@ func (b openingBooks) issuedNoteAt(seq int64, at time.Time) *debitnote.DebitNote
 // A note made the last instant before a business day begins and one made as it begins land on the statement on the
 // dates Go gives them (company.BusinessDay): two different days, the same in SQL and in Go.
 func TestSupplierStatement_DatesANoteOnTheBusinessDayGoGivesIt(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	start := expiry.DayStart(noteDay, company.BusinessDayOffsetMinutes())
 	before, at := b.issuedNoteAt(1, start.Add(-time.Microsecond)), b.issuedNoteAt(2, start)
@@ -67,6 +68,7 @@ func TestSupplierStatement_DatesANoteOnTheBusinessDayGoGivesIt(t *testing.T) {
 // The statement dates a note at the offset Go passes it and at no zone of its own: the note made as the company's
 // business day begins is of the day before at offset 0 (UTC) and of that day at the company's offset.
 func TestSupplierStatement_DatesANoteAtTheOffsetItIsPassed(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	offset := company.BusinessDayOffsetMinutes()
 	require.NotZero(t, offset, "the test needs a company offset other than UTC's")

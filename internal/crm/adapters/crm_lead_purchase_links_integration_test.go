@@ -27,6 +27,7 @@ import (
 //
 // SQL-contract: InsertLeadPurchaseLink, GetLeadIDByPurchaseLink, GetBySourcePurchaseID's link fallback.
 func TestIngest_AttachesToTheLeadHoldingThePhone(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()

@@ -37,6 +37,7 @@ import (
 // 20260603000001. Seeds 200 inbound movements through the batch aggregate so the planner has enough rows to
 // prefer the index.
 func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	// the rows, their pages and their statistics go back: the package's other plan gates read these tables

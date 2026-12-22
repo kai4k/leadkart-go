@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a few short tenant-scoped txs.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a few short tenant-scoped txs.
 // arch-test:sql-contract — the Home read of the caller's reminders (home_reminders.sql), on real Postgres under RLS.
 // arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
@@ -36,6 +36,7 @@ func (f reminderLockFixture) reminderAt(t *testing.T, ctx context.Context, lead 
 }
 
 func TestHomeReminders_Agenda_IsTheCallersPendingReminders_DueByTheEndOfToday(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	pool := crmRepoFixture(t)
 	facts := adapters.NewHomeFacts(pool, f.tx)
@@ -131,6 +132,7 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 // beside the tail). The Home names its leads through the shared lead directory
 // (`ListLeadContactsByIDs`, RG2-M8), gated in lead_directory_integration_test.go.
 func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	tid := uuid.NewString()
 	now := time.Date(2026, 11, 24, 5, 12, 0, 0, time.UTC)
@@ -150,8 +152,8 @@ func TestHomeReminders_Statements_UseTheirOwnIndex(t *testing.T) {
 		{"HomeReminderRows", true},
 		{"HomeNextReminder", true},
 	} {
-		// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 		t.Run(g.name, func(t *testing.T) {
+			t.Parallel()
 			st := pgtest.ShippedStatement(t, "sql/home_reminders.sql", g.name)
 			for mode, plan := range map[string]func(pgx.Tx) (string, error){
 				"custom": func(tx pgx.Tx) (string, error) { return st.Plan(t.Context(), tx, st.Args(t, nil, named)...) },

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); package-level
+// arch-test:no-timeout-needed — uses the per-test clone database; package-level
 //   `task ci:test:int -timeout=15m` bounds execution.
 //
 // arch-test:raw-sql-reason — the plan gate bulk-seeds a realistic queue (thousands of rows) as the
@@ -39,6 +39,7 @@ import (
 // among 20 others of 3,000 (every member holding a role; statistics gathered as the owner, as
 // autovacuum does).
 func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingIndex(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 	company := uuid.NewSHA1(uuid.NameSpaceOID, []byte("oldest-pending-company"))

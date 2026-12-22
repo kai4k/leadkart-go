@@ -56,6 +56,7 @@ func (w *ownerWorld) assigned(t *testing.T, lead crmlead.ID, member string, due 
 // "Mine" is the reminders assigned to the member and the ones held for them as a stand-in: read as two seeks (each its own
 // partial index, in due order) and merged, a reminder that is both once, in the company's order, both ways, at every page size.
 func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	ctx := t.Context()
 	me, other := uuid.NewString(), uuid.NewString()
@@ -87,6 +88,7 @@ func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
 // A search that found leads reads each lead on its own seek and merges them: only those leads' reminders, once, in the
 // order of the whole read, whatever the page size; a scoped caller's units are the leads, never the scope's members.
 func TestFollowUps_ALeadSetIsOneSeekPerLead(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	ann, bob := uuid.NewString(), uuid.NewString()
 	a, b, c := w.lead(t, ann, 1), w.lead(t, bob, 2), w.lead(t, ann, 3)

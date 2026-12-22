@@ -37,6 +37,7 @@ func (f e2eFixture) renameTenant(t *testing.T, tn registeredTenant, display stri
 }
 
 func TestE2E_Impersonation_SessionNamesItsCompany_CurrentNameNeverAnothers(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "namea")
 	tenantB := f.registerAndLogin(t, "nameb")

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; short
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; short
 // tenant-scoped txs only.
 
 package adapters_test
@@ -25,6 +25,7 @@ import (
 // Revise, Approve freezes state + approver, and Reject persists the reason —
 // none of which the fake-backed lifecycle test proves.
 func TestQuotationRepository_UpdateByID_ReviseApproveReject(t *testing.T) {
+	t.Parallel()
 	tx := pg.NewTransactor(ordersPool(t))
 	repo := adapters.NewQuotationRepository(ordersPool(t), tx)
 	tid := tenant.ID(uuid.NewString())

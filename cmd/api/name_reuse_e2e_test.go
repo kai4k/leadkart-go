@@ -18,6 +18,7 @@ import (
 )
 
 func TestE2E_RoleName_FreesUpOnDelete_AndReactivateCollides(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "rolereuse").AccessToken
 	base := "/api/v1/roles"
@@ -47,6 +48,7 @@ func TestE2E_RoleName_FreesUpOnDelete_AndReactivateCollides(t *testing.T) {
 }
 
 func TestE2E_ScheduleClassName_FreesUpOnDelete_AndReactivateCollides(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "classreuse").AccessToken
 	post := func(path string, body map[string]any) httpResp {
@@ -69,6 +71,7 @@ func TestE2E_ScheduleClassName_FreesUpOnDelete_AndReactivateCollides(t *testing.
 }
 
 func TestE2E_ProductSKU_NeverFreesUp_AndSaysWhenAnInactiveProductHoldsIt(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "skureuse").AccessToken
 	base := "/api/v1/inventory/products"

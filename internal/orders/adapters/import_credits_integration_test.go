@@ -55,6 +55,7 @@ func postImport(t *testing.T, repo *adapters.OpeningReceivableRepository, tid te
 // the same customer are not read; a paid bill is not read; an import nobody posted is settlement.ErrImportNotFound; the
 // party read answers the one customer.
 func TestImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
@@ -164,6 +165,7 @@ func seedImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 // each opening's receivable by the projection's key; ImportPartyCreditDocuments the customer's own index
 // (idx_orders_opening_receivables_customer), never the import. No Seq Scan.
 func TestImportCreditDocuments_UsesTheImportIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	const seed = "icd"
 	owner, tid := seedImportGate(t, seed)
 	var importID, party string

@@ -23,6 +23,7 @@ import (
 )
 
 func TestE2E_Receivables_ReviewFixes_ScopeDatesChequeMethodAndSeries(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rcvfix")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString()) // another rep's customer
@@ -100,6 +101,7 @@ func TestE2E_Receivables_ReviewFixes_ScopeDatesChequeMethodAndSeries(t *testing.
 
 // RCV-M13: an own-scope Sales Executive cannot read, or log a reminder on, another rep's receivable.
 func TestE2E_Receivables_AnotherRepsReceivableIsNotFound(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rcvscope")
 	ordersInvoicedOrder(t, f, owner.AccessToken)

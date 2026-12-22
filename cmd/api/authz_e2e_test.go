@@ -95,6 +95,7 @@ func (f e2eFixture) roleIDByName(t *testing.T, token, name string) string {
 }
 
 func TestE2E_Authz_MemberCannotEscalateButCanSelfServe(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "authz")
 	memberID, memberTok := f.createMemberAndLogin(t, owner, "member")
@@ -128,6 +129,7 @@ func TestE2E_Authz_MemberCannotEscalateButCanSelfServe(t *testing.T) {
 }
 
 func TestE2E_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "owner")
 	memberID, _ := f.createMemberAndLogin(t, owner, "staff")
@@ -152,6 +154,7 @@ func TestE2E_Authz_CompanyOwnerManagesViaTenantAdmin(t *testing.T) {
 // membership id differently (upper case, urn prefix, no hyphens) must not
 // bypass it, even though the handler/repository normalise the same spelling.
 func TestE2E_Authz_SelfTargetCannotBeBypassedBySpelling(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "selfspell")
 	salesExec := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)
@@ -203,6 +206,7 @@ func (f e2eFixture) getUser(t *testing.T, token, id string) ports.UserDto {
 // through another spelling of role_id must behave exactly like the canonical
 // repeat (no error, no duplicate assignment).
 func TestE2E_Authz_BodyIDSpellingCannotBypassDomainRules(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "bodyspell")
 	memberID, _ := f.createMemberAndLogin(t, owner, "bodymember")

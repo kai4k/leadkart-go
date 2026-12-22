@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
 // arch-test:raw-sql-reason — seeds 30,000 movements, their medicines and batches and a tail of 5,000 small companies in
 // bulk statements as the schema owner (foreign keys off: the plan, not the stock graph, is under test) for realistic statistics.
@@ -26,6 +26,7 @@ import (
 // list scan budget, never a Sort. The gated company holds a catalogue of 5,000 medicines, 15,000 movements of 500 of them and 1,500 batches (one in a
 // hundred a write-off), beside four companies of 3,750 and a tail of 5,000 companies of one movement each.
 func TestMovementRegister_UsesItsIndexPerSeek(t *testing.T) {
+	t.Parallel()
 	const seed = "mvr"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

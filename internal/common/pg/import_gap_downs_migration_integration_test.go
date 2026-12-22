@@ -25,6 +25,7 @@ const beforeImportGaps = 20261214210004
 // a state, a batch without a number) and keeps the row; once the gap is filled the Down runs, and the
 // set applies again.
 func TestMigrations_ImportGapDownsRefuseWhileAGapIsOpen(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

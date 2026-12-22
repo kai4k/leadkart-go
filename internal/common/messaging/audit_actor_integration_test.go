@@ -75,6 +75,7 @@ func waitAuditRow(t *testing.T, pool *pgxpool.Pool, action string) (userID *uuid
 }
 
 func TestAuditMiddleware_RecordsTheActorTheCommandCarried(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := auditRouter(t, pool, "test.actor.topic", nil)
 
@@ -97,6 +98,7 @@ func TestAuditMiddleware_RecordsTheActorTheCommandCarried(t *testing.T) {
 }
 
 func TestAuditMiddleware_AMessageWithoutAnActorHasNoUser(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := auditRouter(t, pool, "test.noactor.topic", nil)
 
@@ -113,6 +115,7 @@ func TestAuditMiddleware_AMessageWithoutAnActorHasNoUser(t *testing.T) {
 }
 
 func TestAuditMiddleware_FailureStoresAStableCodeNotTheRawError(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	raw := errors.New(`ERROR: duplicate key value violates unique constraint "uq_secret_internal_name" (SQLSTATE 23505)`)
 	pubsub := auditRouter(t, pool, "test.failcode.topic", raw)
@@ -140,6 +143,7 @@ func TestAuditMiddleware_FailureStoresAStableCodeNotTheRawError(t *testing.T) {
 // reads after the handler returns, so the row carries the handler's name and its details, and is told
 // apart from another module's row for the same message.
 func TestAuditMiddleware_CarriesWhatTheHandlerAnnotated(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
 	t.Cleanup(func() { _ = pubsub.Close() })
@@ -177,6 +181,7 @@ func TestAuditMiddleware_CarriesWhatTheHandlerAnnotated(t *testing.T) {
 }
 
 func TestAuditMiddleware_AHandlerThatAnnotatesNothingLeavesNoPayload(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := auditRouter(t, pool, "test.plain.topic", nil)
 	action := "test.plain." + uuid.NewString() + ".v1"
@@ -194,6 +199,7 @@ func TestAuditMiddleware_AHandlerThatAnnotatesNothingLeavesNoPayload(t *testing.
 // A message whose first attempt changed some records and then failed is retried: the one audit row of the
 // delivery holds what both attempts annotated, so the ids the failed attempt committed are not lost.
 func TestAuditMiddleware_AppendsEveryAttemptsAnnotation(t *testing.T) {
+	t.Parallel()
 	pool := inboxFixture(t)
 	pubsub := gochannel.NewGoChannel(gochannel.Config{}, watermill.NewSlogLogger(silentLog()))
 	t.Cleanup(func() { _ = pubsub.Close() })

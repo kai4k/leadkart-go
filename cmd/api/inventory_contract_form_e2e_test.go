@@ -92,6 +92,7 @@ func invWant(t *testing.T, got map[string]any, key string, want any) {
 // TestE2E_Inventory_ProductFormFields: category, reorder level and the
 // expiry-alert threshold can be sent on create and update and are read back.
 func TestE2E_Inventory_ProductFormFields(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invform").AccessToken
 
@@ -172,6 +173,7 @@ func TestE2E_Inventory_ProductFormFields(t *testing.T) {
 // server (the seeded reference table). A category carries no GST rate: the rate
 // comes from the company own list.
 func TestE2E_Inventory_ProductCategories(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invcat").AccessToken
 

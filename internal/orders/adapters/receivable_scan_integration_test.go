@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — the receivable scan: candidates, the stamp-plus-outbox write and the plans, on real Postgres under RLS.
 // arch-test:raw-sql-reason — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
 // invoice graph, is under test) and plans the SHIPPED candidate statement.
@@ -40,6 +40,7 @@ import (
 // An invoice that falls due the next day is alerted once: the stamp and the outbox event are one
 // transaction, a second scan the same day raises nothing, and another company's scan sees nothing of it.
 func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
@@ -87,6 +88,7 @@ func TestReceivableScan_AlertsOncePerTierThroughTheOutbox(t *testing.T) {
 // Task 9 review n1: an opening bill of the old books is scanned like an invoice: due the next day it is
 // alerted once as an opening (its own id, no invoice), and two days later once more as overdue.
 func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -127,6 +129,7 @@ func TestReceivableScan_AlertsAnOpeningBillOncePerTier(t *testing.T) {
 // Opening bills of 600 and 800, both overdue, and an opening credit of 1,000: unapplied, the scan answers both bills
 // whole; applied 600 + 400, the 600 is cleared and skipped (no row), the 800 answered at 400.
 func TestReceivablesToAlert_SkipsWhatApplicationsCleared(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, lead,
@@ -153,6 +156,7 @@ func TestReceivablesToAlert_SkipsWhatApplicationsCleared(t *testing.T) {
 // An invoice a cheque in hand already covers raises no reminder alert and is not on the Home's
 // reminders: nobody is chased for money already handed over (RCV-M10).
 func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -187,6 +191,7 @@ func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T)
 // The candidate statement walks idx_orders_receivables_tenant_open_due in due-date order (no sort, no
 // scan) under a custom and a generic plan, with realistic statistics (5 companies, 12,000 receivables each).
 func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

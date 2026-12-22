@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_FullReplaceBodies_OmittedFieldIsRejectedAndNothingChanges(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	v := f.registerAndLogin(t, "fullrep")
 	tok := v.AccessToken

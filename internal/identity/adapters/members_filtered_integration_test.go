@@ -1,6 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — a fresh tenant per test on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 5.1): the filtered members listing narrows by direct reports,
+// by no manager or an inactive manager, and by role, combined with AND and with the status; it
+// keeps the keyset order, and a filter naming another company's member matches nobody.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 5.1): the filtered members listing narrows by direct reports,

@@ -41,6 +41,7 @@ func (f e2eFixture) tenantsBySlug(t *testing.T, tok, slug string) (httpResp, []p
 }
 
 func TestE2E_TenantBySlug_OwnSlugReturnsTheTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 
@@ -56,6 +57,7 @@ func TestE2E_TenantBySlug_OwnSlugReturnsTheTenant(t *testing.T) {
 // The load-bearing security property: another company's slug and a missing slug answer the same
 // bytes (200, empty list), so response-shape diffing cannot tell "real but private" from "none".
 func TestE2E_TenantBySlug_OthersAndMissingSlugAreIndistinguishable(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 	tenantB := f.registerAndLogin(t, "globex")
@@ -71,6 +73,7 @@ func TestE2E_TenantBySlug_OthersAndMissingSlugAreIndistinguishable(t *testing.T)
 }
 
 func TestE2E_TenantBySlug_InvalidSlugReturns400(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 
@@ -84,6 +87,7 @@ func TestE2E_TenantBySlug_InvalidSlugReturns400(t *testing.T) {
 }
 
 func TestE2E_TenantBySlug_PlatformOperatorSeesAnySlug(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 	tenantB := f.registerAndLogin(t, "globex")
@@ -102,6 +106,7 @@ func TestE2E_TenantBySlug_PlatformOperatorSeesAnySlug(t *testing.T) {
 }
 
 func TestE2E_TenantBySlug_UnauthenticatedReturns401(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tenantA := f.registerAndLogin(t, "acme")
 

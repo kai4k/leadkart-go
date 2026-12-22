@@ -28,6 +28,7 @@ const (
 // the purchase confirmed), refuses a second live purchase by one company and accepts a new one after a failed one, and
 // its Down and Up run again on the same database.
 func TestMigration_LeadListingCarriesLeadsAndPurchasesOver(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

@@ -36,6 +36,7 @@ import (
 
 // An upload round trips its chunks and its one approval, and the reader counts its contacts by state and pages what is still open.
 func TestContactUpload_RoundTripAndReader(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	uploads := adapters.NewContactUploadRepository(pool, tx)
@@ -104,6 +105,7 @@ func TestContactUpload_RoundTripAndReader(t *testing.T) {
 
 // Both walks of the uploads list read idx_cu_uploaded in order beside a realistic table: no Seq Scan, no Sort.
 func TestContactUploadStatements_WalkTheirIndex(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -145,6 +147,7 @@ func TestContactUploadStatements_WalkTheirIndex(t *testing.T) {
 
 // Two first chunks of one import race: the second insert is the retryable ErrExists, not an anonymous failure.
 func TestContactUpload_ASecondFirstChunkIsErrExists(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	uploads := adapters.NewContactUploadRepository(pool, pg.NewTransactor(pool))
 	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -164,6 +167,7 @@ func TestContactUpload_ASecondFirstChunkIsErrExists(t *testing.T) {
 // approved_count counts what the approval verified: a contact staff verified by a call before the approval is verified, but not the
 // approval's (review M11).
 func TestContactUpload_ApprovedCountLeavesOutWhatACallVerifiedBeforeTheApproval(t *testing.T) {
+	t.Parallel()
 	now := nowUTC()
 	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
 	byCall := command.NewVerifyUnverifiedContactHandler(s.tx, s.contacts, adapters.NewVerificationCallRepository(s.pool, s.tx), adapters.NewLeadTierReader(s.pool), adapters.NewOutboxEnqueuer(),
@@ -252,6 +256,7 @@ func (s uploadScene) pending(t *testing.T) (listed, detail int) {
 // A contact who said No on a call is not published by the approval and does not keep the upload approving (re-review N1): the others
 // are verified, that one stays in the queue, and the upload reaches its end state.
 func TestContactUpload_ADeclinedContactIsNotPublishedAndTheUploadStillFinishes(t *testing.T) {
+	t.Parallel()
 	now := nowUTC()
 	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
 	s.logCall(t, s.ids[1], false, now.Add(-time.Hour))
@@ -268,6 +273,7 @@ func TestContactUpload_ADeclinedContactIsNotPublishedAndTheUploadStillFinishes(t
 // A contact that lands after the approval's time is not the approval's (the run's bound), so it must not keep the upload approving
 // either (re-review N3): the probe and the counts use the same bound.
 func TestContactUpload_AContactCreatedAfterTheApprovalDoesNotKeepItApproving(t *testing.T) {
+	t.Parallel()
 	now := nowUTC()
 	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(time.Minute))
 	ev := s.approve(t, now)
@@ -281,6 +287,7 @@ func TestContactUpload_AContactCreatedAfterTheApprovalDoesNotKeepItApproving(t *
 
 // approved_count is what the approval verified: a contact staff verified by a call after the approval is not its (re-review M11).
 func TestContactUpload_ApprovedCountLeavesOutWhatACallVerifiedAfterTheApproval(t *testing.T) {
+	t.Parallel()
 	now := nowUTC()
 	s := newUploadScene(t, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
 	ev := s.approve(t, now)
@@ -333,6 +340,7 @@ func (s uploadScene) publish(t *testing.T, id unverifiedcontact.ID, via platform
 // the Go that decides (L2 of the leftovers re-review): the contact whose latest answer is Yes is verified by the approval, not skipped
 // as declined because the older No came first out of the list.
 func TestContactUpload_TwoCallsAtOneInstantAgreeOnTheLatestConsent(t *testing.T) {
+	t.Parallel()
 	now := nowUTC()
 	s := newUploadScene(t, now.Add(-2*time.Hour))
 	at := now.Add(-time.Hour)

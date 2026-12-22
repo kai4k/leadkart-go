@@ -22,6 +22,7 @@ import (
 // A cancel racing an application of credit to the same bill queues on the supplier's money lock, then sees the
 // settlement and is refused: a cancelled bill never holds money.
 func TestCancelBill_QueuesBehindApplyCreditOnTheMoneyLock(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	p, x := b.paidAdvance(5_000), b.billOwing(1, 8_000)

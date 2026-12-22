@@ -67,6 +67,7 @@ func pid(tx pgx.Tx) uint32 { return tx.Conn().PgConn().PID() }
 
 // A writer queued behind the holder is reported, and only once it really waits there.
 func TestRequireQueued_ReportsTheWriterQueuedBehindTheHolder(t *testing.T) {
+	t.Parallel()
 	key, marker := int64(7_100_001), "rq-"+uuid.NewString()
 	holder := lockTx(t, key, "rq-holder")
 	proceeded := queueBehind(t, key, marker)
@@ -83,6 +84,7 @@ func TestRequireQueued_ReportsTheWriterQueuedBehindTheHolder(t *testing.T) {
 // matching by statement text alone let any same-statement waiter of a parallel test satisfy a
 // lock proof.
 func TestRequireQueued_IgnoresAWriterQueuedBehindAnotherHolder(t *testing.T) {
+	t.Parallel()
 	marker := "rq-" + uuid.NewString()
 	ours := lockTx(t, 7_100_002, "rq-ours")
 	theirs := lockTx(t, 7_100_003, "rq-theirs")
@@ -107,6 +109,7 @@ func TestRequireQueued_IgnoresAWriterQueuedBehindAnotherHolder(t *testing.T) {
 
 // A writer that goes through while the holder is open is reported as such, not waited for.
 func TestRequireQueued_FailsWhenTheWriterProceeds(t *testing.T) {
+	t.Parallel()
 	marker := "rq-" + uuid.NewString()
 	holder := lockTx(t, 7_100_004, "rq-holder")
 	proceeded := queueBehind(t, 7_100_005, marker) // another key: nothing blocks it

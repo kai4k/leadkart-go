@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; package-level
 // `task ci:test:int -timeout=15m` bounds execution.
 // arch-test:raw-sql-reason — seeds 60,000 notes in one statement as the schema owner and reads the
 // plans of the SHIPPED statement text (read out of the sqlc file); the repository inserts one aggregate
@@ -38,6 +38,7 @@ import (
 // status and by the leads of a scope (the note's own customer_lead_id, RG2-I2), and never another
 // company's.
 func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewConsignmentNoteRepository(pool, tx)
@@ -135,6 +136,7 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 // By dispatched (newest first) and by expected delivery (soonest first) a page runs on from the notes with the
 // date into the notes without it, one at a time or all at once, for the company, a lead-bound scope and a docket.
 func TestConsignmentNoteReader_ListByDatePagesIntoTheNotesWithoutIt(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewConsignmentNoteRepository(pool, tx)
@@ -229,6 +231,7 @@ func TestConsignmentNoteReader_ListByDatePagesIntoTheNotesWithoutIt(t *testing.T
 // statistics: one company of 40,000 notes over 5,000 leads (about 8 notes a lead, two years of orders)
 // beside five companies of 4,000; a rep's own scope holds 40 leads, a team lead's 3,000.
 func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

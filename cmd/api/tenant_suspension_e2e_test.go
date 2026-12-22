@@ -63,6 +63,7 @@ func (f e2eFixture) activateTenantHTTP(t *testing.T, tenantID string) {
 // operator registers is created ACTIVE, so its first admin signs in and refreshes.
 // Activating an already-active company is a harmless no-op: 204, nothing changes.
 func TestE2E_RegisteredTenant_IsActive_FirstAdminSignsInAndRefreshes(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "actfirst")
 	if got := f.tenantStatusOf(t, owner.TenantID); got != "active" {
@@ -94,6 +95,7 @@ func TestE2E_RegisteredTenant_IsActive_FirstAdminSignsInAndRefreshes(t *testing.
 // tenant_not_active. A wrong password stays the ordinary 401. Operators acting into
 // the tenant keep working: activating it brings the members back.
 func TestE2E_PendingTenant_MembersCannotSignInOrRefresh_ActivationBringsThemBack(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "notactco")
 	m := f.createMember(t, owner, "notactm")
@@ -153,6 +155,7 @@ func TestE2E_PendingTenant_MembersCannotSignInOrRefresh_ActivationBringsThemBack
 // answers tenant_suspended after the password check; refresh answers
 // refresh_rejected with reason tenant_suspended and revokes the family.
 func TestE2E_SuspendedTenant_RequestPathsRefuseOnTheirOwn_AndReactivationRestores(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "suspco")
 	m := f.createMember(t, owner, "suspmember")
@@ -218,6 +221,7 @@ func TestE2E_SuspendedTenant_RequestPathsRefuseOnTheirOwn_AndReactivationRestore
 // With the cascade running (as the worker does): suspending ends every live session
 // of the tenant's members, and ONLY that tenant's.
 func TestE2E_SuspendedTenant_CascadeRevokesLiveSessions(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, func() time.Time { return time.Now().UTC() })
 	owner := f.registerAndLogin(t, "cascadeco")
 	other := f.registerAndLogin(t, "cascadeot")
@@ -252,6 +256,7 @@ func TestE2E_SuspendedTenant_CascadeRevokesLiveSessions(t *testing.T) {
 // session refreshed inside the idle lifetime lives on; one left idle ends with
 // session_expired and the family is revoked as idle_timeout.
 func TestE2E_Refresh_IdleTimeoutEndsAnUnusedSession(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	const idle = 2 * time.Hour
 	f := newE2EFixtureIdle(t, clock.now, false, 0, idle)
@@ -282,6 +287,7 @@ func TestE2E_Refresh_IdleTimeoutEndsAnUnusedSession(t *testing.T) {
 // refused into a suspended company (409 tenant_not_active), like an operator's
 // X-Tenant-Id write; reactivating the company opens the way again.
 func TestE2E_Impersonation_RefusesASuspendedCompany(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "impsuspended")
 	f.suspendTenantHTTP(t, owner.TenantID)
@@ -305,6 +311,7 @@ func TestE2E_Impersonation_RefusesASuspendedCompany(t *testing.T) {
 // suspended (409 tenant_not_active on every non-read method); reads still work, so the
 // operator can see what happened, and reactivating the company opens the writes again.
 func TestE2E_Impersonation_ASessionOpenedBeforeTheSuspensionCannotWrite(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "impprior")
 	p := permission.IdentityPermissions

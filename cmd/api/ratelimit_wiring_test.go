@@ -30,6 +30,7 @@ import (
 // The file name carries the layer; the second func below keeps its TestE2E_ prefix because it is a
 // journey (two tenants, two commands, one replay).
 func TestWiring_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1/32,::1/128")
 	if err != nil {
@@ -70,6 +71,7 @@ func TestWiring_RateLimit_PerRouteKeyedByForwardedClient(t *testing.T) {
 // X-Command-Id each run their command; neither replays the other's stored
 // response, through the real Issuer and the Postgres store.
 func TestE2E_Idempotency_ScopedPerVerifiedTenantNotPerBFF(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	trusted, err := httpmw.ParseTrustedProxies("127.0.0.1/32,::1/128")
 	if err != nil {

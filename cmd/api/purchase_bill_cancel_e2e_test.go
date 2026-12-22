@@ -33,6 +33,7 @@ func (r purchaseRig) releasedOnRead(t *testing.T, bill string) map[string]any {
 // A cancelled bill stays readable with who, when and why, owes nothing, leaves payables, and its receipt
 // quantities and supplier invoice number are free to be billed again once the worker has released them.
 func TestE2E_BillCancel_ReceiptsReleasedAndPayablesDrop(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	grn, bills := r.creditBills(t, 40, 20) // 60 accepted units, all billed
 	bill := bills[0]
@@ -60,6 +61,7 @@ func TestE2E_BillCancel_ReceiptsReleasedAndPayablesDrop(t *testing.T) {
 }
 
 func TestE2E_BillCancel_Refusals(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, bills := r.creditBills(t, 20, 20)
 	paid, free := bills[0], bills[1]
@@ -85,6 +87,7 @@ func TestE2E_BillCancel_Refusals(t *testing.T) {
 
 // The cancel retried under its X-Command-Id answers its first answer again and writes once.
 func TestE2E_BillCancel_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return crmapp.Application{}, wireOrders(depsOf(pool, nil)), []serverOption{withPurchase(wirePurchase(depsOf(pool, time.Now)))}
 	})

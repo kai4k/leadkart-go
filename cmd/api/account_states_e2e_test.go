@@ -28,6 +28,7 @@ func (f e2eFixture) switchOff(t *testing.T, token, membershipID string) httpResp
 }
 
 func TestE2E_SwitchOff_ThenSignInIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "switchoff")
 	m := f.createMember(t, owner, "paused")
@@ -57,6 +58,7 @@ func TestE2E_SwitchOff_ThenSignInIsRefused(t *testing.T) {
 // A switched-off manager keeps their reports and their leads stay theirs: nothing is handed over,
 // and the hand-over queue (?assignee_status=left) does not list them.
 func TestE2E_SwitchOff_KeepsReportsAndLeads(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "switchkeeps")
 	lead := f.createMember(t, owner, "lead")
@@ -99,6 +101,7 @@ func TestE2E_SwitchOff_KeepsReportsAndLeads(t *testing.T) {
 // POST /users/{id}/reports/transfer: a switched-off member may take the reports (still with the
 // company); a member who has left may not (BFF 5m).
 func TestE2E_TransferReports_SwitchedOffTargetOnlyALeaverRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "transferoff")
 	teamLead := f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.TeamLead)
@@ -136,6 +139,7 @@ func TestE2E_TransferReports_SwitchedOffTargetOnlyALeaverRefused(t *testing.T) {
 }
 
 func TestE2E_MarkLeft_ReplacesDeactivate(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "departures")
 	m := f.createMember(t, owner, "leaver")
@@ -160,6 +164,7 @@ func TestE2E_MarkLeft_ReplacesDeactivate(t *testing.T) {
 }
 
 func TestE2E_Reactivate_SwitchedOffIs409UserNotLeft(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "notleft")
 	m := f.createMember(t, owner, "paused")

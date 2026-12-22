@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped txs.
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped txs.
 // arch-test:raw-sql-reason — seeds a few orders as the schema owner (FK triggers off): an invoiced or dispatched
 // order otherwise takes the whole fulfilment flow.
 
@@ -28,6 +28,7 @@ import (
 // Each sort pages through the whole order list two rows at a time, ties broken by id, and the amount, invoiced,
 // dispatched, number and status filters narrow it.
 func TestOrderSorts_OrderAndPagesAgree(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := ordersPool(t)
 	reader := adapters.NewOrderReader(pool, pg.NewTransactor(pool))

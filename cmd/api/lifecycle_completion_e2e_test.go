@@ -26,6 +26,7 @@ import (
 )
 
 func TestE2E_LeaverHistoryStaysVisibleAndTasksHandOver(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "lifecycle")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

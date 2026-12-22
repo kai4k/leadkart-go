@@ -29,6 +29,7 @@ import (
 // temporary password (201, no-store); Z, C's temporary password and C's initial password are
 // refused alike, P's session ends, and only the reactivation's password signs in (must change).
 func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "rr2react")
 	c := f.registerAndLogin(t, "rr2other")
@@ -88,6 +89,7 @@ func TestE2E_AccountRecovery_ReactivationIssuesAFreshTemporaryPassword(t *testin
 // login is another login and is untouched: Z still signs in, straight to C (it proves C only),
 // P's session at C lives on, and B's temporary password signs in to B and must be changed.
 func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereLeavesTheirOtherLogin(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "rr2keepb")
 	c := f.registerAndLogin(t, "rr2keepc")
@@ -127,6 +129,7 @@ func TestE2E_AccountRecovery_ReactivationOfAPersonActiveElsewhereLeavesTheirOthe
 // scope, the reset budget's acting person the operator), and a member below the Administrator
 // tier holding identity.users.reactivate is refused.
 func TestE2E_AccountRecovery_WhoMayReactivate(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rr2who")
 	second := f.addSecondOwner(t, owner, "rr2-owner2")
@@ -146,6 +149,7 @@ func TestE2E_AccountRecovery_WhoMayReactivate(t *testing.T) {
 // Re-review 2 OOS-A: adding a former member of the company again is a 409 that names the way
 // back (reactivation), never a 500 from the one-membership-per-company index; nothing changes.
 func TestE2E_AccountRecovery_AFormerMemberIsReactivatedNotAddedAgain(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "rr2again")
 	m := f.createMember(t, owner, "former")
@@ -165,6 +169,7 @@ func TestE2E_AccountRecovery_AFormerMemberIsReactivatedNotAddedAgain(t *testing.
 // returning owner's replaced credential (identity.person_initial_password_issued.v1) carries the
 // operator's person as issued_by, end to end.
 func TestE2E_AccountRecovery_ARegistrationForAReturningOwnerNamesTheOperator(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "rr3reg")
 	returning := f.createMember(t, a, "returning")

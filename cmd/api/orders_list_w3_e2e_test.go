@@ -39,6 +39,7 @@ func (w approvalsWorld) order(t *testing.T, quantity int32) string {
 }
 
 func TestE2E_Orders_FiltersSortsAndOwner(t *testing.T) {
+	t.Parallel()
 	w := newApprovalsWorld(t)
 	f, owner := w.f, w.owner.AccessToken
 	// oldest first: the dearest, the cheapest, the middle one

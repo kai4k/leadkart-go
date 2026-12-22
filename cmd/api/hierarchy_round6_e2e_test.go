@@ -24,6 +24,7 @@ import (
 )
 
 func TestE2E_Round6_AnUnchangedOverridesSaveRotatesNothing(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorldWith(t, true)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -53,6 +54,7 @@ func TestE2E_Round6_AnUnchangedOverridesSaveRotatesNothing(t *testing.T) {
 }
 
 func TestE2E_Round6_AnAdministratorApprovesTheUserLifecycleWithoutHoldingIt(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	approve := func(who, id string) httpResp {
@@ -85,6 +87,7 @@ func TestE2E_Round6_AnAdministratorApprovesTheUserLifecycleWithoutHoldingIt(t *t
 // exemption of the policy is only reachable inside the platform tenant; the platform owner editing a role
 // it holds is covered by TestE2E_PlatformTenantOwner_ManagesLeadKartRoles).
 func TestE2E_Round6_AnOwnerEditsACustomRoleTheyHold(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	custom := w.roles[customRoleName]

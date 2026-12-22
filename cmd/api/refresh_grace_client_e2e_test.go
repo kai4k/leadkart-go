@@ -58,6 +58,7 @@ func (f e2eFixture) revokeReasonOf(t *testing.T, tok string) string {
 }
 
 func TestE2E_Refresh_GraceReplayIsBoundToTheClientThatRotated(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-bind")
@@ -91,6 +92,7 @@ func TestE2E_Refresh_GraceReplayIsBoundToTheClientThatRotated(t *testing.T) {
 }
 
 func TestE2E_Refresh_ReplayBudgetOverrunRevokes(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-budget")
@@ -116,6 +118,7 @@ func TestE2E_Refresh_ReplayBudgetOverrunRevokes(t *testing.T) {
 // Only an HMAC of the client is stored, and a token whose binding is NULL (every
 // token that predates the migration) is strict.
 func TestE2E_Refresh_StoresAnHMACAndNullBindingIsStrict(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-hmac")
@@ -157,6 +160,7 @@ func TestE2E_Refresh_StoresAnHMACAndNullBindingIsStrict(t *testing.T) {
 // 1 + MaxGraceReplays simultaneous presentations from one client: all answered 200
 // with the same successor, ONE rotation row, and the replay counter is exact.
 func TestE2E_Refresh_ConcurrentSameClientCountsReplaysExactly(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-exact")
@@ -201,6 +205,7 @@ func TestE2E_Refresh_ConcurrentSameClientCountsReplaysExactly(t *testing.T) {
 // the first answered before the revocation is a race, but never more than the budget
 // allows, and the family is dead afterwards.
 func TestE2E_Refresh_ConcurrentOverrunNeverExceedsTheBudget(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-over")

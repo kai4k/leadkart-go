@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
 // arch-test:raw-sql-reason — seeds 40,000 audit rows of five companies and a tail of 5,000 small companies in bulk
 // statements as the schema owner (triggers off: the plan, not the trail, is under test) for realistic statistics.
@@ -25,6 +25,7 @@ import (
 // The company feed walks the index of the narrowest filter it has (company, one member, one module) under the list scan
 // budget, never a Sort. A record filter walks each record on its own and the reader merges.
 func TestAuditFeed_UsesItsIndexPerFilter(t *testing.T) {
+	t.Parallel()
 	const seed = "adt"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

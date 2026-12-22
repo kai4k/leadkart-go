@@ -24,6 +24,7 @@ import (
 // so a page cut that lands inside a tie neither repeats nor skips a reminder, in either direction, whatever the page
 // size. Some projections are stale on purpose, so the scope check refills short pages too.
 func TestFollowUps_TiesAcrossArmsNeitherRepeatNorSkip(t *testing.T) {
+	t.Parallel()
 	w := newOwnerWorld(t)
 	rng := rand.New(rand.NewSource(7))
 	members := make([]string, 6)

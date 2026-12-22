@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn; short
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn; short
 // tenant-scoped txs only.
 
 package adapters_test
@@ -23,6 +23,7 @@ import (
 // year: its last serial and every prefix it printed. The cancellation notes' fixed CN is not a
 // company series, and another year or another company is not counted.
 func TestNumberSeriesReader_ReadsTheLastSerialAndThePrintedPrefixesOfTheYear(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	notes := adapters.NewCreditNoteRepository(pool, tx)

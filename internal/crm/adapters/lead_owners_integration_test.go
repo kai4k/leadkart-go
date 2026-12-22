@@ -20,6 +20,7 @@ import (
 // Who holds leads now: a member a lead is assigned to, in this company only; a member with none,
 // or holding leads in another company, is not one.
 func TestLeadOwners_AreTheCurrentAssignees_OfThisCompany(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid, other := ids.NewV7().String(), ids.NewV7().String()
 	rep, idle, elsewhere := ids.NewV7().String(), ids.NewV7().String(), ids.NewV7().String()

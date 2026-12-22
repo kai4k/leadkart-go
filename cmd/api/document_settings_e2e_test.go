@@ -26,6 +26,7 @@ const documentSettingsPath = "/api/v1/company/document-settings"
 // replayed save writes once, the account number is never read back, and a member without the
 // permission neither reads nor writes them.
 func TestE2E_DocumentSettings_SaveReadReplay(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t)
 	owner := f.registerAndLogin(t, "docsettings")
 
@@ -93,6 +94,7 @@ func TestE2E_DocumentSettings_SaveReadReplay(t *testing.T) {
 // A LeadKart operator inside a company reads its document settings; writing them takes an
 // impersonation session, as for the commerce policy.
 func TestE2E_DocumentSettings_OperatorInScope(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "docscope")

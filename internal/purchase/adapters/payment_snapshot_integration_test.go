@@ -26,6 +26,7 @@ import (
 // Review I1: a payments page is a walk of keys and then a read of the page's rows, in one REPEATABLE READ snapshot: a payment
 // cancelled between the two statements is still on the page as the walk saw it (an unapplied one the filter asked for).
 func TestPaymentList_TheWalkAndThePageReadOneSnapshot(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	on := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)

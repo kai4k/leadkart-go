@@ -37,6 +37,7 @@ func (f e2eFixture) stateOf(t *testing.T, ownerTok, path string) string {
 }
 
 func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "wscope")
 	p := permission.IdentityPermissions.Orders
@@ -139,6 +140,7 @@ func TestE2E_OrdersWrites_OutsideTheScopeAre404AndNeverRun(t *testing.T) {
 // TestE2E_QuotationCreate_NeedsTheLeadInScope: a quotation is created only on a lead the
 // caller's quotation scope sees; an out-of-scope lead answers as an unknown one (ADR 0076 W3).
 func TestE2E_QuotationCreate_NeedsTheLeadInScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "qcreate")
 	rep := f.createMember(t, owner, "rep")
@@ -173,6 +175,7 @@ func TestE2E_QuotationCreate_NeedsTheLeadInScope(t *testing.T) {
 // TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder: the dispatch and accounts
 // executives hold orders.orders.read_all and nothing in CRM or quotations (ADR 0076 V2).
 func TestE2E_FunctionalAll_DispatchAndAccountsSeeEveryOrder(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "funcall")
 	leads := []string{

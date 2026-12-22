@@ -40,6 +40,7 @@ func (w *attackWorld) submitFor(t *testing.T, who, perm string) string {
 // are refused for every persona, and no request row appears (the owner's queue
 // is part of the snapshot). A member with no role cannot ask at all.
 func TestAttack_Requests_NothingUnrequestableIsEverSubmitted(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	names := []string{p.Meta.TenantAdmin, p.Platform.TenantsView, p.Platform.TenantsManage, p.Platform.UsersManage, p.Platform.RolesManage,
@@ -75,6 +76,7 @@ func TestAttack_Requests_NothingUnrequestableIsEverSubmitted(t *testing.T) {
 // refused on the ceiling; the requester cannot decide their own request; and none
 // of it changes the request or exec2's permissions.
 func TestAttack_Requests_ApprovalIsTheCeilingOfTheApprover(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	notHeld := w.submitFor(t, "exec2", p.Inventory.Catalog.Manage) // the Team Lead does not hold it

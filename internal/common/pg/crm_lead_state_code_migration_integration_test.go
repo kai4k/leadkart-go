@@ -25,6 +25,7 @@ const crmLeadStateCodeMigration = 20261203010001
 // every current state's name converts to its code. Afterwards the column takes two digits or NULL, and
 // Down then Up is clean.
 func TestMigration_CrmLeadStateCode(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

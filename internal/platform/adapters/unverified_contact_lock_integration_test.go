@@ -23,6 +23,7 @@ import (
 // contact FOR UPDATE), so it decides on what the first left. Without the lock the second compares and claims on a copy the first
 // has already made stale (the review's race: two live contacts on one number).
 func TestUnverifiedContactRepository_UpdateByIDLocksTheContactRow(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	m1, m2 := uniqueMobile(), uniqueMobile()
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())

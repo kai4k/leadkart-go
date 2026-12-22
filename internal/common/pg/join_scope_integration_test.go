@@ -23,6 +23,7 @@ import (
 // each entry point records are what the join checks (the unit test builds the ctx by hand and so
 // cannot see a missing recording). Review G2i S1.
 func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
+	t.Parallel()
 	pool, err := pgxpool.New(t.Context(), startPostgres(t))
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -80,6 +81,7 @@ func TestJoinTxPgxTenant_ThroughTheRealUnitOfWork(t *testing.T) {
 // transaction only, on its own transaction and on the caller's it joins; the next transaction on
 // the same connection plans as the server does by default.
 func TestJoinTxPgxTenantCustomPlans_BindsTheTenantAndCustomPlansForTheTransactionOnly(t *testing.T) {
+	t.Parallel()
 	cfg, err := pgxpool.ParseConfig(startPostgres(t))
 	if err != nil {
 		t.Fatalf("pool config: %v", err)

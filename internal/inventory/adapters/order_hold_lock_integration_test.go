@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each round is a few short
+// arch-test:no-timeout-needed — per-test clone database; each round is a few short
 // tenant-scoped txs on two batches.
 
 package adapters_test
@@ -20,6 +20,7 @@ import (
 // read the hold before its transaction, so both acted on the same snapshot and the second
 // wiped the other order's units.
 func TestReleaseOrderStock_ConcurrentReleasesDrainOnceAndLeaveTheOtherOrdersHold(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	for round := 0; round < 12; round++ {
 		p, b := rig.seedStockedBatch(t, 100)

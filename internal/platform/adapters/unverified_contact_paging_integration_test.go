@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:raw-sql-reason — seeds thousands of contacts in a statement as the schema owner (ties in created_at, a state mix, busy
 //   callbacks, the holders of one number) and reads the whole list in one statement as the reference; the repository writes one contact at a time.
 
@@ -100,7 +100,7 @@ func seedTied(t *testing.T, n int, rare []int) {
 // created_at across the thousandth row scanned, a name that is rare, both directions. A skipped row is a gap against the unpaged read; a
 // repeated row fails in the pager.
 func TestContactList_PagedWalkEqualsOneUnpagedReadAcrossTiesAndTheBudget(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	rare := []int{500, 999, 1000, 1001, 1002, 1500, 2399, 2400, 2500}
 	seedTied(t, 2600, rare)
 	pool := platformPool(t)
@@ -145,7 +145,7 @@ func TestContactList_PagedWalkEqualsOneUnpagedReadAcrossTiesAndTheBudget(t *test
 
 // The callback queue over more busy contacts than the budget, narrowed by a name and by callback_due: every match once, in callback order.
 func TestContactList_TheCallbackQueueWalksPastItsBudget(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedBudgetContacts(t, 2200, []int{100, 1200, 2100})
 	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET state = 'busy', busy_callback_at = created_at + interval '1 day',
 			busy_callback_end_at = created_at + interval '1 day 1 hour'`); err != nil {
@@ -189,7 +189,7 @@ func TestContactList_TheCallbackQueueWalksPastItsBudget(t *testing.T) {
 // callback_due as a residual of the created_at walk (a due callback is a busy contact whose window began) over a table that holds more
 // rows than the budget before the first of them.
 func TestContactList_CallbackDueIsAResidualOfTheCreatedWalk(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedBudgetContacts(t, 2400, nil)
 	if _, err := ownerConn(t).Exec(t.Context(), `UPDATE platform.unverified_contacts SET state = 'busy', busy_callback_at = timestamptz '2026-05-01',
 			busy_callback_end_at = timestamptz '2026-05-01 01:00' WHERE mobile_e164 IN ('+916600001500', '+916600001501', '+916600002300')`); err != nil {
@@ -210,7 +210,7 @@ func TestContactList_CallbackDueIsAResidualOfTheCreatedWalk(t *testing.T) {
 
 // The holders of one number, sixty of them with the live one last, are paged in both created orders, each once.
 func TestContactList_TheHoldersOfANumberPageInEitherOrder(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedMobileHolders(t, gateSixtyHolders, 60)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
 	pool := platformPool(t)
@@ -240,7 +240,7 @@ func TestContactList_TheHoldersOfANumberPageInEitherOrder(t *testing.T) {
 // page clears its callback (the contact is no longer busy) before the next page is asked for, and the next page still resumes right after
 // that row's place in the queue, with no repeat and no skip. A cursor taken from the re-read row would have carried its created_at.
 func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedBusyContacts(t, 120)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
@@ -289,7 +289,7 @@ func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *tes
 // The detail names at most MaxContactDuplicates other holders of the number, oldest first, and says there are more: a number held sixty
 // times (a mistyped number on a whole import) does not make one record read answer sixty rows.
 func TestContactDetail_TheHoldersOfANumberAreCapped(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedMobileHolders(t, gateSixtyHolders, 60)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))

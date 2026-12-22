@@ -26,6 +26,7 @@ func (f e2eFixture) homeSummary(t *testing.T, tok, kind string) (int, []byte) {
 }
 
 func TestE2E_HomeSummary_AnswersTheKindsWidgetsOfTheOwner_AndOnlyThose(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "homeown")
 	seed := seedOrdersList(t, f, owner.AccessToken) // 3 quotations, one approved into an order
@@ -69,6 +70,7 @@ func TestE2E_HomeSummary_AnswersTheKindsWidgetsOfTheOwner_AndOnlyThose(t *testin
 }
 
 func TestE2E_HomeSummary_RefusesWhatItShould(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "homerefuse")
 

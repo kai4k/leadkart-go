@@ -25,6 +25,7 @@ import (
 // reporting-tree reader, so it is exercised end to end against the three states. (The reader's own
 // tests live with it: internal/identity/adapters/reporting_tree_pg_integration_test.go.)
 func TestCreateWorkItem_InactiveAssigneeAccepted(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "taskstates")
 	tid, err := tenant.ParseID(owner.TenantID)

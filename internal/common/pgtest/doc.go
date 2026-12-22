@@ -1,22 +1,15 @@
-// Package pgtest provides the SHARED testcontainer + migration bootstrap
-// for integration tests across every module. Replaces the per-test
-// container anti-pattern (15s per test × 60 tests = 15min) with the
-// canon Go+Postgres pattern: ONE container per package, applied via
-// TestMain; tests get isolation via RLS-tenant partitioning (the
-// preferred path, parallel-safe) or Isolate (the fallback for
-// cross-tenant tests).
+// Package pgtest provides the Postgres bootstrap for integration tests
+// across every module: ONE migrated template database per package (built
+// once, in TestMain), and a clone of it per test (CREATE DATABASE ...
+// TEMPLATE, tens of milliseconds) that is dropped when the test ends. One
+// isolation pattern for every package: tests are parallel by default and
+// never see another test's rows.
 //
 // CANON SOURCES:
-//   - Brandur Leach "Postgres at Stripe" — shared container, per-test tx
-//     or per-test tenant. Used in production for Stripe's Ruby tests +
-//     the river queue Go test suite.
-//   - TDL Wild Workouts — shared container per package, per-test reset
-//     (Firestore.Reset or MySQL TRUNCATE). Same shape; we picked
-//     RLS-tenant partitioning where possible because our domain is
-//     already tenant-sharded.
-//   - mattermost-server — postgres TRUNCATE per test (used here as
-//     fallback via Isolate).
-//   - pgx test suite (Jack Christensen) — shared container + tx rollback.
+//   - PostgreSQL template databases (CREATE DATABASE ... TEMPLATE): a file-level
+//     copy of the migrated schema, the pattern behind pgtestdb and the river
+//     test suite's per-test databases.
+//   - Brandur Leach — per-test databases or schemas over per-test cleanup.
 //
 // USAGE in a test package (its files carry the integration build tag; the container and the helpers
 // that need it are integration-only, the lazy pool is not):
@@ -35,8 +28,8 @@
 //	}
 //
 //	func TestThing(t *testing.T) {
-//	    t.Parallel()                          // parallel-safe — RLS isolates; a serial test that needs an empty database calls sharedPG.Isolate(t) for its own clone
-//	    pool := sharedPG.Pool()
+//	    t.Parallel()                          // every test has its own clone database
+//	    pool := sharedPG.Pool(t)
 //	    tenantID := tenant.ID(ids.NewV7().String())
 //	    ctx := tenancy.WithID(t.Context(), tenancy.ID(tenantID.String()))
 //	    // ... test against pool with tenant_id GUC bound

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a few short tenant-scoped txs.
+// arch-test:no-timeout-needed — per-test clone database; each case is a few short tenant-scoped txs.
 
 package adapters_test
 
@@ -36,6 +36,7 @@ type sortedDoc struct {
 // Each sort pages through the whole list two rows at a time, ties broken by id, and the amount filter and the number
 // narrow it.
 func TestQuotationSorts_OrderAndPagesAgree(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewQuotationRepository(pool, tx)

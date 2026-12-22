@@ -21,6 +21,7 @@ import (
 // after its login even though it was refreshed every day; the refusal names the
 // reason the BFF maps to "sign in again", and the family is revoked.
 func TestE2E_Refresh_AbsoluteLifetimeEndsAnOtherwiseHealthySession(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, 0)
 	tn := f.registerAndLogin(t, "absolute")

@@ -127,6 +127,7 @@ func wantFieldRefusal(t *testing.T, what string, r httpResp, status int, code, f
 // orders.customers.import (the permission that imported it) and audited; it answers the opening
 // receivable as its GET to a caller who may read it (orders.payments.read), 204 to one who may not.
 func TestE2E_OpeningReceivableNumber_IsFilledOnce(t *testing.T) {
+	t.Parallel()
 	w := newOpeningReceivableWorld(t, "oanum")
 	tid := tenant.ID(w.owner.TenantID)
 	gap, err := openingreceivable.New(openingreceivable.NewInput{
@@ -203,6 +204,7 @@ func TestE2E_OpeningReceivableNumber_IsFilledOnce(t *testing.T) {
 // bill owed to a supplier, imported without one, once; gated by purchase.suppliers.import (the permission
 // that imported it) and audited; the answer is GET /purchase/opening-payables/{id} (purchase.payments.read).
 func TestE2E_OpeningPayableNumber_IsFilledOnce(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "opnum")
 	headers := map[string]string{"X-Forwarded-For": "198.51.100.19"}

@@ -32,6 +32,7 @@ func (r purchaseRig) discountedBill(t *testing.T) purchaseports.BillRequest {
 }
 
 func TestE2E_PostBill_WithFreightDiscountAndTCSMatchesInvoice(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	req := r.discountedBill(t)
 
@@ -71,6 +72,7 @@ func TestE2E_PostBill_WithFreightDiscountAndTCSMatchesInvoice(t *testing.T) {
 }
 
 func TestE2E_PostBill_MismatchAnswersComputedParts(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	req := r.discountedBill(t)
 	wrong := int64(210000)

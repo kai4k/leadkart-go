@@ -46,6 +46,7 @@ func (w *attackWorld) targetID(t *testing.T, key string) string {
 // TestAttack_Members_NobodyActsOnAPeerASeniorOrThemselves is goal 5 across
 // every persona and every membership command.
 func TestAttack_Members_NobodyActsOnAPeerASeniorOrThemselves(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	execRole := w.roles[role.SystemRoles.Tenant.SalesExecutive]
 	var rows []attack
@@ -106,6 +107,7 @@ func TestAttack_Members_NobodyActsOnAPeerASeniorOrThemselves(t *testing.T) {
 // target it may otherwise act on (the colluder / a role-less member), and for
 // itself nothing changes.
 func TestAttack_Members_RoleConferralTables(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	rr := role.SystemRoles.Tenant
 	// level of each seeded role, as seeded
@@ -134,6 +136,7 @@ func TestAttack_Members_RoleConferralTables(t *testing.T) {
 // still be refused when it would close a loop, put a junior or a peer over a
 // member, name an inactive or foreign member, or point at the member itself.
 func TestAttack_Members_ManagerLinksCannotLoopOrInvert(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	// chain: exec -> lead -> sales -> senior -> admin ; exec2 -> lead ; hr -> senior
 	put := func(what, member, manager string, status int, code string) attack {

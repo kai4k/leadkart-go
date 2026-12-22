@@ -127,6 +127,7 @@ func idsOf[T any](items []T, id func(T) string) []string { // arch-test:bare-any
 }
 
 func TestE2E_OrdersAndQuotations_ScopeFollowsPermissions(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "scope")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
@@ -220,6 +221,7 @@ func TestE2E_OrdersAndQuotations_ScopeFollowsPermissions(t *testing.T) {
 // exist), and a write on a sub-resource whose order the caller cannot see is the same 404
 // and the command never runs (ADR 0076 W1).
 func TestE2E_OrderSubResources_FollowTheOrderLeadScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "scopesub")
 	p := permission.IdentityPermissions.Orders
@@ -286,6 +288,7 @@ func TestE2E_OrderSubResources_FollowTheOrderLeadScope(t *testing.T) {
 // TestE2E_OrdersScope_IsPermissionsNotRoleNames: the same caller changes tier the moment
 // a permission is granted or revoked, whatever their role is called.
 func TestE2E_OrdersScope_IsPermissionsNotRoleNames(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "scopeperm")
 	p := permission.IdentityPermissions.Orders

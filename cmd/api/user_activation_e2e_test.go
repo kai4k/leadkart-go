@@ -42,6 +42,7 @@ func (f e2eFixture) activatedOne(t *testing.T, token, membershipID string) ports
 }
 
 func TestE2E_Activations_TemporaryPasswordSignsInWithForcedChange(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "activations")
 	m := f.createMember(t, owner, "comeback")
@@ -69,6 +70,7 @@ func TestE2E_Activations_TemporaryPasswordSignsInWithForcedChange(t *testing.T) 
 // A member who chose their own password, switched off and activated, gets a fresh temporary
 // password like everyone (ADR 0079 amendment): their own one no longer signs in.
 func TestE2E_Activations_ActiveNowhereGetsANewPassword(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "activationsown")
 	m := f.createMember(t, owner, "ownpass")
@@ -89,6 +91,7 @@ func TestE2E_Activations_ActiveNowhereGetsANewPassword(t *testing.T) {
 }
 
 func TestE2E_Activations_BodyRules(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "activationsbody")
 	m := f.createMember(t, owner, "paused")
@@ -128,6 +131,7 @@ func TestE2E_Activations_BodyRules(t *testing.T) {
 // One call is one attempt from the acting person's budget (rate_limit.user_activation): the call
 // over the burst is 429 with Retry-After.
 func TestE2E_Activations_BudgetSpent(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "activationsbudget")
 	burst := config.Defaults().RateLimit.UserActivation.Burst

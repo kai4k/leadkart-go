@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` already bound
 //   execution.
 //
@@ -70,7 +70,7 @@ func seedPlatformLead(t *testing.T, leadRepo *adapters.PlatformLeadRepository, c
 // and a subsequent load re-hydrates the buyer set from the DB so the
 // no-double-buy guard fires.
 func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) {
-	// arch-test:no-parallel — uses Isolate
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)
@@ -116,7 +116,7 @@ func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) 
 // the same (lead, tenant) raise SQLSTATE 23505 — the race-condition guard the
 // adapter translates to ErrAlreadyOwned when the in-memory check is stale.
 func TestPlatformLeadRepository_DuplicatePurchase_UniqueViolation(t *testing.T) {
-	// arch-test:no-parallel — uses Isolate
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)

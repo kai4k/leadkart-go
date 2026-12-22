@@ -1,8 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — own small pool on the shared pgtest container, fresh
-// tenant_ids, RLS isolation.
-
 package adapters_test
 
 import (

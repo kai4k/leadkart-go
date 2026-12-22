@@ -23,6 +23,7 @@ import (
 // small companies; live bills (nearly all) read the created-order index, the status an index condition; the return-due filter of job work walks the open challans in created order and drops the others
 // (bounded by the company's open challans, not by its history).
 func TestListPages_StatusFiltersPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

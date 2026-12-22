@@ -3,7 +3,7 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the dispatch saga's stall count (leadkart.saga.stalled) is planned
 // as the platform, with realistic statistics, under a custom and a generic plan.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` bound execution.
 //
 // arch-test:raw-sql-reason — seeds 25,000 notes as the schema owner (FK triggers off: the plan, not the note
@@ -27,6 +27,7 @@ import (
 // Scan, never a scan of the history (5 companies of 5,000 notes, one open note in 100 and one dispatching in 500
 // among them, beside 5,000 companies of one).
 func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

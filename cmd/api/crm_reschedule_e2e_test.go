@@ -26,6 +26,7 @@ import (
 // named), the same X-Command-Id replays that answer, the stored due time moved and the due notice re-armed; a past
 // time is 422 due_in_past, a cancelled reminder 409 reminder_not_pending, an unknown one 404.
 func TestE2E_Reminder_RescheduleAnswersTheRowAndReplays(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return wireCrm(depsOf(pool, time.Now)), wireOrders(depsOf(pool, nil)), nil
 	})

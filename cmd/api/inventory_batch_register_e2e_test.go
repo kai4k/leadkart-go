@@ -16,6 +16,7 @@ import (
 
 // The batch register (W3 lists plan 5, L10a): every batch of the company over HTTP, paged by its own cursor.
 func TestE2E_BatchRegister(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "batchreg").AccessToken
 	now := time.Now().UTC()

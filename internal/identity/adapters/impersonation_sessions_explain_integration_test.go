@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool internal conn
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool internal conn
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres planner; no time-dependent logic.
@@ -29,6 +29,7 @@ import (
 // Years of sessions, nearly all ended, beside a few open ones: the reads must probe their key, never
 // walk the history.
 func TestImpersonationSessionReads_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

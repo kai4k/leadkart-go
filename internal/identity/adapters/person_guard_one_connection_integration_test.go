@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — own small pools on the shared pgtest container, fresh
-// tenant_ids and persons, RLS isolation.
 //
 // arch-test:raw-sql-reason — the forced-error test runs `SELECT 1/0` inside the
 // savepoint (no repository method fails on demand) and reads the app.is_platform
@@ -93,7 +91,7 @@ func (w *guardWorld) ownerRole(t *testing.T, tid tenant.ID) role.ID {
 	return r.ID()
 }
 
-// smallPool is a pool of n connections on the shared container, with the
+// smallPool is a pool of n connections on the test's clone database, with the
 // repositories and the guard wired over it exactly as the composition root does.
 type smallPool struct {
 	tx      *pg.Transactor

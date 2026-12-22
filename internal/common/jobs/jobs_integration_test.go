@@ -55,6 +55,7 @@ func (w *pingWorker) Work(context.Context, *river.Job[pingArgs]) error {
 // must therefore be created and granted by the owner (what cmd/migrate does) and
 // the application role's client must then work on exactly those grants.
 func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 

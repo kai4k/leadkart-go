@@ -89,6 +89,7 @@ func wantCatalogStates(t *testing.T, what string, rows []bulkimport.Landed, want
 // A batch with an opening stock of 10 posts one inbound movement; running the same file again (a new
 // import) answers it already_there, posts nothing, and leaves 10 on hand.
 func TestE2E_CatalogBulk_StockIsPostedOnce(t *testing.T) {
+	t.Parallel()
 	fx, _ := newE2EChainFixture(t, nil)
 	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogbulk")}
 
@@ -133,6 +134,7 @@ func TestE2E_CatalogBulk_StockIsPostedOnce(t *testing.T) {
 // A committed chunk sent again under its X-Command-Id is the first answer replayed: no second batch,
 // no second opening movement.
 func TestE2E_CatalogBulk_ARetriedCommandReplays(t *testing.T) {
+	t.Parallel()
 	fx, _ := newE2EChainFixture(t, nil)
 	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogreplay")}
 	importID := uuid.New()
@@ -162,6 +164,7 @@ func TestE2E_CatalogBulk_ARetriedCommandReplays(t *testing.T) {
 // LeadKart staff import inside an impersonation session: the batch's opening stock is the operator's,
 // and the ledger says so over the wire (operator_person_id, no member).
 func TestE2E_CatalogBulk_ByAnOperator(t *testing.T) {
+	t.Parallel()
 	fx, _ := newE2EChainFixture(t, nil)
 	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "catalogop")}
 	importID := uuid.New()

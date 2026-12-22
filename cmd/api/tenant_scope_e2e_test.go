@@ -64,6 +64,7 @@ func decodeErrorCode(t *testing.T, body []byte) string {
 }
 
 func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "scopea")
 	b := f.registerAndLogin(t, "scopeb")
@@ -150,6 +151,7 @@ func TestE2E_TenantScope_HeaderForOperatorsOnly(t *testing.T) {
 // the header, and a tenant-plane grant in the operator's own tenant does not
 // carry into the scoped tenant.
 func TestE2E_TenantScope_AuthorisationEvaluatedInScopedTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "scopeauth")
 	p := permission.IdentityPermissions
@@ -174,6 +176,7 @@ func TestE2E_TenantScope_AuthorisationEvaluatedInScopedTenant(t *testing.T) {
 // foreign header are read-only (tenant_scope_read_only), so the product is
 // created by tenant A's own admin.
 func TestE2E_TenantScope_InventoryActsInScopedTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "scopeinva")
 	b := f.registerAndLogin(t, "scopeinvb")

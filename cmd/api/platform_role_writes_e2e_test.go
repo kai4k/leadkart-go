@@ -138,6 +138,7 @@ func (w *attackWorld) callRoleWrite(t *testing.T, method, path, tok string, body
 // company administrator are refused on every role write, while assigning an existing role stays a
 // company power and a platform operator may write.
 func TestE2E_RoleWrites_AreLeadKartPlatformAuthority(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "roleplatform")
 	tok := owner.AccessToken

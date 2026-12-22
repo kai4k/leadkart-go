@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each case is a handful of short
+// arch-test:no-timeout-needed — per-test clone database; each case is a handful of short
 // tenant-scoped statements on a fresh tenant.
 
 package adapters_test
@@ -54,6 +54,7 @@ func (r *stockRig) importedBatch(t *testing.T, productID product.ID, spec batch.
 }
 
 func TestProductRepository_ImportedProductRoundTrips(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	bare := rig.importedProduct(t, product.ImportSpec{})
 	yes := true
@@ -104,6 +105,7 @@ func TestProductRepository_ImportedProductRoundTrips(t *testing.T) {
 }
 
 func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	supplier := uuid.NewString()
@@ -148,6 +150,7 @@ func TestBatchRepository_ImportedBatchRoundTrips(t *testing.T) {
 }
 
 func TestListProducts_MissingFilter(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	reader := adapters.NewProductReader(repoFixture(t), pg.NewTransactor(repoFixture(t)))
 	w := windowAt(fixedNow, 1)
@@ -186,6 +189,7 @@ func TestListProducts_MissingFilter(t *testing.T) {
 // FEFO offers only what a reservation may take and the invoice will accept: never a batch
 // without an expiry (it cannot be sold) or without an MRP (the invoice refuses it, preflight M12).
 func TestFEFO_SkipsBatchesWithoutExpiry(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	rig.batch(t, pid, monthEnd(2027, time.June), 10, 0, 0)
@@ -211,6 +215,7 @@ func TestFEFO_SkipsBatchesWithoutExpiry(t *testing.T) {
 }
 
 func TestReserveStock_ShortBecauseOfABatchWithoutExpiryNamesIt(t *testing.T) {
+	t.Parallel()
 	rig := newReservationRig(t)
 	stock := &stockRig{ctx: rig.ctx, tid: rig.tid, actor: rig.actor, products: adapters.NewProductRepository(repoFixture(t), rig.tx), batches: rig.batches}
 	pid := stock.product(t, product.Spec{DosageForm: "Tablet"})
@@ -265,6 +270,7 @@ func (r *stockRig) hold(t *testing.T, b *batch.Batch, ref string, typ batch.Move
 // (released), another order's hold and a held batch with an MRP are never named; of two, the lowest
 // batch number is.
 func TestHeldStock_FirstHeldBatchMissingForInvoice(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	mrp := int64(25000)
@@ -294,6 +300,7 @@ func TestHeldStock_FirstHeldBatchMissingForInvoice(t *testing.T) {
 // quoted); one with no sellable batch is not (it quotes from its sale rate), and one whose cheapest
 // sellable batch has an MRP is priced from it.
 func TestProductPrices_MRPMissingOnlyWhenSellableStockCarriesNone(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	mrp := int64(25000)
 	exp := monthEnd(2027, time.June)

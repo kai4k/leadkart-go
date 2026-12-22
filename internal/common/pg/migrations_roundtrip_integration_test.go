@@ -20,6 +20,7 @@ import (
 // database, and the whole set applies again. The Down of crm_reminders used to drop the
 // constraint its own table's foreign key depends on before dropping the table.
 func TestMigrations_UpDownToZeroUp(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

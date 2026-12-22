@@ -37,6 +37,7 @@ func (w *attackWorld) spawn(t *testing.T, prefix, roleID string) (createdMember,
 
 // TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken is goal 7.
 func TestAttack_Stale_EveryAuthorityChangeEndsTheOldToken(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorldWith(t, true)
 	f := w.f
 	p := permission.IdentityPermissions

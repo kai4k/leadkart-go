@@ -51,6 +51,7 @@ func registeredOf(t *testing.T, tid tenant.ID) []integrationevents.SuppliersRegi
 // The key is on the supplier row: a second supplier of the key is refused whole, the same key may name a
 // supplier of another company, and a supplier made by hand carries none.
 func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
@@ -90,6 +91,7 @@ func TestSupplierRepository_SourceKeyIsUnique(t *testing.T) {
 
 // A chunk's Registered events leave as one batched event; a supplier made by hand as one of one item.
 func TestSupplierRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()
@@ -119,6 +121,7 @@ func TestSupplierRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 
 // The terms of the suppliers asked come in one read; an id of another company is not answered.
 func TestSupplierRepository_ListPaymentTermsByIDs(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	repo := adapters.NewSupplierRepository(pool, pg.NewTransactor(pool))
 	ctx := t.Context()

@@ -53,6 +53,7 @@ func importedCustomer(t *testing.T, tid tenant.ID, p crmlead.Profile, importID, 
 // without a phone. NULLs are distinct in a unique index anyway, so the test also pins the predicate
 // (preflight m7).
 func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -87,6 +88,7 @@ func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
 // A phone stays one lead's per company: an imported customer with a phone a lead already holds is
 // refused, as a second hand-entered lead is.
 func TestLeadRepository_OnePhonePerCompanyStillHolds(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -109,6 +111,7 @@ func TestLeadRepository_OnePhonePerCompanyStillHolds(t *testing.T) {
 // ?missing= keeps the customers (converted leads) that lack the field; a prospect without one is not a
 // customer. ?source=imported keeps the imported ones.
 func TestListLeads_MissingFilter(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -145,6 +148,7 @@ func TestListLeads_MissingFilter(t *testing.T) {
 // they are the oldest, so a walk of the company's keyset would pass every prospect to fill a page (the RG2-M14 class). Never a scan of the table. This is
 // the row the customers' statement had, converted to the walk (LF-SB-3): the read is bounded by the scan budget, not by the customers.
 func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "cu")
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, import_id, source_key, import_kind, operator_person_id, created_at)
@@ -178,6 +182,7 @@ func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
 // A lead that no import brought always has a phone: the database refuses one without, whatever the
 // writer (the domain refuses it first).
 func TestLeadRepository_ANonImportedLeadWithoutAPhoneIsRefusedByTheDatabase(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := ids.NewV7().String()
 	tx, err := sharedPG.Pool(t).Begin(ctx)
@@ -195,6 +200,7 @@ func TestLeadRepository_ANonImportedLeadWithoutAPhoneIsRefusedByTheDatabase(t *t
 // Two customers of one chunk with one phone: the index refuses the second, and the chunk writes
 // nothing (the importer's dry run names the row before it lands, Task 8).
 func TestLeadRepository_OneChunkWithOnePhoneTwiceWritesNothing(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -211,6 +217,7 @@ func TestLeadRepository_OneChunkWithOnePhoneTwiceWritesNothing(t *testing.T) {
 // purchased lead of the same phone, and ListByPhones names the oldest holder, the purchased one
 // included (the workbook import asks it first and sends such a row back to be fixed).
 func TestLeadRepository_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -236,6 +243,7 @@ func TestLeadRepository_AnImportedCustomerMayShareAPurchasedLeadsPhone(t *testin
 // A chunk whose phone an earlier chunk landed is refused whole by the index (the import pre-checks it
 // with ListByPhones and names the row instead).
 func TestLeadRepository_APhoneAnEarlierChunkLandedIsTaken(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -252,6 +260,7 @@ func TestLeadRepository_APhoneAnEarlierChunkLandedIsTaken(t *testing.T) {
 
 // An imported customer keeps its PAN and email (the extra profile).
 func TestLeadRepository_AnImportedCustomerKeepsItsPANAndEmail(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid := tenant.ID(ids.NewV7().String())
@@ -266,6 +275,7 @@ func TestLeadRepository_AnImportedCustomerKeepsItsPANAndEmail(t *testing.T) {
 // The workbook import's phone pre-check (a chunk's phones at once) reads the (tenant, phone) index, under a
 // custom and a generic plan: never a scan of the company's leads.
 func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "hp")
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at)
@@ -303,6 +313,7 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 // A company's source key belongs to one customer: a second lead under the same key (of the same or another
 // import) is refused whole, another company may use the key, and the key read answers lead and import.
 func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	ctx := t.Context()
 	tid, other := tenant.ID(ids.NewV7().String()), tenant.ID(ids.NewV7().String())
@@ -327,9 +338,8 @@ func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
 
 // A chunk's customers are registered by ONE integration event, however many the chunk lands (design §4.8):
 // the Registered events of AddMany reach the outbox in the chunk's transaction as one batch.
-//
-// arch-test:no-parallel — outbox-observing test; uses Isolate.
 func TestCrmLeadRepository_AddMany_OneRegisteredEventPerChunk(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(ids.NewV7().String())

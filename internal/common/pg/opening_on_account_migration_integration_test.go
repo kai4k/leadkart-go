@@ -87,6 +87,7 @@ func insertOpening(ctx context.Context, t *testing.T, db *sql.DB, row openingRow
 // Down refuses while any of the four is held, in either table (it would break the restored CHECKs and
 // index: a rollback never destroys business records), runs once none is, and the Up applies again.
 func TestMigration_OpeningOnAccountDownRefusesWhatItWouldBreak(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, openingOnAccount)
 
 	for _, row := range []openingRow{
@@ -114,6 +115,7 @@ func TestMigration_OpeningOnAccountDownRefusesWhatItWouldBreak(t *testing.T) {
 // refuses every other change of an opening receivable, and every change of an opening payable but its
 // settlement and that fill: a number already set is imported history.
 func TestMigration_OpeningBillNumberIsFilledOnly(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, openingBillNumberFill)
 
 	refused := func(what, q string, args ...any) {

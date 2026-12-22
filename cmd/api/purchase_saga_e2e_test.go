@@ -190,6 +190,7 @@ func ageRequest(t *testing.T, pool *pgxpool.Pool, table, id string, by time.Dura
 }
 
 func TestE2E_GoodsReceiptSaga_ReceivedTakesStockIn(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	po := r.placedOrder(t)
 
@@ -221,6 +222,7 @@ func TestE2E_GoodsReceiptSaga_ReceivedTakesStockIn(t *testing.T) {
 }
 
 func TestE2E_GoodsReceiptSaga_InventoryRefusalFailsTheReceiptAndReversesTheOrder(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	po := r.placedOrder(t)
@@ -265,6 +267,7 @@ func TestE2E_GoodsReceiptSaga_InventoryRefusalFailsTheReceiptAndReversesTheOrder
 }
 
 func TestE2E_GoodsReceiptSaga_APendingReceiptIsNotBillable(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	po := r.placedOrder(t)
@@ -288,6 +291,7 @@ func TestE2E_GoodsReceiptSaga_APendingReceiptIsNotBillable(t *testing.T) {
 }
 
 func TestE2E_GoodsReceiptSaga_AMaterialOnlyReceiptIsReceivedAtOnce(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	st, mat := r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton 10x10"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)})
 	if st != http.StatusCreated {
@@ -312,6 +316,7 @@ func TestE2E_GoodsReceiptSaga_AMaterialOnlyReceiptIsReceivedAtOnce(t *testing.T)
 // X4E-5 ruling (carried review item): a product line whose every unit is rejected takes no units, so it is not
 // judged and creates no batch (never an already-expired zero-unit batch); a receipt of such lines is received at once.
 func TestE2E_GoodsReceiptSaga_AllRejectedCreatesNoBatchAndIsReceivedAtOnce(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	po := r.placedOrder(t)
 	req := r.receipt(po, 0, 0, 12)
@@ -330,6 +335,7 @@ func TestE2E_GoodsReceiptSaga_AllRejectedCreatesNoBatchAndIsReceivedAtOnce(t *te
 }
 
 func TestE2E_GoodsReceiptSaga_LineRefusalsStayImmediate(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	po := r.placedOrder(t)
 
@@ -347,6 +353,7 @@ func TestE2E_GoodsReceiptSaga_LineRefusalsStayImmediate(t *testing.T) {
 }
 
 func TestE2E_GoodsReceiptSaga_RedeliveredRequestReceivesOnce(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	po := r.placedOrder(t)
@@ -401,6 +408,7 @@ func (r purchaseRig) expiredNote(batchID, billID string) purchaseports.DebitNote
 }
 
 func TestE2E_DebitNoteSaga_IssuedSendsTheGoodsBack(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	batchID, billID := r.billedBatch(t)
 
@@ -430,6 +438,7 @@ func TestE2E_DebitNoteSaga_IssuedSendsTheGoodsBack(t *testing.T) {
 }
 
 func TestE2E_DebitNoteSaga_RefusalFailsTheNoteAndRestoresTheBill(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	batchID, billID := r.billedBatch(t)
@@ -474,6 +483,7 @@ func TestE2E_DebitNoteSaga_RefusalFailsTheNoteAndRestoresTheBill(t *testing.T) {
 }
 
 func TestE2E_DebitNoteSaga_AShortNoteIsIssuedAtOnce(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	_, billID := r.billedBatch(t)
 
@@ -489,6 +499,7 @@ func TestE2E_DebitNoteSaga_AShortNoteIsIssuedAtOnce(t *testing.T) {
 }
 
 func TestE2E_PurchaseSaga_AStalledDocumentIsSentAgain(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	po := r.placedOrder(t)
@@ -539,6 +550,7 @@ func TestE2E_PurchaseSaga_AStalledDocumentIsSentAgain(t *testing.T) {
 // again and goes through, instead of answering 409 duplicate_receipt naming the failed receipt. Two receipts of one
 // new batch with different expiries wait in the outbox; Inventory takes the first and refuses the second.
 func TestE2E_GoodsReceiptSaga_AFailedReceiptReleasesItsDelivery(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	po := r.placedOrder(t)

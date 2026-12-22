@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_CrmManualLead_CreateEditPoolAndSource(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "manuallead")
 	mk := func(name, roleName string) (createdMember, string) {

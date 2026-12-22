@@ -29,6 +29,7 @@ import (
 // that transaction. The row it skipped is repaired by the next sweep. Without SKIP LOCKED this call
 // would block until its context expired.
 func TestReminderCustody_SkipsAReminderThatIsBusyInAnotherTransaction(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)

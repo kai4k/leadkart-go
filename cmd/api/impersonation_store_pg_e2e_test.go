@@ -27,6 +27,7 @@ import (
 // An expired session is ended once and leaves one identity.impersonation_ended.v1, reason expired,
 // whichever janitor gets it; the row is kept, ended.
 func TestImpersonationStorePG_ExpiredSessionEndsOnceAcrossTwoJanitors(t *testing.T) {
+	t.Parallel()
 	pool := startWiredPostgresForHTTP(t)
 	at := identitytest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
 	janitorOf := func() *impersonationJanitor {
@@ -76,6 +77,7 @@ func (failingEnds) EnqueueInTx(context.Context, ...integrationevents.Event) erro
 // cannot be written the session stays live (the gate keeps refusing the dead operator's token and the
 // next end retries), never ended without its event.
 func TestImpersonationEnder_NoEndEventNoEnd(t *testing.T) {
+	t.Parallel()
 	pool := startWiredPostgresForHTTP(t)
 	at := identitytest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
 	tx := pg.NewTransactor(pool)
@@ -106,6 +108,7 @@ func TestImpersonationEnder_NoEndEventNoEnd(t *testing.T) {
 // Review sec1 I3: an END whose event is refused rolls back whole in Postgres: the session stays open,
 // with no trail, and nothing puts it back by hand.
 func TestImpersonationEnd_NoEndEventStaysOpen(t *testing.T) {
+	t.Parallel()
 	pool := startWiredPostgresForHTTP(t)
 	at := identitytest.NewClock(time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC))
 	tx := pg.NewTransactor(pool)

@@ -64,6 +64,7 @@ func (f e2eFixture) approveRequest(t *testing.T, token, requestID string) httpRe
 // approves, and the colluder assigns Company Owner to the HR Manager. Every
 // link that still works is reported; the chain must die at the request.
 func TestE2E_PermissionRequest_ManagerSelfAppointmentChainIsClosed(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "chain")
 	hr := f.createMember(t, owner, "hr")
@@ -110,6 +111,7 @@ func TestE2E_PermissionRequest_ManagerSelfAppointmentChainIsClosed(t *testing.T)
 // pending row written before the rule existed (tenant.admin) is refused on
 // approve with 422 permission_not_requestable and stays pending.
 func TestE2E_PermissionRequest_StoredNonRequestableRequestCannotBeApproved(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "stored")
 	mgr := f.createMember(t, owner, "mgr")
@@ -149,6 +151,7 @@ func TestE2E_PermissionRequest_StoredNonRequestableRequestCannotBeApproved(t *te
 // TestE2E_PermissionRequest_OrdinaryPermissionStillFlows: a requestable
 // permission goes request → manager approves → the requester holds it.
 func TestE2E_PermissionRequest_OrdinaryPermissionStillFlows(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "flow")
 	mgr := f.createMember(t, owner, "mgr")
@@ -213,6 +216,7 @@ func (f e2eFixture) registerPlatformTenant(t *testing.T) registeredTenant {
 // operator follows rank like anyone else (the operator exemption is
 // cross-tenant only, ADR 0069 R3), so a read-only operator cannot approve.
 func TestE2E_PermissionRequest_PlatformTenantMembersCannotSelfElevate(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	plat := f.registerPlatformTenant(t)
 	a := f.createMember(t, plat, "plat-a")
@@ -266,6 +270,7 @@ func TestE2E_PermissionRequest_PlatformTenantMembersCannotSelfElevate(t *testing
 // manager of someone they do not outrank (a peer manager, an Administrator),
 // nor take a report from a manager of equal or higher rank, nor clear such a link.
 func TestE2E_HrManager_CannotAppointOverPeersOrTakeReportsFromEquals(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "hrrank")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

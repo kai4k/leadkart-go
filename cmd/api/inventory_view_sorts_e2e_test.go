@@ -51,6 +51,7 @@ func runStockFacts(t *testing.T, f e2eFixture) {
 // The view sorts (W3 lists plan 5, L1): medicines by name, stock, expiry and value over HTTP, the
 // stock orders following the event-fed facts.
 func TestE2E_Inventory_ViewSorts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "viewsorts").AccessToken
 	runStockFacts(t, f)

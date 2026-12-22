@@ -32,6 +32,7 @@ func (f creditFixture) paymentWithReference(ref string) (string, []any) {
 // with the same UTR. The Up refuses while the dev data already holds a live repeat (pre-launch: no backfill; the fix
 // is to re-import the dev data), and runs once it holds none, cancelled repeats included.
 func TestPurchaseSupplierPaymentsReferenceMigration_UniqueWithinACompany(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, beforeSupplierPaymentsReference)
 	f, other := newCreditFixture(ctx, t, db), newCreditFixture(ctx, t, db)
 	mustInsert := func(f creditFixture, ref string) {
@@ -88,6 +89,7 @@ func TestPurchaseSupplierPaymentsReferenceMigration_UniqueWithinACompany(t *test
 // O1 (controller ruling 2026-12-16): the correction flow. A live payment's reference frees up once it is cancelled,
 // so the payment recorded again with the same UTR is accepted; a second live one is refused.
 func TestPurchaseSupplierPaymentsReferenceMigration_ACancelledPaymentsReferenceIsFree(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, supplierPaymentsUniqueReference)
 	f := newCreditFixture(ctx, t, db)
 	q, args := f.paymentWithReference("UTR-9")

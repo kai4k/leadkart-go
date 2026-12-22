@@ -22,6 +22,7 @@ import (
 // 9999-12-31 is a date a company can end on: it must not vanish from the staff's list, which binds an open end as the
 // last date.
 func TestLeadAccountReader_ACompanyEndingOnTheLastDateIsListed(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	now := time.Date(2026, 12, 18, 6, 0, 0, 0, time.UTC)

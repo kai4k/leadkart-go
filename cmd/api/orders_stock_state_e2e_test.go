@@ -56,6 +56,7 @@ func quotedOrder(t *testing.T, f e2eFixture, name string, quantity int32) (token
 }
 
 func TestE2E_ConfirmedOrderLearnsItsStockIsHeld(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o, productID := quotedOrder(t, f, "stock-held", 4)
 	startOrderEventStack(t, f.Pool)
@@ -71,6 +72,7 @@ func TestE2E_ConfirmedOrderLearnsItsStockIsHeld(t *testing.T) {
 }
 
 func TestE2E_ConfirmedOrderLearnsItIsShort(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o, productID := quotedOrder(t, f, "stock-short", 4)
 	startOrderEventStack(t, f.Pool)

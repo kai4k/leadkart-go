@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts + package-level
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts + package-level
 //   `task ci:test:int -timeout=15m` already bound execution.
 //
 // arch-test:raw-sql-reason — the RLS test reads the account table as a company would, bypassing the repository,
@@ -48,6 +48,7 @@ func seedComplimentaryAccount(t *testing.T, repo *adapters.LeadAccountRepository
 }
 
 func TestLeadAccountRepository_AddTwiceIsErrExists(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
 	tenant := leadaccount.TenantID(ids.NewV7().String())
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
@@ -67,6 +68,7 @@ func TestLeadAccountRepository_AddTwiceIsErrExists(t *testing.T) {
 // TestLeadAccountRepository_EntryPerPurchaseOnce: a charge replayed for the same purchase is refused with
 // ErrEntryExists and changes nothing, the allowance included.
 func TestLeadAccountRepository_EntryPerPurchaseOnce(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
 	tenant := leadaccount.TenantID(ids.NewV7().String())
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
@@ -95,6 +97,7 @@ func TestLeadAccountRepository_EntryPerPurchaseOnce(t *testing.T) {
 // TestLeadAccountRepository_TenantReadsOwnRowOnly: under a company's scope the account table shows its own row and
 // no other company's.
 func TestLeadAccountRepository_TenantReadsOwnRowOnly(t *testing.T) {
+	t.Parallel()
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewLeadAccountRepository(pool, tx)
@@ -132,6 +135,7 @@ func TestLeadAccountRepository_TenantReadsOwnRowOnly(t *testing.T) {
 // amount 0, the code), and a redelivered request after staff raised the allowance finds it: ErrEntryExists, nothing
 // charged, the allowance as it was.
 func TestLeadAccountRepository_DeclineIsTheFinalAnswer(t *testing.T) {
+	t.Parallel()
 	repo := adapters.NewLeadAccountRepository(platformPool(t), pg.NewTransactor(platformPool(t)))
 	tenant := leadaccount.TenantID(ids.NewV7().String())
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it

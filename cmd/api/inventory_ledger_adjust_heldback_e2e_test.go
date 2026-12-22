@@ -15,6 +15,7 @@ import (
 )
 
 func TestE2E_Inventory_ProductLedgerAdjustmentDirectionAndHeldBack(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invledger").AccessToken
 	p := invCreateProduct(t, f, tok, "LED-1", nil)

@@ -3,7 +3,7 @@
 // arch-test:raw-sql-reason — holds the order's row lock from the test's own connection so the cancel's
 // lock order (order, then customer) can be proved by what queues behind it; no generated query takes
 // and holds a lock.
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — an order's cancel with money on it on real Postgres: the cancel reads the money under the
 // order's lock and the customer's (O then P), the settlement moves it under P once (the cancellation note, the released
 // earmarks, an advance refund, a refund payment or the transfer pair), records its outcome once, and a refund on an
@@ -157,6 +157,7 @@ func (b moneyBooks) requireSettled(o *order.Order, money cancelsettlement.Money,
 // an advance. The settlement releases the receipt (order_cancelled), its money is the customer's credit to apply, and
 // the settlement records 30,000 kept.
 func TestSettleOrderCancellation_KeepAsAdvance(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -179,6 +180,7 @@ func TestSettleOrderCancellation_KeepAsAdvance(t *testing.T) {
 // the order to zero, and an RCT receipt by order_transfer, from the order, on account), the token is released; credit to
 // apply rises by 35,000 and the settlement keeps 35,000. The receipt's receipt_recorded names the order it came from.
 func TestSettleOrderCancellation_KeepsChequeMoneyAsAnAdvance(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -214,6 +216,7 @@ func TestSettleOrderCancellation_KeepsChequeMoneyAsAnAdvance(t *testing.T) {
 // F16: an order never invoiced, paid 5,000 by a cleared cheque; refund. The settlement writes a refund payment of the net
 // payments, 5,000, by the instruction; no transfer.
 func TestSettleOrderCancellation_RefundsChequeMoney(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	b.clearedCheque(o, 5_000)
@@ -237,6 +240,7 @@ func TestSettleOrderCancellation_RefundsChequeMoney(t *testing.T) {
 // Refund now: a held token of 30,000. The settlement releases it and refunds all of it as an advance refund (RFD) naming
 // the order, by the instruction: the receipt has 0 on account and 30,000 refunded.
 func TestSettleOrderCancellation_RefundNow(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	token := b.heldOn(o, 30_000)
@@ -266,6 +270,7 @@ func TestSettleOrderCancellation_RefundNow(t *testing.T) {
 // the person chose refund; the settlement releases it and refunds it. The order's later answer (refused: cancelled) and
 // its release find the receipt released and change nothing.
 func TestSettleOrderCancellation_RefundsAPendingToken(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	token := b.tokenReceipt(o, 30_000)
@@ -294,6 +299,7 @@ func TestSettleOrderCancellation_RefundsAPendingToken(t *testing.T) {
 // refusal is handled, delivered again, then the settlement runs, then the refusal once more: the settlement releases the
 // receipt and refunds or keeps all of it, once; the refusals move nothing.
 func TestSettleOrderCancellation_ATokenTheOrderRefusedFirstIsTheSettlements(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		money          order.MoneyChoice
 		kept, refunded int64
@@ -346,6 +352,7 @@ func TestSettleOrderCancellation_ATokenTheOrderRefusedFirstIsTheSettlements(t *t
 // credits the whole bill, so the invoice holds the token's 30,000 as credit (outstanding −30,000); the settlement refunds
 // it as a refund payment and the invoice owes 0.
 func TestSettleOrderCancellation_InvoicedOrderRefundsTheInvoiceCredit(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
 	require.NoError(t, b.cancelOrder(b.tx, o, order.MoneyRefund, b.refundToday()))
@@ -369,6 +376,7 @@ func TestSettleOrderCancellation_InvoicedOrderRefundsTheInvoiceCredit(t *testing
 // refunds exactly the money that was on the order when the person chose (the token's 30,000), never the advance; the
 // advance stays the customer's credit to apply.
 func TestSettleOrderCancellation_ACancelledOrdersInvoiceTakesNoCreditBeforeTheSettlement(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
 	lead := o.CustomerLeadID().String()
@@ -400,6 +408,7 @@ func TestSettleOrderCancellation_ACancelledOrdersInvoiceTakesNoCreditBeforeTheSe
 // written off: the cancel asks about 30,000; the cancellation note credits billed − credited − written off (the bill
 // less 10,000), so the invoice ends at −30,000, and kept as an advance, 30,000 is the customer's credit to apply.
 func TestSettleOrderCancellation_WrittenOffPartIsNotFreed(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
 	lead := o.CustomerLeadID().String()
@@ -432,6 +441,7 @@ func TestSettleOrderCancellation_WrittenOffPartIsNotFreed(t *testing.T) {
 // decides still ran (the token released, on account, for the person to refund by hand). The order read's cancellation
 // reads failed. A redelivery records nothing more.
 func TestSettleOrderCancellation_RecordsAFailedOutcome(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead)
@@ -474,6 +484,7 @@ func TestSettleOrderCancellation_RecordsAFailedOutcome(t *testing.T) {
 // A redelivered order_cancelled acts once: the settlement found recorded, nothing moves twice (one transfer pair, one
 // cancellation note, one settlement).
 func TestSettleOrderCancellation_HandledTwiceActsOnce(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	b.heldOn(o, 30_000)
@@ -491,6 +502,7 @@ func TestSettleOrderCancellation_HandledTwiceActsOnce(t *testing.T) {
 // cancel reason the route accepted (1,000 characters, Devanagari) is clipped to the note's own limit, never refusing the
 // reversal (moved from the retired compensation's unit tests).
 func TestSettleOrderCancellation_NoteCreditsTheRemainderWithAClippedReason(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedAndOpen(uuid.NewString())
 	_, err := b.mintCreditNote(b.tx).Handle(b.ctx, b.creditNoteOn(inv))
@@ -528,6 +540,7 @@ func (b moneyBooks) invoicedWithAppliedToken(amount int64) (*order.Order, *invoi
 // refund and the cancel alike); once it
 // is overpaid by 2,000 a refund of 2,001 is exceeds_credit and 2,000 goes through.
 func TestRefund_CappedOnRealBooks(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoiced(uuid.NewString())
 	refund := func(amount int64) error {
@@ -566,6 +579,7 @@ func (b moneyBooks) payReference(reference string, amount int64) {
 // back, and the outcome is recorded failed (refund_duplicate_reference, zeros) in a fresh one, never a retry: the cheque
 // money stays on the order for the person to refund by hand. A redelivery records nothing more.
 func TestSettleOrderCancellation_ARefundReferenceTakenMeanwhileIsAFailedOutcome(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	money := adapters.NewOrderMoney(b.pool, b.tx)
 	refund := b.refundToday()
@@ -606,6 +620,7 @@ func TestSettleOrderCancellation_ARefundReferenceTakenMeanwhileIsAFailedOutcome(
 // stands (the whole bill), the invoice holds the token's 30,000 as credit (outstanding −30,000), the settlement is failed
 // refund_dated_before_money with zeros and no refund payment, and the credit is the person's to refund by hand.
 func TestSettleOrderCancellation_AnInvoicedOrdersFailedOutcomeKeepsItsNote(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
 	facts, err := adapters.NewOrderMoney(b.pool, b.tx).GetOrderMoneyFacts(b.ctx, b.tid, o.ID().String(), "")
@@ -664,6 +679,7 @@ func (b moneyBooks) cancellationOf(o *order.Order) *query.CancellationView {
 // back after it. Kept as an advance by the transfer pair, the read names the transfer's receipt, the advance the return
 // left unfunded, so the person can cancel it.
 func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	id := b.clearedCheque(o, 5_000)
@@ -697,6 +713,7 @@ func TestSettleOrderCancellation_AChequeReturnedAfterAKeepIsShownWithItsTransfer
 
 // The late bounce after a refund settlement: the return is shown; no receipt is named (the refund kept no advance).
 func TestSettleOrderCancellation_AChequeReturnedAfterARefundIsShown(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	id := b.clearedCheque(o, 5_000)
@@ -711,6 +728,7 @@ func TestSettleOrderCancellation_AChequeReturnedAfterARefundIsShown(t *testing.T
 // A bounce before the settlement runs is money the settlement already saw (the order nets to zero, nothing to keep):
 // the read shows nothing returned after it.
 func TestSettleOrderCancellation_AChequeReturnedBeforeTheSettlementIsNotShown(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	id := b.clearedCheque(o, 5_000)
@@ -728,6 +746,7 @@ func TestSettleOrderCancellation_AChequeReturnedBeforeTheSettlementIsNotShown(t 
 // delivered after the cancel, is still money the cancel counted: the release leaves it to the settlement, which refunds
 // or keeps exactly what the person was shown (both tokens), whatever order the release and the settlement run in.
 func TestSettleOrderCancellation_ATokenRefusedBeforeTheCancelIsTheSettlements(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		money          order.MoneyChoice
 		kept, refunded int64
@@ -775,6 +794,7 @@ func TestSettleOrderCancellation_ATokenRefusedBeforeTheCancelIsTheSettlements(t 
 // later, finds the order's one settlement (its key) under P and moves nothing: one refund, one settlement, the same
 // settled_at, the customer's credit unchanged.
 func TestSettleOrderCancellation_ARedeliveredCancelSettlesOnce(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	lead := o.CustomerLeadID().String()
@@ -801,6 +821,7 @@ func TestSettleOrderCancellation_ARedeliveredCancelSettlesOnce(t *testing.T) {
 // what the cancel showed, and afterwards the normal rules apply: the application is reversed, and the invoice's credit
 // is a source.
 func TestSettleOrderCancellation_AnInvoiceIsFrozenUntilItsSettlement(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoicedWithAppliedToken(30_000)
 	lead := o.CustomerLeadID().String()
@@ -845,6 +866,7 @@ func TestSettleOrderCancellation_AnInvoiceIsFrozenUntilItsSettlement(t *testing.
 // of an application into another order's invoice; its order is cancelled after; until the settlement the application is
 // not reversed (409 order_settling) and nothing moves, and once settled it is.
 func TestSettleOrderCancellation_AnApplicationOutOfAFrozenInvoiceIsNotReversed(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -880,6 +902,7 @@ func TestSettleOrderCancellation_AnApplicationOutOfAFrozenInvoiceIsNotReversed(t
 // settled; the cheque then bounces (the bank's late return), so the invoice owes again; money the customer pays to cover
 // it is applied to that invoice.
 func TestSettleOrderCancellation_AnInvoiceOwingAgainAfterItsSettlementIsATarget(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -903,6 +926,7 @@ func TestSettleOrderCancellation_AnInvoiceOwingAgainAfterItsSettlementIsATarget(
 // Re-review 2 M2: the release's read of the order (N1) takes no row lock. While another transaction holds the order's
 // row (as a cancel does until it commits), the release still completes at once, under the customer's money lock alone.
 func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	first := b.tokenReceipt(o, 30_000)
@@ -936,6 +960,7 @@ func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
 // the single read) and as a credit source (the customer's credits); false for another order's invoice, and false again
 // once the settlement is recorded.
 func TestSettleOrderCancellation_TheReadsSayWhatTheWritesRefuse(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -981,6 +1006,7 @@ func TestSettleOrderCancellation_TheReadsSayWhatTheWritesRefuse(t *testing.T) {
 // AC3b B: the cancel keeps its request on the order, in the cancel's own transaction: where it was cancelled from, the
 // refund instruction, who cancelled (the author pair) and the stall clock all round trip, and a retry restarts only the clock.
 func TestOrderRepo_TheCancelKeepsItsRequest(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o := b.newOrder(uuid.NewString())
 	person := uuid.NewString()

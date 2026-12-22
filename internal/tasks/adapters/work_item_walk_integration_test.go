@@ -68,6 +68,7 @@ func walkID(t *testing.T, owner *pgx.Conn, seed, name string) string {
 
 // Every walk statement reads the index of its arm and order under the scan budget, the keyset in the Index Cond.
 func TestWorkItemSorts_EveryWalkUsesItsIndex(t *testing.T) {
+	t.Parallel()
 	const seed = "wkp"
 	owner := seedWalkTasks(t, seed)
 	tid := pgtest.Company(seed, 0)
@@ -155,6 +156,7 @@ func TestWorkItemSorts_EveryWalkUsesItsIndex(t *testing.T) {
 // Paging every order to the end answers exactly the rows one ordered query over the whole company answers, whichever
 // walks the request takes and however often the budget cuts a page short.
 func TestWorkItemSorts_PagingAnswersEveryRowOnceInOrder(t *testing.T) {
+	t.Parallel()
 	const seed = "wkq"
 	owner := seedWalkTasks(t, seed)
 	ctx := t.Context()

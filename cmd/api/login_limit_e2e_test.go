@@ -27,6 +27,7 @@ import (
 // address reach the lockout, never the limiter, and an unknown address gets the same
 // answers; a colleague behind the same address still signs in.
 func TestE2E_Login_ProductionLimitsLetWrongPasswordsReachTheLockout(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) { c.RateLimit = config.Defaults().RateLimit })
 	victim := f.registerAndLogin(t, "lockme")
 	colleague := f.registerAndLogin(t, "colleague")
@@ -67,6 +68,7 @@ func TestE2E_Login_ProductionLimitsLetWrongPasswordsReachTheLockout(t *testing.T
 // the production Argon2 gate (16 slots, 4 reserved, 2 s queue, 1 check per person): the
 // forty share the pool and finish within the queue; none is 429 or 503.
 func TestE2E_Login_FortyAtOnceFromOneAddress(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.RateLimit = config.Defaults().RateLimit
 		c.RateLimit.CreateUser = generousCreateUser // the setup adds the forty reps as one owner
@@ -112,6 +114,7 @@ var generousCreateUser = config.RouteLimit{PerMinute: 60000, Burst: 1000}
 // Re-review 2 OOS-C: adding members is budgeted per acting person. One owner over the budget
 // answers 429 with Retry-After and nothing is added, while another company's owner adds a member.
 func TestE2E_CreateUser_TheBudgetIsTheActingPersons(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.RateLimit.CreateUser = config.RouteLimit{PerMinute: 0.01, Burst: 2}
 	})
@@ -140,6 +143,7 @@ func TestE2E_CreateUser_TheBudgetIsTheActingPersons(t *testing.T) {
 // session's. One session over its budget answers 429 with Retry-After, while a
 // colleague's session behind the same office address refreshes.
 func TestE2E_Refresh_TheBudgetIsTheSessionsNotTheAddresss(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, func(c *config.AppConfig) {
 		c.RateLimit.Refresh = config.RouteLimit{PerMinute: 0.01, Burst: 2}
 	})

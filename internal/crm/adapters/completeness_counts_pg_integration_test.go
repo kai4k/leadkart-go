@@ -40,6 +40,7 @@ func nonZeroCounts(counts []completeness.Count) map[string]int64 {
 // SQL-contract: CompletenessCustomerCounts against CrmLead.MissingFields and ListCustomerCrmLeadsPage's
 // missing filter.
 func TestCompletenessCounts_Crm_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	pool := crmRepoFixture(t)
 	counter := adapters.NewCompletenessCounts(pool, pg.NewTransactor(pool))
@@ -88,6 +89,7 @@ func TestCompletenessCounts_Crm_MatchTheDomain(t *testing.T) {
 //
 // SQL-contract: CompletenessCustomerCounts' stage = 'converted' filter.
 func TestCompletenessCounts_Crm_CountsCustomersOnly(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
@@ -109,6 +111,7 @@ func TestCompletenessCounts_Crm_CountsCustomersOnly(t *testing.T) {
 //
 // SQL-contract: CompletenessCustomerCounts' incomplete against its per-field counts.
 func TestCompletenessCounts_Crm_CountRecordsNotGaps(t *testing.T) {
+	t.Parallel()
 	repo := importedLeadRepo(t)
 	pool := crmRepoFixture(t)
 	ctx := t.Context()

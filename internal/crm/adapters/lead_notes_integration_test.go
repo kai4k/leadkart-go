@@ -33,6 +33,7 @@ import (
 // row, never another lead's or company's; each written note raises one crm.lead_note_added.v1 and a workbook row
 // replayed (the same import and source key) is no second note and no second event.
 func TestLeadNoteRepository_AddsPagesAndKeepsAReplayedImportRowOnce(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -109,6 +110,7 @@ func TestLeadNoteRepository_AddsPagesAndKeepsAReplayedImportRowOnce(t *testing.T
 // The notes read walks (tenant, lead, created_at, id) for a page and never sorts or scans a company's notes: the
 // shipped statement, planned custom and generic as the application role under RLS, on 20 companies of 2,000 leads.
 func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

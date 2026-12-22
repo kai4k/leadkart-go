@@ -31,6 +31,7 @@ import (
 // SQL-contract: CompletenessSupplierCounts against Supplier.MissingFields and ListSuppliersPage's
 // missing filter.
 func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
@@ -79,6 +80,7 @@ func TestCompletenessCounts_Purchase_MatchTheDomain(t *testing.T) {
 // SQL-contract: CompletenessSupplierCounts' active filter and its per-kind licence rule, against
 // ListPage's missing and active filters.
 func TestCompletenessCounts_Purchase_Population(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)
@@ -131,6 +133,7 @@ func nonZero(counts []completeness.Count) map[string]int64 {
 // SQL-contract: CompletenessOpeningPayableCounts against OpeningPayable.MissingFields and ListPayablesPage's
 // missing_bill_number filter.
 func TestCompletenessCounts_OpeningPayables_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	ctx := t.Context()
 	billDate := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)

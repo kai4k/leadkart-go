@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a bounded loop of short txs.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a bounded loop of short txs.
 // arch-test:sql-contract — the receivables list, the due-date extension and the reminder log on real Postgres under RLS.
 // arch-test:raw-sql-reason — seeds 60,000 receivables in one statement as the schema owner (FK triggers off: the plan, not the
 // invoice graph, is under test) for the list's plan gate.
@@ -31,6 +31,7 @@ import (
 // An invoice's due date lands on its receivable; the list is keyset on (due_on, document_id) under
 // RLS; an extension rewrites only the receivable and leaves a history row; a reminder is logged.
 func TestReceivableStore_ListExtendRemind(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	store := adapters.NewReceivableStore(pool, tx)
@@ -95,6 +96,7 @@ func TestReceivableStore_ListExtendRemind(t *testing.T) {
 // TestReceivablesList_UsesTheOpenDueIndex pins the plans of the receivables list as the reader runs it
 // (custom, under RLS) for each filter shape; see the cases.
 func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
+	t.Parallel()
 	_, tid, today, customers := seedReceivableBook(t)
 	// due more than 60 days ago (an ageing bucket) and overdue: each matches many pages of the company's
 	// 667 open receivables (due over 400 days). A range that matches less than a page is read and sorted

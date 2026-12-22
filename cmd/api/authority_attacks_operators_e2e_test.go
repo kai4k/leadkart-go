@@ -31,6 +31,7 @@ const anyRefusal = "forbidden|tenant_scope_forbidden|tenant_scope_read_only|tena
 // every identity write, a permission-request route and a business-module write.
 // None may succeed, with or without the header, and nothing changes.
 func TestAttack_Operators_OneNarrowPermissionReachesNothingInATenant(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -124,6 +125,7 @@ func (w *attackWorld) assertOperatorRows(t *testing.T, rows []attack) {
 // Every path that changes who owns the tenant is refused with
 // ownership_authority_required, including reactivating an owner.
 func TestAttack_Operators_ExemptWithoutOwnershipCannotChangeWhoOwns(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -165,6 +167,7 @@ func TestAttack_Operators_ExemptWithoutOwnershipCannotChangeWhoOwns(t *testing.T
 // 2 and 6 for an impersonation session: Admin-equivalent whatever rank it claims,
 // never an owner, never an approver or requester, never a platform principal.
 func TestAttack_Operators_ImpersonationSessionIsAnAdministratorNotAnOwner(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	tok := w.impersonationToken(t)
@@ -199,6 +202,7 @@ func TestAttack_Operators_ImpersonationSessionIsAnAdministratorNotAnOwner(t *tes
 // ordinary tenant members: a header naming the victim tenant is ignored, a path
 // naming it is refused, and neither reads nor changes the victim.
 func TestAttack_Operators_TenantMembersCannotScopeOrReachAcrossTenants(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	vh := scopeHdr(w.victim.TenantID)

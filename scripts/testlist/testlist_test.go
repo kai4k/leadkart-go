@@ -24,6 +24,7 @@ BenchmarkNotATest
 `
 
 func TestParseNames_SortedUniqueAndOnlyTests(t *testing.T) {
+	t.Parallel()
 	got := ParseNames(listOutput)
 	want := []string{"ExampleThing", "FuzzParse", "TestAlpha", "TestE2E_Login", "TestE2E_Login_Works", "TestZeta"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
@@ -33,6 +34,7 @@ func TestParseNames_SortedUniqueAndOnlyTests(t *testing.T) {
 
 // Every test must run on exactly one runner, whatever the slice count.
 func TestDeal_EveryNameInExactlyOneSlice(t *testing.T) {
+	t.Parallel()
 	names := ParseNames(listOutput)
 	for of := 1; of <= len(names); of++ {
 		seen := map[string]int{}
@@ -54,6 +56,7 @@ func TestDeal_EveryNameInExactlyOneSlice(t *testing.T) {
 }
 
 func TestDeal_SlicesDifferInSizeByAtMostOne(t *testing.T) {
+	t.Parallel()
 	names := make([]string, 0, 218)
 	for i := range 218 {
 		names = append(names, "Test"+strings.Repeat("x", i%7)+string(rune('A'+i%26))+strings.Repeat("y", i/26))
@@ -74,6 +77,7 @@ func TestDeal_SlicesDifferInSizeByAtMostOne(t *testing.T) {
 
 // A runner that would run nothing must fail, never report green.
 func TestDeal_RefusesAnEmptySliceAndBadArguments(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		names     []string
@@ -95,6 +99,7 @@ func TestDeal_RefusesAnEmptySliceAndBadArguments(t *testing.T) {
 // The pattern must select exactly the named tests: a name that is a prefix
 // of another (TestE2E_Login / TestE2E_Login_Works) must not pull it in.
 func TestPattern_MatchesExactlyTheNamedTests(t *testing.T) {
+	t.Parallel()
 	re := regexp.MustCompile(Pattern([]string{"TestE2E_Login", "TestAlpha"}))
 	for name, want := range map[string]bool{
 		"TestE2E_Login":       true,
@@ -112,6 +117,7 @@ func TestPattern_MatchesExactlyTheNamedTests(t *testing.T) {
 // Names must list a real package's tests, so a broken `go test -list` call
 // fails here instead of silently slicing nothing.
 func TestNames_ListsThisPackageAndRefusesNoPackage(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	names, err := Names(ctx, nil, "./...")
@@ -131,6 +137,7 @@ func TestNames_ListsThisPackageAndRefusesNoPackage(t *testing.T) {
 // list with what they run. internal/common/audit's tests are all behind
 // //go:build integration, so a listing that ignores the flag finds nothing.
 func TestNames_PassesTheBuildFlagsThrough(t *testing.T) {
+	t.Parallel()
 	// the listing compiles the package it lists, so the bound is the compile, not a query
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bounded short transactions.
+// arch-test:no-timeout-needed — per-test clone database; bounded short transactions.
 // arch-test:sql-contract — the sales ledger projection, the target plans and the board reads, on real Postgres under RLS.
 
 package adapters_test
@@ -35,6 +35,7 @@ import (
 // What a member billed is a projection written in the transaction of the invoice and the credit
 // note, credited to the order's seller; a company that measures by orders booked reads the orders.
 func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	facts := adapters.NewHomeFacts(pool, tx)
@@ -73,6 +74,7 @@ func TestSalesLedger_FollowsTheInvoiceAndTheCreditNote(t *testing.T) {
 // A month's plans are saved together under per-plan versions; the board reads the plans and
 // the achievement in one transaction, and the history keeps every version.
 func TestTargetPlans_SaveReadAndKeepHistory(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
@@ -130,6 +132,7 @@ func TestTargetPlans_SaveReadAndKeepHistory(t *testing.T) {
 // Review TGR-M1: one stored plan, changed under its row lock: the new version, its history row,
 // who changed it on reload; a plan that does not exist is ErrNotFound.
 func TestTargetPlans_UpdateByID(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
@@ -166,6 +169,7 @@ func TestTargetPlans_UpdateByID(t *testing.T) {
 // Review TGR-I3: two first saves of the same member-month at once. One commits; the other is a
 // version conflict naming the member and the stored version, never a unique-violation 500.
 func TestTargetPlans_ConcurrentFirstSaves_OneWinsTheOtherConflicts(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
@@ -216,6 +220,7 @@ func TestTargetPlans_ConcurrentFirstSaves_OneWinsTheOtherConflicts(t *testing.T)
 // Review TGR-I7: a quarter spread over its months is one transaction: a conflict in the last month
 // leaves the first two unsaved.
 func TestSetTargets_AcrossMonths_IsOneTransaction(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)
@@ -287,6 +292,7 @@ func (u underMe) Subtree(_ context.Context, _ tenancy.ID, id string) ([]hierarch
 // Two grids that name the same members in opposite order must not deadlock: the repository locks
 // and writes in one order (the member id's), whatever order the caller asked in.
 func TestTargetPlanRepository_UpdateByPeriodLocksInOneOrder(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewTargetPlanRepository(pool, tx)

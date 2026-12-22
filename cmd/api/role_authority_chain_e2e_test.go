@@ -79,6 +79,7 @@ func (w chainWorld) walk(t *testing.T) (httpResp, string) {
 // permission (403 at step 3); with the permission hand-granted to the approver
 // the approval is legitimate and the role command refuses (409 at step 4).
 func TestE2E_RoleAuthorityChain_ClosedAtBothEnds(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — each subtest builds its own fixture; they share nothing.
 	t.Run("step 3: the approver does not hold the permission", func(t *testing.T) {
 		w := newChainWorld(t, "chain3")

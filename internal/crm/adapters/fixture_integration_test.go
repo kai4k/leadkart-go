@@ -14,11 +14,9 @@
 //     every test that's tenant-scoped uses uuid.NewV7() for its
 //     tenant.ID and binds it to ctx via tenancy.WithID(). RLS ensures
 //     no other parallel test's rows are visible.
-//   - t.Parallel() everywhere — Postgres connection pool + RLS
-//     partitioning makes this safe.
-//   - For tests that NEED cross-tenant isolation (subscriber-driven
-//     bus tests that share a Watermill topic across parallel runs):
-//     call sharedPG.Isolate(t) at the top + DON'T call t.Parallel.
+//   - t.Parallel() everywhere — every test owns a clone database of the
+//     migrated template, so cross-tenant scans (the outbox forwarder) see
+//     only that test's rows.
 //
 // Per-file factories (withTenantCtx, newSnapshot) stay in the files
 // that own them — this fixture only owns the shared infrastructure
@@ -55,9 +53,7 @@ var sharedPG *pgtest.Container
 // testmain_integration_test.go; merged here so all bootstrap
 // discipline lives in one file).
 func TestMain(m *testing.M) {
-	code := pgtest.RunMain(m, pgtest.Config{
-		// Schemas Isolate wipes.
-	}, func(c *pgtest.Container) {
+	code := pgtest.RunMain(m, pgtest.Config{}, func(c *pgtest.Container) {
 		sharedPG = c
 	})
 
@@ -78,9 +74,6 @@ func TestMain(m *testing.M) {
 // crmRepoFixture returns the shared package-scoped Postgres pool. Each
 // caller gets the SAME pool — isolation between tests comes from
 // fresh tenant_ids + RLS, NOT from per-test database state.
-//
-// Tests that NEED cross-tenant isolation should call
-// sharedPG.Isolate(t) explicitly + opt out of t.Parallel().
 //
 // Function signature preserved from the previous per-test-container
 // shape so existing tests don't need to change their call sites — just

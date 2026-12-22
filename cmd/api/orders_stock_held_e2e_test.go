@@ -75,6 +75,7 @@ func goodsIn(t *testing.T, f e2eFixture, tok, productID string) {
 var shortPackBody = ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100}
 
 func TestE2E_PackShortOrderIs409(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "packshort").AccessToken
 	startFulfilmentStack(t, f.Pool)
@@ -90,6 +91,7 @@ func TestE2E_PackShortOrderIs409(t *testing.T) {
 }
 
 func TestE2E_ShortOrderRetriedAfterGoodsIn(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "shortretry").AccessToken
 	startFulfilmentStack(t, f.Pool)
@@ -111,6 +113,7 @@ func TestE2E_ShortOrderRetriedAfterGoodsIn(t *testing.T) {
 }
 
 func TestE2E_StockReservationRetry_ReplaysOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	tok := f.registerAndLogin(t, "retryreplay").AccessToken
 	startFulfilmentStack(t, f.Pool)

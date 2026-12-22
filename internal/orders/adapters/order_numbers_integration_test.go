@@ -29,6 +29,7 @@ import (
 
 // RW2-2: the numbers of a page of orders in one read, this company's only.
 func TestOrderNumbers_NamesThePageOfOrdersOfTheCompany(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOrderRepository(pool, tx)
@@ -46,6 +47,7 @@ func TestOrderNumbers_NamesThePageOfOrdersOfTheCompany(t *testing.T) {
 // The batched read is primary-key lookups under a custom and a generic plan, with realistic statistics
 // (a company of 30,000 orders beside 10,000 of other companies), never a scan of a company's orders.
 func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

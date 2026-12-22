@@ -18,6 +18,7 @@ import (
 
 // The requester's history pages with its own cursor to the end.
 func TestE2E_PermissionRequests_RequesterHistoryPages(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	_, token := w.exec(t)
 	perms := permission.IdentityPermissions

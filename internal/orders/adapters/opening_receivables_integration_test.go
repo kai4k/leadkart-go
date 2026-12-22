@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every call is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every call is a short transaction.
 // arch-test:sql-contract — opening receivables in the receivables projection, ageing, balances and exposure on real Postgres under RLS.
 
 package adapters_test
@@ -76,6 +76,7 @@ func date(t *testing.T, s string) time.Time {
 // An opening bill counts like an invoice: due 2026-05-10 and read on 2026-06-20 it is 41 days past due,
 // in the 31-60 bucket of the Home and in the receivables list's 31-60 range, with its document kind and id.
 func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
@@ -122,6 +123,7 @@ func TestReceivables_OpeningBillAgesLikeAnInvoice(t *testing.T) {
 // (open bills less the credit to apply) and the exposure the credit gate judges (Task 12), but is never aged or listed,
 // and it covers no bill until it is applied: the open bills stay gross and the invoice ages whole.
 func TestReceivables_OpeningCreditNetsTheBalanceAndTheExposureButIsNotAged(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -181,6 +183,7 @@ func TestReceivables_OpeningCreditNetsTheBalanceAndTheExposureButIsNotAged(t *te
 // and owed whole, and the credit stands to apply; applied 600 + 400, only the 800 bill is left, at 400, with 400
 // applied in. The Home, the list, the customers list, the exposure and each opening's own figures agree.
 func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	ids := postOpenings(t, adapters.NewOpeningReceivableRepository(b.pool, b.tx), b.tid, lead,
@@ -252,6 +255,7 @@ func TestReceivablesList_ReadsStoredSettlement(t *testing.T) {
 // is neither listed nor aged, the Home and the exposure count the bills gross (Task 12 nets the exposure), and the
 // customers list nets it into the balance and shows it as the credit to apply.
 func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -307,6 +311,7 @@ func TestRecordPayment_AnOverpaidOrderCoversNoOpening(t *testing.T) {
 // The credit gate counts what a customer owed at the cut-over: a 100,800 order alone fits a 150,000
 // limit, but not on top of a 100,000 opening bill.
 func TestCreditGate_CountsOpeningReceivables(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
@@ -332,6 +337,7 @@ func TestCreditGate_CountsOpeningReceivables(t *testing.T) {
 // An import LeadKart staff run inside the company's operator scope names the operator's person, not a
 // membership (ADR 0080, preflight H1): the opening and its receivable row store it, and it reads back.
 func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
@@ -362,6 +368,7 @@ func TestOpeningReceivables_AStaffImportNamesTheOperator(t *testing.T) {
 // bill date), a difference per customer. ListIDsByKey answers the posted ones by key; a second entry of
 // a key is ErrDuplicate and posts nothing, its receivable neither.
 func TestOpeningReceivables_ANaturalKeyIsPostedOnce(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewOpeningReceivableRepository(pool, tx)
@@ -421,6 +428,7 @@ func importedOpening(t *testing.T, tid tenant.ID, lead, key, number string) *ope
 // the key. A landing is one orders.opening_receivables_posted event; the known keys answer each key's entry
 // and the import that landed it.
 func TestOpeningReceivableRepository_SourceKeyIsUnique(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	repo := adapters.NewOpeningReceivableRepository(pool, pg.NewTransactor(pool))
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
@@ -475,6 +483,7 @@ func onAccountReceipt(t *testing.T, tid tenant.ID, lead, number, date string, op
 // balance on the customers list, covers no bill until it is applied (plan 2 Task 11), and is never listed, aged, overdue
 // or alerted.
 func TestOpeningReceivables_AnOnAccountReceiptIsACreditOnTheCustomersAccount(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
@@ -536,6 +545,7 @@ func TestOpeningReceivables_AnOnAccountReceiptIsACreditOnTheCustomersAccount(t *
 // A bill without its number (MARG invoice type I; owner 2026-12-14) is posted, incomplete: it has no natural
 // key, so two of one customer on one date both stand and ListIDsByKey answers neither; both are owed.
 func TestOpeningReceivables_BillsWithoutANumberAllStand(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
@@ -571,6 +581,7 @@ func TestOpeningReceivables_BillsWithoutANumberAllStand(t *testing.T) {
 // bill of the customer holds on that date is ErrDuplicate and changes nothing; a free one is stored, keys
 // the bill from then on, and is the receivable's number the reminders name.
 func TestOpeningReceivables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
@@ -623,6 +634,7 @@ func TestOpeningReceivables_ABillWithoutANumberIsFilledOnce(t *testing.T) {
 // ?missing=bill_number (lane OA round 1) lists the open opening bills imported without a number: never a
 // numbered bill, never a difference (it has no number to miss), never an invoice.
 func TestReceivables_MissingBillNumberListsTheBillsWithoutANumber(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()
@@ -655,6 +667,7 @@ func TestReceivables_MissingBillNumberListsTheBillsWithoutANumber(t *testing.T) 
 // without its number by its kind and bill date, the ledger difference by its kind; a numbered one by its
 // number alone.
 func TestReceivableScan_AnOpeningWithoutANumberCarriesItsKindAndDate(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, lead := tenant.ID(uuid.NewString()), uuid.NewString()

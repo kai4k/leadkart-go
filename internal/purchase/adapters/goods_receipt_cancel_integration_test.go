@@ -38,6 +38,7 @@ func (b openingBooks) cancel(repo *adapters.GoodsReceiptRepository, id goodsrece
 }
 
 func TestGoodsReceiptRepository_CancellationRoundTrips(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx)
 	id := b.received(repo, 1, "DC-1").ID()
@@ -70,6 +71,7 @@ func TestGoodsReceiptRepository_CancellationRoundTrips(t *testing.T) {
 
 // A cancelled receipt frees its delivery keys, so the same delivery can be booked again.
 func TestGoodsReceiptRepository_CancelledReleasesKeys(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx)
 	g := b.received(repo, 1, "DC-9")
@@ -101,6 +103,7 @@ func TestGoodsReceiptRepository_CancelledReleasesKeys(t *testing.T) {
 
 // GetByIDs reads several receipts in one round trip; an id with no receipt is left out.
 func TestGoodsReceiptRepository_GetByIDs(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	repo := adapters.NewGoodsReceiptRepository(purchasePool(t), b.tx)
 	first, second := b.received(repo, 1, "DC-1").ID(), b.received(repo, 2, "DC-2").ID()

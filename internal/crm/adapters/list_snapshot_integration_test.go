@@ -66,6 +66,7 @@ func tracedPool(t *testing.T, base *pgxpool.Pool, tr pgx.QueryTracer) *pgxpool.P
 // one reassigned the other way is not skipped (B to A). Without it the page read the first member before the move and
 // the second after: the lead twice, or never.
 func TestLeadList_OnePageReadsOneSnapshot(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ from, to int }{"A to B": {0, 1}, "B to A": {1, 0}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -110,6 +111,7 @@ func TestLeadList_OnePageReadsOneSnapshot(t *testing.T) {
 
 // The follow-ups worklist reads its owners the same way: one snapshot per page.
 func TestFollowUps_OnePageReadsOneSnapshot(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ from, to int }{"A to B": {0, 1}, "B to A": {1, 0}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

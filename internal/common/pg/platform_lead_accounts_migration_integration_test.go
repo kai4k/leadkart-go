@@ -15,6 +15,7 @@ import (
 // A company's lead account is never deleted and its ledger is append-only: the application role may insert an entry
 // once per purchase, and may neither update nor delete one (ADR 0071; marketplace saga plan, Task 3).
 func TestMigration_LeadAccountEntriesAreAppendOnly(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

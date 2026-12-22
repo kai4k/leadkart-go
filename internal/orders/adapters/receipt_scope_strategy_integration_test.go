@@ -60,6 +60,7 @@ func seedScopeCompany(t *testing.T) (uuid.UUID, *pgx.Conn) {
 // prospects: 2,000 leads of which 20 are customers, 300 customers (6%), 2,000 customers (40%). A scope of up to 200 paying customers is read per customer and
 // merged, a wider one is a residual of the company walk; each is paged to its end in every sort and equals the scope's receipts sorted here.
 func TestReceiptList_AScopePagedToItsEndAnswersItsReceipts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid, owner := seedScopeCompany(t)
 	// a scope: the first `customers` customers and, to make `ids` leads, prospects who never paid
@@ -172,6 +173,7 @@ func requestsOf(t *testing.T, reader *adapters.ReceiptReader, tid string, f quer
 // company's index with the scope as a residual needs when the rep's share of the company is 0.4% (20 paying customers of 2,000 leads, 400
 // receipts of 100,000), and the whole list in receipts / page requests, not about a hundred.
 func TestReceiptList_ARepWithFewCustomersFillsAPageInOneRequest(t *testing.T) {
+	t.Parallel()
 	tid, owner := seedScopeCompany(t)
 	pool := ordersPool(t)
 	reader := adapters.NewReceiptReader(pool, pg.NewTransactor(pool))
@@ -194,6 +196,7 @@ func TestReceiptList_ARepWithFewCustomersFillsAPageInOneRequest(t *testing.T) {
 //
 // Both sides of every boundary: k x p = 10,200 and 10,251, and k = 19 and 20 with a filter.
 func TestReceiptList_AScopeIsReadByTheOneStatementTheBatchOrTheCompanyWalk(t *testing.T) {
+	t.Parallel()
 	tid, owner := seedScopeCompany(t)
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
@@ -242,6 +245,7 @@ func TestReceiptList_AScopeIsReadByTheOneStatementTheBatchOrTheCompanyWalk(t *te
 // of 200 statements to the end). A scope of 20 or more customers with a filter is the company's walk: 200 customers, one with 3,000 receipts and 199 with 37, asked
 // for cash receipts only, reaches its end in about the company walk's count and never sends the per-customer batch.
 func TestReceiptList_AFilteredScopeWithOneBigCustomerTakesTheCompanyWalk(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -284,6 +288,7 @@ func TestReceiptList_AFilteredScopeWithOneBigCustomerTakesTheCompanyWalk(t *test
 // its 60, so every walk stops before its end and the merge must resume at the earliest stop, in every sort, and still answer exactly the scope's
 // cash receipts.
 func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
@@ -348,6 +353,7 @@ func TestReceiptList_AScopedReadWithAResidualPagesToItsEnd(t *testing.T) {
 // read per customer (one statement); one lead more is a scope too large to decide cheaply: no reduction at all, the company's walk with the scope as a
 // residual.
 func TestReceiptList_AScopeOfMoreLeadsThanTheReductionExaminesIsTheCompanyWalk(t *testing.T) {
+	t.Parallel()
 	tid, owner := seedScopeCompany(t)
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))

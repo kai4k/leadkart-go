@@ -25,6 +25,7 @@ const (
 // backfilled: the Up refuses while any payment exists and changes nothing; on an empty table it adds the column NOT NULL
 // and the index; the Down drops both and the Up adds them again.
 func TestOrdersPaymentsCustomerMigration_RefusesWhilePaymentsExistAndAddsTheColumnToAnEmptyTable(t *testing.T) {
+	t.Parallel()
 	ctx, db, dir := openingMigrationDB(t, beforeOrdersPaymentsCustomer)
 	tenantID, orderID, lead, actor, at := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), time.Now().UTC()
 	replicaExec(ctx, t, db, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items,

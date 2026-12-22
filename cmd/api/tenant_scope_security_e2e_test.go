@@ -47,6 +47,7 @@ func (f e2eFixture) pendingRequestIn(t *testing.T, owner registeredTenant, prefi
 // both get 403 tenant_scope_not_supported when they try to decide a tenant-B
 // user's permission request through X-Tenant-Id; nothing changes.
 func TestE2E_TenantScope_PermissionRequestsRejectScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopepr")
 	memberToken, reqID, memberID := f.pendingRequestIn(t, b, "requester")
@@ -86,6 +87,7 @@ func TestE2E_TenantScope_PermissionRequestsRejectScope(t *testing.T) {
 // operator scope it would debit the operator's tenant while naming B, so the
 // route rejects the scope outright.
 func TestE2E_TenantScope_LeadPurchaseRejectsScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopebuy")
 	op := f.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
@@ -99,6 +101,7 @@ func TestE2E_TenantScope_LeadPurchaseRejectsScope(t *testing.T) {
 // sending an UNKNOWN or malformed tenant id still gets a normal answer, and
 // POST /tenants (a new tenant has no target tenant) does too.
 func TestE2E_TenantScope_IgnoredOnAuthAndPlatformRoutes(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	op := f.mintPlatformTokenWith(t, nil, true)
 	for _, hdr := range []string{unknownTenantID, "not-a-uuid"} {
@@ -124,6 +127,7 @@ func TestE2E_TenantScope_IgnoredOnAuthAndPlatformRoutes(t *testing.T) {
 // the path tenant; scoped writes into a suspended tenant are 409 while reads
 // and the lifecycle routes still work.
 func TestE2E_TenantScope_LifecycleConflictAndSuspendedTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "lifea")
 	b := f.registerAndLogin(t, "lifeb")
@@ -166,6 +170,7 @@ func TestE2E_TenantScope_LifecycleConflictAndSuspendedTenant(t *testing.T) {
 // act_operator_id = the operator's person id, act_reason, and tenant_id = the
 // scoped tenant. A tenant user's own write (header ignored) carries none.
 func TestE2E_TenantScope_ScopedWriteCarriesOperatorAttribution(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	b := f.registerAndLogin(t, "scopeattr")
 	operatorID := ids.NewV7().String()

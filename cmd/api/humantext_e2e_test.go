@@ -36,6 +36,7 @@ func requireInvalidCharacters(t *testing.T, what string, r httpResp, wantCode, f
 }
 
 func TestE2E_HumanText_TenantNamesRefused_NothingWritten(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "htenant")
 	path := "/api/v1/tenants/" + tn.TenantID
@@ -58,6 +59,7 @@ func TestE2E_HumanText_TenantNamesRefused_NothingWritten(t *testing.T) {
 }
 
 func TestE2E_HumanText_PersonNamesAndTitlesRefused_NothingWritten(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hperson")
 	p := permission.IdentityPermissions
@@ -105,6 +107,7 @@ func TestE2E_HumanText_PersonNamesAndTitlesRefused_NothingWritten(t *testing.T) 
 }
 
 func TestE2E_HumanText_RoleNamesRefused_NothingWritten(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hrole")
 	rolesBefore := f.authedJSON(t, http.MethodGet, "/api/v1/roles", tn.AccessToken, nil)
@@ -140,6 +143,7 @@ func TestE2E_HumanText_RoleNamesRefused_NothingWritten(t *testing.T) {
 }
 
 func TestE2E_HumanText_FreeTextReasonsRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tn := f.registerAndLogin(t, "hreason")
 	p := permission.IdentityPermissions
@@ -167,6 +171,7 @@ func TestE2E_HumanText_FreeTextReasonsRefused(t *testing.T) {
 }
 
 func TestE2E_HumanText_RegisterTenantNamesRefused_NothingWritten(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	op := f.mintPlatformTokenWith(t, nil, true)
 	register := func(legal, display, first, last, slug string) httpResp {

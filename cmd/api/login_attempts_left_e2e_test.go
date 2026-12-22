@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_Login_RefusalCountsDownTheTriesLeftForEveryAddressKind(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	for _, k := range seedLoginKinds(t, f) {
 		for i := range person.MaxFailedLogins - 1 {
@@ -37,6 +38,7 @@ func TestE2E_Login_RefusalCountsDownTheTriesLeftForEveryAddressKind(t *testing.T
 // counts like a wrong one, so the countdown never restarts, and the right password on
 // the tenth try is the 423 a wrong one gets.
 func TestE2E_Login_NoMembershipRightPasswordCountsLikeAWrongOne(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	var k loginKind
 	for _, c := range seedLoginKinds(t, f) {
@@ -62,6 +64,7 @@ func TestE2E_Login_NoMembershipRightPasswordCountsLikeAWrongOne(t *testing.T) {
 // An address that is not an email never reaches a counter; it is told the countdown
 // of a first attempt, which is what any address shows before its first failure.
 func TestE2E_Login_MalformedEmailIsToldAFirstAttemptCountdown(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	k := loginKind{name: "malformed", email: "not-an-email", password: "x", xff: "198.51.100.31"}
 	for range 3 {
@@ -75,6 +78,7 @@ func TestE2E_Login_MalformedEmailIsToldAFirstAttemptCountdown(t *testing.T) {
 // A person who is deactivated, or globally suspended, and proves the password is told
 // so (web contract A-2) on the real chain too; a wrong password is the ordinary 401.
 func TestE2E_Login_TerminalPersonWithTheRightPasswordIsToldAccountSuspended(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil)
 	for _, k := range seedLoginKinds(t, f) {
 		if k.name != "deactivated" && k.name != "suspended" {

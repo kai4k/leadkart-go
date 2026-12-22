@@ -58,6 +58,7 @@ func (f e2eFixture) grantOverrides(t *testing.T, ownerTok, membershipID string, 
 }
 
 func TestE2E_RoleCommands_PolicyDecides(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "roles")
 	p := permission.IdentityPermissions

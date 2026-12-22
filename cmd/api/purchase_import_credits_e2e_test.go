@@ -126,6 +126,7 @@ func (r purchaseRig) authoredBy(t *testing.T, member, operator string) (n int) {
 // The import's credit of 1,000 and bills of 600 (older) and 800 propose lines of 600 and 400, named by the documents'
 // numbers; an unknown import is 404 import_not_found and an id that is no UUID 400; nothing is written.
 func TestE2E_PurchaseImportCreditPreview(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID, ids := r.importedSupplier(t)
 
@@ -161,6 +162,7 @@ func TestE2E_PurchaseImportCreditPreview(t *testing.T) {
 // The preview's 600 and 400 are written as two applications by the confirmer: the older bill owes nothing, the newer
 // 400, the credit nothing. The same fingerprint again applies nothing (409 nothing_to_apply); a malformed one is 422.
 func TestE2E_PurchaseImportCredits_PreviewThenCommit(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID, ids := r.importedSupplier(t)
 	fp := r.importPreview(t, importID).Fingerprint
@@ -197,6 +199,7 @@ func TestE2E_PurchaseImportCredits_PreviewThenCommit(t *testing.T) {
 
 // A confirm replayed under its X-Command-Id answers the stored 200 and writes once.
 func TestE2E_PurchaseImportCredits_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	// served through main's public chain: the X-Command-Id replay is its idempotency middleware's
 	f, _ := newE2EChainFixtureOf(t, nil, func(pool *pgxpool.Pool, _ identityWiring) (crmapp.Application, ordersapp.Application, []serverOption) {
 		return crmapp.Application{}, wireOrders(depsOf(pool, nil)), []serverOption{withPurchase(wirePurchase(depsOf(pool, time.Now)))}
@@ -221,6 +224,7 @@ func TestE2E_PurchaseImportCredits_ReplayWritesOnce(t *testing.T) {
 // A payment against one of the import's bills after the preview moves the supplier: the confirm skips and lists it as
 // changed, writes nothing, and a fresh preview proposes it afresh.
 func TestE2E_PurchaseImportCredits_AMovedSupplierIsSkippedThenProposedAfresh(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID, ids := r.importedSupplier(t)
 	fp := r.importPreview(t, importID).Fingerprint
@@ -244,6 +248,7 @@ func TestE2E_PurchaseImportCredits_AMovedSupplierIsSkippedThenProposedAfresh(t *
 
 // LeadKart staff confirm inside an impersonation session: the applications are the operator's, with no member.
 func TestE2E_PurchaseImportCredits_OperatorAuthor(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID, _ := r.importedSupplier(t)
 	p := permission.IdentityPermissions
@@ -268,6 +273,7 @@ func TestE2E_PurchaseImportCredits_OperatorAuthor(t *testing.T) {
 // the other waits (never a deadlock or a 5xx), the confirm either applies the supplier or skips it as changed, no bill
 // owes below zero and the credit is never overdrawn.
 func TestE2E_PurchaseImportCredits_ARacingPaymentNeverOverdrawsTheCredit(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID, ids := r.importedSupplier(t)
 	fp := r.importPreview(t, importID).Fingerprint
@@ -357,6 +363,7 @@ func (r purchaseRig) seedBigImport(t *testing.T, importID string, n int) (suppli
 // A big import is confirmed in as many answers as its time budget needs, each applying exactly what the person saw:
 // following next_fingerprint until nothing remains applies every supplier once. The durations are logged.
 func TestE2E_PurchaseImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
+	t.Parallel()
 	const suppliers = 327
 	r := newPurchaseRig(t)
 	importID := uuid.NewString()
@@ -395,6 +402,7 @@ func TestE2E_PurchaseImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
 
 // I3 on a real database: one credit of 101.00 against 101 bills of 1.00 is applied, never skipped.
 func TestE2E_PurchaseImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID := uuid.NewString()
 	tid := tenant.ID(r.reg.TenantID)
@@ -432,6 +440,7 @@ func TestE2E_PurchaseImportCredits_ACreditAgainst101BillsIsApplied(t *testing.T)
 // application, no moved balance, no event), the supplier is listed failed, and once the fault is gone the same
 // fingerprint applies the supplier in full.
 func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	importID := uuid.NewString()
 	tid := tenant.ID(r.reg.TenantID)

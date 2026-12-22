@@ -55,6 +55,7 @@ func sameShape(t *testing.T, what string, labelled map[string]httpResp) {
 // id equals the answer for an id that exists nowhere (ADR 0044), for a caller
 // with full authority in their own tenant.
 func TestAttack_Oracles_ForeignAndMissingIdsAnswerIdentically(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	adm := w.tok(t, "admin")
@@ -121,6 +122,7 @@ func (w *attackWorld) vExecToken(t *testing.T) string {
 // approve, deny and cancel, and whatever the request's state (pending, approved,
 // denied, cancelled).
 func TestAttack_Oracles_RequestsOfOthersAreIndistinguishableFromMissingOnes(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -172,6 +174,7 @@ func TestAttack_Oracles_RequestsOfOthersAreIndistinguishableFromMissingOnes(t *t
 // names an active member, a more senior one, an inactive one, another tenant's
 // member, or nothing at all, gets the same answer.
 func TestAttack_Oracles_ManagerRouteLeaksNothingAboutTheChain(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	senior := w.mid(t, "senior") // "sales" does not outrank the Senior Manager

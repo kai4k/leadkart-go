@@ -16,6 +16,7 @@ import (
 // TestE2E_Approvals_BulkApprove: the lead approves a selection holding one already decided; it is skipped, the
 // others are approved with the note, and the same X-Command-Id answers the first answer again.
 func TestE2E_Approvals_BulkApprove(t *testing.T) {
+	t.Parallel()
 	f, _ := newE2EChainFixture(t, nil) // the public chain, so X-Command-Id is honoured
 	w := newApprovalsWorldOn(t, f)
 	ask := func() string {

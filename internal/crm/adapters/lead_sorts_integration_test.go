@@ -159,6 +159,7 @@ var leadSortKinds = []struct {
 // ties on the sort value and null blocks in the way) concatenate to that order: for the company, for one
 // member, for a team, and for a team with the pool.
 func TestLeadSorts_OrderAndPagesAgree(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()
@@ -218,6 +219,7 @@ func TestLeadSorts_OrderAndPagesAgree(t *testing.T) {
 // A page that ends inside the null block, or exactly at its edge, continues from the right row: the
 // never-contacted block follows the contacted leads on last_contacted:desc and comes before them on :asc.
 func TestLeadSorts_PagesAcrossTheNullBoundary(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()
@@ -266,6 +268,7 @@ func TestLeadSorts_PagesAcrossTheNullBoundary(t *testing.T) {
 // in case, carry accents or are Devanagari, with equal names, equal times and nulls. The oracle is the
 // database's own order of the company read, not a model written here.
 func TestLeadSorts_TeamMergeOrdersAsPostgresDoes(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()
@@ -317,6 +320,7 @@ func TestLeadSorts_TeamMergeOrdersAsPostgresDoes(t *testing.T) {
 // sort's order, TestLeadSorts_PlansReadTheirIndex): every sort lists exactly the leads the filter names, in the order it promises, and its
 // pages concatenate to that order across the values' reads, the null blocks and the ties of the sort value included.
 func TestLeadSorts_SeveralCitiesAndStagesAreMergedAndPaged(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()

@@ -30,6 +30,7 @@ const (
 // order cancel exists (roll forward instead); emptied, they run and the set applies again (fix round: 010008's and
 // 010011's guards).
 func TestMigration_ApplyCreditStockRelease_FillConstraintsAndDownGuards(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -171,6 +172,7 @@ const (
 // receipt cancel's order step is recorded or an order's cancel names its money choice (roll forward instead), and runs
 // once neither is left.
 func TestMigration_OrdersOrderCancelMoney_ConstraintsAndDownGuard(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

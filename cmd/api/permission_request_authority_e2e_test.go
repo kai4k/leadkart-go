@@ -87,6 +87,7 @@ func newPRE2E(t *testing.T) *prE2E {
 var rolesTenant = role.SystemRoles.Tenant
 
 func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	p := permission.IdentityPermissions
@@ -287,6 +288,7 @@ func TestE2E_PermissionRequests_ApprovalDecidedByPolicy(t *testing.T) {
 // read-only operator (platform.tenants.view) has no approval authority; the
 // operator exemption is cross-tenant only.
 func TestE2E_PermissionRequests_PlatformTenantFollowsRank(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	plat := f.registerPlatformTenant(t)
 	a := f.createMember(t, plat, "plat-a")
@@ -323,6 +325,7 @@ func TestE2E_PermissionRequests_PlatformTenantFollowsRank(t *testing.T) {
 // an Administrator who does not hold the name cannot quietly reverse a
 // deliberate revocation; an owner (who holds everything) can.
 func TestE2E_PermissionRequests_ApprovingARevokedNameIsAnUnrevoke(t *testing.T) {
+	t.Parallel()
 	w := newPRE2E(t)
 	f := w.f
 	p := permission.IdentityPermissions

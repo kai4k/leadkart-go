@@ -33,8 +33,8 @@ import (
 // of about 100 leads each, as in a company that has run for a while: with one batch id in the whole
 // table, a generic plan priced any batch at every batched row, and read the company's leads first
 // in about one run in eight. It returns company 0 and the batch id. The owner comes from
-// crmSeedOwner(seed, crm.crm_leads, crm.assignment_history): one give-back takes both tables back,
-// the tail's rows with them.
+// crmSeedOwner(seed, crm.crm_leads, crm.assignment_history); the test's clone database takes both tables
+// and the tail's rows away when it ends.
 func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUID, batch uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
@@ -61,6 +61,7 @@ func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (company uuid.UUI
 // leads of that batch in that company, newest first without skipping or repeating a row across pages,
 // and still honours the other filters.
 func TestLeadRepository_ListByBatch(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	owner := crmSeedOwner(t, "lb", "crm.crm_leads", "crm.assignment_history")
@@ -104,6 +105,7 @@ func TestLeadRepository_ListByBatch(t *testing.T) {
 // never a scan of the company's leads or of the whole history table, in a company of 10,000 leads
 // whose history is mostly single assignments.
 func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "bt", "crm.crm_leads", "crm.assignment_history")
 	company, batch := seedBatchBook(t, owner, "bt")

@@ -73,6 +73,7 @@ func uniquePhone() string {
 }
 
 func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "handover")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
@@ -255,6 +256,7 @@ func TestE2E_CrmHandover_PoolEligibilityLeaverAndBulkTransfer(t *testing.T) {
 // command does not run), the team lead sees the team's, and a reassignment target must be active and
 // inside the actor's scope (422 assignee_not_eligible).
 func TestE2E_Tasks_ScopeFollowsPermissions(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "taskscope")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

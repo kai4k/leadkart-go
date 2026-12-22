@@ -6,11 +6,6 @@
 //   Per-test context.WithTimeout would be belt-and-suspenders against the
 //   shared-pool + parallel-with-RLS canon shape.
 //
-// arch-test:parallel-safe — every Test* uses the shared pgtest container
-//   + fresh tenant/person/family IDs per test; RLS isolates rows by
-//   tenant so parallel runs cannot see each others state. Per-test
-//   miniredis (in-memory) prevents cache pollution. Brandur Postgres
-//   canon + TDL Wild Workouts canon.
 //
 // arch-test:no-synctest — subscriber tests exercise the Watermill router
 // goroutine against a real Postgres testcontainer, across the SQL driver

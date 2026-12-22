@@ -23,6 +23,7 @@ import (
 // ADR 0077: a task moved by platform staff is stored with the operator's person and no member, reads
 // back as support, and keeps its assigner; a member's move still names the member.
 func TestStaffStamp_TaskHistoryRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := sharedPG.Pool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewWorkItemRepository(pool, tx)

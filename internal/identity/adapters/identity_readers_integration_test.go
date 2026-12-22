@@ -1,7 +1,11 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh tenants and persons on the shared pgtest container, RLS isolation.
-// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
+//
+// SQL-CONTRACT COVERAGE (design 4.5): the members-with-roles read ranks each member by the roles the
+// SQL returns (the Owner 0, a level-0 non-owner 50, the lowest live level, an inactive role skipped,
+// none 99); the two new SELECTs read nothing of another company inside a session bound to a
+// different tenant, and a write naming another company is refused by RLS; the ranked-holder reader
+// answers the asked company's holders and never another company's.
 // arch-test:raw-sql-reason — the RLS write-refusal check: naming another company in an INSERT is the subject of the
 // assertion, so the statement must reach the table itself rather than a helper that would refuse it first.
 //
@@ -10,6 +14,7 @@
 // none 99); the two new SELECTs read nothing of another company inside a session bound to a
 // different tenant, and a write naming another company is refused by RLS; the ranked-holder reader
 // answers the asked company's holders and never another company's.
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 
 package adapters_test
 

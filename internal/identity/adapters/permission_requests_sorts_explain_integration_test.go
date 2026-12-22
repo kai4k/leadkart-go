@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the companies are seeded by bulk statements as the schema owner,
+// arch-test:no-timeout-needed — per-test clone database; the companies are seeded by bulk statements as the schema owner,
 // on t.Context().
 // arch-test:raw-sql-reason — seeds 9,000 permission requests, 2,000 memberships and a tail of 5,000 small companies in
 // bulk statements as the schema owner (foreign keys off: the plan, not the graph, is under test) for realistic statistics.
@@ -26,6 +26,7 @@ import (
 // Sort. The gated company holds 5,000 pending requests of 500 members beside four companies of 1,000 and a tail of
 // 5,000 companies of one request each.
 func TestPermissionRequestQueue_UsesItsIndexPerDirection(t *testing.T) {
+	t.Parallel()
 	const seed = "prq"
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

@@ -25,6 +25,7 @@ import (
 
 // A call keeps its consent answer, a rejection keeps its reason code, and both come back through the reader.
 func TestVerifyConsent_CallAnswerAndRejectionCodeRoundTrip(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
 	id := rig.created(t, "Consent Pharma", uniqueMobile())
@@ -48,6 +49,7 @@ func TestVerifyConsent_CallAnswerAndRejectionCodeRoundTrip(t *testing.T) {
 
 // Publishing the same verified contact twice (a redelivered event) is a no-op the second time, and the contact reads as published.
 func TestPublishLead_ReplayLeavesOneLeadOnTheRealTables(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	pool := platformPool(t)
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -80,6 +82,7 @@ func TestPublishLead_ReplayLeavesOneLeadOnTheRealTables(t *testing.T) {
 // A number marked do-not-contact after the contact was verified and before the worker published it: the lead is written unlisted, with
 // the mark's version, and never reaches the marketplace (review C1: the publish reads the register's current mark, under its lock).
 func TestPublishLead_ANumberMarkedAfterVerifyIsPublishedUnlisted(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	pool := platformPool(t)
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())

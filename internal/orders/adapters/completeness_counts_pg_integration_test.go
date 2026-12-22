@@ -30,6 +30,7 @@ import (
 // SQL-contract: CompletenessOpeningReceivableCounts against OpeningReceivable.MissingFields and
 // ListReceivablesPage's missing_bill_number filter.
 func TestCompletenessCounts_Orders_MatchTheDomain(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	repo := adapters.NewOpeningReceivableRepository(b.pool, b.tx)
 	post := func(lead string, kind openingreceivable.Kind, number string, open int64) *openingreceivable.OpeningReceivable {

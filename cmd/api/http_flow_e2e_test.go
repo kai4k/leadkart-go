@@ -67,6 +67,7 @@ func depsOf(pool *pgxpool.Pool, now func() time.Time) hostDeps {
 }
 
 func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
+	t.Parallel()
 	pool := startWiredPostgresForHTTP(t)
 
 	cfg := config.AppConfig{
@@ -183,6 +184,7 @@ func TestHTTPFlow_RegisterLoginRefreshLogout(t *testing.T) {
 }
 
 func TestHTTPFlow_LoginInvalidCredentials_Returns401(t *testing.T) {
+	t.Parallel()
 	pool := startWiredPostgresForHTTP(t)
 	cfg := config.AppConfig{
 		// A test process: the ephemeral MFA key is allowed; the staff mode is optional, so no fixture

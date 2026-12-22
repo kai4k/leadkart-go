@@ -107,6 +107,7 @@ func (f platformE2E) firstCalls(t *testing.T, b registeredTenant, membershipID s
 
 // A bought lead nobody was named for is given by the rules to the member they pick, and the first-call reminder follows.
 func TestE2E_Distribution_PurchasedLeadIsRouted(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -131,6 +132,7 @@ func TestE2E_Distribution_PurchasedLeadIsRouted(t *testing.T) {
 
 // A lead bought with a colleague named is not the rules' to route: it stays with them, and no pick is recorded for it.
 func TestE2E_Distribution_AssignedOnPurchaseIsNotRouted(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -157,6 +159,7 @@ func TestE2E_Distribution_AssignedOnPurchaseIsNotRouted(t *testing.T) {
 
 // A customer a workbook import lands with no owner is routed like any new lead.
 func TestE2E_Distribution_ImportedCustomersAreRouted(t *testing.T) {
+	t.Parallel()
 	r := newConformanceRig(t, conformanceOpts{})
 	rep := r.f.createMember(t, r.owner, "rep")
 	if res := r.f.doWithHeaders(t, http.MethodPut, distributionRulesURL, r.owner.AccessToken,
@@ -174,6 +177,7 @@ func TestE2E_Distribution_ImportedCustomersAreRouted(t *testing.T) {
 
 // The same X-Command-Id replays the stored answer: the rules are written once, at version 1; a new command is version 2.
 func TestE2E_Distribution_PutReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	b, rep, other := f.distributionBuyer(t, "putreplay")
 	hdr := map[string]string{"X-Command-Id": "0192f7a0-0000-7000-8000-0000000d1570"}
@@ -204,6 +208,7 @@ func TestE2E_Distribution_PutReplayWritesOnce(t *testing.T) {
 // The first-call reminder follows any first assignment of a new lead, a lead bought with a colleague named included: it is created
 // assigned, so no routing and no crm.lead_assigned.v1 stand between the purchase and the SLA.
 func TestE2E_Distribution_AssignedOnPurchaseGetsTheFirstCallReminder(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)

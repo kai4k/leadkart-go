@@ -3,10 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the policy, history and GST rate
 // queries against real Postgres under RLS, see the header below.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — every test seeds a FRESH tenant and every table is
 // RLS-scoped, so tests are isolated by tenant.
 //
 // SQL-contract coverage (ADR 0070): defaults for a tenant with no row, seed +

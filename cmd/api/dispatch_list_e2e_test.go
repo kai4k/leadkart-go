@@ -20,6 +20,7 @@ import (
 )
 
 func TestE2E_Dispatch_ListConsignmentNotes(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "dispatchlist")
 	tok := owner.AccessToken
@@ -88,6 +89,7 @@ func jsonHasError(body []byte, code string) bool {
 
 // W3: the list by dispatched and by expected delivery, the notes without the date last, paged across them.
 func TestE2E_Dispatch_ViewSorts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "dispatchsorts")
 	tok := owner.AccessToken

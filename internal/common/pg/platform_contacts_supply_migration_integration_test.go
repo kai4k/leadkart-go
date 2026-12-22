@@ -23,6 +23,7 @@ const (
 // The supply migration adds the do-not-contact columns with their check, and the three indexes of the console's lists; its
 // Down removes them all, and the Up runs again.
 func TestMigration_ContactsSupplyAddsTheMarkAndTheListIndexes(t *testing.T) {
+	t.Parallel()
 	dsn := startPostgres(t)
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {

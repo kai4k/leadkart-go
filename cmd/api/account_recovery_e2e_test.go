@@ -40,6 +40,7 @@ func decodeInto[T any](t *testing.T, body []byte) T {
 }
 
 func TestE2E_AccountRecovery_AdminResetShowsTheTemporaryPasswordOnceAndEndsEverySession(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "reset")
 	m := f.createMember(t, owner, "forgot")
@@ -76,6 +77,7 @@ func TestE2E_AccountRecovery_AdminResetShowsTheTemporaryPasswordOnceAndEndsEvery
 }
 
 func TestE2E_AccountRecovery_WhoMayResetAPassword(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "resetwho")
 	m := f.createMember(t, owner, "rep")
@@ -97,6 +99,7 @@ func TestE2E_AccountRecovery_WhoMayResetAPassword(t *testing.T) {
 }
 
 func TestE2E_AccountRecovery_AdminEditsAMembersEmail(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "emailedit")
 	m := f.createMember(t, owner, "moved")
@@ -122,6 +125,7 @@ func TestE2E_AccountRecovery_AdminEditsAMembersEmail(t *testing.T) {
 }
 
 func TestE2E_AccountRecovery_EmailChangeRequestWorkflow(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "ecr")
 	m := f.createMember(t, owner, "asker")
@@ -166,6 +170,7 @@ func TestE2E_AccountRecovery_EmailChangeRequestWorkflow(t *testing.T) {
 }
 
 func TestE2E_AccountRecovery_AnOwnersRequestIsStaffs(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "ecrown")
 	newAddr := "owner-new-" + owner.MembershipID[len(owner.MembershipID)-8:] + "@e2e.test"

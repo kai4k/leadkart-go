@@ -21,6 +21,7 @@ import (
 // Review G4 final M-6: the lead's assignment version (the fencing token the lead-assigned event
 // carries) is persisted with the assignment and read back, so it keeps counting across loads.
 func TestCrmLeadRepository_PersistsTheAssignmentVersion(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	leads := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))

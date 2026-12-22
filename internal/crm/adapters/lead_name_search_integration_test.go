@@ -27,6 +27,7 @@ import (
 // text: every sort and direction, paged to its end, with ties and nulls in the way. The oracle is the database's own order
 // of the unfiltered read (the name search reads the matches through the name index and orders them itself).
 func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()
@@ -61,8 +62,8 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 	}
 	for name, owner := range owners {
 		for _, s := range leadSortKinds {
-			// arch-test:serial — the give-back vacuums the shared tables from a cleanup, so this test has to finish in Phase 1, not beside the package's parallel tests
 			t.Run(name+"/"+s.sort.String(), func(t *testing.T) {
+				t.Parallel()
 				whole, names := walk(crmlead.ListFilter{Owner: owner}, s.sort, s.kind)
 				var want []string
 				for _, id := range whole {
@@ -83,6 +84,7 @@ func TestLeadList_NameSearchIsTheCompanysOrderCutToTheMatches(t *testing.T) {
 // even empty, pages the budget cuts it into: nothing is refused. The name sorts walk the name index and need no continuing. The count is of the
 // caller's own leads: a scoped caller's few matches are the page.
 func TestLeadList_NameSearchUnderAnotherSortIsAWalkNotARefusal(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))

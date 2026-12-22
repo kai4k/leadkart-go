@@ -23,6 +23,7 @@ import (
 )
 
 func TestE2E_CustomerAccount_SetReadAndWhoMay(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "custacct")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
@@ -93,6 +94,7 @@ func TestE2E_CustomerAccount_SetReadAndWhoMay(t *testing.T) {
 }
 
 func TestE2E_BankAccountsAndDepositSlips_MakeDepositClear(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startOrderEventStack(t, f.Pool) // the cheque token: the order takes the cleared cheque by event
 	owner := f.registerAndLogin(t, "slips")

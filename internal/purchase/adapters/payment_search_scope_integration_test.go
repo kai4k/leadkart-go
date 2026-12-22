@@ -28,6 +28,7 @@ import (
 // all start PAY-, of which one supplier holds 3 (2 of them cash, 1 cancelled, 1 paid in November): a read filtered to that supplier,
 // to a status, a method or a date range that leaves few gets its page, and the company-wide read of the same text fills its page of the walk.
 func TestPaymentList_ATextThatStartsManyNumbersIsNoRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
 	supplier, other := uuid.New(), uuid.New()

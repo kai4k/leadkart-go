@@ -84,6 +84,7 @@ func tokenClaims(t *testing.T, token string) map[string]any {
 // says rank 0 with tenant.admin. Using that token, O2 creates a helper account,
 // makes it Company Owner, logs in as it and has it hand ownership back.
 func TestE2E_StaleActor_DemotedOwnerCannotMintAnOwner(t *testing.T) {
+	t.Parallel()
 	variants := map[string]func(t *testing.T, f e2eFixture, o1 registeredTenant, o2 createdMember, ownerRole string){
 		"owner role revoked": func(t *testing.T, f e2eFixture, o1 registeredTenant, o2 createdMember, ownerRole string) {
 			if r := f.authedJSON(t, http.MethodDelete, "/api/v1/users/"+o2.membershipID+"/roles/"+ownerRole, o1.AccessToken, nil); r.status != http.StatusOK {
@@ -145,6 +146,7 @@ func TestE2E_StaleActor_DemotedOwnerCannotMintAnOwner(t *testing.T) {
 // admin variant: the member was an Administrator (rank 10) and is now a Sales
 // Manager (rank 20); the old token still says 10.
 func TestE2E_StaleActor_DemotedAdminCannotConferWhatTheyNoLongerOutrank(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "stale-admin")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
@@ -179,6 +181,7 @@ func TestE2E_StaleActor_DemotedAdminCannotConferWhatTheyNoLongerOutrank(t *testi
 // a permission an override conferred a minute ago; the intersection with the
 // freshly resolved set removes it.
 func TestE2E_StaleActor_RevokedPermissionCannotBeConferred(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "stale-perm")
 	p := permission.IdentityPermissions
@@ -222,6 +225,7 @@ func TestE2E_StaleActor_RevokedPermissionCannotBeConferred(t *testing.T) {
 // WWW-Authenticate — the answer the BFF turns into a silent refresh, not a
 // sign-out — and the refreshed token carries the new rank.
 func TestE2E_StaleActor_RoleChangeAnswersStaleTokenAndRefreshMintsTheNewRank(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "stale-answer")
 	mgr := f.createMember(t, owner, "promoted")
@@ -281,6 +285,7 @@ func (f e2eFixture) untilStale(t *testing.T, token string) httpResp {
 // permission removed by override is no longer honoured by another module's
 // route on the very next request (no ten-minute window).
 func TestE2E_StaleActor_RevokedPermissionIsRefusedByOtherModulesAtOnce(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "stale-module")
 	mgr := f.createMember(t, owner, "inv")
@@ -318,6 +323,7 @@ func TestE2E_StaleActor_RevokedPermissionIsRefusedByOtherModulesAtOnce(t *testin
 // TestE2E_StaleActor_DeactivatedMemberIsSignedOut: deactivation ends the
 // session for real — the old token is stale AND the refresh is refused.
 func TestE2E_StaleActor_DeactivatedMemberIsSignedOut(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "stale-deact")
 	m := f.createMember(t, owner, "leaver")

@@ -96,6 +96,7 @@ func ordersState(t *testing.T, f e2eFixture, tok, orderPath string) string {
 // the consignment note's rules refuse is a 422 with a stable code and leaves
 // the order confirmed; a valid pack still goes through afterwards.
 func TestE2E_Orders_PackRefusesWhatDispatchWouldRefuse(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "packjam").AccessToken
 	orderPath := ordersConfirmedOrder(t, f, tok)
@@ -131,6 +132,7 @@ func TestE2E_Orders_PackRefusesWhatDispatchWouldRefuse(t *testing.T) {
 // with an explicit gst_rate_bps 0 reads back 0; one created without the field
 // takes the category default; an update to 0 sticks.
 func TestE2E_Inventory_ZeroGSTRateIsKept(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "gstzero").AccessToken
 
@@ -223,6 +225,7 @@ func invProductWithBatch(t *testing.T, f e2eFixture, tok, sku string) (productID
 // TestE2E_Inventory_PublicMovementRouteRefusesReservationAndRelease is I3: a
 // stock user must not forge or drop an order's hold through the public route.
 func TestE2E_Inventory_PublicMovementRouteRefusesReservationAndRelease(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "movetype").AccessToken
 	_, batchID := invProductWithBatch(t, f, tok, "MOVE-1")
@@ -299,6 +302,7 @@ func ordersPaymentCount(t *testing.T, f e2eFixture, tok, orderPath string) int {
 // TestE2E_Orders_SecondTokenPaymentIsRefused is C11 (Go part): a second token receipt for an order already token_paid
 // is 409 order_not_awaiting_token and records nothing (plan 2 Task 13: a token is a receipt for the order).
 func TestE2E_Orders_SecondTokenPaymentIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "tokentwice").AccessToken
 	orderPath := ordersTokenPaidOrder(t, f, tok)
@@ -323,6 +327,7 @@ func TestE2E_Orders_SecondTokenPaymentIsRefused(t *testing.T) {
 // TestE2E_Orders_PaymentsRouteRefusesToken is C12 (part): the payments route records refunds only (plan 2 Task 13), so
 // kind token is 422 validation_failed and writes nothing.
 func TestE2E_Orders_PaymentsRouteRefusesToken(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "paytoken").AccessToken
 	orderPath := ordersApprovedOrder(t, f, tok)
@@ -351,6 +356,7 @@ func creditLine(reason string, taxable int64) ordersports.MintCreditNoteRequest 
 // carries its heads worked out on the invoice's place of supply, and the notes add up to the invoice
 // (106200) to the paisa.
 func TestE2E_Orders_CreditNotesCappedAtInvoice(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cnnotecap").AccessToken
 	orderPath := ordersInvoicedOrder(t, f, tok)
@@ -401,6 +407,7 @@ func TestE2E_Orders_CreditNotesCappedAtInvoice(t *testing.T) {
 // once on a fresh invoice: the order row lock must let exactly the notes that
 // fit through (4 x 20000 <= 90000 taxable < 5 x 20000).
 func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "cnnoterace").AccessToken
 	orderPath := ordersInvoicedOrder(t, f, tok)
@@ -433,6 +440,7 @@ func TestE2E_Orders_ConcurrentCreditNotesCannotExceedInvoice(t *testing.T) {
 // reason over 1000 characters were database CHECK violations (500). Each is a
 // field-named 422 now; the value at the limit still goes through.
 func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "ordertext").AccessToken
 	want := func(stage string, status int, body []byte, code string) {
@@ -492,6 +500,7 @@ func TestE2E_Orders_TextOverItsDatabaseLimitIs422(t *testing.T) {
 // TestE2E_Dispatch_TextOverItsDatabaseLimitIs422: docket number over 100 and
 // failure reason over 1000 characters, plus a carrier over 200.
 func TestE2E_Dispatch_TextOverItsDatabaseLimitIs422(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "dispatchtext").AccessToken
 	want := func(stage string, status int, body []byte, code string) {
@@ -538,6 +547,7 @@ func TestE2E_Dispatch_TextOverItsDatabaseLimitIs422(t *testing.T) {
 // TestE2E_Inventory_HSNRule is I7 over the wire: 0402 (a real chapter 04 code)
 // is accepted; 5, 7, 9 and 10 digits are 422 (the old Product rule took them).
 func TestE2E_Inventory_HSNRule(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "hsnrule").AccessToken
 	hsnRate := e2eRate(t, f, tok, 500)

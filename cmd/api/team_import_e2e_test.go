@@ -112,6 +112,7 @@ func wantResults(t *testing.T, r httpResp, n int) []bulkimport.RowResult {
 }
 
 func TestE2E_UsersBulk_DryRunThenCommit(t *testing.T) {
+	t.Parallel()
 	_, c, _ := newBulkWorld(t, nil, "bulkdry")
 	importID := uuid.New()
 	a, b := importedAddr("a", 1), importedAddr("b", 2)
@@ -155,6 +156,7 @@ func TestE2E_UsersBulk_DryRunThenCommit(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_ReplayedCommandCreatesOnce(t *testing.T) {
+	t.Parallel()
 	_, c, _ := newBulkWorld(t, nil, "bulkreplay")
 	importID, cmdID := uuid.New(), uuid.NewString()
 	rows := []command.ImportMemberRow{c.row(importedAddr("r", 1)), c.row(importedAddr("r", 2))}
@@ -175,6 +177,7 @@ func TestE2E_UsersBulk_ReplayedCommandCreatesOnce(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_RefusedChunkWritesNothing(t *testing.T) {
+	t.Parallel()
 	f, c, owner := newBulkWorld(t, nil, "bulkrefuse")
 	member := f.createMember(t, owner, "already")
 	importID := uuid.New()
@@ -197,6 +200,7 @@ func TestE2E_UsersBulk_RefusedChunkWritesNothing(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_OperatorScope(t *testing.T) {
+	t.Parallel()
 	f, c, owner := newBulkWorld(t, nil, "bulkop")
 	opPerson := uuid.NewString()
 	p := permission.IdentityPermissions
@@ -237,6 +241,7 @@ func TestE2E_UsersBulk_OperatorScope(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_BelowAdminTier(t *testing.T) {
+	t.Parallel()
 	f, c, owner := newBulkWorld(t, nil, "bulktier")
 	mgr := f.createMember(t, owner, "salesmgr")
 	f.assignRole(t, owner.AccessToken, mgr.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesManager))
@@ -249,6 +254,7 @@ func TestE2E_UsersBulk_BelowAdminTier(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_BudgetPerCompany(t *testing.T) {
+	t.Parallel()
 	f, c, owner := newBulkWorld(t, func(cfg *config.AppConfig) { cfg.RateLimit.BulkImport = config.RouteLimit{PerMinute: 1, Burst: 2} }, "bulkbudget")
 	otherOwner := f.registerAndLogin(t, "bulkbudgetb")
 	other := bulkClient{f: f, token: otherOwner.AccessToken, headers: c.headers, roleID: f.roleIDByName(t, otherOwner.AccessToken, role.SystemRoles.Tenant.SalesExecutive)}
@@ -271,6 +277,7 @@ func TestE2E_UsersBulk_BudgetPerCompany(t *testing.T) {
 }
 
 func TestE2E_UsersBulk_PersonInAnotherCompany(t *testing.T) {
+	t.Parallel()
 	f, c, _ := newBulkWorld(t, nil, "bulkelsewherea")
 	ownerB := f.registerAndLogin(t, "bulkelsewhereb")
 	inB := f.createMember(t, ownerB, "elsewhere")
@@ -306,6 +313,7 @@ func TestE2E_UsersBulk_PersonInAnotherCompany(t *testing.T) {
 const bulkBudget = 3 * time.Second
 
 func TestE2E_UsersBulk_FullChunkFitsTheBudget(t *testing.T) {
+	t.Parallel()
 	f, c, _ := newBulkWorld(t, nil, "bulkfull")
 	importID := uuid.New()
 	rows := make([]command.ImportMemberRow, 500)
@@ -358,6 +366,7 @@ func TestE2E_UsersBulk_FullChunkFitsTheBudget(t *testing.T) {
 // A commit is a command (ruling on review I2): without X-Command-Id it is 400
 // command_id_required naming the header, and nothing is written; a dry run needs none.
 func TestE2E_UsersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
+	t.Parallel()
 	f, c, _ := newBulkWorld(t, nil, "bulknocmd")
 	importID := uuid.New()
 	rows := []command.ImportMemberRow{c.row(importedAddr("nc", 1))}
@@ -377,6 +386,7 @@ func TestE2E_UsersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 // whether or not it carries X-Command-Id (the BFF always sends one): the idempotency middleware
 // leaves an oversized body to the route (review T4 minor 1).
 func TestE2E_UsersBulk_OversizedChunkIs413WithOrWithoutCommandID(t *testing.T) {
+	t.Parallel()
 	f, c, _ := newBulkWorld(t, nil, "bulkhuge")
 	row := c.row(importedAddr("huge", 1))
 	row.FirstName = strings.Repeat("a", 1<<20+1)
@@ -447,6 +457,7 @@ func runImportLogOver(t *testing.T, f e2eFixture, wrapInbox func(importsinbox.Re
 // chunk, and its failed row is counted once. The forwarder publishes one message at a time, so
 // once the last chunk's line shows, both refusals were handled.
 func TestE2E_UsersBulk_ARetriedChunkCountsOnceInTheLog(t *testing.T) {
+	t.Parallel()
 	f, c, owner := newBulkWorld(t, nil, "bulklog")
 	log := runImportLog(t, f)
 	importID := uuid.New()

@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; bulk statements as the schema owner, on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; bulk statements as the schema owner, on t.Context().
 // arch-test:sql-contract — the invoices list's plans on real Postgres under RLS.
 // arch-test:raw-sql-reason — seeds invoices and their receivables as the schema owner (FK triggers off: the
 // list's plans, not the order graph, are under test).
@@ -30,6 +30,7 @@ import (
 // the keyset in its Index Cond: the issue index, and for open and overdue the open receivables' one. Cancelled
 // reads the cancellation notes and sorts them.
 func TestInvoiceList_EveryShapeUsesItsIndex(t *testing.T) {
+	t.Parallel()
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
@@ -151,6 +152,7 @@ func requireInvoiceWalk(t *testing.T, plan, index, keyset string, sorts bool) {
 // An open or overdue list holds only invoices whose receivable is open, with a typed number or without: one issued
 // a moment ago is on the whole list, not yet on those.
 func TestInvoiceList_OpenAndOverdueWithANumberNeedAReceivable(t *testing.T) {
+	t.Parallel()
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })

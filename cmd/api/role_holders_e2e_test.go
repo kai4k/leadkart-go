@@ -51,6 +51,7 @@ func (f e2eFixture) setManager(t *testing.T, token, memberID, managerID string) 
 // a custom executive role from 50 to 16; its holders would then outrank their
 // own Sales Manager.
 func TestE2E_RoleEdits_ReLevelCannotInvertAReportingLine(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "relevel")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }
@@ -81,6 +82,7 @@ func TestE2E_RoleEdits_ReLevelCannotInvertAReportingLine(t *testing.T) {
 // holder's old token answers 401 stale_token on another module's route, the
 // refresh succeeds, and the permission is gone.
 func TestE2E_RoleEdits_EndHoldersStaleTokens(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "rolestamp")
 	roleID := func(name string) string { return f.roleIDByName(t, owner.AccessToken, name) }

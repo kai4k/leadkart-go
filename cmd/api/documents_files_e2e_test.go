@@ -160,6 +160,7 @@ func (m *memoryObjects) kept() int {
 }
 
 func TestE2E_Files_UploadReadContent(t *testing.T) {
+	t.Parallel()
 	f, store := newFilesFixture(t)
 	owner := f.registerAndLogin(t, "files-flow")
 	form := newUploadForm(t, "letterhead_logo", smallPNG(t))
@@ -192,6 +193,7 @@ func TestE2E_Files_UploadReadContent(t *testing.T) {
 }
 
 func TestE2E_Files_TooLargeAndWrongType(t *testing.T) {
+	t.Parallel()
 	f, store := newFilesFixture(t)
 	owner := f.registerAndLogin(t, "files-bad")
 	big := newUploadForm(t, "letterhead_logo", make([]byte, 3<<19))
@@ -220,6 +222,7 @@ func TestE2E_Files_TooLargeAndWrongType(t *testing.T) {
 }
 
 func TestE2E_Files_OtherCompanyIs404(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t)
 	owner := f.registerAndLogin(t, "files-a")
 	other := f.registerAndLogin(t, "files-b")
@@ -236,6 +239,7 @@ func TestE2E_Files_OtherCompanyIs404(t *testing.T) {
 }
 
 func TestE2E_Files_PurposePermissions(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t)
 	owner := f.registerAndLogin(t, "files-perm")
 	r := f.upload(t, owner.AccessToken, "", newUploadForm(t, "letterhead_logo", smallPNG(t)))

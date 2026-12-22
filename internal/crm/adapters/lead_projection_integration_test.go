@@ -32,6 +32,7 @@ func projectionOf(t *testing.T, lead string) (last, next *time.Time) {
 }
 
 func TestLastContacted_KeepsTheLatest(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
@@ -46,6 +47,7 @@ func TestLastContacted_KeepsTheLatest(t *testing.T) {
 }
 
 func TestNextFollowUp_NoPendingIsNull(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
@@ -56,6 +58,7 @@ func TestNextFollowUp_NoPendingIsNull(t *testing.T) {
 }
 
 func TestNextFollowUp_RecomputeIgnoresEventOrder(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
@@ -79,6 +82,7 @@ func TestNextFollowUp_RecomputeIgnoresEventOrder(t *testing.T) {
 }
 
 func TestNextFollowUp_ReminderMovedRecomputesBothLeadsInState(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
@@ -106,13 +110,14 @@ func TestNextFollowUp_ReminderMovedRecomputesBothLeadsInState(t *testing.T) {
 // due scan skip it; and the cancellation the loss starts keeps every reminder, cancelled with its reason, and brings the
 // projection to the same place (a converted lead is not touched).
 func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
+	t.Parallel()
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
 	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
 	lost, converted := f.lead(t, ctx), f.lead(t, ctx)
 	assignee := uuid.NewString()
 	// the test's own clock, years before every other test's reminders: the scan lists every company's due reminders in due order under one row limit
-	// (500), so the earlier-due rows other tests leave in the shared container could fill it before these are read (root cause of the shuffled flake)
+	// (500), so the earlier-due rows of other tenants in the same table could fill it before these are read (root cause of the shuffled flake)
 	due := time.Date(2002, 3, 4, 5, 6, 7, 0, time.UTC)
 	mk := func(lead crmlead.ID) *reminder.Reminder {
 		r, err := reminder.NewManualReminder(reminder.ID(ids.NewV7().String()), f.tid, lead, assignee, assignee, due, "call", due.Add(-time.Hour))

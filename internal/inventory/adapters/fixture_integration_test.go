@@ -5,9 +5,8 @@
 //
 // One Postgres testcontainer per package (Brandur Leach / TDL Wild
 // Workouts canon). Tests share the pool; isolation comes from a fresh
-// tenant_id + RLS per test — not a per-test container. Tests that need
-// cross-tenant isolation (e.g. outbox forwarder) call
-// sharedPG.Isolate(t) and skip t.Parallel().
+// tenant_id + RLS per test, and each test's pool points at its own clone
+// database, so every test runs t.Parallel().
 
 package adapters_test
 
@@ -75,9 +74,7 @@ func TestMain(m *testing.M) {
 }
 
 // repoFixture returns the shared Postgres pool. Test isolation comes
-// from fresh tenant IDs + RLS, not per-test DB state. Tests needing
-// cross-tenant isolation must call sharedPG.Isolate(t) and skip
-// t.Parallel().
+// from fresh tenant IDs + RLS on the test's own clone database.
 func repoFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	return sharedPG.Pool(t)

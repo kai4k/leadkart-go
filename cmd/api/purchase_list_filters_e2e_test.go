@@ -17,6 +17,7 @@ import (
 // Goods in and bills narrow by status and job work by return due; an unknown status is refused, and goods
 // still to be billed are received goods only.
 func TestE2E_PurchaseListFilters(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	grn, bills := r.creditBills(t, 40, 20)
 	if st, out := r.post(t, "/bills/"+bills[1]+"/cancellations", purchaseports.ReasonRequest{Reason: "wrong invoice"}); st != http.StatusOK {

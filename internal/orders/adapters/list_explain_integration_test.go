@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; the 58 companies are seeded by two bulk statements
+// arch-test:no-timeout-needed — per-test clone database; the 58 companies are seeded by two bulk statements
 // as the schema owner, on t.Context().
 // arch-test:raw-sql-reason — seeds 232,000 orders and quotations in two statements as the schema owner (FK
 // triggers off: the plan, not the quotation graph, is under test) for realistic statistics.
@@ -33,6 +33,7 @@ import (
 // force_custom_plan for that transaction (seen here from the caller's transaction the read joins; the
 // read's own transaction is pinned in internal/common/pg).
 func TestListReaders_PlanCustom(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tr := pg.NewTransactor(pool)
 	tid := tenant.ID(uuid.NewString())
@@ -88,6 +89,7 @@ func TestListReaders_PlanCustom(t *testing.T) {
 // A filter that matches less than a page is read and sorted whole by the planner's own choice (a bitmap
 // read and a sort of a few dozen rows), which is cheap, so the gate does not pin it.
 func TestListPages_WalkTheirIndexes(t *testing.T) {
+	t.Parallel()
 	// Realistic statistics: 58 companies of 2,000 orders and 2,000 quotations each, in every state, a
 	// hundred customers each beside one large customer (a tenth of the company's orders), so one company,
 	// one state or one customer is a small part of each table, as in production, written as the schema
@@ -261,6 +263,7 @@ func namedParams(params any) map[string]any {
 // TestListPages_WalkTheirIndexes). Only the custom plan is pinned: the reader never plans the catch-all statement
 // generic, and a generic plan cannot use a partial index behind a parameter.
 func TestOrdersList_StockShortReadsItsPartialIndex(t *testing.T) {
+	t.Parallel()
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)

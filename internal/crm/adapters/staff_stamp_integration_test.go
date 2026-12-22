@@ -30,6 +30,7 @@ import (
 // lead's assignment history and in the reminder history, and reads back as such; a member's rows are
 // unchanged.
 func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -78,6 +79,7 @@ func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
 // The three history tables hold exactly one actor per row: a member, or platform staff, never both and
 // never neither.
 func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

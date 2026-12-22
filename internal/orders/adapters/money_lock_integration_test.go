@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; RequireQueued bounds every wait, and each holder is released.
+// arch-test:no-timeout-needed — per-test clone database; RequireQueued bounds every wait, and each holder is released.
 // arch-test:sql-contract — the customer's money lock (P) and the order's row lock (O) on real Postgres: who waits for
 // whom, the receivable refresh's lock check, and the invoice's receivable opened by event.
 // arch-test:raw-sql-reason — seeds stale applied columns on a receivable as the schema owner (the refresh must
@@ -334,6 +334,7 @@ func requireQueuedNoDeadlock(t *testing.T, queued, errFirst, errSecond error) {
 // R4: a receivable is written only under its customer's money lock. A refresh run outside it is refused with
 // ErrMoneyLockNotHeld and its transaction rolls back (the row is as it was); under it, the same refresh goes through.
 func TestMoneyLock_RefreshWithoutTheLockIsRefused(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -393,6 +394,7 @@ func tracedMoneyBooks(t *testing.T) (moneyBooks, *pgtest.QueryCounter) {
 // reads pg_locks never; a lock the transaction took some other way is asked of Postgres once per customer, however
 // many of the customer's receivables the transaction refreshes.
 func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *testing.T) {
+	t.Parallel()
 	b, counter := tracedMoneyBooks(t)
 	lead := uuid.NewString()
 	o1, inv1 := b.invoicedAndOpen(lead)
@@ -428,6 +430,7 @@ func TestMoneyLock_TheCheckReadsPgLocksAtMostOncePerTransactionAndCustomer(t *te
 // the next refresh, and still adds up (orders_receivables_adds_up_check). The opening refresh is refused without its
 // customer's money lock too.
 func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -474,9 +477,10 @@ func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 // FOR NO KEY UPDATE never blocks. Whichever goes first, the other queues on P and both commit: 40P01 never. (Before
 // Task 3 the refund locked the order: confirm holding O and waiting P, refund holding P and waiting O, a deadlock.)
 func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
+	t.Parallel()
 	for _, refundFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the refund holds P", false: "the confirm holds O and P"}[refundFirst]
-		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			storeCreditPolicy(t, b.tx, b.tid, 100_000_000)
@@ -525,9 +529,10 @@ func TestMoneyLock_ConfirmAndRefundOfOneCustomerNeverDeadlock(t *testing.T) {
 //   - The confirm holds O (order A) and P; a token receipt for the customer's order B (a receipt for A is refused
 //     before any lock: A is past its token) queues on P.
 func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T) {
+	t.Parallel()
 	for _, receiptFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the token receipt holds P", false: "the confirm holds O and P"}[receiptFirst]
-		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			storeCreditPolicy(t, b.tx, b.tid, 100_000_000)
@@ -588,9 +593,10 @@ func TestMoneyLock_ConfirmAndTokenReceiptOfOneCustomerNeverDeadlock(t *testing.T
 // customer's money lock, whichever goes first, and both commit (before Task 3 each held one order and waited for the
 // other's: 40P01).
 func TestMoneyLock_ChequeClearanceOverTwoOrdersAndACreditNoteQueue(t *testing.T) {
+	t.Parallel()
 	for _, clearFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the clearance holds P", false: "the credit note holds P"}[clearFirst]
-		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
@@ -624,6 +630,7 @@ func TestMoneyLock_ChequeClearanceOverTwoOrdersAndACreditNoteQueue(t *testing.T)
 // Task 2 review Minor 1: a cheque write locks no order. With an order row held by another transaction (FOR NO KEY
 // UPDATE, as every order writer takes it), the clearance of a cheque that pays that order does not wait for it.
 func TestMoneyLock_ChequeClearanceDoesNotWaitForAHeldOrder(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -647,9 +654,10 @@ func TestMoneyLock_ChequeClearanceDoesNotWaitForAHeldOrder(t *testing.T) {
 // money locks in ascending lead id before any cheque, so whichever goes first the other queues and both commit. Run
 // both ways (slip 1 holds first, then slip 2), as every pair of the lock rules is.
 func TestMoneyLock_TwoDepositSlipsOverTwoCustomersNeverDeadlock(t *testing.T) {
+	t.Parallel()
 	for _, s1First := range []bool{true, false} {
 		name := map[bool]string{true: "slip 1 holds P", false: "slip 2 holds P"}[s1First]
-		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			x, y := uuid.NewString(), uuid.NewString()
@@ -692,9 +700,10 @@ func TestMoneyLock_TwoDepositSlipsOverTwoCustomersNeverDeadlock(t *testing.T) {
 // ListByIDs) before it locks any cheque, so it and the clearance of another of Y's cheques queue on Y's lock, whichever
 // goes first, and both commit.
 func TestMoneyLock_DepositSlipCreateAndChequeClearanceQueue(t *testing.T) {
+	t.Parallel()
 	for _, createFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the slip holds P", false: "the clearance holds P"}[createFirst]
-		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two orders of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			x, y := uuid.NewString(), uuid.NewString()
@@ -737,6 +746,7 @@ func (invoiceGuards) InvoiceTerms(context.Context, tenant.ID) (int, int, error) 
 // money lock, so it commits while another transaction holds that lock; the receivable is not there until the money
 // step (orders.invoice_issued.v1) runs, after which it owes the invoice's total less the held token it applies.
 func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
@@ -776,6 +786,7 @@ func TestMoneyLock_InvoiceIssueTakesNoMoneyLock(t *testing.T) {
 // An operator issues inside the company's operator scope (review C1): the invoice, every sales-ledger line and, after
 // the money step, the receivable store the operator's person and no membership.
 func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o := b.newOrder(lead, b.tokenPaid, b.confirmed, b.packed)
@@ -825,6 +836,7 @@ func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
 // The money step is idempotent: handled twice (a redelivery), it leaves one receivable owing the invoice's total less the
 // held token, applied once.
 func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	o, inv := b.invoiced(uuid.NewString())
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
@@ -851,6 +863,7 @@ func TestOpenInvoiceReceivable_CreatesTheRowOnce(t *testing.T) {
 // F4: between the issue and its money step the invoiced order is still counted, once, as unbilled; after the step it
 // is counted once, as owed.
 func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoiced(lead)
@@ -871,8 +884,9 @@ func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivable(t *testing.T) {
 // after the money step. A delivered or completed one is outside the window (the residual gap the SQL documents, closed by
 // Task 7's replay-safe money step).
 func TestCustomerExposure_CountsAnInvoiceAwaitingItsReceivableThroughDispatch(t *testing.T) {
+	t.Parallel()
 	for _, state := range []order.State{order.StateDispatching, order.StateDispatched} {
-		// arch-test:serial — one company per state on the shared container, each its own rows
+		// arch-test:serial — one company per state, each its own rows
 		t.Run(string(state), func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
@@ -939,6 +953,7 @@ func ordersOutboxOf[E interface {
 // A bill's number filled later is no money write (no money lock): the fill writes the number on the opening and on its
 // receivable, and nothing else, so what applications moved onto the bill stays as stored.
 func TestFillOpeningNumber_ChangesOnlyTheNumber(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	id := postOpening(t, b, lead, "", 30_000)
@@ -985,6 +1000,7 @@ func underOrderMoneyLock(t *testing.T, tx *pg.Transactor, tid tenant.ID, orderID
 // request), which takes FOR KEY SHARE, never waits for the writer: the self-wait of a second connection is impossible
 // by construction. Two writers of the same row still queue.
 func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAndOpen(lead)
@@ -1008,7 +1024,7 @@ func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing
 		{"sql/deposit_slips.sql", "GetDepositSlipForUpdate", "orders.deposit_slips", slip.String()},
 		{"sql/approval_requests.sql", "GetApprovalRequestForUpdate", "orders.approval_requests", approvalID},
 	} {
-		// arch-test:serial — each row's writer, probe and second writer hold locks on the shared container one after the other
+		// arch-test:serial — each row's writer, probe and second writer hold locks one after the other
 		t.Run(row.lock, func(t *testing.T) {
 			lock := pgtest.ShippedStatement(t, row.file, row.lock)
 			begin := func() pgx.Tx {
@@ -1039,6 +1055,7 @@ func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing
 // connection, the next transaction runs on the same backend and must not inherit the lock its predecessor took,
 // whether that one committed or rolled back: a refresh without the lock is refused.
 func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  error // what the first transaction returns: nil commits, an error rolls back
@@ -1046,7 +1063,7 @@ func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
 		{name: "after a commit", end: nil},
 		{name: "after a rollback", end: errors.New("abandoned")},
 	} {
-		// arch-test:serial — integration tests on the shared container are serial (TD1b); each case stands its own company
+		// arch-test:serial — each case stands its own company
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
@@ -1100,9 +1117,10 @@ func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
 // refused (the refund exceeds_credit; the application exceeds_credit or source_not_credit, the invoice no longer a
 // credit). 40P01 never; the invoice owes 0.
 func TestMoneyLock_RefundAndApplicationOfOneInvoiceCreditQueue(t *testing.T) {
+	t.Parallel()
 	for _, refundFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the refund holds P", false: "the application holds P"}[refundFirst]
-		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
@@ -1149,9 +1167,10 @@ func TestMoneyLock_RefundAndApplicationOfOneInvoiceCreditQueue(t *testing.T) {
 // required), cancelling nothing. Cancel first (nothing on the order): the clearance of a cheque for the customer's other
 // order queues on P and both commit. 40P01 never.
 func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T) {
+	t.Parallel()
 	for _, cancelFirst := range []bool{true, false} {
 		name := map[bool]string{true: "the cancel holds O and P", false: "the clearance holds P"}[cancelFirst]
-		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock on the shared container while RequireQueued watches it
+		// arch-test:serial — the two writers of one pair, one after the other: each holds a lock while RequireQueued watches it
 		t.Run(name, func(t *testing.T) {
 			b := newMoneyBooks(t)
 			lead := uuid.NewString()
@@ -1187,6 +1206,7 @@ func TestMoneyLock_CancelOrderAndChequeClearanceOfItsCustomerQueue(t *testing.T)
 // An invoiced order awaiting its receivable is counted net of the token held for it: the token is the order's money
 // (F22), so the exposure does not jump by the token between the invoice's issue and its money step.
 func TestCustomerExposure_AwaitingReceivableIsNetOfItsHeldToken(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, _ := b.invoiced(lead) // its token held, as the token saga leaves it ([storedToken])

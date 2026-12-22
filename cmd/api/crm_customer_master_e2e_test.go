@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_CRM_CreateAndEditCustomerMaster(t *testing.T) {
+	t.Parallel()
 	f, _ := newFilesFixture(t) // behind the public chain: the replay needs the idempotency inbox
 	owner := f.registerAndLogin(t, "custmaster")
 	tok := owner.AccessToken

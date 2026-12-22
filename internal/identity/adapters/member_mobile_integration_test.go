@@ -3,7 +3,12 @@
 // arch-test:raw-sql-reason — sets mobile, then mobile_set_by_admin, one statement at a time: the pair
 // has to be proved to move together and the column to refuse the flag without a number, which no
 // single route write exercises.
-// arch-test:parallel-safe — fresh tenants and persons (unique emails) per test on the shared pgtest container; every read is tenant-scoped.
+//
+// SQL-CONTRACT COVERAGE (lane OW): a member's mobile round-trips through every write path (one member,
+// a team import chunk, a profile write); who set it (admin-set or the member's own; round 1,
+// review I-2) round-trips beside it and the column refuses the flag without a number; uq_memberships_tenant_mobile refuses a number another current
+// member of the company holds (ErrMobileTaken) and frees it when they leave; reactivating a leaver whose
+// number is taken meanwhile is refused; the lookup by mobile answers current members of ONE company only.
 // arch-test:no-timeout-needed — a handful of statements per test on t.Context().
 //
 // SQL-CONTRACT COVERAGE (lane OW): a member's mobile round-trips through every write path (one member,

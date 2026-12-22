@@ -33,6 +33,7 @@ import (
 // choice to refund (NEFT, today) it cancels, the order's cancellation reads refund, and the settlement settles it: the
 // receipt's money is refunded by an RFD naming the order, and the cancellation reads settled with 30,000 refunded.
 func TestE2E_OrdersCancelWithMoney(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startFulfilmentStack(t, f.Pool)
 	o := newTokenOrder(t, f, "cancel-money")
@@ -94,6 +95,7 @@ func TestE2E_OrdersCancelWithMoney(t *testing.T) {
 // settles with nothing to keep or refund. Before that, a refund whose reference another payment of the company has
 // already is refused (409 payment_duplicate_reference) and nothing is cancelled.
 func TestE2E_OrdersCancelWithNothingOnIt(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startFulfilmentStack(t, f.Pool)
 	o := newTokenOrder(t, f, "cancel-nothing")

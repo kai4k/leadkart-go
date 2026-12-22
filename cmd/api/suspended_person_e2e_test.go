@@ -46,6 +46,7 @@ func (f e2eFixture) familyCount(t *testing.T, personID string) int {
 }
 
 func TestE2E_SuspendedPerson_CannotLogInOrRefresh_AndLiftRestores(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t) // no stamp/revocation cascade: the paths must refuse by themselves
 	owner := f.registerAndLogin(t, "suspme")
 	m := f.createMember(t, owner, "banned")

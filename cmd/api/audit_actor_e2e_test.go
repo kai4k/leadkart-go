@@ -26,6 +26,7 @@ import (
 // the audit middleware never set the user, the row had no actor and the
 // person's feed stayed empty.
 func TestE2E_Audit_ARealCommandAppearsInThePersonsOwnActivityWithItsActor(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	reg := f.registerAndLogin(t, "auditactor")
 	newPassword := reg.Password + " v2"

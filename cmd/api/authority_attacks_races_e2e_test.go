@@ -183,6 +183,7 @@ func onlyStatuses(t *testing.T, what string, r httpResp, allowed ...int) {
 // races are in membership_concurrency_safety_test.go). At most one removal wins, the
 // tenant keeps an active owner, and the survivors repair the loser for the next round.
 func TestAttack_Races_OwnersRemovingEachOtherAcrossCommands(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	ownerRole := w.roles[role.SystemRoles.Tenant.CompanyOwner]
 	a, b := w.owner.MembershipID, w.mid(t, "owner2")
@@ -241,6 +242,7 @@ func (w *attackWorld) repairOwner(t *testing.T, healthyTok, key string, u ports.
 // status or manager. The profile edit writes whole-aggregate; it must not write a
 // stale role set, status, override list or manager link back over a committed command.
 func TestAttack_Races_ProfileEditCannotUndoAnAuthorityCommand(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions

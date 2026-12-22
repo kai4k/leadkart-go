@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; every commit is a short transaction.
+// arch-test:no-timeout-needed — per-test clone database; every commit is a short transaction.
 // arch-test:sql-contract — the opening_receivables import landing on real Postgres: the unique source key and natural key decide a race.
 
 package adapters_test
@@ -111,6 +111,7 @@ func (w *importWorld) postedAndImported(t *testing.T) (posted, imported int) {
 // Several commits of one workbook row race: one lands it, the others lose to the unique source key as
 // 409s or find it known, and the balance is posted once.
 func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
+	t.Parallel()
 	t.Run("opening_receivables", func(t *testing.T) {
 		t.Parallel()
 		w, _ := newImportWorld(t)
@@ -145,6 +146,7 @@ func TestImports_ConcurrentCommitsOfOneKeyLandOnce(t *testing.T) {
 // from another import it is already there, with the first record's id. (The replay of one command id is
 // the idempotency middleware's: cmd/api's opening_receivables bulk e2e.)
 func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
+	t.Parallel()
 	t.Run("opening_receivables", func(t *testing.T) {
 		t.Parallel()
 		w, _ := newImportWorld(t)
@@ -171,6 +173,7 @@ func TestImports_ReplayedCommitPostsNothing(t *testing.T) {
 // A natural key another import posted after this chunk was judged is the import's 409: the unique index
 // refuses it, the chunk rolls back whole and nothing of it is posted.
 func TestImports_NaturalKeyTakenMeanwhileIsConflict(t *testing.T) {
+	t.Parallel()
 	w, build := newImportWorld(t)
 	_, err := w.commit(t, w.handler, uuid.New(), bill("B1", "INV-1"))
 	require.NoError(t, err)

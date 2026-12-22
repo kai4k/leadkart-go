@@ -28,6 +28,7 @@ import (
 // The invoices list (design 1.12): one row per issued invoice, filtered by status, number, customer and issue date, and
 // the single read by id behind a row. An own-scope rep sees neither another rep's row nor its document.
 func TestE2E_InvoicesList(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "invlist")
 	ordersInvoicedOrder(t, f, owner.AccessToken)
@@ -147,6 +148,7 @@ func TestE2E_InvoicesList(t *testing.T) {
 // Each status filter answers its own invoice and no other: one paid in full, one cancelled, one past its due date and
 // one due today, which is still open.
 func TestE2E_InvoicesListStatusRows(t *testing.T) {
+	t.Parallel()
 	var ahead atomic.Int64
 	f := newE2EFixtureOnBusinessClock(t, func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) })
 	owner := f.registerAndLogin(t, "invstatus")
@@ -222,6 +224,7 @@ func TestE2E_InvoicesListStatusRows(t *testing.T) {
 
 // The invoice names the customer it billed as CRM had them at issue: a later edit of the lead changes neither read.
 func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tok := f.registerAndLogin(t, "invsnap").AccessToken
 	orderPath := ordersConfirmedOrder(t, f, tok)
@@ -269,6 +272,7 @@ func TestInvoice_SnapshotSurvivesLaterEdits(t *testing.T) {
 // The cancelled filter reads its own statement: a page at a time it repeats and skips nothing, and it holds to the
 // caller's lead scope, own or team.
 func TestE2E_InvoicesListCancelledPagesAndScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "invcancel")
 	member := func(prefix, roleName string) createdMember {

@@ -1,11 +1,9 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; seeding is a few short statements.
+// arch-test:no-timeout-needed — per-test clone database; seeding is a few short statements.
 // arch-test:sql-contract — the Home read of dispatch (home_facts.sql), run on real Postgres under RLS.
 // arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
-// arch-test:parallel-safe — the State tests mint FRESH tenant_ids on an RLS-scoped table and assert
-//   no plan; the plan gate is serial (it changes the shared statistics) and so runs before them.
 
 package adapters_test
 
@@ -190,6 +188,7 @@ func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 // the lead's partial index of the rows' statuses in the listed order (no Sort per lead). The company
 // keyset, idx_cn_tenant_lead_created (the whole history), the (tenant, order) key or a sequential scan fails.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
+	t.Parallel()
 	pool := dispatchPool(t)
 	tid := uuid.NewString()
 	lead := seedRealisticNotes(t, tid)

@@ -159,6 +159,7 @@ func slowProfileUpdate(t *testing.T, f e2eFixture, tenantID, membershipID string
 }
 
 func TestSafety_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rowlock-role")
 	exec := f.createMember(t, owner, "exec")
@@ -181,6 +182,7 @@ func TestSafety_MembershipRowLock_ProfileEditCannotUndoRoleRevoke(t *testing.T) 
 }
 
 func TestSafety_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "rowlock-deact")
 	exec := f.createMember(t, owner, "exec")
@@ -203,6 +205,7 @@ func TestSafety_MembershipRowLock_ProfileEditCannotUndoDeactivate(t *testing.T) 
 // inactive); meanwhile O2 reactivates O1 and O1 deactivates O2. The stale
 // profile write must not put O1 back to inactive: the tenant keeps an owner.
 func TestSafety_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o2 := f.registerAndLogin(t, "rowlock-owner")
 	ownerRole := f.roleIDByName(t, o2.AccessToken, role.SystemRoles.Tenant.CompanyOwner)
@@ -239,6 +242,7 @@ func TestSafety_MembershipRowLock_ProfileEditCannotLeaveTenantWithoutOwner(t *te
 // revoked name twice is accepted (stored once, no 500); a name in both lists
 // answers 422 validation_failed naming the field, and changes nothing.
 func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "overrides-dup")
 	exec := f.createMember(t, owner, "exec")
@@ -267,6 +271,7 @@ func TestE2E_Overrides_DuplicateRevokedIsOneAndOverlapIsAFieldError(t *testing.T
 // load — here a stamp rotation — must not write back the old password hash over a password
 // change that committed meanwhile (ADR 0079 amendment: the credential is the company's login).
 func TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "personlock")
 	tx := pg.NewTransactor(f.Pool)
@@ -303,6 +308,7 @@ func TestSafety_LoginRowLock_StampRotationCannotRevertAPasswordChange(t *testing
 // row for the change (reactivation takes the same row first), so the membership
 // set the guard checked is the set the change sees.
 func TestSafety_PersonChangeGuard_ReactivationCannotCommitBetweenTheCheckAndTheChange(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	q := f.registerAndLogin(t, "guard-race")
 	p := f.addSecondOwner(t, q, "owner-p")

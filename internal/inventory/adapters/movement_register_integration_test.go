@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; statements run on t.Context().
+// arch-test:no-timeout-needed — per-test clone database; statements run on t.Context().
 
 package adapters_test
 
@@ -70,6 +70,7 @@ func readMovements(t *testing.T, rig *stockRig, q query.ListMovementRegisterQuer
 }
 
 func TestMovementRegister_FiltersSortsAndPages(t *testing.T) {
+	t.Parallel()
 	rig := newStockRig(t)
 	one := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	two := rig.product(t, product.Spec{DosageForm: "Tablet"})

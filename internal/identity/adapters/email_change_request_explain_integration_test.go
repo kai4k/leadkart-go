@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool
 //   internal conn timeouts + package-level `task ci:test:int -timeout=15m` already bound execution.
 //
 // arch-test:no-synctest — real Postgres planner; no time-dependent logic.
@@ -29,6 +29,7 @@ import (
 // The three lists plan on their own indexes under a custom and a generic plan, with real statistics
 // over 6,000 decided requests of 40 companies beside a few hundred pending ones.
 func TestEmailChangeRequestLists_UseTheirIndexes(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	pool := repoFixture(t)
 	ctx := t.Context()

@@ -167,6 +167,7 @@ func (r purchaseRig) batchOf(t *testing.T, grnID string) (id string, onHand, qua
 }
 
 func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	po := r.placedOrder(t)
 
@@ -327,6 +328,7 @@ func TestE2E_Purchase_OrderToPaymentAndReturn(t *testing.T) {
 }
 
 func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	st, out := r.post(t, "/materials", purchaseports.MaterialRequest{Name: ptr("Carton 10x10"), Unit: ptr("nos"), HSN: ptr("4819"), GSTRateBps: intPtr(1800)})
 	if st != http.StatusCreated {
@@ -402,6 +404,7 @@ func TestE2E_Purchase_PackingMaterialJobWorkAndITC04(t *testing.T) {
 // PUR-I24: every purchase list takes `q`: a document number of its kind or the start of a supplier's
 // name, any case; a name no supplier starts with is an empty page, never the whole list.
 func TestE2E_Purchase_ListSearch(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	po := r.placedOrder(t)
 	st, out := r.post(t, "/goods-receipts", r.receipt(po, 10, 0, 0))
@@ -449,6 +452,7 @@ func TestE2E_Purchase_ListSearch(t *testing.T) {
 // A goods receipt settles as a saga (ADR 0086): each step commits on its own. On a pool of one connection a step that opened a
 // transaction (or took a second connection) of its own would wait forever; this must complete.
 func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	stack := startPurchaseSagaStack(t, r.f.Pool)
 	cfg := r.f.Pool.Config().Copy()
@@ -528,6 +532,7 @@ func TestE2E_Purchase_GoodsReceiptAndDebitNote_SettleOnAOneConnectionPool(t *tes
 // packing supplier is neither ordered nor delivers a medicine, and a supplier made without a licence its
 // kind needs is refused on that licence. Each refusal writes nothing.
 func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	newSupplier := func(name, kind, drugLicence string) string {
 		t.Helper()
@@ -601,6 +606,7 @@ func TestE2E_Purchase_ATradersReceiptCarriesThePrintedMaker(t *testing.T) {
 // a purchase order edited to a packing supplier, or placed after its supplier became one, is refused on
 // the medicine line.
 func TestE2E_Purchase_TheSupplierKindRulesHoldOnEveryEdit(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	created := func(what string, st int, out map[string]any) string {
 		t.Helper()
@@ -649,6 +655,7 @@ func TestE2E_Purchase_TheSupplierKindRulesHoldOnEveryEdit(t *testing.T) {
 // an order, a receipt, a bill, a debit note and a job-work challan, and one that is no UUID is 422
 // validation_failed naming its field (lines[i].<field> for a line), nothing written.
 func TestE2E_Purchase_BodyIDsAreCanonical(t *testing.T) {
+	t.Parallel()
 	r := newPurchaseRig(t)
 	up := strings.ToUpper
 	supplier, product := up(r.supplierID), up(r.productID)

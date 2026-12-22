@@ -1,6 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — a fresh tenant and fresh persons on the shared pgtest container.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 
 package adapters_test

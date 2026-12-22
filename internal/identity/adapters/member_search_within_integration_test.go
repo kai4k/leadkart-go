@@ -1,6 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — a fresh tenant per test on the shared pgtest container, RLS isolation.
+//
+// SQL-CONTRACT COVERAGE (ADR 0076 W5): the member picker is bounded IN the statement to the members
+// the caller may assign to: a team, a single member, nobody; an id of another company in the bound
+// matches nobody; and an unrestricted search is the whole company.
 // arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
 //
 // SQL-CONTRACT COVERAGE (ADR 0076 W5): the member picker is bounded IN the statement to the members

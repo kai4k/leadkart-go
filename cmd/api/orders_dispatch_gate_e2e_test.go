@@ -14,6 +14,7 @@ import (
 // A company that ships only paid goods: the dispatch of an unpaid invoice fails the note with payment_gate_not_met and
 // leaves the order invoiced; after the money is applied, the next attempt dispatches.
 func TestE2E_DispatchWaitsForFullPayment(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-timeout-needed — every wait is bounded by waitFor.
 	r := newTxRig(t, "paygate")
 	storeOrdersPolicy(t, r.f, r.tid, func(p *commercepolicy.Policy) { p.Payment.DispatchGate = commercepolicy.DispatchGateFullPay })

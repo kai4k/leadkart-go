@@ -270,6 +270,7 @@ func logNaiveReceivables(t *testing.T, f e2eFixture, tenantID string) {
 }
 
 func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, perfNow)
 	t.Logf("PERF dataset: 20,000 orders over 291 days (about 3%% open), ~19,000 invoices and payments, ~2,700 still owed, ~5,000 consignment notes, 2,000 customers, 300 products, 1,500 batches, 3,000 reminders; the clock is %s", perfNow().Format(time.RFC3339))
 	owner := f.registerAndLogin(t, "homeperf")

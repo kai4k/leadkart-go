@@ -24,6 +24,7 @@ import (
 )
 
 func TestE2E_ConsignmentNotes_FollowTheOrderLeadScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "cnscope")
 	d := permission.IdentityPermissions.Dispatch.ConsignmentNotes

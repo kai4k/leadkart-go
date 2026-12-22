@@ -27,6 +27,7 @@ import (
 // PATCH /api/v1/inventory/batches/{batchId} through the real mux (final review I4): it fills the
 // printed fields an import left missing, fill-only.
 func TestE2E_BatchFill_FillsWhatTheImportLeftMissingOnce(t *testing.T) {
+	t.Parallel()
 	fx, _ := newE2EChainFixture(t, nil)
 	c := catalogClient{f: fx, owner: fx.registerAndLogin(t, "batchfill")}
 	importID := uuid.New()

@@ -77,6 +77,7 @@ func roleIDRoutes() []idRoute {
 // into anything but a 4xx, and nothing may change. Ids that name nothing (nil UUID,
 // a random UUID, another tenant's id) are 4xx too; an inactive role is 409 role_inactive.
 func TestAttack_Inputs_IdSpellingsNeverBypassARefusal(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	execRole := w.roles[role.SystemRoles.Tenant.SalesExecutive]
 	seniorRole := w.roles[role.SystemRoles.Tenant.SeniorManager]
@@ -180,6 +181,7 @@ type bodyGame struct{ what, body string }
 // Administrator acting on a role-less member and the holder-less Shell role, so a
 // body the server wrongly accepts WOULD succeed and be seen.
 func TestAttack_Inputs_BodyGamesAreRefusedAndMoveNothing(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	norole, shell := w.mid(t, "norole"), w.roles[shellRoleName]
 	execRole, ownerRole := w.roles[role.SystemRoles.Tenant.SalesExecutive], w.roles[role.SystemRoles.Tenant.CompanyOwner]
@@ -290,6 +292,7 @@ func slicesClone(in []bodyGame) []bodyGame { return append([]bodyGame(nil), in..
 // effect: another tenant, the super-admin flag, the system-default flag, a
 // requester or state on a permission request, an expiry on an override.
 func TestAttack_Inputs_ExtraFieldsConferNothing(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	f := w.f
@@ -357,6 +360,7 @@ func TestAttack_Inputs_ExtraFieldsConferNothing(t *testing.T) {
 // (regression: the same-length, every-entry-present comparison answered 204 and
 // wrote nothing, so the member kept the permission the caller meant to remove).
 func TestAttack_Inputs_DuplicateGrantedNamesStillRemove(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	p := permission.IdentityPermissions
 	f := w.f

@@ -19,6 +19,7 @@ import (
 )
 
 func TestE2E_PlatformReads_NameTheCompanyBesideItsId(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "rwnamed")

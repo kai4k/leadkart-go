@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:raw-sql-reason — seeds a few thousand contacts in one statement as the schema owner, so the scan budget is spent by
 //   real index rows; the repository writes one contact at a time.
 
@@ -35,7 +35,7 @@ func seedBudgetContacts(t *testing.T, n int, rare []int) {
 // A read that spends its scan budget before the page fills answers the rows it found, even none, and resumes after the last key it
 // SCANNED: walked page by page, every match comes once and none is skipped, in both created_at orders.
 func TestContactList_ABudgetSpentBeforeThePageFillsResumesAfterTheLastKeyScanned(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	const total = 2300
 	rare := []int{1150, 1250} // none in the first thousand rows scanned from either end, both in the second
 	seedBudgetContacts(t, total, rare)
@@ -79,7 +79,7 @@ func TestContactList_ABudgetSpentBeforeThePageFillsResumesAfterTheLastKeyScanned
 // The resume key is the last row scanned, not the last row returned: a page that found a match early still resumes at the end of its
 // thousand, so the next page does not read the same rows again.
 func TestContactList_TheResumeKeyIsTheLastRowScannedNotTheLastReturned(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedBudgetContacts(t, 1500, []int{10})
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
@@ -100,7 +100,7 @@ func TestContactList_TheResumeKeyIsTheLastRowScannedNotTheLastReturned(t *testin
 // A number is answered by a lookup of its holders: the live contact and the closed twins before it, in the sort's order, with the
 // other filters applied; a number nobody holds is an empty page that ends the list.
 func TestContactList_AMobileIsALookupOfItsHolders(t *testing.T) {
-	// arch-test:no-parallel — owns the table (Isolate)
+	t.Parallel()
 	seedBudgetContacts(t, 1500, nil)
 	owner := ownerConn(t)
 	if _, err := owner.Exec(t.Context(), `UPDATE platform.unverified_contacts SET mobile_e164 = '+919000000001', state = 'rejected' WHERE mobile_e164 = '+916600000100'`); err != nil {

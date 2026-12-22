@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:parallel-safe — fresh companies on the shared pgtest container; every assertion is on the
-// ids this test seeded.
 // arch-test:no-timeout-needed — each call is a single statement on t.Context() (bounded by the test
 // run's own deadline).
 // arch-test:no-synctest — testcontainers Postgres can't be virtualised by synctest.

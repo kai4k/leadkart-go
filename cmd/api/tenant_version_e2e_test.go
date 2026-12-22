@@ -17,6 +17,7 @@ import (
 )
 
 func TestE2E_TenantSections_OptimisticConcurrency(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "tenantversion")
 	path := "/api/v1/tenants/" + owner.TenantID

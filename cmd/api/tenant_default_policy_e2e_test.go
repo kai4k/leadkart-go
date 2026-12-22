@@ -57,6 +57,7 @@ func (f e2eFixture) getTenantDto(t *testing.T, tok, path string) ports.TenantDto
 }
 
 func TestE2E_FreshTenant_EveryReadReportsTheDefaultPasswordPolicy(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	fresh := f.registerAndLogin(t, "defpol")
 	opTok := f.mintPlatformToken(t, "")
@@ -115,6 +116,7 @@ func TestE2E_FreshTenant_EveryReadReportsTheDefaultPasswordPolicy(t *testing.T) 
 // What a client that read the projected default sends back is accepted, persists,
 // and reads back identical.
 func TestE2E_FreshTenant_SecuritySettingsSaveRoundTrips(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	fresh := f.registerAndLogin(t, "defrt")
 	path := "/api/v1/tenants/" + fresh.TenantID
@@ -142,6 +144,7 @@ func TestE2E_FreshTenant_SecuritySettingsSaveRoundTrips(t *testing.T) {
 // just been created and has nothing in it yet; and the capabilities' rank / tier
 // stay inside their declared range / enum.
 func TestE2E_FreshTenant_RequiredArraysAreNeverNull(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	fresh := f.registerAndLogin(t, "defarr")
 	opTok := f.mintPlatformToken(t, "")

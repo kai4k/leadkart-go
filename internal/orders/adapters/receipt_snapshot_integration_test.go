@@ -27,6 +27,7 @@ import (
 // cancelled between the two statements is still on the page as the walk saw it (an unapplied one the filter asked for), never a row that
 // no longer matches its own filter.
 func TestReceiptList_TheWalkAndThePageReadOneSnapshot(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tid := uuid.New()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

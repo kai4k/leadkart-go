@@ -54,6 +54,7 @@ func (f e2eFixture) setPolicy(t *testing.T, tn registeredTenant, minLen int, cla
 }
 
 func TestE2E_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "pwpol")
 	req := ports.CreateUserRequest{Email: "weak@e2e.test", Password: weakPw, FirstName: "W", LastName: "K"}
@@ -67,6 +68,7 @@ func TestE2E_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
 }
 
 func TestE2E_PasswordPolicy_CreateUserUsesTheTargetTenantsPolicy(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	lenient := f.registerAndLogin(t, "pwlen")
 	strict := f.registerAndLogin(t, "pwstr")
@@ -85,6 +87,7 @@ func TestE2E_PasswordPolicy_CreateUserUsesTheTargetTenantsPolicy(t *testing.T) {
 }
 
 func TestE2E_PasswordPolicy_ChangePassword(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "pwchg")
 
@@ -114,6 +117,7 @@ func TestE2E_PasswordPolicy_ChangePassword(t *testing.T) {
 // administrator-chosen temporary password included (ADR 0068 D13 addendum): a
 // composition-passing common password is 422 password_breached and nobody is created.
 func TestE2E_PasswordPolicy_ACommonTemporaryPasswordIsRefused(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "pwbreach")
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
@@ -129,6 +133,7 @@ func TestE2E_PasswordPolicy_ACommonTemporaryPasswordIsRefused(t *testing.T) {
 // A weakened policy does not lock anyone out; a strengthened one applies at the
 // next password set, not at login.
 func TestE2E_PasswordPolicy_ChangesApplyAtTheNextPasswordSet(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "pwdrift")
 	f.setPolicy(t, owner, 8, false)
@@ -173,6 +178,7 @@ func (f e2eFixture) capabilitiesPolicy(t *testing.T, token string, headers map[s
 // call, not after a cache window), per tenant, and never an operator's acted-on
 // scope.
 func TestE2E_PasswordPolicy_CapabilitiesReportsTheCallersOwnTenantsPolicy(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	lenient := f.registerAndLogin(t, "pwcl")
 	strict := f.registerAndLogin(t, "pwcs")
@@ -207,6 +213,7 @@ func TestE2E_PasswordPolicy_CapabilitiesReportsTheCallersOwnTenantsPolicy(t *tes
 // tenant (the token's), not the acted-on tenant's: the rules bind the person who is
 // setting a password, which is the operator.
 func TestE2E_PasswordPolicy_CapabilitiesIgnoresAnOperatorsActedOnScope(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	target := f.registerAndLogin(t, "pwop")
 	f.setPolicy(t, target, 10, false)
@@ -223,6 +230,7 @@ func TestE2E_PasswordPolicy_CapabilitiesIgnoresAnOperatorsActedOnScope(t *testin
 // the table's rows. (The staleness arithmetic is the SQL; the outbox table is never
 // seeded from a test, per the outbox doctrine.)
 func TestE2E_BacklogProbes_ReadTheRealTables(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	age, rows, err := obs.ProbeBacklog(t.Context(), f.Pool)
 	if err != nil {
@@ -237,6 +245,7 @@ func TestE2E_BacklogProbes_ReadTheRealTables(t *testing.T) {
 // tenant that never set a policy accepts an 8-character four-class password on create
 // and change, and refuses 7 with min_length alone.
 func TestE2E_PasswordPolicy_DefaultIsEightCharactersWithFourClasses(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "pweight")
 	// "Ab1!cdef" is the alphabet run behind a decoration inside: the common-password block refuses it (review PSR-M2)

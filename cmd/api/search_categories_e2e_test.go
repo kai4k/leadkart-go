@@ -27,6 +27,7 @@ import (
 )
 
 func TestE2E_Search_GatedPerCategory(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	f.registerAndLogin(t, "srchcat")
@@ -81,6 +82,7 @@ func TestE2E_Search_GatedPerCategory(t *testing.T) {
 // A cached answer for one authorised category set is never served to a caller
 // with a different one.
 func TestE2E_Search_CacheDoesNotCrossCategories(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	f.registerAndLogin(t, "srchcache")
@@ -128,6 +130,7 @@ func bareTenant(t *testing.T, f e2eFixture, namePrefix string) tenant.ID {
 // suspended company is found like an active one (the query no longer filters on
 // a status).
 func TestE2E_Search_ReturnsSuspendedTenantsToo(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	p := permission.IdentityPermissions
 	op := mintOperatorJWTExact(t, f, "", []string{p.Platform.TenantsView}, false)

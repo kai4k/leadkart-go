@@ -29,6 +29,7 @@ func ownerConn(t *testing.T) *pgx.Conn {
 }
 
 func TestScan_ClosedChallanNeverAlerts(t *testing.T) {
+	t.Parallel()
 	b := newOpeningBooks(t)
 	owner := ownerConn(t)
 	tid := uuid.MustParse(b.tid.String())
@@ -74,6 +75,7 @@ func TestScan_ClosedChallanNeverAlerts(t *testing.T) {
 // The scan reads one company's open challans by date from their own partial index, however many closed
 // challans and however many other companies the table holds.
 func TestDueScan_ChallansDueBackPlan(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "jwd"
 	owner := ownerConn(t)
@@ -110,6 +112,7 @@ func TestDueScan_ChallansDueBackPlan(t *testing.T) {
 }
 
 func TestMigration_JobWorkAlertChecks(t *testing.T) {
+	t.Parallel()
 	owner := ownerConn(t)
 	tx, err := owner.Begin(t.Context())
 	require.NoError(t, err)

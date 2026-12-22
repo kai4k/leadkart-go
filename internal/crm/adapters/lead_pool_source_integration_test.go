@@ -29,6 +29,7 @@ import (
 // LB-1 and LB-2 on a real database: the pool lists only unassigned leads, the source filter splits
 // purchased from hand-entered ones, and both page by keyset without skipping or repeating a row.
 func TestLeadRepository_ListPoolAndSource(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
@@ -88,6 +89,7 @@ func TestLeadRepository_ListPoolAndSource(t *testing.T) {
 // company, and the walk selector's predicate folds to the index's own (assignee IS NULL) under the custom plans the reader runs. The row the pool's
 // plan gate had, converted to the walk (LF-SB-3): the read is its page, and the keyset is in the index's condition.
 func TestUnassignedLeadsRead_WalksItsPartialIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "pt")
 	// 6 companies x 10,000 leads; 1 in 5 has no assignee (the pool: a few thousand leads, more than a page is worth sorting)
@@ -109,7 +111,7 @@ func TestUnassignedLeadsRead_WalksItsPartialIndex(t *testing.T) {
 
 // crmSeedOwner opens the owner connection a plan gate seeds leads through; the rows of tables
 // (crm.crm_leads when none is named) of the six md5(seed || 0..5) companies and of their tail
-// (crmTail(seed, 6)) are deleted in the gate's one give-back when the test ends and the tables
+// (crmTail(seed, 6)) are dropped with the test's clone when it ends and the tables
 // re-analysed, so later gates plan against their own statistics (RG2-M9).
 func crmSeedOwner(t *testing.T, seed string, tables ...string) *pgx.Conn {
 	t.Helper()
@@ -129,6 +131,7 @@ func crmSeedOwner(t *testing.T, seed string, tables ...string) *pgx.Conn {
 // walk of the created sort whose selector names it; the import filter, which that index also holds, is the residual), never the purchased leads. The row
 // the manual plan gate had, converted to the walk (LF-SB-3): a company that types every lead in reads its page, one that buys its leads reads its 30.
 func TestManualLeadsRead_WalksItsPartialIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ms")
 	_, err := owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, source_purchase_id, assignee_membership_id, created_at)

@@ -25,6 +25,7 @@ import (
 )
 
 func TestE2E_Audit_FeedsNameWhoDidIt(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "auditnames")
 	exec := f.createMember(t, owner, "auditnames-x")
@@ -91,6 +92,7 @@ func TestE2E_Audit_FeedsNameWhoDidIt(t *testing.T) {
 }
 
 func TestE2E_PlatformAccess_NamesTheOperatorAndTheCompanyFeedDoesNot(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	p := permission.IdentityPermissions.Platform
 	company := f.registerAndLogin(t, "opnamed")

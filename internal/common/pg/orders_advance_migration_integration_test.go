@@ -19,6 +19,7 @@ const ordersOrderAdvance = 20261229030001
 
 // A waived advance names its override reason, and the advance due is never negative.
 func TestOrdersAdvanceMigration_WaivedNeedsAnOverrideReason(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersOrderAdvance)
 	orderID, tenantID, actor := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	at := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)

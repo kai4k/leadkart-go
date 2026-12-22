@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` already bound
 //   execution.
 
@@ -85,6 +85,7 @@ func (r supplyRig) created(t *testing.T, name, mobile string) unverifiedcontact.
 // writes, and when the first commits the second sees the contact and is refused. Postgres reports the second waiting (by the
 // holder's pid); no sleep, no deadline guess.
 func TestMobileClaim_TwoCreatesOfOneNumberCannotBothPass(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	const mobile = "+919811100001"
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -128,6 +129,7 @@ func TestMobileClaim_TwoCreatesOfOneNumberCannotBothPass(t *testing.T) {
 
 // Two edits onto one free number cannot both pass either.
 func TestMobileClaim_TwoEditsOntoOneNumberCannotBothPass(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	const target = "+919811100004"
 	a := rig.created(t, "Alpha Pharma", "+919811100002")
@@ -167,6 +169,7 @@ func TestMobileClaim_TwoEditsOntoOneNumberCannotBothPass(t *testing.T) {
 
 // The claim answers what holds a number, a rejected contact only as a warning, and never the contact itself.
 func TestMobileClaim_AnswersTheHolderAndTheRejectedWarning(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	live := rig.created(t, "Live", "+919811100010")
 	rejected := rig.created(t, "Rejected", "+919811100011")
@@ -207,6 +210,7 @@ func TestMobileClaim_AnswersTheHolderAndTheRejectedWarning(t *testing.T) {
 
 // The mark and an edit persist and come back through the reader, with the other holders of the number and the calls.
 func TestSupplyContact_DoNotContactAndEditPersist(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	id := rig.created(t, "Before", "+919811100020")
 	other := rig.created(t, "Other", "+919811100021")
@@ -248,6 +252,7 @@ var emptyCursor pagination.Cursor
 // Do-not-contact follows the number: a number the register marks refuses every claim of it, a rejection keeps the mark, and
 // lifting the mark frees the number.
 func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	const mobile = "+919811100030"
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -292,6 +297,7 @@ func TestMobileClaim_RefusesANumberThatCarriesTheMark(t *testing.T) {
 // A verified contact holds its number (spec call 12) even when its lead is not written yet, so the window of a verify by event
 // is closed; once the lead exists, the lead is the holder the answer names.
 func TestMobileClaim_AVerifiedContactHoldsTheNumberBeforeItsLead(t *testing.T) {
+	t.Parallel()
 	rig := newSupplyRig(t)
 	const mobile = "+919811100031"
 	agent := unverifiedcontact.MembershipID(ids.NewV7().String())

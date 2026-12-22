@@ -1,12 +1,9 @@
 //go:build integration
 
-// arch-test:parallel-safe — the names test uses fresh tenants and persons on the shared pgtest
-//   container (RLS isolation) and asserts no plan; the plan gate is serial (it changes the shared
-//   statistics) and so runs before it.
-// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
-// arch-test:sql-contract — the Home reads of identity (home_facts.sql), run on real Postgres under RLS.
 // arch-test:raw-sql-reason — the plan gate seeds a realistic company in bulk as the schema owner
 //   (set-based SQL) and gathers its statistics as the owner does.
+// arch-test:no-timeout-needed — a handful of single-statement queries on t.Context().
+// arch-test:sql-contract — the Home reads of identity (home_facts.sql), run on real Postgres under RLS.
 
 package adapters_test
 
@@ -121,6 +118,7 @@ func seedRealisticPeople(t *testing.T, tid string) []string {
 // members through idx_memberships_tenant (bounded by the company, never another company's) and
 // leaves the leavers out.
 func TestHomeFacts_Statements_UseTheirOwnIndex(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	tid := ids.NewV7().String()
 	members := seedRealisticPeople(t, tid)

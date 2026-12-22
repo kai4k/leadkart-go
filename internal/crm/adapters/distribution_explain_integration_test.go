@@ -28,6 +28,7 @@ import (
 // The cap's count runs inside the rules lock on every routed lead. Beside a company with 20,000 picked and assigned leads and a
 // hundred still waiting, the picks are read from the waiting leads by primary key, never from the picks' whole history.
 func TestCountOpenLeadsByMember_ReadsPicksOfTheWaitingLeadsOnly(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	pool := crmRepoFixture(t)
 	tid, member := uuid.MustParse(ids.NewV7().String()), uuid.NewString()

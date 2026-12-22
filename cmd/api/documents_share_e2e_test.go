@@ -41,6 +41,7 @@ func (f e2eFixture) storedAnswer(t *testing.T, path, token, commandID string, bo
 }
 
 func TestE2E_ShareLinks_CreateListRevoke(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	path := "/api/v1/documents/" + string(sampleSlug) + "/" + uuid.NewString() + "/share-links"
 	send := func(p string, body any, commandID string) httpResp {
@@ -79,6 +80,7 @@ func TestE2E_ShareLinks_CreateListRevoke(t *testing.T) {
 }
 
 func TestE2E_ShareLinks_OutOfScopeIs404(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	path := "/api/v1/documents/" + string(sampleSlug) + "/" + hiddenSource + "/share-links"
 
@@ -96,6 +98,7 @@ func TestE2E_ShareLinks_OutOfScopeIs404(t *testing.T) {
 // An operator acting inside the company through a session can make a link: the audit row names the
 // operator and the session (ADR 0087).
 func TestE2E_ShareLinks_ImpersonatedCreateIsAuditedToTheSession(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	const operatorID = "0190a000-0000-7000-8000-0000000000e7"
 	p := permission.IdentityPermissions
@@ -125,6 +128,7 @@ func TestE2E_ShareLinks_ImpersonatedCreateIsAuditedToTheSession(t *testing.T) {
 // A link is as much as a read, so creating one asks for the read permission alone. An operator who is
 // only looking into a company (X-Tenant-Id) still cannot make one: the scope is read-only.
 func TestE2E_ShareLinks_ReadOnlyOperatorScopeCannotCreate(t *testing.T) {
+	t.Parallel()
 	f := newPrintFixture(t)
 	path := "/api/v1/documents/" + string(sampleSlug) + "/" + uuid.NewString() + "/share-links"
 

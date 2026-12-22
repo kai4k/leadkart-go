@@ -42,6 +42,7 @@ func (f e2eFixture) failedLogins(t *testing.T, emailAddr string, n int) []loginS
 // ten wrong passwords lock a real account and an unknown address on the same
 // attempt, with the same status, error code and Retry-After.
 func TestE2E_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	real := f.registerAndLogin(t, "enum")
 	realSeq := f.failedLogins(t, real.Email, 11)
@@ -60,6 +61,7 @@ func TestE2E_Login_LockoutSurfaceIdenticalForRealAndUnknownEmail(t *testing.T) {
 // A locked real account stays locked for the CORRECT password too, with the same
 // answer an unknown address gets for any password.
 func TestE2E_Login_LockedAccountAnswersTheSameForTheCorrectPassword(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	real := f.registerAndLogin(t, "enumlock")
 	f.failedLogins(t, real.Email, 10)

@@ -107,6 +107,7 @@ func supplierCount(t *testing.T, f e2eFixture, token string) int {
 }
 
 func TestE2E_SuppliersBulk_DryRunThenCommitThenRerun(t *testing.T) {
+	t.Parallel()
 	f, owner := newSuppliersWorld(t)
 	runImportLog(t, f)
 	token := owner.AccessToken
@@ -256,6 +257,7 @@ func sourceKeys(rows []command.ImportSupplierRow) []string {
 
 // The route is gated by purchase.suppliers.import, which only the admin tier holds.
 func TestE2E_SuppliersBulk_BelowAdminTier(t *testing.T) {
+	t.Parallel()
 	f, owner := newSuppliersWorld(t)
 	mgr := f.createMember(t, owner, "supmgr")
 	f.assignRole(t, owner.AccessToken, mgr.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesManager))
@@ -271,6 +273,7 @@ func TestE2E_SuppliersBulk_BelowAdminTier(t *testing.T) {
 // A commit is a command: without X-Command-Id it is 400 command_id_required naming the header,
 // and nothing is written; a dry run needs none.
 func TestE2E_SuppliersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
+	t.Parallel()
 	f, owner := newSuppliersWorld(t)
 	rows := []command.ImportSupplierRow{{Key: "S1", Name: "Medisun Labs", State: "27", DrugLicence: bulkDrugLicence}}
 	send := func(dryRun bool) httpResp {
@@ -293,6 +296,7 @@ func TestE2E_SuppliersBulk_CommitWithoutCommandIDIsRefused(t *testing.T) {
 // per-row reasons, and the inbox holds each row without the NUL: a key holding one is held with no
 // key, its payload keeping the rest. Never a 500.
 func TestE2E_SuppliersBulk_RowsHoldingNULAreHeld(t *testing.T) {
+	t.Parallel()
 	f, owner := newSuppliersWorld(t)
 	runImportLog(t, f)
 	importID := uuid.New()

@@ -1,8 +1,7 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; each test writes a handful of rows.
+// arch-test:no-timeout-needed — per-test clone database; each test writes a handful of rows.
 // arch-test:sql-contract — the stock facts projection (stock_facts.sql), run on real Postgres under RLS.
-// arch-test:parallel-safe — every test mints a FRESH tenant and the tables are RLS-scoped.
 // arch-test:raw-sql-reason — no production read returns a whole facts row, so the assertion reads it directly.
 
 package adapters_test

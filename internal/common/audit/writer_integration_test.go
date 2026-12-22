@@ -72,6 +72,7 @@ func tracedPool(t *testing.T) (*pgxpool.Pool, *statementCount) {
 // Review AUD N2-3: WriteStrictMany writes every row in ONE statement, NULLs for absent ids; a row that
 // cannot be written fails the statement, and none of the batch is written.
 func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	pool, statements := tracedPool(t)
@@ -113,6 +114,7 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 // commit (the client's deadline after COMMIT): the re-send writes nothing twice, and a new row in it is
 // still written.
 func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	w := audit.NewWriter(sharedPG.Pool(t), slog.New(slog.DiscardHandler), time.Now)

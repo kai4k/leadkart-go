@@ -36,6 +36,7 @@ func (f e2eFixture) sessionIDs(t *testing.T, token string) []string {
 // another person's session: 404 session_not_found, the same answer for both (no
 // session-id enumeration).
 func TestE2E_RevokeSession_OwnIsIdempotent204_UnknownAndForeignAre404(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "sessrev")
 	other := f.registerAndLogin(t, "sessrevo")
@@ -97,6 +98,7 @@ func TestE2E_RevokeSession_OwnIsIdempotent204_UnknownAndForeignAre404(t *testing
 // request. One device at a time: after a second sign-in the list holds that one session,
 // marked current, and the first device's token cannot list at all (session_replaced).
 func TestE2E_ListSessions_MarksTheCallersOwnSession(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerAndLogin(t, "sesscur")
 	second := f.loginPair(t, reg.Email, reg.Password)

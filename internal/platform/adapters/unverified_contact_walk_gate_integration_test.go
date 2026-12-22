@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn timeouts bound execution.
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn timeouts bound execution.
 // arch-test:raw-sql-reason — seeds thousands of contacts in a statement each as the schema owner for realistic statistics; the
 //   repository inserts one contact at a time.
 
@@ -149,7 +149,7 @@ var gateEquality = map[string]string{"state_geo": "state_geo = ", "city": "city_
 // budget however few rows the residuals keep. The rows marked "spends" carry a residual that keeps nothing, on a seed where the index holds
 // more than the budget, so the walk reads the whole budget and a filter that dropped rows under the LIMIT instead of in the index shows.
 func TestContactListStatements_WalkTheirIndex(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
+	t.Parallel()
 	seedGateTable(t)
 	if n := contactWalkGate(t, nil, ""); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
@@ -362,6 +362,7 @@ func seedDueBusyContacts(t *testing.T, n int) {
 // Every state of the domain has its partial index idx_uvc_<state>_created, with the predicate of its own state: a state without one has no
 // ordered index that serves it, and its walk would read the table under a filter. A state added to the domain fails here until it has one.
 func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
+	t.Parallel()
 	// arch-test:no-parallel — reads the shared schema's catalogue
 	for _, s := range unverifiedcontact.States() {
 		var def string
@@ -384,7 +385,7 @@ func TestContactListStates_EachHasItsPartialIndex(t *testing.T) {
 // 2026-12-18, strengthened by the review: the budget governs LIVE entries, and every row holds the server's count to its own step count
 // plus D, the dead entries of the rows the walk stepped over: steps <= reads <= steps + D.
 func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
+	t.Parallel()
 	if n := contactGateAfterUpdates(t, true); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
@@ -394,7 +395,7 @@ func TestContactListStatements_WalkTheirIndexAfterUpdatesPastTheLastVacuum(t *te
 // recursive LIMIT 1 seek of one index, which reads the same entries under any statistics, so every row says so (StaleStatsOK) and the gate still holds
 // its plan and its exact reads on the table the planner has the wrong picture of.
 func TestContactListStatements_WalkTheirIndexOnStatisticsTheUpdatesMadeStale(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
+	t.Parallel()
 	if n := contactGateAfterUpdates(t, false); n < 100 {
 		t.Fatalf("the gate planned %d rows, want its whole table of requests", n)
 	}
@@ -458,7 +459,7 @@ func contactGateAfterUpdates(t *testing.T, analyseAfter bool) int {
 // the `new` state) through a bitmap scan and a Sort of the whole slice, and a busy state through idx_uvc_callback, reading up to 10,000 rows
 // under a budget of 1,000. The recursive LIMIT 1 seek walk is the same plan whatever the statistics and the visibility map say, so it holds.
 func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
+	t.Parallel()
 	seedGateRows(t)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
 	if n := contactWalkGate(t, nil, ""); n < 100 {
@@ -470,7 +471,7 @@ func TestContactListStatements_WalkTheirIndexOnATableNeverVacuumed(t *testing.T)
 // VACUUM (a lock clears the page's all-visible bit and writes no new version), so every index-only walk fetches the heap for them and the
 // budget, counted in the index entries the server read, is held on its own: the heap fetch is not an index row.
 func TestContactListStatements_WalkTheirIndexAfterRowLocksPastTheLastVacuum(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
+	t.Parallel()
 	seedGateTable(t)
 	if _, err := ownerConn(t).Exec(t.Context(), `SELECT id FROM platform.unverified_contacts WHERE (hashtext(id::text) % 3) = 0 FOR UPDATE`); err != nil {
 		t.Fatalf("lock past the vacuum: %v", err)

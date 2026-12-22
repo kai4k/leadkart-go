@@ -24,6 +24,7 @@ import (
 // (workbook importer Task 4): an imported customer may have neither, and another company's lead is
 // not found.
 func TestLeadDirectory_LeadAddressFacts(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)

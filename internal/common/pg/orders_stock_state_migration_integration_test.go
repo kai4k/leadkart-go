@@ -30,6 +30,7 @@ func requireCheckViolation(t *testing.T, name string, err error) {
 
 // An order that asked for stock says when.
 func TestOrdersStockStateMigration_RequestedAtFollowsState(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersOrderStockState)
 	orderID, tenantID, actor := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	at := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
@@ -52,6 +53,7 @@ func TestOrdersStockStateMigration_RequestedAtFollowsState(t *testing.T) {
 }
 
 func TestOrdersBatchAllocationsMigration_Checks(t *testing.T) {
+	t.Parallel()
 	ctx, db, _ := openingMigrationDB(t, ordersBatchAllocations)
 	insert := func(month string, quantity int) error {
 		_, err := db.ExecContext(ctx, `INSERT INTO orders.order_batch_allocations (tenant_id, reservation_request_id, order_id,

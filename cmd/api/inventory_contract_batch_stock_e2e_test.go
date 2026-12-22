@@ -48,6 +48,7 @@ func invBatchState(t *testing.T, f e2eFixture, tok, batchID string) (onHand floa
 // TestE2E_Inventory_AddBatchWithInitialStock is audit finding C6: a batch and
 // its first stock are written together or not at all.
 func TestE2E_Inventory_AddBatchWithInitialStock(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "invinit").AccessToken
 	productID := invCreateProduct(t, f, tok, "INIT-1", nil)

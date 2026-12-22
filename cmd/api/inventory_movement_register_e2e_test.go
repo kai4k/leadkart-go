@@ -16,6 +16,7 @@ import (
 
 // The movement register (W3 lists plan 5, L10b): the stock movements of the whole company over HTTP.
 func TestE2E_MovementRegister(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	tok := f.registerAndLogin(t, "movereg").AccessToken
 	now := time.Now().UTC()

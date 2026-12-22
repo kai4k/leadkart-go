@@ -67,6 +67,7 @@ func addUserBody(tag string) ports.CreateUserRequest {
 // every persona below the tier, each holding the permission as stale data, is 403
 // and writes nothing; the personas at the tier succeed.
 func TestAttack_AddUsers_NobodyBelowTheAdministratorTierAddsAUser(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	var rows []attack
 	for _, who := range atkBelowTheTier {
@@ -88,6 +89,7 @@ func TestAttack_AddUsers_NobodyBelowTheAdministratorTierAddsAUser(t *testing.T) 
 // capabilities: the stale grant does not reach effective_permissions, so the
 // front-end hides "Add member" for everyone below the tier and shows it at it.
 func TestAttack_AddUsers_CapabilitiesDoNotListItBelowTheTier(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	create := permission.IdentityPermissions.Users.Create
 	has := func(who string) bool {
@@ -113,6 +115,7 @@ func TestAttack_AddUsers_CapabilitiesDoNotListItBelowTheTier(t *testing.T) {
 // TestAttack_AddUsers_NoWayToObtainItBelowTheTier: by role edit, by override, by
 // request and by approval, nothing changes.
 func TestAttack_AddUsers_NoWayToObtainItBelowTheTier(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	create := permission.IdentityPermissions.Users.Create
 	const refused = "admin_tier_required"
@@ -155,6 +158,7 @@ func TestAttack_AddUsers_NoWayToObtainItBelowTheTier(t *testing.T) {
 // header) and an impersonation session succeed; an operator holding neither
 // does not.
 func TestAttack_AddUsers_TheOperatorsStillAddUsers(t *testing.T) {
+	t.Parallel()
 	w := newAttackWorld(t)
 	f := w.f
 	p := permission.IdentityPermissions

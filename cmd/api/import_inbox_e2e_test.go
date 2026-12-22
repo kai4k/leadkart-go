@@ -62,6 +62,7 @@ func waitForLine(t *testing.T, f e2eFixture, token string, importID uuid.UUID, w
 // An edit of a held product changes its payload and nothing else: the row stays open with its batch
 // waiting and no log line moves (retrying lands the rows, from the kinds' own modules).
 func TestE2E_Inbox_EditKeepsTheRowOpenAndMovesNoLine(t *testing.T) {
+	t.Parallel()
 	f, owner := newInboxWorld(t)
 	runImportLog(t, f)
 	c := catalogClient{f: f, owner: owner}
@@ -111,6 +112,7 @@ func TestE2E_Inbox_EditKeepsTheRowOpenAndMovesNoLine(t *testing.T) {
 // Another company's inbox row does not exist for the caller: its read, edit and dismissal are 404
 // inbox_row_not_found, and listing by the other company's import finds nothing (Task 11 review M6).
 func TestE2E_Inbox_AnotherCompanysRowIsNotFound(t *testing.T) {
+	t.Parallel()
 	f, owner := newInboxWorld(t)
 	other := f.registerAndLogin(t, "inboxother")
 	c := catalogClient{f: f, owner: owner}

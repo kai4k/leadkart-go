@@ -70,6 +70,7 @@ func countFamilyTokens(t *testing.T, pool *pgxpool.Pool, refreshToken string) in
 }
 
 func TestE2E_Refresh_GraceReplayThenReuseRevokes(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace")
@@ -95,6 +96,7 @@ func TestE2E_Refresh_GraceReplayThenReuseRevokes(t *testing.T) {
 }
 
 func TestE2E_Refresh_ReplayOutsideWindowIsReuse(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-late")
@@ -113,6 +115,7 @@ func TestE2E_Refresh_ReplayOutsideWindowIsReuse(t *testing.T) {
 }
 
 func TestE2E_Refresh_GraceNeverResurrectsARevokedFamily(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		revoke func(t *testing.T, f e2eFixture, tn registeredTenant, successor string)
@@ -156,6 +159,7 @@ func TestE2E_Refresh_GraceNeverResurrectsARevokedFamily(t *testing.T) {
 // deliberately in fix round 13 (it ran 8 before replays were bounded; the 5th and
 // later are reuse, see TestE2E_Refresh_ReplayBudgetOverrunRevokes).
 func TestE2E_Refresh_ConcurrentPresentationsShareOneSuccessor(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-conc")
@@ -195,6 +199,7 @@ func TestE2E_Refresh_ConcurrentPresentationsShareOneSuccessor(t *testing.T) {
 // refresh token of the family works, and no access token handed out in the race
 // passes.
 func TestE2E_Refresh_GraceRacesPasswordChangeAndLogout(t *testing.T) {
+	t.Parallel()
 	clock := newGraceClock()
 	f := newE2EFixtureGrace(t, clock.now, false, e2eGrace)
 	tn := f.registerAndLogin(t, "grace-pwrace")

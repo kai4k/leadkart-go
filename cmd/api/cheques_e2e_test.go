@@ -22,6 +22,7 @@ import (
 )
 
 func TestE2E_Cheques_LogDepositClear_AndWhoMayDoWhat(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "cheques")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
@@ -114,6 +115,7 @@ func TestE2E_Cheques_LogDepositClear_AndWhoMayDoWhat(t *testing.T) {
 // the order, waiting for its token, takes the line as its token in its own transaction. A return memo after clearance
 // takes the money back, and the order gives the token back the same way.
 func TestE2E_ChequeTokenAdvancesTheOrderByEvent(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startOrderEventStack(t, f.Pool)
 	owner := f.registerAndLogin(t, "cheque-token")

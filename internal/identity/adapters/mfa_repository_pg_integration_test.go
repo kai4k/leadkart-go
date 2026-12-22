@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — uses the shared pgtest container (per-package); pgxpool internal conn
+// arch-test:no-timeout-needed — uses the per-test clone database; pgxpool internal conn
 //   timeouts + the package-level test timeout bound execution.
 //
 // arch-test:no-synctest — real Postgres and row locks; the factor reads the clock it is given.
@@ -88,6 +88,7 @@ func mfaPerson(t *testing.T) string {
 // uq_mfa_factors_live_person, review sec2 I-1): a pending enrolment never reads as live, and the live
 // one stays live beside it until the confirmation; a revoked one frees its slot and stays.
 func TestMfaRepositoryPG_OnePendingAndOneLiveFactorPerPerson(t *testing.T) {
+	t.Parallel()
 	r := newMfaRig(t)
 	person := mfaPerson(t)
 	held := r.confirmed(t, person)
@@ -150,6 +151,7 @@ func TestMfaRepositoryPG_OnePendingAndOneLiveFactorPerPerson(t *testing.T) {
 // persisted replay): the confirmation's step is refused after a reload, and of two instances
 // verifying the next step at once exactly one wins.
 func TestMfaRepositoryPG_TotpStepSpentOnceAcrossInstances(t *testing.T) {
+	t.Parallel()
 	r := newMfaRig(t)
 	other := adapters.NewMfaRepositoryPG(repoFixture(t), pg.NewTransactor(repoFixture(t)))
 	person := mfaPerson(t)
@@ -183,6 +185,7 @@ func TestMfaRepositoryPG_TotpStepSpentOnceAcrossInstances(t *testing.T) {
 // SQL-contract: a sign-in challenge's code attempts and its single use live on its row
 // (identity.mfa_challenges, review sec2 M-1), shared by every instance.
 func TestMfaChallengeStrikesPG_CountsAndSpendsOnceAcrossInstances(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	a, b := adapters.NewMfaChallengeStrikesPG(pool, pg.NewTransactor(pool)), adapters.NewMfaChallengeStrikesPG(pool, pg.NewTransactor(pool))
 	person, jti := mfaPerson(t), "jti-"+ids.NewV7().String()
@@ -218,6 +221,7 @@ func TestMfaChallengeStrikesPG_CountsAndSpendsOnceAcrossInstances(t *testing.T) 
 // burst of 3 is 3 in all, never 3 per instance; the refusal says the wait, and the budget refills at
 // its rate. Concurrent spends past the burst never overspend it.
 func TestMfaAttemptBudgetPG_TwoInstancesShareOneBudget(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	limit := adapters.MfaAttemptLimit{PerMinute: 6, Burst: 3} // one attempt per 10 s, three at once
 	a, b := adapters.NewMfaAttemptBudgetPG(pool, pg.NewTransactor(pool), limit), adapters.NewMfaAttemptBudgetPG(pool, pg.NewTransactor(pool), limit)
@@ -266,6 +270,7 @@ func TestMfaAttemptBudgetPG_TwoInstancesShareOneBudget(t *testing.T) {
 // whether the person holds a live factor: a pending one is not, a confirmed one is, a revoked one is no
 // longer.
 func TestLoginRepository_SessionGuardSaysWhetherALiveFactorIsHeld(t *testing.T) {
+	t.Parallel()
 	r := newMfaRig(t)
 	pool := repoFixture(t)
 	logins := adapters.NewLoginRepository(pool, pg.NewTransactor(pool))
@@ -300,6 +305,7 @@ func TestLoginRepository_SessionGuardSaysWhetherALiveFactorIsHeld(t *testing.T) 
 // SQL-contract: a recovery code is spent once under the factor's row lock: of two concurrent uses one
 // wins; the confirmation's step is kept, so the same code is refused after a reload.
 func TestMfaRepositoryPG_RecoveryCodeUsedOnce(t *testing.T) {
+	t.Parallel()
 	r := newMfaRig(t)
 	person := mfaPerson(t)
 	f := r.confirmed(t, person)
@@ -354,6 +360,7 @@ func TestMfaRepositoryPG_RecoveryCodeUsedOnce(t *testing.T) {
 // lock serialises two updates of one factor (pinned here alone: TestMfaRepositoryPG_RecoveryCodeUsedOnce),
 // only live codes load, a spent step stays spent.
 func TestMfaRepositoryPG_HonoursTheRepositoryContract(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	box := mfaBox(t, mfaKey(t, "k1", 7))
 	t.Run("repository contract", func(t *testing.T) { // arch-test:serial — one repository contract; its cases share one database

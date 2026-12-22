@@ -54,6 +54,7 @@ func (quarantineAll) Quarantined(context.Context, tenant.ID, string) (int64, err
 // SQL-contract: suppliers_state_code_check and chk_suppliers_state_with_gstin, InsertSuppliers, the
 // ListSuppliersPage state filter, UpdateSupplier.
 func TestSupplierWithoutAState_LandsAndCannotPurchaseUntilSet(t *testing.T) {
+	t.Parallel()
 	pool := purchasePool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewSupplierRepository(pool, tx)

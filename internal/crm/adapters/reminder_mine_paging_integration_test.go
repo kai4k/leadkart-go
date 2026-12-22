@@ -27,6 +27,7 @@ import (
 // and de-duplicated: paged through, every reminder appears once, in order, a page that ends the list says so, and no
 // page is empty. The seed has five in each arm and three in both, the last three (read by both arms, counted once: six rows read, three reminders, the end of the list).
 func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)

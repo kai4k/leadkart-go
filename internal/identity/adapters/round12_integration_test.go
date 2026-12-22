@@ -3,7 +3,6 @@
 // arch-test:no-timeout-needed — shares the package's pgtest container; execution
 //   is bounded by the pgxpool conn timeouts and the package-level test timeout.
 //
-// arch-test:parallel-safe — every test seeds its own person / tenant / family.
 //
 // arch-test:raw-sql-reason — the revoke test reads the xmin system column of
 //   the token rows (a row that was rewritten gets a new xmin), and the eviction

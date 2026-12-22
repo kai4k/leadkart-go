@@ -37,6 +37,7 @@ func storeOrdersPolicy(t *testing.T, f e2eFixture, tenantID string, edit func(*c
 }
 
 func TestE2E_OrdersConfirmAdvanceNotMet(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o := newTokenOrder(t, f, "advance-not-met")
 	storeOrdersPolicy(t, f, o.owner.TenantID, func(p *commercepolicy.Policy) {

@@ -46,6 +46,7 @@ func (b moneyBooks) allocationRows(orderID string) []string {
 }
 
 func TestBatchAllocations_ReReservationSupersedesAndKeeps(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -72,6 +73,7 @@ func TestBatchAllocations_ReReservationSupersedesAndKeeps(t *testing.T) {
 
 // The order's stock state and its batches are one write: a batch the table refuses leaves the order awaiting.
 func TestStockAnswers_RefusedBatchLeavesTheOrderAwaiting(t *testing.T) {
+	t.Parallel()
 	// arch-test:serial — integration: its own company's books on the shared database
 	b := newMoneyBooks(t)
 	b.ctx = bounded(t, b.ctx)
@@ -94,6 +96,7 @@ func TestStockAnswers_RefusedBatchLeavesTheOrderAwaiting(t *testing.T) {
 
 // Superseding an order's current rows walks the partial index under a custom and a generic plan, never the company's.
 func TestBatchAllocations_CurrentReadUsesThePartialIndex(t *testing.T) {
+	t.Parallel()
 	ctx := bounded(t, t.Context())
 	const seed = "oba"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

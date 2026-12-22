@@ -63,6 +63,7 @@ func (f e2eFixture) wantFieldRefused(t *testing.T, what string, r httpResp, fiel
 // The join gives the person a login in B (what B typed, to be changed) and keeps A's login and
 // their session in A: A's password signs in to A alone, B's to B alone; no choice is asked.
 func TestE2E_MultiCompany_JoinSecondCompany(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "zeta")
 	b := f.registerAndLogin(t, "alpha")
@@ -89,6 +90,7 @@ func TestE2E_MultiCompany_JoinSecondCompany(t *testing.T) {
 }
 
 func TestE2E_MultiCompany_Switch(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t) // one password proves both companies
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -141,6 +143,7 @@ func TestE2E_MultiCompany_Switch(t *testing.T) {
 
 // A temporary password reaches only the forced change: the switch waits for it.
 func TestE2E_Switch_RefusedUntilThePasswordIsChanged(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t) // both passwords are temporary
 	inA := f.chooseCompany(t, w, w.person.membershipID)
@@ -151,6 +154,7 @@ func TestE2E_Switch_RefusedUntilThePasswordIsChanged(t *testing.T) {
 // Review Focus 1: switched off in A, the person's session in B lives on and they still sign in
 // to B.
 func TestE2E_SwitchOff_KeepsTheOtherCompanysSession(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -163,6 +167,7 @@ func TestE2E_SwitchOff_KeepsTheOtherCompanysSession(t *testing.T) {
 }
 
 func TestE2E_MarkLeft_KeepsTheOtherCompanysSession(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -189,6 +194,7 @@ func (f e2eFixture) afterADeparture(t *testing.T, w twoCompanies, inB ports.Logi
 // in B. Switched off in A, they still sign in to B with it (still to be changed), and B's request
 // stays pending: only the departing company's request ends.
 func TestE2E_SwitchOff_KeepsTheOtherCompanysCredential(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -212,6 +218,7 @@ func TestE2E_SwitchOff_KeepsTheOtherCompanysCredential(t *testing.T) {
 
 // An impersonation session acts as the company, never as a person: no switch, no companies.
 func TestE2E_Switch_RefusedWhileImpersonating(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	_, sess := f.openImpersonation(t, w.a.TenantID)
@@ -231,6 +238,7 @@ func TestE2E_Switch_RefusedWhileImpersonating(t *testing.T) {
 // The carried-in fix: a company-choice token is used once, sign-out included. Choosing, signing
 // out and replaying the token opens nothing.
 func TestE2E_CompanyChoice_SignOutDoesNotReviveTheToken(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -252,6 +260,7 @@ func TestE2E_CompanyChoice_SignOutDoesNotReviveTheToken(t *testing.T) {
 // A's login not at all. A activates P: A's login gets a temporary password of A's; the password B
 // typed never signs in to A, a sign-in with it proves B alone, and a switch to A is refused.
 func TestE2E_SwitchedOffElsewhere_NoCompanyTakesTheLoginOver(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "zeta")
 	b := f.registerAndLogin(t, "alpha")
@@ -297,6 +306,7 @@ func TestE2E_SwitchedOffElsewhere_NoCompanyTakesTheLoginOver(t *testing.T) {
 // while P is also a member of Y. Each touches X's membership and login only: P's login in Y still
 // signs in, under the old address, and P's session in Y lives on.
 func TestE2E_MultiCompany_OneCompanysAdminActionsLeaveTheOther(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	w, typed := f.joinedTwo(t) // X is A (zeta), Y is B (alpha)
 	identitytest.ClearMustChangePassword(t, f.Pool, w.person.email)
@@ -321,6 +331,7 @@ func TestE2E_MultiCompany_OneCompanysAdminActionsLeaveTheOther(t *testing.T) {
 // adding LeadKart's own owner gets 409 staff_email and no member; so does registering a company
 // they would own.
 func TestE2E_StaffEmail_NeverAttachedByACompany(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	f.registerPlatformTenant(t)
 	a := f.registerAndLogin(t, "zeta")

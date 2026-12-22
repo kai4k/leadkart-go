@@ -46,6 +46,7 @@ func (f e2eFixture) requirePasswordChangeRequired(t *testing.T, what, method, pa
 }
 
 func TestE2E_MustChangePassword_BlocksEveryRouteUntilThePasswordIsChanged(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	reg := f.registerOnly(t, "mcp") // the admin holds the temporary credential
 	login := f.rawLogin(t, reg.Email, reg.Password)
@@ -125,6 +126,7 @@ func TestE2E_MustChangePassword_BlocksEveryRouteUntilThePasswordIsChanged(t *tes
 // A member created by an admin holds a temporary credential too; the owner's own
 // token is not affected by the member's flag.
 func TestE2E_MustChangePassword_AdminCreatedMemberIsFlaggedUntilItChangesIt(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "mcpm")
 	m := f.createMember(t, owner, "invitee")
@@ -148,6 +150,7 @@ func TestE2E_MustChangePassword_AdminCreatedMemberIsFlaggedUntilItChangesIt(t *t
 // (the impersonation token is minted from the operator and never carries it); an
 // operator who is flagged themselves cannot open a session at all.
 func TestE2E_MustChangePassword_ImpersonationFollowsTheOperatorNotTheTenantUser(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	target := f.registerOnly(t, "mcpimp") // the tenant admin is still flagged
 	platformTok := f.mintPlatformToken(t, "")

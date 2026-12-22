@@ -43,6 +43,7 @@ import (
 // prices as a coin flip, so a statement that leaned on it alone was served by whichever index happened
 // to be cheapest.
 func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
+	t.Parallel()
 	pool := repoFixture(t)
 	ctx := t.Context()
 

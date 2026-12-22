@@ -50,6 +50,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestE2E_RoleMutations_AnswerTheUpdatedRole(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "roledto")
 	tok := owner.AccessToken

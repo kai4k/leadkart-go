@@ -23,6 +23,7 @@ const tasksWorkItemTypesMigration = 20261221010006
 // callback_reminder or reorder_reminder work item is refused by name; nothing is rewritten or deleted, the
 // old constraint stays and the version stays one behind. Without such a row the migration applies.
 func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
+	t.Parallel()
 	for _, retired := range []string{"callback_reminder", "reorder_reminder"} {
 		t.Run(retired, func(t *testing.T) {
 			t.Parallel()
@@ -79,7 +80,6 @@ func TestMigration_WorkItemTypesRefusesARetiredTypeRow(t *testing.T) {
 // Fix wave 2 F6: the migration takes its table lock before it counts the retired rows, so a row written while it
 // waits for the lock is counted: the refusal that names the cause is the only one. (Counting first would pass, wait,
 // and end on the bare constraint error of the ADD.)
-// arch-test:parallel-safe — own database (startPostgres), no process-global state beyond the goose dialect every migration test sets the same way.
 func TestMigration_WorkItemTypesCountsAfterItHoldsTheLock(t *testing.T) {
 	t.Parallel()
 	dsn := startPostgres(t)

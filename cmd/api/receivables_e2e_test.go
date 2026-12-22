@@ -24,6 +24,7 @@ import (
 )
 
 func TestE2E_Receivables_DueDateStatusExtendRemind(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "recv")
 	ordersInvoicedOrder(t, f, owner.AccessToken)
@@ -107,6 +108,7 @@ func TestE2E_Receivables_DueDateStatusExtendRemind(t *testing.T) {
 // The Due list's sorts and filters over HTTP: the applied sort is named, each filter narrows, a bad value is 400 and a
 // cursor belongs to its sort.
 func TestE2E_Due_FiltersAndSorts(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	owner := f.registerAndLogin(t, "duelist")
 	ordersInvoicedOrder(t, f, owner.AccessToken)

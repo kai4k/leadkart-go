@@ -37,6 +37,7 @@ import (
 // TestE2E_Marketplace_BrowseAsTenant: a holder of marketplace.leads.browse reads the browse on the
 // tenant plane, and the retired platform path is gone.
 func TestE2E_Marketplace_BrowseAsTenant(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	buyer := f.id.registerAndLogin(t, "mkbrowse")
 	buyer.AccessToken = f.mintBuyerToken(t, buyer)
@@ -57,6 +58,7 @@ func TestE2E_Marketplace_BrowseAsTenant(t *testing.T) {
 // TestE2E_Marketplace_PurchaseRefusesOperatorScope: a purchase spends the buyer's own allowance, so an
 // operator's X-Tenant-Id is refused.
 func TestE2E_Marketplace_PurchaseRefusesOperatorScope(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	b := f.id.registerAndLogin(t, "mkscope")
 	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
@@ -69,6 +71,7 @@ func TestE2E_Marketplace_PurchaseRefusesOperatorScope(t *testing.T) {
 
 // TestE2E_Marketplace_PurchaseRefusedWhileImpersonating: an impersonation session never buys.
 func TestE2E_Marketplace_PurchaseRefusedWhileImpersonating(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	target := f.registerAndLogin(t, "mkimp")
 	_, sess := f.openImpersonation(t, target.TenantID)
@@ -79,6 +82,7 @@ func TestE2E_Marketplace_PurchaseRefusedWhileImpersonating(t *testing.T) {
 // TestE2E_Marketplace_BrowseUnderOperatorScopeIsARead: an operator's X-Tenant-Id reads the scoped
 // company's browse (a read on the tenant plane).
 func TestE2E_Marketplace_BrowseUnderOperatorScopeIsARead(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	b := f.id.registerAndLogin(t, "mkread")
 	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
@@ -103,6 +107,7 @@ func entitlementBody(allowance int) platformports.SetEntitlementRequest {
 // TestE2E_Entitlement_SetInsideScopeOnly: the PUT names the company in its path and runs inside its scope: with no
 // reason it is refused, with one it answers the entitlement as the GET does.
 func TestE2E_Entitlement_SetInsideScopeOnly(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	company := f.id.registerAndLogin(t, "entl")
 	f.openAccount(t, company)
@@ -145,6 +150,7 @@ func TestE2E_Entitlement_SetInsideScopeOnly(t *testing.T) {
 
 // TestE2E_Entitlement_TenantClaimRefused: a company's own token never reaches the platform routes.
 func TestE2E_Entitlement_TenantClaimRefused(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	company := f.id.registerAndLogin(t, "entlno")
 	company.AccessToken = f.mintBuyerToken(t, company)
@@ -157,6 +163,7 @@ func TestE2E_Entitlement_TenantClaimRefused(t *testing.T) {
 
 // TestE2E_Entitlement_ReplayWritesOnce: the same X-Command-Id answers the first answer and sets nothing again.
 func TestE2E_Entitlement_ReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	company := f.id.registerAndLogin(t, "entlrp")
 	f.openAccount(t, company)
@@ -181,6 +188,7 @@ func TestE2E_Entitlement_ReplayWritesOnce(t *testing.T) {
 
 // TestE2E_Entitlement_ListPagesEverySort pages the staff list under each offered sort, across the end-date null segment.
 func TestE2E_Entitlement_ListPagesEverySort(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := entitlementManager(t, f)
 	reason := map[string]string{"X-Tenant-Scope-Reason": "support ticket 7303"}
@@ -257,6 +265,7 @@ func (f platformE2E) openAccount(t *testing.T, c registeredTenant) {
 // A registered company with no lead account (its registration event was lost) is not stuck: staff setting its entitlement
 // creates the account, named from the company, and the company can then buy.
 func TestE2E_Entitlement_SetCreatesTheMissingAccount(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	company := f.id.registerAndLogin(t, "noacct")
 	op := entitlementManager(t, f)
@@ -287,6 +296,7 @@ func (f platformE2E) inCrmBuyer(t *testing.T, slug string) registeredTenant {
 // TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead (Task 13p): a bought lead the company did not hold becomes one CRM lead,
 // and the purchase names it, not as an existing one.
 func TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -309,6 +319,7 @@ func TestE2E_Marketplace_BuyingLinksThePurchaseToItsCrmLead(t *testing.T) {
 // TestE2E_Marketplace_BuyingAHeldNumberAttaches (Task 13p, review I3): a company that holds the number buys it like any other: no
 // flag, no confirmation. The CRM attaches the purchase to its own lead (still one lead, still its owner) and the purchase says so.
 func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -353,6 +364,7 @@ func TestE2E_Marketplace_BuyingAHeldNumberAttaches(t *testing.T) {
 // the number and one whose CRM does not get the same fields from browse, the lead's page and the purchase, and the same answer to
 // buying; hide_in_crm filters nothing.
 func TestE2E_Marketplace_BrowseAndCheckoutDoNotTellWhatTheCrmHolds(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -443,6 +455,7 @@ func (f platformE2E) assigningBuyer(t *testing.T, slug string) (b registeredTena
 // assigned to them, by the buyer, and the colleague is told. A leaver, or a member of another company, is refused before any charge:
 // the wallet and the purchases show nothing.
 func TestE2E_Marketplace_BuyAndAssign(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -499,6 +512,7 @@ func TestE2E_Marketplace_BuyAndAssign(t *testing.T) {
 
 // The same X-Command-Id replays the stored answer of a purchase that names a colleague: one purchase, one use of the allowance, one lead.
 func TestE2E_Marketplace_BuyAndAssignReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -533,6 +547,7 @@ func (f platformE2E) checkout(t *testing.T, b registeredTenant, body platformpor
 // A cart buys each lead on its own: the first two are requested and settle, the unknown one is a line of its own, and a replay of
 // the command writes once.
 func TestE2E_Marketplace_CheckoutReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	startLeadPurchaseStack(t, f.Pool)
 	op := f.mintPlatformOperatorToken(t)
@@ -568,6 +583,7 @@ func TestE2E_Marketplace_CheckoutReplayWritesOnce(t *testing.T) {
 
 // A cart that is none, too long or repeats a lead is refused before anything is bought.
 func TestE2E_Marketplace_CheckoutRefusesABadCart(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	b := f.buyerWithAllowance(t, "badcart", 5)
 	repeat := platformports.CheckoutBody{LeadIDs: []string{unknownTenantID, unknownTenantID}}
@@ -581,6 +597,7 @@ func TestE2E_Marketplace_CheckoutRefusesABadCart(t *testing.T) {
 
 // A checkout spends the buyer's own allowance, so an operator's X-Tenant-Id is refused.
 func TestE2E_Marketplace_CheckoutRefusesOperatorScope(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	b := f.id.registerAndLogin(t, "mkcartscope")
 	op := f.id.mintPlatformTokenWith(t, []string{permission.IdentityPermissions.Marketplace.Leads.Browse, permission.IdentityPermissions.Marketplace.Leads.Purchase}, true)
@@ -593,6 +610,7 @@ func TestE2E_Marketplace_CheckoutRefusesOperatorScope(t *testing.T) {
 
 // An impersonation session never buys, a cart included.
 func TestE2E_Marketplace_CheckoutRefusedWhileImpersonating(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	target := f.registerAndLogin(t, "mkcartimp")
 	_, sess := f.openImpersonation(t, target.TenantID)

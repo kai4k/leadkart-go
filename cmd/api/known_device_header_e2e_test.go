@@ -20,6 +20,7 @@ import (
 // browser answers 401 mfa_challenge_expired without that browser's X-Device-Token, and opens the session
 // with it, renewing the same browser's token.
 func TestE2E_KnownBrowser_TheSecondStepReadsTheHeader(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	staff := f.registerStaff(t, false)
 	identitytest.SettlePassword(t, f.Pool, staff.email)
@@ -71,6 +72,7 @@ func TestE2E_KnownBrowser_TheSecondStepReadsTheHeader(t *testing.T) {
 // The company choice over HTTP: with the browser's X-Device-Token the session renews that browser's token
 // (the same device id); without it, a new browser's.
 func TestE2E_KnownBrowser_TheCompanyChoiceReadsTheHeader(t *testing.T) {
+	t.Parallel()
 	f, w := newE2EChainFixture(t, nil)
 	two := f.activeInTwo(t)
 	identitytest.ClearMustChangePassword(t, f.Pool, two.person.email)

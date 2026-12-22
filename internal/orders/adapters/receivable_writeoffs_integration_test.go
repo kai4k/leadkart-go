@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — shared pgtest container; a handful of short tenant-scoped txs.
+// arch-test:no-timeout-needed — per-test clone database; a handful of short tenant-scoped txs.
 // arch-test:sql-contract — the receivables projection's write-off half, on real Postgres under RLS.
 
 package adapters_test
@@ -33,6 +33,7 @@ import (
 // own column, the same figure through the order (the write-off check), the invoice (the order read)
 // and the receivables list row; another company reads nothing.
 func TestReceivables_AWriteOffSettlesTheBalance(t *testing.T) {
+	t.Parallel()
 	pool := ordersPool(t)
 	tx := pg.NewTransactor(pool)
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())

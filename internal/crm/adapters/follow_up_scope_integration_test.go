@@ -57,6 +57,7 @@ func ownerIDs(t *testing.T, prefix string, n int) []string {
 //
 // Both sides of every boundary.
 func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
+	t.Parallel()
 	tenantID := seedScopedReminders(t, "fp")
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
@@ -107,6 +108,7 @@ func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 // Follow-ups review I1: ONE request never reads more than the scan budget and one look-ahead step, however many walks it makes. 20 named owners at a page of
 // 200 with a type nothing has (every walk spends its whole share) read 20 x 202 = 4,040 index entries when each walk was its own share of at least a page.
 func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T) {
+	t.Parallel()
 	tenantID := seedScopedReminders(t, "fb")
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
@@ -150,6 +152,7 @@ func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T)
 // one request take (the rows the walk statements return, one per index entry read, counted by the tracer: exact, and no other backend's reads in it) are at most
 // owners x (page + 1), past the budget by design (an exact page is not cut short), and the page is full.
 func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testing.T) {
+	t.Parallel()
 	tenantID := seedScopedReminders(t, "fe")
 	counter := pgtest.NewQueryCounter()
 	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))

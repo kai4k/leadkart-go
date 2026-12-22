@@ -31,6 +31,7 @@ import (
 )
 
 func TestE2E_Dispatch_AManualNoteCarriesItsOrdersCustomerLead(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "notelead")
 	tok := owner.AccessToken

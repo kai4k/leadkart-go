@@ -41,6 +41,7 @@ type creditHoldWire struct {
 // answers 409 credit_hold with the reason, the exposure net of the credit to apply (-5,000: nothing is owed or unbilled),
 // the limit and the credit to apply.
 func TestE2E_Orders_CreditHoldAnswersTheCreditToApplyOnTheWire(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	tx := pg.NewTransactor(f.Pool)
 	settings := companysettingsadapters.NewSettingsRepository(f.Pool, tx)

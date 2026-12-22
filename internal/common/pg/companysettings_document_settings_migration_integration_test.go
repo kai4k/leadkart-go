@@ -14,6 +14,7 @@ import (
 )
 
 func TestCompanySettingsDocumentSettingsMigration(t *testing.T) {
+	t.Parallel()
 	setup, db := documentsDB(t)
 	ctx, cancel := context.WithTimeout(setup, time.Minute)
 	defer cancel()

@@ -70,6 +70,7 @@ func decodeChunk(t *testing.T, r httpResp) []bulkimport.RowResult {
 // A dry run writes nothing; a commit creates the contacts unverified under one upload; the approval verifies the upload's open
 // contacts as a batch, one by one, and each lead is published by the step a call-verified contact's is.
 func TestE2E_Supply_UploadThenApprovePublishesBatch(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	f.startPublishStep(t)
@@ -147,6 +148,7 @@ func TestE2E_Supply_UploadThenApprovePublishesBatch(t *testing.T) {
 
 // A commit without X-Command-Id is refused before anything is read, and writes nothing.
 func TestE2E_Supply_UploadCommitNeedsCommandID(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	importID := uuid.New()
@@ -170,6 +172,7 @@ func TestE2E_Supply_UploadCommitNeedsCommandID(t *testing.T) {
 // The same X-Command-Id answers the first answer and writes nothing again: a commit creates its contacts once, and an approval
 // sends one event.
 func TestE2E_Supply_ApprovalReplayWritesOnce(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	importID := uuid.New()
@@ -198,6 +201,7 @@ func TestE2E_Supply_ApprovalReplayWritesOnce(t *testing.T) {
 // Only platform staff holding the supply permission reach the upload routes: a company, even with the permission in its token, a
 // platform token without it, and an operator inside a company's scope are refused.
 func TestE2E_Supply_OnlyPlatformStaffReachTheUploads(t *testing.T) {
+	t.Parallel()
 	f := newPlatformE2E(t)
 	op := f.mintPlatformOperatorToken(t)
 	company := f.id.registerAndLogin(t, "uploadco")

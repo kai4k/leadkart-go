@@ -71,6 +71,7 @@ func (f e2eFixture) scopedUsers(t *testing.T, access, tenantID string) httpResp 
 }
 
 func TestE2E_Impersonation_NeedsAFreshStepUp(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaRequired)
 	// An operator holding the impersonation and scope permissions, with a confirmed factor.
 	opID, opTok := scopeOperator(t, f)
@@ -94,6 +95,7 @@ func TestE2E_Impersonation_NeedsAFreshStepUp(t *testing.T) {
 }
 
 func TestE2E_Impersonation_OptionalUnenrolledPasses(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaOptional)
 	_, access := scopeOperator(t, f)
 	if _, ok := tokenClaims(t, access)["amr"]; ok {
@@ -108,6 +110,7 @@ func TestE2E_Impersonation_OptionalUnenrolledPasses(t *testing.T) {
 // session signed in before the factor; amr without otp) is not stepped up: the scope gate reads the
 // factor from the session guard, not only the token's amr, and asks for the step-up.
 func TestE2E_ScopeGate_OptionalHolderWhoseTokenLacksTheFactorMustStepUp(t *testing.T) {
+	t.Parallel()
 	f, w := mfaFixture(t, config.StaffMfaOptional)
 	opID, access := scopeOperator(t, f)
 	if _, ok := tokenClaims(t, access)["amr"]; ok {
@@ -125,6 +128,7 @@ func TestE2E_ScopeGate_OptionalHolderWhoseTokenLacksTheFactorMustStepUp(t *testi
 }
 
 func TestE2E_Impersonation_RequiredUnenrolledRefused(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	p := permission.IdentityPermissions
 	// A token of an operator with no factor: login forces enrolment first, so this is the backstop.
@@ -137,6 +141,7 @@ func TestE2E_Impersonation_RequiredUnenrolledRefused(t *testing.T) {
 }
 
 func TestE2E_StepUp_WrongCodeIs403AndCountsOnce(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	_, session, _ := f.enrolledStaff(t)
 	for _, want := range []int{9, 8} {
@@ -154,6 +159,7 @@ func TestE2E_StepUp_WrongCodeIs403AndCountsOnce(t *testing.T) {
 }
 
 func TestE2E_StepUp_WrongCodeCountsTowardLockout(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, session, _ := f.enrolledStaff(t)
 	var last httpResp
@@ -172,6 +178,7 @@ func TestE2E_StepUp_WrongCodeCountsTowardLockout(t *testing.T) {
 // one count: only the five guesses left are checked, the codes lock once and the person is told once. The lock
 // refuses a right code too, and LeadKart staff resetting the factor takes the count and the lock away.
 func TestE2E_MfaCodes_ParallelWrongCodesSetOneLockAndOneNotice(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, session, secret := f.enrolledStaff(t)
 	challenges := [2]string{}
@@ -258,6 +265,7 @@ func outboxOf[E identityevents.Event](t *testing.T, f e2eFixture) []E {
 // Round 5, F1b and F5: five wrong codes, then a right one: the person is told of the five, once, and the count
 // is over. A challenge issued before that right code counts nothing afterwards.
 func TestE2E_MfaCodes_ARightCodeTellsOfFiveWrongOnes(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, _, secret := f.enrolledStaff(t)
 	earlier := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaRequired)
@@ -282,6 +290,7 @@ func TestE2E_MfaCodes_ARightCodeTellsOfFiveWrongOnes(t *testing.T) {
 }
 
 func TestE2E_Refresh_CarriesStepUp(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	_, session, secret := f.enrolledStaff(t)
 	stepped := f.stepUp(t, session.AccessToken, secret)
@@ -299,6 +308,7 @@ func TestE2E_Refresh_CarriesStepUp(t *testing.T) {
 }
 
 func TestE2E_MeMfaEnrolmentConfirmation_AnswersCodesAndNoToken(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	_, session, held := f.enrolledStaff(t)
 	access := f.stepUp(t, session.AccessToken, held)
@@ -334,6 +344,7 @@ func TestE2E_MeMfaEnrolmentConfirmation_AnswersCodesAndNoToken(t *testing.T) {
 // the authenticator, and from then on only the new authenticator and the new codes sign in: the old
 // authenticator and the old set (revoked with the factor they belonged to) are refused.
 func TestE2E_MeMfa_StepUpWithARecoveryCodeThenReplaceTheAuthenticator(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff := f.registerStaff(t, false)
 	token := f.mfaChallenge(t, staff.email, staff.password, ports.ErrCodeMfaEnrolmentRequired)
@@ -377,6 +388,7 @@ func TestE2E_MeMfa_StepUpWithARecoveryCodeThenReplaceTheAuthenticator(t *testing
 // Review sec2 I-2: self enrolment is offered only to staff replacing a factor they hold; nothing in
 // optional mode enrols an unenrolled person, and a company member is never offered it.
 func TestE2E_MeMfaEnrolment_NotOfferedWithoutAHeldFactor(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaOptional)
 	staff := f.registerStaff(t, false)
 	r := f.loginRaw(t, staff.email, staff.password)
@@ -392,6 +404,7 @@ func TestE2E_MeMfaEnrolment_NotOfferedWithoutAHeldFactor(t *testing.T) {
 }
 
 func TestE2E_RecoveryCodes_RegenerateRevokesTheOldSet(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, session, secret := f.enrolledStaff(t)
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/auth/me/mfa/recovery-codes", session.AccessToken, nil); r.status != http.StatusForbidden || errCodeOf(r) != ports.ErrCodeStepUpRequired {
@@ -413,6 +426,7 @@ func TestE2E_RecoveryCodes_RegenerateRevokesTheOldSet(t *testing.T) {
 }
 
 func TestE2E_Capabilities_ReportMfa(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	_, session, secret := f.enrolledStaff(t)
 	read := func(access string) ports.CapabilitiesMfaDto {
@@ -453,6 +467,7 @@ func resetOperator(t *testing.T, f e2eFixture) (string, string) {
 }
 
 func TestE2E_MfaReset_EndsSessionsAndForcesEnrolment(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, session, _ := f.enrolledStaff(t)
 	_, op := resetOperator(t, f)
@@ -480,6 +495,7 @@ func TestE2E_MfaReset_EndsSessionsAndForcesEnrolment(t *testing.T) {
 }
 
 func TestE2E_MfaReset_RefusesOneself(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	id, op := resetOperator(t, f)
 	r := f.authedJSON(t, http.MethodPost, "/api/v1/platform/persons/"+id+"/mfa-resets", op,
@@ -490,6 +506,7 @@ func TestE2E_MfaReset_RefusesOneself(t *testing.T) {
 }
 
 func TestE2E_MfaReset_ReplaysThroughCommandID(t *testing.T) {
+	t.Parallel()
 	f, _ := mfaFixture(t, config.StaffMfaRequired)
 	staff, _, _ := f.enrolledStaff(t)
 	_, op := resetOperator(t, f)

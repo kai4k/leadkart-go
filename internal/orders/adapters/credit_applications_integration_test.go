@@ -64,6 +64,7 @@ func (b moneyBooks) addApplications(lead string, batch *creditapplication.Batch)
 // refused outside a transaction and without the customer's money lock; a second reversal of one application is
 // ErrAlreadyReversed. GetByID answers the reversal's id; the source's live applications are the unreversed ones.
 func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -119,6 +120,7 @@ func TestCreditApplicationRepo_RefreshesSourceAndTargets(t *testing.T) {
 // A source undone whole (a receipt cancelled) writes its reversals as one batch: every live application reversed in
 // one insert, the documents they name recomputed once.
 func TestCreditApplicationRepo_ReversalsOfOneSourceInOneBatch(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -148,6 +150,7 @@ func TestCreditApplicationRepo_ReversalsOfOneSourceInOneBatch(t *testing.T) {
 // receivable has 1,000 applied out and owes 1,000 more (billed - received - credited - written off + charges + applied
 // out); the opening has 1,000 applied in and owes 1,000 less. The reversal puts both back.
 func TestCreditApplicationRepo_InvoiceSourceMovesItsAppliedOut(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -174,6 +177,7 @@ func TestCreditApplicationRepo_InvoiceSourceMovesItsAppliedOut(t *testing.T) {
 // A receipt's money is no receivable: applications from a receipt recompute their targets only, an invoice (by its
 // order) and an opening, one statement each.
 func TestCreditApplicationRepo_ReceiptSourceRefreshesOnlyTargets(t *testing.T) {
+	t.Parallel()
 	b, counter := tracedMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -199,6 +203,7 @@ func TestCreditApplicationRepo_ReceiptSourceRefreshesOnlyTargets(t *testing.T) {
 // One write of three applications is one orders.credit_applied.v1, its items in the order the write named them; its
 // reversal one orders.credit_application_reversed.v1.
 func TestCreditApplicationRepo_OneOutboxRowPerBatch(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	_, inv := b.invoicedAndOpen(lead)
@@ -240,6 +245,7 @@ func TestCreditApplicationRepo_OneOutboxRowPerBatch(t *testing.T) {
 // of its order's customer (receivable_opening, never "not found"). An unknown or malformed ref is absent, and so is an
 // invoice's id named as an opening.
 func TestBalances_DatesAndOnAccount(t *testing.T) {
+	t.Parallel()
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	o, inv := b.invoicedAt(lead, time.Date(2026, 12, 14, 20, 0, 0, 0, time.UTC))
@@ -306,6 +312,7 @@ func requireOnlyThroughIndexes(t *testing.T, plan, what, table string, want map[
 //     applications walk idx_orders_credit_apps_source backward (oldest first, no sort); a receipt's refunds
 //     idx_orders_advance_refunds_receipt backward, an order's idx_orders_advance_refunds_order.
 func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	const seed = "crg"
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))

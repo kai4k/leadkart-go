@@ -110,6 +110,7 @@ func (f e2eFixture) archived(t *testing.T, tenantID, slug, sourceID string, vers
 const pageObjectMark = "/Type /Page"
 
 func TestE2E_PurchaseDocuments(t *testing.T) {
+	t.Parallel()
 	r := purchaseRigOn(t, newSourcesFixture(t))
 	f, tok := r.f, r.tok
 
@@ -154,6 +155,7 @@ func TestE2E_PurchaseDocuments(t *testing.T) {
 }
 
 func TestE2E_DepositSlipDocument(t *testing.T) {
+	t.Parallel()
 	f := newSourcesFixture(t)
 	owner := f.registerAndLogin(t, "slip-print")
 	lead := f.seedLeadAssignedTo(t, owner.TenantID, uuid.NewString())
@@ -196,6 +198,7 @@ func TestE2E_DepositSlipDocument(t *testing.T) {
 // A debit note prints once its goods have left: the return is saved, Inventory confirms it, and the
 // note goes out with its own number.
 func TestE2E_DebitNoteDocument(t *testing.T) {
+	t.Parallel()
 	r := purchaseRigOn(t, newSourcesFixture(t))
 	f, tok := r.f, r.tok
 	grn, _ := r.creditBills(t)
@@ -225,6 +228,7 @@ func TestE2E_DebitNoteDocument(t *testing.T) {
 
 // A statement or report is printed with the company's letterhead and not kept.
 func TestE2E_RenderUnarchivedIsComposed(t *testing.T) {
+	t.Parallel()
 	f := newSourcesFixture(t)
 	owner := f.registerAndLogin(t, "unarchived-co")
 	documents, err := wireDocuments(config.DocumentsConfig{GotenbergURL: echoRenderer(t).URL, RenderTimeout: 5 * time.Second},

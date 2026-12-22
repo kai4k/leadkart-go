@@ -58,6 +58,7 @@ func (f e2eFixture) activeOwners(t *testing.T, observer, ownerRole string) int {
 // other at the same moment (deactivate, then revoke the Company Owner role),
 // many times. Exactly one removal wins and the tenant always keeps an owner.
 func TestSafety_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	first := f.registerAndLogin(t, "race")
 	second := f.addSecondOwner(t, first, "owner-b")
@@ -145,6 +146,7 @@ func TestSafety_AuthorityLock_OwnersRemovingEachOtherLeaveOne(t *testing.T) {
 // last_owner_protected, nothing changed) when the person is a tenant's only
 // active owner, and work once another active owner exists.
 func TestSafety_PersonLevel_LastOwnerCannotBeSuspended(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	op := f.mintPlatformTokenWith(t, nil, false)
 	v := f.registerAndLogin(t, "plast")

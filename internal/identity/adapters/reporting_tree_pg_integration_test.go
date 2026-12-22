@@ -1,6 +1,6 @@
 //go:build integration
 
-// arch-test:no-timeout-needed — every test in this file uses the shared pgtest container (per
+// arch-test:no-timeout-needed — every test in this file uses the per-test clone database (per
 // package); pgxpool internal conn timeouts and the package-level `task ci:test:int -timeout=15m`
 // bound execution, and every statement carries t.Context().
 //
@@ -180,6 +180,7 @@ func byID(nodes []hierarchy.Node) map[string]hierarchy.Node {
 
 // H-1 to H-5, H-12: one world, many reads.
 func TestReportingTreePG_SubtreeAndEffectiveManager(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	// owner -> a -> b -> c -> d ; r is a root with nobody under it
@@ -281,6 +282,7 @@ func TestReportingTreePG_SubtreeAndEffectiveManager(t *testing.T) {
 // x is in Ancestors(r) exactly when r is in Subtree(x) and x is not r. Ancestors come nearest first
 // with Depth the number of hops, the member never among them.
 func TestReportingTreePG_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	// owner -> a -> b -> c ; b -> d ; owner -> e ; r (a root of its own)
@@ -329,6 +331,7 @@ func TestReportingTreePG_AncestorsAreExactlyTheInverseOfSubtree(t *testing.T) {
 // The upward walk over a cycle written around the trigger never answers the member themself and
 // reports the truncation (H9), as the downward walk does.
 func TestReportingTreePG_AncestorsOverACycleExcludeTheMemberAndReport(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
@@ -360,6 +363,7 @@ func TestReportingTreePG_AncestorsOverACycleExcludeTheMemberAndReport(t *testing
 // Beside a long tail of 5,000 one-member companies (lane CR): there a generic plan that joined each
 // manager on the company read it out of a Materialize of the company's members (idx_memberships_tenant).
 func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
@@ -401,6 +405,7 @@ func TestReportingTreePG_AncestorsPlanReadsThePrimaryKey(t *testing.T) {
 // unique-key probes on the member id (the walk up, each manager's status, the cap check), never the
 // company's members as a set, and read no table by a sequential scan.
 func TestReportingTreePG_EffectiveManagerPlanReadsThePrimaryKey(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	root := w.seedBigTree(t, 5000)
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
@@ -444,6 +449,7 @@ func TestReportingTreePG_EffectiveManagerPlanReadsThePrimaryKey(t *testing.T) {
 // H-6, H-7, H-8: the guards. The trigger is the second line of defence; the read must still
 // terminate when it is bypassed.
 func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
@@ -521,6 +527,7 @@ func TestReportingTreePG_GuardsAgainstCyclesAndDepth(t *testing.T) {
 // Review G4 scope M-15: the upward walk over a cycle written by raw SQL never answers the member
 // themself, and reports the truncation like the downward walk does (H9).
 func TestReportingTreePG_EffectiveManagerOverACycleExcludesTheMemberAndReports(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	x, y, z := w.member(t, "x"), w.member(t, "y"), w.member(t, "z")
@@ -555,6 +562,7 @@ func TestReportingTreePG_EffectiveManagerOverACycleExcludesTheMemberAndReports(t
 
 // Review G4 final M-5: the upward walk over a chain deeper than the cap reports a CAP, not a cycle.
 func TestReportingTreePG_EffectiveManagerOverATooDeepChainReportsTheCap(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	ids := w.seedChain(t, tid, hierarchy.MaxReportingDepth+6, w.owner.MembershipID)
@@ -574,6 +582,7 @@ func TestReportingTreePG_EffectiveManagerOverATooDeepChainReportsTheCap(t *testi
 // command (seed, import, repair SQL) cannot each pass the check against the committed tree and
 // then close a cycle together: the second waits for the first, then sees it and refuses.
 func TestReportingTreePG_TriggerSerialisesConcurrentWritesThatBypassTheCommand(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	a, b := w.member(t, "a"), w.member(t, "b")
 	w.reportsTo(t, a, w.owner.MembershipID)
@@ -627,6 +636,7 @@ func TestReportingTreePG_TriggerSerialisesConcurrentWritesThatBypassTheCommand(t
 // height of the subtree under a member, cycle-safe and capped, and a member's direct reports of
 // any status.
 func TestMembershipRepository_SubtreeHeightAndDirectReports(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := tenancy.ID(w.owner.TenantID)
 	repo := adapters.NewMembershipRepository(w.pool, pg.NewTransactor(w.pool))
@@ -734,6 +744,7 @@ FROM unnest($1::uuid[], $2::uuid[]) AS s(id, mgr) WHERE m.id = s.id`, ids, manag
 // on production hardware; a CI container is slower, so the test asserts correctness and a loose
 // ceiling, and the benchmark records the number.
 func TestReportingTreePG_WholeTreeOfFiveThousandMembers(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	// before the seed: the entry half takes the tables' storage, so the tree is written into a compact table
 	root := w.seedBigTree(t, 5000)
@@ -781,6 +792,7 @@ func (w treeWorld) setStatus(t *testing.T, member, status string) {
 }
 
 func TestReportingTreePG_IsCurrentMember(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := tenancy.ID(w.owner.TenantID)
 	active, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
@@ -809,6 +821,7 @@ func TestReportingTreePG_IsCurrentMember(t *testing.T) {
 }
 
 func TestReportingTreePG_LeftMemberIDs(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := tenancy.ID(w.owner.TenantID)
 	_, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
@@ -824,6 +837,7 @@ func TestReportingTreePG_LeftMemberIDs(t *testing.T) {
 }
 
 func TestReportingTreePG_SubtreeMarksLeft(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := w.owner.TenantID
 	active, inactive, left := w.member(t, "act"), w.member(t, "ina"), w.member(t, "lef")
@@ -851,6 +865,7 @@ func TestReportingTreePG_SubtreeMarksLeft(t *testing.T) {
 
 // Pins the existing rule: an inactive manager is passed over for the next active one above.
 func TestReportingTreePG_EffectiveManagerSkipsInactive(t *testing.T) {
+	t.Parallel()
 	w := newTreeWorld(t)
 	tid := tenancy.ID(w.owner.TenantID)
 	a, b, c := w.member(t, "a"), w.member(t, "b"), w.member(t, "c")

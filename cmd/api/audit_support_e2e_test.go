@@ -23,6 +23,7 @@ import (
 // company owner reads the tenant audit feed and sees THAT support acted, never the
 // operator person id.
 func TestE2E_Audit_TheTenantFeedNeverShowsAnOperatorPersonId(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureWithCascade(t, time.Now)
 	owner := f.registerAndLogin(t, "auditsupport")
 	member := f.createMember(t, owner, "auditsupport-m")

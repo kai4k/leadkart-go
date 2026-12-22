@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — each test bounds its own run with context.WithTimeout; the
 //   package-level `task ci:test:int -timeout=15m` bounds the rest.
 //
-// arch-test:parallel-safe — each test has its own pool on the shared pgtest container, fresh
-//   companies and fresh addresses; no cross-test rows are read.
 //
 // arch-test:no-synctest — real Postgres transactions; the pool limit is the proof, which a
 //   virtual clock cannot model.

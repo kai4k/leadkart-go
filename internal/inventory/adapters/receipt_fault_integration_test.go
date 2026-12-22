@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): a goods receipt that faults after its first line was
 // written commits nothing (batches, movements, the ledger row, the reply), against real Postgres under RLS.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant and the tables are RLS-scoped, so tests
-// are isolated by tenant.
 
 package adapters_test
 

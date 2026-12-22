@@ -3,7 +3,7 @@
 // arch-test:no-timeout-needed — these tests do a single repository write
 // then a synchronous read of common.outbox via messagingtest.DrainOutbox
 // (no async subscriber goroutine to deadlock); execution is bounded by the
-// shared pgtest container + the package-level `go test -timeout`. A per-test
+// per-test clone database + the package-level `go test -timeout`. A per-test
 // context.WithTimeout would be belt-and-suspenders.
 
 // outbox_forwarder_test.go — producer→outbox contract for identity.
@@ -34,6 +34,7 @@ import (
 // registering a tenant writes exactly one enveloped row to common.outbox
 // with the correct event_type, tenant_id, destination topic, and V1 payload.
 func TestOutbox_TenantRegistered_EnqueuesEnvelopedEvent(t *testing.T) {
+	t.Parallel()
 	fix := newOutboxFixture(t)
 
 	tenants := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
@@ -80,6 +81,7 @@ func TestOutbox_TenantRegistered_EnqueuesEnvelopedEvent(t *testing.T) {
 // per registration. Drain idempotency is the forwarder's DeleteOnAck concern
 // (ADR 0064).
 func TestOutbox_TenantRegistered_EnqueuesExactlyOnce(t *testing.T) {
+	t.Parallel()
 	fix := newOutboxFixture(t)
 
 	tenants := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))

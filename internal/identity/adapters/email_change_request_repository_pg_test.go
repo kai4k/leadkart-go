@@ -84,6 +84,7 @@ func ecrIDs(p pagination.Page[*emailchange.Request]) []emailchange.ID {
 }
 
 func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	tn, other := seedTenant(t, w.tenants), seedTenant(t, w.tenants)
 	p, requester := w.member(t, tn.ID(), "ecr-rt@example.test")
@@ -145,6 +146,7 @@ func TestEmailChangeRequestRepository_RoundTripOnePendingPerPersonAndIsolation(t
 // Re-review 2 RR2-M5: a request moved to staff is stored as staff's: it leaves the company's queue
 // and joins the staff queue (?approver=platform).
 func TestEmailChangeRequestRepository_RouteToStaffIsStored(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	tn := seedTenant(t, w.tenants)
 	p, requester := w.member(t, tn.ID(), "ecr-route-"+ids.NewV7().String()+"@example.test")
@@ -171,6 +173,7 @@ func TestEmailChangeRequestRepository_RouteToStaffIsStored(t *testing.T) {
 // without its reason and a reason on anything else, and the application role may not
 // delete a request (ADR 0071).
 func TestEmailChangeRequestTable_ChecksTheDecisionAndKeepsEveryRow(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	pool := repoFixture(t)
 	tn := seedTenant(t, w.tenants)
@@ -210,6 +213,7 @@ func TestEmailChangeRequestTable_ChecksTheDecisionAndKeepsEveryRow(t *testing.T)
 }
 
 func TestEmailChangeRequestRepository_QueuesOldestFirstHistoryNewestFirstKeyset(t *testing.T) {
+	t.Parallel()
 	w := newECRWorld(t)
 	tn, other := seedTenant(t, w.tenants), seedTenant(t, w.tenants)
 

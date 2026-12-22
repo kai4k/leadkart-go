@@ -41,6 +41,7 @@ func getPrefs(t *testing.T, f e2eFixture, tok string) ports.PreferencesDto {
 }
 
 func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "prefs")
 	tok := owner.AccessToken
@@ -86,6 +87,7 @@ func TestE2E_Preferences_DefaultsThenSaveThenReplace(t *testing.T) {
 }
 
 func TestE2E_Preferences_PerPersonNotPerTenant(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	a := f.registerAndLogin(t, "prefa")
 	b := f.registerAndLogin(t, "prefb")
@@ -111,6 +113,7 @@ func TestE2E_Preferences_PerPersonNotPerTenant(t *testing.T) {
 }
 
 func TestE2E_Preferences_RefusalsNameTheirFields(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	owner := f.registerAndLogin(t, "prefbad")
 	tok := owner.AccessToken
@@ -155,6 +158,7 @@ func TestE2E_Preferences_RefusalsNameTheirFields(t *testing.T) {
 }
 
 func TestE2E_Preferences_RequireSignIn(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixture(t)
 	if r := f.authedJSON(t, http.MethodGet, prefsPath, "", nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("anon GET: %d, want 401", r.status)

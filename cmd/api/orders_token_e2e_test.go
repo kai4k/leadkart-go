@@ -101,6 +101,7 @@ func (o tokenOrder) recordReceipt(t *testing.T, amount int64, orderID string) or
 // token, is confirmed, packed and auto-invoiced, and the invoice's money step finds nothing held. The acceptance replayed
 // after the invoice still applies the token, once: a second replay run finds the dead letter replayed already.
 func TestE2E_OrdersTokenAcceptedAfterTheInvoiceAppliesOnce(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	hold := orderssubscribers.HandlerHoldEarmark
 	g := newGates(hold) // closed
@@ -151,6 +152,7 @@ func TestE2E_OrdersTokenAcceptedAfterTheInvoiceAppliesOnce(t *testing.T) {
 }
 
 func TestE2E_OrdersTokenReceiptAppliedOnInvoice(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startOrderEventStack(t, f.Pool)
 	o := newTokenOrder(t, f, "token-receipt")
@@ -205,6 +207,7 @@ type receivableSettlementWire struct {
 // both, and its customer's credit not applied yet (an advance recorded on account after the invoice), which the web's
 // "credit not applied" note on the due lists reads.
 func TestE2E_Receivables_AnInvoiceAnswersItsAppliedCreditAndTheCreditToApply(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	startOrderEventStack(t, f.Pool)
 	o := newTokenOrder(t, f, "receivable-settlement")
@@ -277,6 +280,7 @@ type customerAccountWire struct {
 // no bills and no unbilled order (the order waits for its token) holding an advance of 5,000 on account reads a credit
 // to apply of 5,000 and an exposure of −5,000.
 func TestE2E_CustomerAccount_AnswersTheCreditToApplyAndTheNetExposure(t *testing.T) {
+	t.Parallel()
 	f := newE2EFixtureAt(t, time.Now)
 	o := newTokenOrder(t, f, "account-credit")
 	const advance = 5_000

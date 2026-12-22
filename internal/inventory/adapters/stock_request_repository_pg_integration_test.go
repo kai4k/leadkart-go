@@ -3,11 +3,9 @@
 // SQL-CONTRACT COVERAGE for this file (ADR 0062): the insert and the read of inventory.stock_requests,
 // the decision ledger of the saga requests, against real Postgres under RLS.
 //
-// arch-test:no-timeout-needed — shared pgtest container + pgxpool conn
+// arch-test:no-timeout-needed — per-test clone database + pgxpool conn
 //   timeouts + package-level `task ci:test:int -timeout=15m` bound execution.
 //
-// arch-test:parallel-safe — every test mints a FRESH tenant and the table is RLS-scoped, so tests
-// are isolated by tenant.
 
 package adapters_test
 

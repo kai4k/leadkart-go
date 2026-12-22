@@ -141,6 +141,7 @@ func leadWalkRow(t *testing.T, name string, g leadWalkGate, tenantID uuid.UUID, 
 // keyset in the index condition, every filter the index does not serve a residual of the row the seek returns, at most scan_budget + 1 entries read and a
 // walk that judges nothing reads its page and no more. This is the gate the sort statements' plan rows were, converted to walks (LF-SB-3).
 func TestLeadWalks_ReadTheirIndex(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner := crmSeedOwner(t, "ls")
 	// 6 companies x 10,000 leads, each member holding about 1,000 of them, each of the 6 stages and 8 cities about 1 in 6 and 1 in 8 of every company (stage and

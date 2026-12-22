@@ -34,6 +34,7 @@ import (
 // LB-7 and LB-10 on a real database: one read names a page of leads, a name search finds leads by a
 // starts-with, case-insensitive match (wildcard characters are literal), and neither crosses a company.
 func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -96,6 +97,7 @@ func TestLeadDirectory_ContactsAndSearch(t *testing.T) {
 // the statement), the stored key ignores the spaces around a name, and a typed name that ends in the
 // last character before the surrogates (U+D7FF) does not widen into a range of unrelated names.
 func TestLeadDirectory_SearchKeyAndBoundsAgree(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	dir := adapters.NewLeadDirectory(pool, pg.NewTransactor(pool))
@@ -140,6 +142,7 @@ var leadByIDKeys = []string{"crm_leads_pkey", "uq_crm_leads_id_tenant"}
 // company. A trigram index could not serve this behind row-level security (lower() and LIKE are not
 // leakproof: measured on this schema, the plan fell back to a bitmap scan of the whole company).
 func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
@@ -294,6 +297,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 
 // A phone is found by its whole number or its first digits, however it is typed; a lead of another company or outside the scope never.
 func TestLeadDirectory_PhoneSearch(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
@@ -350,6 +354,7 @@ func TestLeadDirectory_PhoneSearch(t *testing.T) {
 // A scoped search finds only the scope's leads (its members' and, when the scope names it, the pool), by name and by
 // phone, and its cap counts only those: a company full of the same name never makes a rep's search too broad.
 func TestLeadDirectory_ScopedSearchCountsOnlyTheScope(t *testing.T) {
+	t.Parallel()
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	tx := pg.NewTransactor(pool)
