@@ -19,6 +19,7 @@ package main
 
 import (
 	"context"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,6 +34,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -281,11 +283,7 @@ func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
 	rep := f.createMember(t, owner, "perfrep")
 	f.assignRole(t, owner.AccessToken, rep.membershipID, f.roleIDByName(t, owner.AccessToken, role.SystemRoles.Tenant.SalesExecutive))
 	f.grantOverrides(t, owner.AccessToken, rep.membershipID, []string{permission.IdentityPermissions.Dispatch.ConsignmentNotes.Read}, nil)
-	require.NoError(t, pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $2::uuid, assigned_at = now()
-			WHERE tenant_id = $1::uuid AND id IN (SELECT id FROM crm.crm_leads WHERE tenant_id = $1::uuid ORDER BY id LIMIT 80)`, owner.TenantID, rep.membershipID)
-		return err
-	}))
+	require.Equal(t, 80, crmtest.AssignUnassigned(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), rep.membershipID, 80))
 	// A team lead (review FG-M2): their team's orders and notes are read inside the leads of two
 	// reports, 380 of the 2,000 customers (the rep above holds 80, the second 300).
 	tl := f.createMember(t, owner, "perftl")
@@ -299,11 +297,7 @@ func TestE2E_HomeSummary_P95OnARealisticCompany(t *testing.T) {
 			t.Fatalf("report -> team lead: %d %s", r.status, r.body)
 		}
 	}
-	require.NoError(t, pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $2::uuid, assigned_at = now()
-			WHERE tenant_id = $1::uuid AND id IN (SELECT id FROM crm.crm_leads WHERE tenant_id = $1::uuid AND assignee_membership_id IS NULL ORDER BY id LIMIT 300)`, owner.TenantID, rep2.membershipID)
-		return err
-	}))
+	require.Equal(t, 300, crmtest.AssignUnassigned(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), rep2.membershipID, 300))
 	analyzeAsOwner(t, f, "crm.crm_leads")
 	repTok := f.loginToken(t, rep.email, rep.password)
 	tlTok := f.loginToken(t, tl.email, tl.password)

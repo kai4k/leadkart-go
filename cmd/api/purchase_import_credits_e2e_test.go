@@ -14,6 +14,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"sync"
@@ -35,6 +36,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/supplier"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+	"github.com/leadkart/leadkart-go/internal/purchase/purchasetest"
 )
 
 func purchaseImportPreviewPath(importID string) string {
@@ -89,9 +91,36 @@ func (r purchaseRig) openingOwes(t *testing.T, id string) int64 {
 	return int64(num(r.get(t, "/opening-payables/"+id), "outstanding_paise"))
 }
 
-func (r purchaseRig) applicationRows(t *testing.T) int {
+// authors lists who wrote each of the company's credit applications.
+func (r purchaseRig) authors(t *testing.T) []purchasetest.ApplicationAuthors {
 	t.Helper()
-	return ownerCount(t, r.f.Pool, `SELECT count(*) FROM purchase.credit_applications WHERE tenant_id = $1`, r.reg.TenantID)
+	return r.authorsOf(t, r.supplierID)
+}
+
+// authorsOf is authors for one supplier.
+func (r purchaseRig) authorsOf(t *testing.T, supplierID string) []purchasetest.ApplicationAuthors {
+	t.Helper()
+	var out []purchasetest.ApplicationAuthors
+	if err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+		out, err = purchasetest.CreditApplicationAuthors(ctx, tx, tenant.ID(r.reg.TenantID), supplierID)
+		return err
+	}); err != nil {
+		t.Fatalf("list the applications: %v", err)
+	}
+	return out
+}
+
+func (r purchaseRig) applicationRows(t *testing.T) int { t.Helper(); return len(r.authors(t)) }
+
+// authoredBy counts the applications by the member (operator "") or by the operator with no member.
+func (r purchaseRig) authoredBy(t *testing.T, member, operator string) (n int) {
+	t.Helper()
+	for _, a := range r.authors(t) {
+		if member != "" && a.CreatedBy == member || member == "" && a.CreatedBy == "" && a.OperatorPerson == operator {
+			n++
+		}
+	}
+	return n
 }
 
 // The import's credit of 1,000 and bills of 600 (older) and 800 propose lines of 600 and 400, named by the documents'
@@ -145,8 +174,7 @@ func TestE2E_PurchaseImportCredits_PreviewThenCommit(t *testing.T) {
 	if o, n, c := r.openingOwes(t, ids["OLD-1"]), r.openingOwes(t, ids["NEW-2"]), r.openingOwes(t, ids["ADV-1"]); o != 0 || n != 400 || c != 0 {
 		t.Fatalf("after the confirm OLD-1 owes %d, NEW-2 %d, ADV-1 %d; want 0, 400, 0", o, n, c)
 	}
-	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM purchase.credit_applications WHERE tenant_id = $1 AND created_by_membership_id = $2`,
-		r.reg.TenantID, r.reg.MembershipID); n != 2 {
+	if n := r.authoredBy(t, r.reg.MembershipID, ""); n != 2 {
 		t.Fatalf("applications authored by the confirmer = %d, want 2", n)
 	}
 
@@ -231,8 +259,7 @@ func TestE2E_PurchaseImportCredits_OperatorAuthor(t *testing.T) {
 	fp := decodeInto[purchaseports.ImportCreditPreviewDto](t, x.body).Fingerprint
 	x = r.importConfirm(t, session.AccessToken, importID, uuid.NewString(), fp)
 	r.f.wantStatus(t, "operator confirm", x, http.StatusOK)
-	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM purchase.credit_applications WHERE tenant_id = $1 AND operator_person_id = $2
-		AND created_by_membership_id IS NULL`, r.reg.TenantID, opPerson); n != 2 {
+	if n := r.authoredBy(t, "", opPerson); n != 2 {
 		t.Fatalf("applications by the operator with no member = %d, want 2", n)
 	}
 }
@@ -289,7 +316,7 @@ func TestE2E_PurchaseImportCredits_ARacingPaymentNeverOverdrawsTheCredit(t *test
 
 // seedBigImport posts one import of n suppliers: per supplier an on-account payment of 10.00 and two bills of 6.00. The
 // suppliers are real; the openings are written as the schema owner (the confirm, not the import, is under test).
-func (r purchaseRig) seedBigImport(t *testing.T, importID string, n int) {
+func (r purchaseRig) seedBigImport(t *testing.T, importID string, n int) (supplierIDs []string) {
 	t.Helper()
 	tid := tenant.ID(r.reg.TenantID)
 	repo := purchaseadapters.NewSupplierRepository(r.f.Pool, pg.NewTransactor(r.f.Pool))
@@ -305,16 +332,26 @@ func (r purchaseRig) seedBigImport(t *testing.T, importID string, n int) {
 		}
 		sup[i] = s.ID().String()
 	}
-	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
-		_, err := conn.Exec(t.Context(), `INSERT INTO purchase.opening_payables (id, tenant_id, supplier_id, kind, number, bill_date, due_on, terms_days,
-		        open_paise, paid_paise, outstanding_paise, import_id, version, created_at, created_by_membership_id, updated_at)
-		   SELECT md5($1::text || 'op' || s.g)::uuid, $1::uuid, ($5::uuid[])[s.j + 1],
-		          CASE WHEN s.m = 0 THEN 'on_account' ELSE 'bill' END, CASE WHEN s.m = 0 THEN 'OA-' ELSE 'B-' END || s.g,
-		          current_date - 200 + s.m, current_date - 200 + s.m + CASE WHEN s.m = 0 THEN 0 ELSE 30 END, CASE WHEN s.m = 0 THEN 0 ELSE 30 END,
-		          CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, 0, CASE WHEN s.m = 0 THEN -1000 ELSE 600 END, $2::uuid, 0, now(), $4::uuid, now()
-		   FROM (SELECT g, g % 3 AS m, g / 3 AS j FROM generate_series(0, $3::int * 3 - 1) g) s`, r.reg.TenantID, importID, n, r.reg.MembershipID, sup)
-		return err
-	})
+	// per supplier: an on-account credit of 10.00 and two bills of 6.00, as the schema owner's old
+	// generate_series wrote them (the confirm, not the import, is under test)
+	today := time.Now().UTC()
+	rows := make([]purchasetest.OpeningRow, 0, n*3)
+	for g := 0; g < n*3; g++ {
+		m := g % 3
+		row := purchasetest.OpeningRow{ID: purchasetest.NewOpeningID(), SupplierID: sup[g/3], Kind: "bill", Number: "B-" + strconv.Itoa(g),
+			BillDate: today.AddDate(0, 0, -200+m), TermsDays: 30, OpenPaise: 600}
+		row.DueOn = row.BillDate.AddDate(0, 0, 30)
+		if m == 0 {
+			row.Kind, row.Number, row.TermsDays, row.OpenPaise, row.DueOn = "on_account", "OA-"+strconv.Itoa(g), 0, -1000, row.BillDate
+		}
+		rows = append(rows, row)
+	}
+	if err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		return purchasetest.InsertOpeningPayables(ctx, tx, tenant.ID(r.reg.TenantID), importID, r.reg.MembershipID, rows)
+	}); err != nil {
+		t.Fatalf("seed the openings: %v", err)
+	}
+	return sup
 }
 
 // A big import is confirmed in as many answers as its time budget needs, each applying exactly what the person saw:
@@ -323,7 +360,7 @@ func TestE2E_PurchaseImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
 	const suppliers = 327
 	r := newPurchaseRig(t)
 	importID := uuid.NewString()
-	r.seedBigImport(t, importID, suppliers)
+	sup := r.seedBigImport(t, importID, suppliers)
 
 	start := time.Now()
 	fp := r.importPreview(t, importID).Fingerprint
@@ -347,7 +384,11 @@ func TestE2E_PurchaseImportCredits_ABigImportConfirmsToTheEnd(t *testing.T) {
 	if applied != suppliers {
 		t.Fatalf("applied %d suppliers over %d answers, want %d", applied, answers, suppliers)
 	}
-	if n := r.applicationRows(t); n != suppliers*2 {
+	n := 0
+	for _, id := range sup {
+		n += len(r.authorsOf(t, id))
+	}
+	if n != suppliers*2 {
 		t.Fatalf("applications = %d, want %d", n, suppliers*2)
 	}
 }
@@ -415,8 +456,21 @@ func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *
 	}
 	fp := r.importPreview(t, importID).Fingerprint
 
-	const outstanding = `SELECT coalesce(sum(outstanding_paise), 0) FROM purchase.opening_payables WHERE tenant_id = $1`
-	balanceBefore := ownerCount(t, r.f.Pool, outstanding, r.reg.TenantID)
+	openingIDs := make([]string, len(os))
+	for i, o := range os {
+		openingIDs[i] = o.ID().String()
+	}
+	outstanding := func() (sum int64) {
+		t.Helper()
+		if err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+			sum, err = purchasetest.OutstandingOf(ctx, tx, tenant.ID(r.reg.TenantID), openingIDs)
+			return err
+		}); err != nil {
+			t.Fatalf("sum the outstanding: %v", err)
+		}
+		return sum
+	}
+	balanceBefore := outstanding()
 	applied := countWrittenEvents(t, r.f.Pool, "purchase.credit_applied.v1")
 	ownerDo(t, r.f.Pool, func(conn *pgx.Conn) error {
 		_, err := conn.Exec(t.Context(), `CREATE FUNCTION public.zz_fail_second_batch_p() RETURNS trigger LANGUAGE plpgsql AS $f$
@@ -433,7 +487,7 @@ func TestE2E_PurchaseImportCredits_AFailedSecondBatchLeavesNothingOfTheFirst(t *
 	if n := r.applicationRows(t); n != 0 {
 		t.Fatalf("applications = %d after a failed second batch, want 0 (the first batch rolled back)", n)
 	}
-	if got := ownerCount(t, r.f.Pool, outstanding, r.reg.TenantID); got != balanceBefore {
+	if got := outstanding(); got != balanceBefore {
 		t.Fatalf("outstanding moved from %d to %d, want unchanged", balanceBefore, got)
 	}
 	if got := applied(); got != 0 {

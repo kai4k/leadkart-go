@@ -9,15 +9,13 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -45,13 +43,7 @@ func TestE2E_Dispatch_CustomerWithoutAddressOrPincode(t *testing.T) {
 
 	setAddress := func(address, pincode string) {
 		t.Helper()
-		if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET address_line1 = $3, pincode = $4 WHERE tenant_id = $1 AND id = $2`,
-				owner.TenantID, order.CustomerLeadID, address, pincode)
-			return err
-		}); err != nil {
-			t.Fatalf("set the customer's address: %v", err)
-		}
+		crmtest.SetLeadAddress(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), order.CustomerLeadID, address, pincode)
 	}
 	refused := func(field string) {
 		t.Helper()

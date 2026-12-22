@@ -6,10 +6,6 @@
 // arch-test:no-synctest — the grace window is measured on the injected clock
 // (a frozen, manually advanced instant), and the races cross the HTTP transport
 // and Postgres, which a virtual clock cannot model.
-//
-// arch-test:raw-sql-reason — the client binding and the replay counter of a
-//   consumed token, and the revocation reason of a family, have no HTTP surface;
-//   one test nulls a binding to prove a token that predates the migration is strict.
 
 // Fix round 13, item 3 through the real HTTP stack: a grace replay is accepted only
 // from the client that rotated the token (the verified client address the limiters
@@ -26,8 +22,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/refreshtoken"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -56,16 +54,7 @@ func (f e2eFixture) mustRefreshFrom(t *testing.T, xff, tok string) (int, ports.L
 
 func (f e2eFixture) revokeReasonOf(t *testing.T, tok string) string {
 	t.Helper()
-	var reason *string
-	if err := f.Pool.QueryRow(t.Context(),
-		`SELECT f.revoke_reason FROM identity.refresh_tokens t JOIN identity.refresh_token_families f ON f.id = t.family_id WHERE t.token_hash = $1`,
-		refreshmint.HashOf(tok)).Scan(&reason); err != nil {
-		t.Fatalf("read revoke reason: %v", err)
-	}
-	if reason == nil {
-		return ""
-	}
-	return *reason
+	return identitytest.TokenFamilyRevokeReason(t.Context(), t, f.Pool, refreshmint.HashOf(tok))
 }
 
 func TestE2E_Refresh_GraceReplayIsBoundToTheClientThatRotated(t *testing.T) {
@@ -137,11 +126,11 @@ func TestE2E_Refresh_StoresAnHMACAndNullBindingIsStrict(t *testing.T) {
 	var replays int
 	read := func() {
 		t.Helper()
-		if err := f.Pool.QueryRow(t.Context(),
-			`SELECT consumed_client_binding, grace_replays FROM identity.refresh_tokens WHERE token_hash = $1`,
-			refreshmint.HashOf(tn.RefreshToken)).Scan(&binding, &replays); err != nil {
+		row, err := db.New(f.Pool).GetRefreshTokenByHash(t.Context(), refreshmint.HashOf(tn.RefreshToken))
+		if err != nil {
 			t.Fatal(err)
 		}
+		binding, replays = row.ConsumedClientBinding, int(row.GraceReplays)
 	}
 	read()
 	if binding == nil || len(*binding) != 64 || *binding == client || replays != 0 {
@@ -156,9 +145,7 @@ func TestE2E_Refresh_StoresAnHMACAndNullBindingIsStrict(t *testing.T) {
 	}
 
 	// A token consumed before the migration: NULL binding. Even its own client is refused.
-	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.refresh_tokens SET consumed_client_binding = NULL WHERE token_hash = $1`, refreshmint.HashOf(tn.RefreshToken)); err != nil {
-		t.Fatal(err)
-	}
+	identitytest.ClearConsumedBinding(t.Context(), t, f.Pool, refreshmint.HashOf(tn.RefreshToken))
 	if s, _ := f.mustRefreshFrom(t, client, tn.RefreshToken); s != http.StatusUnauthorized {
 		t.Fatalf("replay of a NULL-bound token: %d, want 401 (strict)", s)
 	}
@@ -201,11 +188,11 @@ func TestE2E_Refresh_ConcurrentSameClientCountsReplaysExactly(t *testing.T) {
 	if got := countFamilyTokens(t, f.Pool, tn.RefreshToken); got != 2 {
 		t.Fatalf("family has %d tokens, want 2 (one rotation row)", got)
 	}
-	var replays int
-	if err := f.Pool.QueryRow(t.Context(), `SELECT grace_replays FROM identity.refresh_tokens WHERE token_hash = $1`, refreshmint.HashOf(tn.RefreshToken)).Scan(&replays); err != nil {
+	row, err := db.New(f.Pool).GetRefreshTokenByHash(t.Context(), refreshmint.HashOf(tn.RefreshToken))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if replays != refreshtoken.MaxGraceReplays {
+	if replays := int(row.GraceReplays); replays != refreshtoken.MaxGraceReplays {
 		t.Fatalf("replay counter %d, want exactly %d", replays, refreshtoken.MaxGraceReplays)
 	}
 }

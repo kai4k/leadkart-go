@@ -3,23 +3,22 @@
 // arch-test:no-timeout-needed — newE2EChainFixtureOf → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
-// arch-test:raw-sql-reason — seeds a pending reminder directly and reads its stored columns back.
 
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
 )
 
@@ -35,14 +34,7 @@ func TestE2E_Reminder_RescheduleAnswersTheRowAndReplays(t *testing.T) {
 	lead := f.seedCrmLead(t, owner.TenantID, owner.MembershipID, "new")
 	id := uuid.NewString()
 	due, notified := time.Now().Add(48*time.Hour).UTC(), time.Now().Add(-time.Hour).UTC()
-	tx := pg.NewTransactor(f.Pool)
-	if err := tx.WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, notes, due_notified_at, created_at)
-			VALUES ($1, $2, $3, $4, $4, 'manual', 'pending', $5, 'call', $6, now())`, id, owner.TenantID, lead, owner.MembershipID, due, notified)
-		return err
-	}); err != nil {
-		t.Fatalf("seed reminder: %v", err)
-	}
+	crmtest.SeedPendingReminder(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), id, lead, owner.MembershipID, due, "call", &notified, time.Now())
 	path := "/api/v1/crm/reminders/" + id + "/reschedule"
 	send := func(path string, body any, commandID string) httpResp {
 		t.Helper()
@@ -63,12 +55,10 @@ func TestE2E_Reminder_RescheduleAnswersTheRowAndReplays(t *testing.T) {
 	if again.status != http.StatusOK || again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
 		t.Fatalf("replay = %d replay=%q %s, want the first answer", again.status, again.header.Get("X-Idempotent-Replay"), again.body)
 	}
-	var stored time.Time
-	var armed bool
-	if err := tx.WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT due_at, due_notified_at IS NULL FROM crm.reminders WHERE id = $1`, id).Scan(&stored, &armed)
-	}); err != nil || !stored.Equal(to) || !armed {
-		t.Fatalf("stored due_at %v (want %v), notice armed %v: %v", stored, to, armed, err)
+	rem := crmtest.Reminder(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), id)
+	stored, armed := pgconv.TimeFromPg(rem.DueAt), !rem.DueNotifiedAt.Valid
+	if !stored.Equal(to) || !armed {
+		t.Fatalf("stored due_at %v (want %v), notice armed %v", stored, to, armed)
 	}
 
 	if past := send(path, map[string]any{"due_at": time.Now().Add(-time.Hour)}, uuid.NewString()); past.status != http.StatusUnprocessableEntity || errCodeOf(past) != "due_in_past" {

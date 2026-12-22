@@ -28,6 +28,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
+	"github.com/leadkart/leadkart-go/internal/notifications/notificationstest"
 	platformcommand "github.com/leadkart/leadkart-go/internal/platform/app/command"
 	"github.com/leadkart/leadkart-go/internal/platform/domain/leadaccount"
 	platformports "github.com/leadkart/leadkart-go/internal/platform/ports"
@@ -488,7 +489,9 @@ func TestE2E_Marketplace_BuyAndAssign(t *testing.T) {
 	waitFor(t, "the colleague to be told", func() bool {
 		var n int
 		err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), b.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM notifications.notifications WHERE recipient_membership_id = $1 AND category = 'lead_assigned'`, rep.membershipID).Scan(&n)
+			var err error
+			n, err = notificationstest.CountOfCategory(ctx, tx, tenant.ID(b.TenantID), rep.membershipID, "lead_assigned")
+			return err
 		})
 		return err == nil && n == 1
 	})

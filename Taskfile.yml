@@ -87,7 +87,14 @@ tasks:
   clean:
     desc: Remove build artifacts + coverage + tmp
     cmds:
-      - rm -rf {{.BIN_DIR}} tmp coverage.out coverage-integration.out coverage.html dist junit-*.xml
+      - rm -rf {{.BIN_DIR}} tmp dist coverage*.out coverage.html junit-*.xml *.exe
+
+  # The Go build cache has no size cap: it only drops entries unused for 5 days, and every edit of a big test
+  # package (cmd/api) under -cover/-race/-tags adds another compiled copy. Run this when `go env GOCACHE` passes ~10 GB.
+  clean:cache:
+    desc: Empty the Go build + test cache (it regrows on the next build)
+    cmds:
+      - go clean -cache -testcache
 
   # =====================================================================
   # Tests — `go test` is canon. Wrappers below remember the flag combos.

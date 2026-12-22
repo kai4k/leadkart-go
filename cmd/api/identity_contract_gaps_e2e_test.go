@@ -1,6 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — plants LEGACY stored values (a padded name, an over-cap profile field) that the routes now refuse to write, so no route or typed helper can produce them.
 // arch-test:no-timeout-needed — newAttackWorld → newE2EFixtureWith →
 // startWiredPostgresForHTTP uses context.WithTimeout(90s) internally; per-request
 // HTTP uses t.Context().
@@ -15,14 +14,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -533,9 +535,9 @@ func TestE2E_I5_NamesAreStoredTrimmed(t *testing.T) {
 		t.Errorf("stored company names = %q / %q, want them trimmed", l, d)
 	}
 	// a company stored with padding (before the rule) accepts its own values back, untouched
-	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.tenants SET legal_name = ' Legacy Legal ', display_name = ' Legacy ' WHERE id = $1`, owner.TenantID); err != nil {
-		t.Fatalf("plant legacy names: %v", err)
-	}
+	identitytest.EditTenant(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), func(p *db.UpdateTenantParams) {
+		p.LegalName, p.DisplayName = " Legacy Legal ", " Legacy "
+	})
 	if r := f.authedJSON(t, http.MethodPatch, path, owner.AccessToken, ports.UpdateTenantProfileRequest{LegalName: " Legacy Legal ", DisplayName: " Legacy "}); r.status != http.StatusOK {
 		t.Errorf("re-sending the stored, padded values: %d %s, want it accepted", r.status, r.body)
 	}
@@ -604,20 +606,7 @@ func TestE2E_M1_ProfileFieldsAreCapped(t *testing.T) {
 	}
 	// a stored value over the cap (from before the cap) is accepted when re-sent unchanged
 	long := strings.Repeat("L", 200)
-	tx, err := f.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`); err != nil {
-		t.Fatalf("platform scope: %v", err)
-	}
-	if tag, err := tx.Exec(t.Context(), `UPDATE identity.tenant_memberships SET designation = $1 WHERE id = $2`, long, m.membershipID); err != nil || tag.RowsAffected() != 1 {
-		t.Fatalf("plant legacy value: %v (rows %d)", err, tag.RowsAffected())
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	identitytest.SetMembershipDesignation(t.Context(), t, f.Pool, m.membershipID, long)
 	if r := save(long, strings.Repeat("p", 120), strings.Repeat("s", 280)); r.status != http.StatusOK {
 		t.Errorf("re-sending a stored overlong value unchanged: %d %s, want 200", r.status, r.body)
 	}

@@ -67,6 +67,7 @@ Trust ADRs over this map; trust actual code over both — code drift from doctri
 
 ## Gates + skills
 - `task test:arch` runs `TestArch_*`/`TestMeta_*` — blocks the patterns audits miss (ctx-smuggled tenant, validate-tags-in-domain, Save-on-repo, business-verb repo methods, mock-gen, aggregate setters).
+- Never run a bare `go build ./cmd/<x>`: with one main package Go drops `<x>` / `<x>.exe` into the working directory. Build with `task build` (writes `bin/`) or `go build -o bin/<x> ./cmd/<x>`; to only type-check use `go build ./...` / `go vet ./...` (multi-package builds write nothing). `task clean` removes strays.
 - **tdl-discipline** skill = the operational TDL checklist; **verify-green** skill = gate-before-commit. Hooks: gofmt-on-write, SessionStart orient, Stop build+arch warn.
 
 ## Doctrine sources (Tier 1)

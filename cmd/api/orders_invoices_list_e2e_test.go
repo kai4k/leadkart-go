@@ -6,8 +6,8 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"net/url"
 	"slices"
@@ -18,9 +18,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -298,13 +297,7 @@ func TestE2E_InvoicesListCancelledPagesAndScope(t *testing.T) {
 			ordersports.CancelOrderRequest{Reason: "customer withdrew", Money: "keep_as_advance"}); r.status != http.StatusOK {
 			t.Fatalf("cancel: %d %s", r.status, r.body)
 		}
-		if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = $2::uuid, assigned_at = now() WHERE id = $1::uuid`,
-				inv.CustomerLeadID, holder)
-			return err
-		}); err != nil {
-			t.Fatalf("assign the customer: %v", err)
-		}
+		crmtest.AssignLeadsToMember(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), holder, inv.CustomerLeadID)
 	}
 
 	walk := func(tok, dir string, size int) []string {

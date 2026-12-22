@@ -4,9 +4,6 @@
 //
 // arch-test:no-synctest — the idle lifetime is measured on the injected clock (a
 // frozen, manually advanced instant); the requests cross HTTP and Postgres.
-//
-// arch-test:raw-sql-reason — a tenant's status, the families of a tenant and
-//   their revocation reasons have no HTTP surface a member could read.
 
 // Final fix round, commit 2: the members of a suspended company cannot sign in or
 // refresh, suspending ends their live sessions, reactivation restores sign-in, the
@@ -16,33 +13,33 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
 func (f e2eFixture) tenantStatusOf(t *testing.T, tenantID string) string {
 	t.Helper()
-	var s string
-	if err := f.Pool.QueryRow(t.Context(), `SELECT status FROM identity.tenants WHERE id = $1`, tenantID).Scan(&s); err != nil {
-		t.Fatalf("read tenant status: %v", err)
-	}
-	return s
+	return f.tenantOf(t, tenantID).Status
+}
+
+func (f e2eFixture) tenantOf(t *testing.T, tenantID string) db.IdentityTenant {
+	t.Helper()
+	return identitytest.TenantByID(t.Context(), t, f.Pool, tenantID)
 }
 
 func (f e2eFixture) activeFamiliesOfTenant(t *testing.T, tenantID string) int {
 	t.Helper()
-	var n int
-	if err := f.Pool.QueryRow(t.Context(),
-		`SELECT count(*) FROM identity.refresh_token_families WHERE tenant_id = $1 AND revoked_at IS NULL`, tenantID).Scan(&n); err != nil {
-		t.Fatalf("count active families: %v", err)
-	}
-	return n
+	return len(identitytest.ActiveFamilies(t.Context(), t, f.Pool, tenant.ID(tenantID)))
 }
 
 func (f e2eFixture) suspendTenantHTTP(t *testing.T, tenantID string) {
@@ -77,13 +74,13 @@ func TestE2E_RegisteredTenant_IsActive_FirstAdminSignsInAndRefreshes(t *testing.
 	if st, _ := f.mustRefresh(t, owner.RefreshToken); st != http.StatusOK {
 		t.Fatalf("registered tenant refresh: %d, want 200", st)
 	}
-	var activatedAt *time.Time
-	if err := f.Pool.QueryRow(t.Context(), `SELECT activated_at FROM identity.tenants WHERE id = $1`, owner.TenantID).Scan(&activatedAt); err != nil || activatedAt == nil {
-		t.Fatalf("activated_at = %v (%v), want it stamped at registration", activatedAt, err)
+	activatedAt := pgconv.TimePtrFromPg(f.tenantOf(t, owner.TenantID).ActivatedAt)
+	if activatedAt == nil {
+		t.Fatal("activated_at is NULL, want it stamped at registration")
 	}
 	f.activateTenantHTTP(t, owner.TenantID) // 204, as for any activation
-	var again *time.Time
-	if err := f.Pool.QueryRow(t.Context(), `SELECT activated_at FROM identity.tenants WHERE id = $1`, owner.TenantID).Scan(&again); err != nil || again == nil || !again.Equal(*activatedAt) {
+	again := pgconv.TimePtrFromPg(f.tenantOf(t, owner.TenantID).ActivatedAt)
+	if again == nil || !again.Equal(*activatedAt) {
 		t.Fatalf("activating an active tenant changed activated_at: %v -> %v", activatedAt, again)
 	}
 	if got := f.tenantStatusOf(t, owner.TenantID); got != "active" {
@@ -104,7 +101,7 @@ func TestE2E_PendingTenant_MembersCannotSignInOrRefresh_ActivationBringsThemBack
 	su := f.mintPlatformTokenWith(t, nil, true)
 
 	// pending (what a future self-signup would create).
-	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.tenants SET status = 'pending', activated_at = NULL WHERE id = $1`, owner.TenantID); err != nil {
+	if err := identitytest.ForceTenantStatus(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), "pending", true); err != nil {
 		t.Fatalf("force pending: %v", err)
 	}
 	if got := f.tenantStatusOf(t, owner.TenantID); got != "pending" {
@@ -230,6 +227,7 @@ func TestE2E_SuspendedTenant_CascadeRevokesLiveSessions(t *testing.T) {
 		t.Fatalf("setup: want at least 2 live sessions, have %d", f.activeFamiliesOfTenant(t, owner.TenantID))
 	}
 
+	live := identitytest.ActiveFamilies(t.Context(), t, f.Pool, tenant.ID(owner.TenantID))
 	f.suspendTenantHTTP(t, owner.TenantID)
 
 	deadline := time.Now().Add(15 * time.Second)
@@ -239,10 +237,8 @@ func TestE2E_SuspendedTenant_CascadeRevokesLiveSessions(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond) // arch-test:wait-justified — poll interval inside a deadline-bounded loop awaiting the async tenant-suspension cascade (forwarder→router→subscriber)
 	}
-	var reasons int
-	if err := f.Pool.QueryRow(t.Context(),
-		`SELECT count(*) FROM identity.refresh_token_families WHERE tenant_id = $1 AND revoke_reason = 'tenant_suspended'`, owner.TenantID).Scan(&reasons); err != nil || reasons < 2 {
-		t.Fatalf("%d families revoked as tenant_suspended (%v), want at least 2", reasons, err)
+	if reasons := identitytest.CountRevokedAs(t.Context(), t, f.Pool, live, "tenant_suspended"); reasons < 2 {
+		t.Fatalf("%d families revoked as tenant_suspended, want at least 2", reasons)
 	}
 	if f.activeFamiliesOfTenant(t, other.TenantID) == 0 {
 		t.Fatal("another tenant's sessions were revoked")

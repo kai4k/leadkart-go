@@ -21,7 +21,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -30,7 +29,10 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/dispatch/dispatchtest"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
+	"github.com/leadkart/leadkart-go/internal/inventory/inventorytest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -77,8 +79,11 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 		waitFor(t, "the consignment note exists", func() bool {
 			found := false
 			inCompany(func(tx pgx.Tx) error {
-				err := tx.QueryRow(t.Context(), `SELECT id::text FROM dispatch.consignment_notes WHERE order_id = $1`, orderID).Scan(&noteID)
-				found = err == nil
+				note, ok, err := dispatchtest.NoteOfOrder(t.Context(), tx, orderID)
+				found = ok && err == nil
+				if found {
+					noteID = pgconv.UUIDFromPg(note.ID).String()
+				}
 				return nil
 			})
 			return found
@@ -126,11 +131,7 @@ func TestE2E_Dispatch_TheGateJudgesTheOrderAndItsGoods(t *testing.T) {
 		batchID, noteID := flow("GATE-EXP")
 		now := time.Now().UTC()
 		inCompany(func(tx pgx.Tx) error {
-			tag, err := tx.Exec(t.Context(), `UPDATE inventory.batches SET expiry_date = $2 WHERE id = $1`, batchID, expiry.MonthEnd(now.Year(), now.Month()-1))
-			if err == nil && tag.RowsAffected() != 1 {
-				err = errors.New("the batch was not aged")
-			}
-			return err
+			return inventorytest.SetBatchExpiry(t.Context(), tx, batchID, expiry.MonthEnd(now.Year(), now.Month()-1))
 		})
 		r := f.authedJSON(t, http.MethodPost, notePath(noteID)+"/dispatch", tok, dispatchports.MarkDispatchedRequest{DocketNumber: "BDX-2"})
 		if r.status != http.StatusOK {

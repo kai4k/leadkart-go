@@ -2,9 +2,6 @@
 
 // arch-test:no-timeout-needed — newE2EFixture bounds container startup; per-request
 // HTTP uses t.Context() (auto-canceled on test end).
-//
-// arch-test:raw-sql-reason — the stored status of a tenant and the persons table
-// have no HTTP surface that shows "the row is still there".
 
 // ADR 0071 (owner decision 2026-11-23: "We never delete any data"): the routes that
 // anonymised a person or deleted a company are gone, and the lifecycle that remains
@@ -13,10 +10,13 @@
 package main
 
 import (
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -40,9 +40,9 @@ func TestE2E_RemovedErasureRoutes_AreGone(t *testing.T) {
 	if got := f.tenantStatusOf(t, v.TenantID); got != "active" {
 		t.Errorf("tenant status %q after the removed routes were called, want active", got)
 	}
-	var active bool
-	if err := f.Pool.QueryRow(t.Context(), `SELECT is_active FROM identity.persons WHERE id = $1`, v.PersonID).Scan(&active); err != nil || !active {
-		t.Errorf("person is_active = %v (%v), want true", active, err)
+	p, err := db.New(f.Pool).GetPersonByID(t.Context(), identitytest.UUID(t, v.PersonID))
+	if err != nil || !p.IsActive {
+		t.Errorf("person is_active = %v (%v), want true", p.IsActive, err)
 	}
 }
 
@@ -80,10 +80,10 @@ func TestE2E_PersonAndCompanyLifecycle_OnlyActiveInactiveAndActiveSuspended(t *t
 	}
 
 	// The database refuses any other company status.
-	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.tenants SET status = 'pending_deletion' WHERE id = $1`, owner.TenantID); err == nil {
+	if err := identitytest.ForceTenantStatus(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), "pending_deletion", false); err == nil {
 		t.Error("the database accepted the status pending_deletion; the status check must refuse it")
 	}
-	if _, err := f.Pool.Exec(t.Context(), `UPDATE identity.tenants SET status = 'deleted' WHERE id = $1`, owner.TenantID); err == nil {
+	if err := identitytest.ForceTenantStatus(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), "deleted", false); err == nil {
 		t.Error("the database accepted the status deleted; the status check must refuse it")
 	}
 }

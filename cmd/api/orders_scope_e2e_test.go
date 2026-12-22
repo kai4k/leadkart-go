@@ -15,9 +15,9 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,11 +25,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	identitydb "github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -42,16 +43,10 @@ func (f e2eFixture) seedLeadAssignedTo(t *testing.T, tenantID, membershipID stri
 	t.Helper()
 	f.gstRegister(t, tenantID)
 	id := uuid.NewString()
-	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, assigned_at, created_at, state_code,
-                           address_line1, pincode)
-VALUES ($1, $2, 'new', 'warm', 'Scope Lead', $4, $3, now(), now(), '29', '12 MG Road', '560001')`, id, tenantID, membershipID, uniquePhone())
-		return err
+	crmtest.SeedLeads(t.Context(), t, f.Pool, crmtest.Lead{
+		ID: id, TenantID: tenantID, Name: "Scope Lead", Phone: uniquePhone(), StateCode: "29",
+		Assignee: membershipID, AssignedAt: time.Now(), AddressLine1: "12 MG Road", Pincode: "560001",
 	})
-	if err != nil {
-		t.Fatalf("seed lead: %v", err)
-	}
 	return id
 }
 
@@ -65,21 +60,15 @@ const e2eGSTIN = "29ABCPE1234F1Z5"
 // address keeps it.
 func (f e2eFixture) gstRegister(t *testing.T, tenantID string) {
 	t.Helper()
-	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE identity.tenants SET gst_number = $2 WHERE id = $1 AND gst_number = ''`, tenantID, e2eGSTIN)
-		if err != nil {
-			return err
+	identitytest.EditTenant(t.Context(), t, f.Pool, tenant.ID(tenantID), func(p *identitydb.UpdateTenantParams) {
+		if p.GstNumber == "" {
+			p.GstNumber = e2eGSTIN
 		}
-		_, err = tx.Exec(ctx, `
-UPDATE identity.tenants
-SET    admin_address_street = '12 MG Road', admin_address_city = 'Bengaluru', admin_address_district = 'Bengaluru Urban',
-       admin_address_state = 'Karnataka', admin_address_state_code = 'KA', admin_address_pincode = '560001'
-WHERE  id = $1 AND admin_address_street = '' AND admin_address_city = '' AND admin_address_pincode = ''`, tenantID)
-		return err
+		if p.AdminAddressStreet == "" && p.AdminAddressCity == "" && p.AdminAddressPincode == "" {
+			p.AdminAddressStreet, p.AdminAddressCity, p.AdminAddressDistrict = "12 MG Road", "Bengaluru", "Bengaluru Urban"
+			p.AdminAddressState, p.AdminAddressStateCode, p.AdminAddressPincode = "Karnataka", "KA", "560001"
+		}
 	})
-	if err != nil {
-		t.Fatalf("register the company for GST: %v", err)
-	}
 }
 
 // leadFor seeds a lead in the company the token belongs to (read from the token's own tenant claim)

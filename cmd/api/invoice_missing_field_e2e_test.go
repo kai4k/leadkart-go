@@ -10,14 +10,15 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	crmdb "github.com/leadkart/leadkart-go/internal/crm/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
+	identitydb "github.com/leadkart/leadkart-go/internal/identity/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -34,19 +35,17 @@ func TestE2E_Invoice_CompanyOrCustomerWithoutState(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodGet, orderPath, tok, nil); r.status != http.StatusOK || json.Unmarshal(r.body, &order) != nil {
 		t.Fatalf("read order: %d %s", r.status, r.body)
 	}
-	exec := func(sql string, args ...any) {
+	setAddress := func(street, city, district, state, stateCode, pincode string) {
 		t.Helper()
-		if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, sql, args...)
-			return err
-		}); err != nil {
-			t.Fatalf("fixture write: %v", err)
-		}
+		identitytest.EditTenant(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), func(p *identitydb.UpdateTenantParams) {
+			p.AdminAddressStreet, p.AdminAddressCity, p.AdminAddressDistrict = street, city, district
+			p.AdminAddressState, p.AdminAddressStateCode, p.AdminAddressPincode = state, stateCode, pincode
+		})
 	}
-	const companyAddress = `UPDATE identity.tenants
-SET admin_address_street = $2, admin_address_city = $3, admin_address_district = $4,
-    admin_address_state = $5, admin_address_state_code = $6, admin_address_pincode = $7
-WHERE id = $1`
+	setLeadState := func(state *string) {
+		t.Helper()
+		crmtest.EditLead(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), order.CustomerLeadID, func(p *crmdb.UpdateCrmLeadParams) { p.StateCode = state })
+	}
 	refused := func(kind, recordID, field string) {
 		t.Helper()
 		r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil)
@@ -74,12 +73,13 @@ WHERE id = $1`
 		}
 	}
 
-	exec(companyAddress, owner.TenantID, "", "", "", "", "", "")
-	exec(`UPDATE crm.crm_leads SET state_code = NULL WHERE tenant_id = $1 AND id = $2`, owner.TenantID, order.CustomerLeadID)
+	setAddress("", "", "", "", "", "")
+	setLeadState(nil)
 	refused("company", owner.TenantID, "state")
-	exec(companyAddress, owner.TenantID, "12 MG Road", "Bengaluru", "Bengaluru Urban", "Karnataka", "KA", "560001")
+	setAddress("12 MG Road", "Bengaluru", "Bengaluru Urban", "Karnataka", "KA", "560001")
 	refused("customer", order.CustomerLeadID, "state_code")
-	exec(`UPDATE crm.crm_leads SET state_code = '29' WHERE tenant_id = $1 AND id = $2`, owner.TenantID, order.CustomerLeadID)
+	karnataka := "29"
+	setLeadState(&karnataka)
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/invoice", tok, nil); r.status != http.StatusOK {
 		t.Fatalf("invoice once filled: %d %s", r.status, r.body)
 	}

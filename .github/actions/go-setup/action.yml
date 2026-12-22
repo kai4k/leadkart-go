@@ -1,6 +1,6 @@
 # Composite action — Go + Task runner setup.
 #
-# Replaces the "checkout + setup-go + go mod download + install task" step
+# Replaces the "setup-go + go mod download + install task" step
 # sequence duplicated across unit / architecture / integration / migrations
 # jobs in ci.yml. ONE bootstrap shape; jobs invoke `task <name>` after.
 #

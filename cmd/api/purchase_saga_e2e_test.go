@@ -33,10 +33,12 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	inventoryadapters "github.com/leadkart/leadkart-go/internal/inventory/adapters"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/inventorytest"
 	invports "github.com/leadkart/leadkart-go/internal/inventory/ports"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
@@ -156,9 +158,21 @@ func (r purchaseRig) batchStock(t *testing.T, batchID string) (onHand, quarantin
 }
 
 // requestsOf counts the requests Inventory decided for the source (a receipt or a debit note id).
-func requestsOf(t *testing.T, pool *pgxpool.Pool, source string) int {
+func (r purchaseRig) requestsOf(t *testing.T, source string) int {
 	t.Helper()
-	return ownerCount(t, pool, `SELECT count(*) FROM inventory.stock_requests WHERE source_id = $1`, source)
+	return ownerCount(t, r.f.Pool, `SELECT count(*) FROM inventory.stock_requests WHERE source_id = $1`, source)
+}
+
+// inventoryCount runs one Inventory count probe in the company's transaction.
+func (r purchaseRig) inventoryCount(t *testing.T, probe func(tx pgx.Tx) (int, error)) (n int) {
+	t.Helper()
+	if err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(_ context.Context, tx pgx.Tx) (err error) {
+		n, err = probe(tx)
+		return err
+	}); err != nil {
+		t.Fatalf("count in Inventory: %v", err)
+	}
+	return n
 }
 
 // ageRequest moves a document's request time back, as if Inventory had not answered for that long.
@@ -201,7 +215,7 @@ func TestE2E_GoodsReceiptSaga_ReceivedTakesStockIn(t *testing.T) {
 	if got := r.get(t, "/orders/"+po)["state"]; got != "part_received" {
 		t.Fatalf("order state %v, want part_received", got)
 	}
-	if n := requestsOf(t, r.f.Pool, grn); n != 1 {
+	if n := r.requestsOf(t, grn); n != 1 {
 		t.Fatalf("Inventory decided %d requests for the receipt, want 1", n)
 	}
 }
@@ -234,10 +248,14 @@ func TestE2E_GoodsReceiptSaga_InventoryRefusalFailsTheReceiptAndReversesTheOrder
 		t.Fatalf("order state %v, want placed again (the received quantities are released)", got)
 	}
 	// the refusal left nothing in Inventory: no batch, no movement
-	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM inventory.batches WHERE product_id = $1`, r.productID); n != 0 {
+	if n := r.inventoryCount(t, func(tx pgx.Tx) (int, error) {
+		return inventorytest.CountBatchesOfProduct(t.Context(), tx, r.productID)
+	}); n != 0 {
 		t.Fatalf("a refused receipt left %d batches", n)
 	}
-	if n := ownerCount(t, r.f.Pool, `SELECT count(*) FROM inventory.stock_movements WHERE product_id = $1`, r.productID); n != 0 {
+	if n := r.inventoryCount(t, func(tx pgx.Tx) (int, error) {
+		return inventorytest.CountMovementsOfProduct(t.Context(), tx, tenant.ID(r.reg.TenantID), r.productID)
+	}); n != 0 {
 		t.Fatalf("a refused receipt left %d stock movements", n)
 	}
 	// a failed receipt is final: it is never billable and never in the to-bill list
@@ -286,7 +304,7 @@ func TestE2E_GoodsReceiptSaga_AMaterialOnlyReceiptIsReceivedAtOnce(t *testing.T)
 	if got := r.get(t, "/materials/"+materialID)["quantity_on_hand"]; got != float64(300) {
 		t.Fatalf("material on hand %v, want 300 at once", got)
 	}
-	if n := requestsOf(t, r.f.Pool, grn); n != 0 {
+	if n := r.requestsOf(t, grn); n != 0 {
 		t.Fatalf("Inventory was asked %d times for a receipt that takes no units", n)
 	}
 }
@@ -303,7 +321,7 @@ func TestE2E_GoodsReceiptSaga_AllRejectedCreatesNoBatchAndIsReceivedAtOnce(t *te
 	if id, _ := lines[0].(map[string]any)["batch_id"].(string); id != "" {
 		t.Fatalf("an all-rejected line has batch %q, want none", id)
 	}
-	if n := requestsOf(t, r.f.Pool, grn); n != 0 {
+	if n := r.requestsOf(t, grn); n != 0 {
 		t.Fatalf("Inventory was asked %d times for a line that takes no units", n)
 	}
 	if got := r.get(t, "/goods-receipts/"+grn)["billing"]; got != "nothing_to_bill" {
@@ -346,7 +364,7 @@ func TestE2E_GoodsReceiptSaga_RedeliveredRequestReceivesOnce(t *testing.T) {
 	if onHand != 66 {
 		t.Fatalf("batch on hand %d after two deliveries, want 66 (received once)", onHand)
 	}
-	if n := requestsOf(t, r.f.Pool, grn); n != 1 {
+	if n := r.requestsOf(t, grn); n != 1 {
 		t.Fatalf("Inventory decided %d requests, want 1", n)
 	}
 	// a receipt that is no longer pending cannot be retried
@@ -406,7 +424,7 @@ func TestE2E_DebitNoteSaga_IssuedSendsTheGoodsBack(t *testing.T) {
 	if st, out = r.post(t, "/debit-notes", r.expiredNote(batchID, billID)); st != http.StatusConflict || codeOf(out) != "not_quarantined" {
 		t.Fatalf("return of free stock: %d %v, want 409 not_quarantined", st, out)
 	}
-	if n := requestsOf(t, r.f.Pool, note); n != 1 {
+	if n := r.requestsOf(t, note); n != 1 {
 		t.Fatalf("Inventory decided %d requests for the note, want 1", n)
 	}
 }
@@ -465,7 +483,7 @@ func TestE2E_DebitNoteSaga_AShortNoteIsIssuedAtOnce(t *testing.T) {
 		t.Fatalf("short note: %d %v, want 201 issued", st, out)
 	}
 	note, _ := out["id"].(string)
-	if n := requestsOf(t, r.f.Pool, note); n != 0 {
+	if n := r.requestsOf(t, note); n != 0 {
 		t.Fatalf("Inventory was asked %d times for a note with no stock lines", n)
 	}
 }

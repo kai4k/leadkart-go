@@ -1,7 +1,5 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — plants STALE data (an override, a role permission, a pending request) that only existed before the owner ruling of 2026-11-21 and that the routes now refuse to write; no typed helper can produce it.
-
 // arch-test:no-timeout-needed — newE2EFixtureAt → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
@@ -18,12 +16,14 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -41,28 +41,10 @@ var atkAtTheTier = []string{"owner2", "admin", "office"}
 func (w *attackWorld) plantStaleAddUsers(t *testing.T) {
 	t.Helper()
 	create := permission.IdentityPermissions.Users.Create
-	tx, err := w.f.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`); err != nil {
-		t.Fatalf("platform scope: %v", err)
-	}
 	for _, key := range atkBelowTheTier {
-		if _, err := tx.Exec(t.Context(), `INSERT INTO identity.membership_permission_overrides (membership_id, permission_name, kind, tenant_id, updated_at)
-			VALUES ($1, $2, 'granted', $3, now()) ON CONFLICT (membership_id, permission_name) DO UPDATE SET kind = 'granted', expires_at = NULL`,
-			w.who[key].membershipID, create, w.owner.TenantID); err != nil {
-			t.Fatalf("plant override for %s: %v", key, err)
-		}
+		identitytest.GrantOverride(t.Context(), t, w.f.Pool, tenant.ID(w.owner.TenantID), w.who[key].membershipID, create, "granted")
 	}
-	if _, err := tx.Exec(t.Context(), `UPDATE identity.roles SET permissions = permissions || to_jsonb($1::text) WHERE id = $2 AND tenant_id = $3`,
-		create, w.roles[customRoleName], w.owner.TenantID); err != nil {
-		t.Fatalf("plant role permission: %v", err)
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	identitytest.AddRolePermission(t.Context(), t, w.f.Pool, w.roles[customRoleName], create)
 }
 
 // plantStalePendingRequest stores a pending request for identity.users.create by a
@@ -70,22 +52,8 @@ func (w *attackWorld) plantStaleAddUsers(t *testing.T) {
 func (w *attackWorld) plantStalePendingRequest(t *testing.T, who string) string {
 	t.Helper()
 	id := ids.NewV7().String()
-	tx, err := w.f.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`); err != nil {
-		t.Fatalf("platform scope: %v", err)
-	}
-	if _, err := tx.Exec(t.Context(), `INSERT INTO identity.permission_requests (id, tenant_id, requester_membership_id, permission_constant, duration_days, reason, state)
-		VALUES ($1, $2, $3, $4, 7, 'stored before the owner ruling of 2026-11-21', 'pending')`,
-		id, w.owner.TenantID, w.who[who].membershipID, permission.IdentityPermissions.Users.Create); err != nil {
-		t.Fatalf("plant request: %v", err)
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	identitytest.SeedPendingPermissionRequest(t.Context(), t, w.f.Pool, id, tenant.ID(w.owner.TenantID), w.who[who].membershipID,
+		permission.IdentityPermissions.Users.Create, 7, "stored before the owner ruling of 2026-11-21")
 	w.watched = append(w.watched, id)
 	return id
 }

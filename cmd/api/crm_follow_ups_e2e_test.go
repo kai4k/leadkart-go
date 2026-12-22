@@ -3,22 +3,20 @@
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
-// arch-test:raw-sql-reason — seeds pending reminders due in the past, which the create route refuses.
 
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
-	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 )
 
 // The follow-ups worklist on the wired stack: overdue, today and upcoming on the company's day, each row naming
@@ -31,14 +29,7 @@ func TestE2E_FollowUps_TodayOverdueUpcoming(t *testing.T) {
 	seed := func(due time.Time) string {
 		lead := f.seedCrmLead(t, owner.TenantID, owner.MembershipID, "new")
 		id := uuid.NewString()
-		err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, created_by_membership_id, type, state, due_at, created_at)
-				VALUES ($1, $2, $3, $4, $4, 'manual', 'pending', $5, $6)`, id, owner.TenantID, lead, owner.MembershipID, due, now)
-			return err
-		})
-		if err != nil {
-			t.Fatalf("seed reminder: %v", err)
-		}
+		crmtest.SeedPendingReminder(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), id, lead, owner.MembershipID, due, "", nil, now)
 		return id
 	}
 	late, soon, next := seed(now.Add(-2*time.Hour)), seed(now.Add(3*time.Hour)), seed(now.Add(30*time.Hour))

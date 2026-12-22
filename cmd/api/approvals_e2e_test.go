@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"net/url"
 	"testing"
@@ -28,6 +29,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
+	"github.com/leadkart/leadkart-go/internal/orders/orderstest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -396,8 +398,9 @@ func TestE2E_Approvals_WriteOffWalk(t *testing.T) {
 	// 81200 - 4500 - 50000 = 26700 still owed: the projection follows.
 	var owed int64
 	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT outstanding_paise FROM orders.receivables WHERE tenant_id = $1 AND order_id = $2`,
-			owner.TenantID, orderPath[len("/api/v1/orders/orders/"):]).Scan(&owed)
+		var err error
+		owed, err = orderstest.OutstandingOfOrder(ctx, tx, tenant.ID(owner.TenantID), orderPath[len("/api/v1/orders/orders/"):])
+		return err
 	})
 	if err != nil || owed != 26700 {
 		t.Fatalf("outstanding %d (%v), want 26700", owed, err)

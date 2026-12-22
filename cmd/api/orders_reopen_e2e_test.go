@@ -24,11 +24,15 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	dispatchdb "github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
+	"github.com/leadkart/leadkart-go/internal/dispatch/dispatchtest"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/membership"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	"github.com/leadkart/leadkart-go/internal/orders/orderstest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -103,6 +107,26 @@ func (o reopenE2E) reopen(t *testing.T, token order.TokenRef) {
 	waitFor(t, "the order goes back to quotation", func() bool { return o.read(t).State == "quotation_approved" })
 }
 
+// reservationRequest is the order's current stock reservation request id.
+func (o reopenE2E) reservationRequest(t *testing.T) (id string) {
+	t.Helper()
+	o.r.inCompany(t, func(tx pgx.Tx) (err error) {
+		id, err = orderstest.ReservationRequestID(t.Context(), tx, o.orderID)
+		return err
+	})
+	return id
+}
+
+// noteOfOrder is the order's consignment note; found is false while there is none.
+func (o reopenE2E) noteOfOrder(t *testing.T) (n dispatchdb.DispatchConsignmentNote, found bool) {
+	t.Helper()
+	o.r.inCompany(t, func(tx pgx.Tx) (err error) {
+		n, found, err = dispatchtest.NoteOfOrder(t.Context(), tx, o.orderID)
+		return err
+	})
+	return n, found
+}
+
 // released waits for Inventory's release and the order's answer: nothing held, and the order no longer waiting.
 func (o reopenE2E) released(t *testing.T) {
 	t.Helper()
@@ -118,7 +142,7 @@ func (o reopenE2E) released(t *testing.T) {
 func TestE2E_ReopenedOrderReservesAgainOnReconfirm(t *testing.T) {
 	o := newReopenE2E(t, "reopen-reserve", false)
 	token := o.payAndConfirm(t, 1)
-	first := o.r.scalar(t, `SELECT reservation_request_id::text FROM orders.orders WHERE id = $1`, o.orderID)
+	first := o.reservationRequest(t)
 
 	o.reopen(t, token)
 	o.released(t)
@@ -127,7 +151,7 @@ func TestE2E_ReopenedOrderReservesAgainOnReconfirm(t *testing.T) {
 	}
 
 	o.payAndConfirm(t, 2)
-	second := o.r.scalar(t, `SELECT reservation_request_id::text FROM orders.orders WHERE id = $1`, o.orderID)
+	second := o.reservationRequest(t)
 	if second == first {
 		t.Fatalf("the reconfirm reserved under the first request %s", first)
 	}
@@ -155,8 +179,8 @@ func TestE2E_ReopenedPackedOrderRepacksItsNote(t *testing.T) {
 	ensureStockHeld(t, o.f, o.owner.AccessToken, o.path)
 	o.post(t, "pack", ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 1, WeightGrams: 100})
 	note := func() (status, carrier string) {
-		return o.r.scalar(t, `SELECT COALESCE(max(status), '') FROM dispatch.consignment_notes WHERE order_id = $1`, o.orderID),
-			o.r.scalar(t, `SELECT COALESCE(max(carrier_name), '') FROM dispatch.consignment_notes WHERE order_id = $1`, o.orderID)
+		n, _ := o.noteOfOrder(t)
+		return n.Status, n.CarrierName
 	}
 	waitFor(t, "the pack makes the order's note", func() bool { s, _ := note(); return s == "pending" })
 
@@ -171,10 +195,12 @@ func TestE2E_ReopenedPackedOrderRepacksItsNote(t *testing.T) {
 		s, c := note()
 		return s == "pending" && c == "Delhivery"
 	})
-	if n := o.r.scalar(t, `SELECT count(*)::text FROM dispatch.consignment_notes WHERE order_id = $1`, o.orderID); n != "1" {
-		t.Fatalf("%s notes for the order, want one", n)
+	// the order's note is unique (GetConsignmentNoteByOrderID answers one row), and it is no longer withdrawn
+	n, found := o.noteOfOrder(t)
+	if !found {
+		t.Fatal("no note for the order, want one")
 	}
-	if got := o.r.scalar(t, `SELECT (withdrawn_at IS NULL)::text FROM dispatch.consignment_notes WHERE order_id = $1`, o.orderID); got != "true" {
-		t.Fatalf("the repacked note still names its withdrawal: %s", got)
+	if n.WithdrawnAt.Valid {
+		t.Fatalf("the repacked note still names its withdrawal: %v", n.WithdrawnAt.Time)
 	}
 }

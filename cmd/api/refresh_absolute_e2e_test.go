@@ -4,9 +4,6 @@
 //
 // arch-test:no-synctest — the lifetime is measured on the injected clock (a
 // frozen, manually advanced instant); the requests cross HTTP and Postgres.
-//
-// arch-test:raw-sql-reason — the revocation reason of a family has no HTTP
-//   surface.
 
 package main
 
@@ -16,6 +13,7 @@ import (
 	"time"
 
 	"github.com/leadkart/leadkart-go/internal/identity/app/refreshmint"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -54,12 +52,7 @@ func TestE2E_Refresh_AbsoluteLifetimeEndsAnOtherwiseHealthySession(t *testing.T)
 	if r.status != http.StatusUnauthorized || e.Error != ports.ErrCodeRefreshRejected || e.Reason != ports.RefreshReasonSessionExpired {
 		t.Fatalf("after the absolute lifetime: %d %s, want 401 refresh_rejected / session_expired", r.status, r.body)
 	}
-	var reason string
-	if err := f.Pool.QueryRow(t.Context(),
-		`SELECT f.revoke_reason FROM identity.refresh_tokens t JOIN identity.refresh_token_families f ON f.id = t.family_id WHERE t.token_hash = $1`,
-		refreshmint.HashOf(tok)).Scan(&reason); err != nil {
-		t.Fatal(err)
-	}
+	reason := identitytest.TokenFamilyRevokeReason(t.Context(), t, f.Pool, refreshmint.HashOf(tok))
 	if reason != "absolute_ttl" {
 		t.Fatalf("revoke reason %q, want absolute_ttl", reason)
 	}

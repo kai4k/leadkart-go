@@ -18,6 +18,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/inventory/inventorytest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -42,18 +44,9 @@ func ordersSampleItems(t *testing.T, f e2eFixture, tok string) []ordersports.Quo
 // quotation's MRP is the lowest among the batches that can ship).
 func (f e2eFixture) seedPricedProduct(t *testing.T, tenantID string, mrp, listRate int64) string {
 	t.Helper()
-	id, batch := uuid.NewString(), uuid.NewString()
-	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-INSERT INTO inventory.products (id, tenant_id, sku, name, dosage_form, pack_size, hsn_code, gst_rate_bps, default_sale_rate_paise, created_at, updated_at, created_by_membership_id)
-VALUES ($1, $2, $3, 'Paracetamol 500mg', 'Tablet', '10', '30049099', 1800, $4, now(), now(), gen_random_uuid())`, id, tenantID, "SKU-"+id[:8], listRate); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `
-INSERT INTO inventory.batches (id, product_id, tenant_id, batch_number, manufacture_date, expiry_date, manufacturer_name,
-       manufacturing_licence_number, mrp_paise, purchase_price_paise, quantity_on_hand, created_at, updated_at, created_by_membership_id)
-VALUES ($1, $2, $3, $4, current_date - 30, (date_trunc('month', current_date) + interval '13 months' - interval '1 day')::date, 'Acme', 'ML-1', $5, 5000, 1000, now(), now(), gen_random_uuid())`,
-			batch, id, tenantID, "LOT-"+batch[:8], mrp)
+	var id string
+	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+		id, err = inventorytest.SeedPricedProduct(ctx, tx, tenant.ID(tenantID), mrp, listRate)
 		return err
 	})
 	if err != nil {

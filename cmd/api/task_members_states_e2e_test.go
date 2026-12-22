@@ -3,10 +3,6 @@
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
-//
-// arch-test:raw-sql-reason — sets a member's status as the schema owner; the HTTP API reaches
-// the left state only through the leaver flow, and this test reads the probe against each state in
-// isolation.
 
 package main
 
@@ -17,12 +13,11 @@ import (
 
 	"go.opentelemetry.io/otel/metric/noop"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	identityadapters "github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 )
 
 // ADR 0079: Tasks may be assigned to an inactive member (same rule as leads); only a member who
@@ -42,10 +37,7 @@ func TestCreateWorkItem_InactiveAssigneeAccepted(t *testing.T) {
 	inactive := f.createMember(t, owner, "ina").membershipID
 	left := f.createMember(t, owner, "lef").membershipID
 	for member, status := range map[string]string{inactive: "inactive", left: "left"} {
-		ownerDo(t, f.Pool, func(conn *pgx.Conn) error {
-			_, err := conn.Exec(t.Context(), `UPDATE identity.tenant_memberships SET status = $2 WHERE id = $1`, member, status)
-			return err
-		})
+		identitytest.SetMembershipStatus(t.Context(), t, f.Pool, member, status)
 	}
 	for name, tc := range map[string]struct {
 		member string

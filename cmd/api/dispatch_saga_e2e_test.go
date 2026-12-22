@@ -22,7 +22,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -42,11 +41,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmquery "github.com/leadkart/leadkart-go/internal/crm/app/query"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
+	dispatchdb "github.com/leadkart/leadkart-go/internal/dispatch/adapters/db"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
+	"github.com/leadkart/leadkart-go/internal/dispatch/dispatchtest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchevents "github.com/leadkart/leadkart-go/internal/dispatch/integrationevents"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
@@ -58,12 +60,14 @@ import (
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
 	inventoryevents "github.com/leadkart/leadkart-go/internal/inventory/integrationevents"
+	"github.com/leadkart/leadkart-go/internal/inventory/inventorytest"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/dispatchrequest"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/order"
 	ordersevents "github.com/leadkart/leadkart-go/internal/orders/integrationevents"
+	"github.com/leadkart/leadkart-go/internal/orders/orderstest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -172,11 +176,8 @@ func (r txRig) orderWithNote(t *testing.T, items []ordersports.QuotationLineRequ
 		t.Fatalf("confirm: %d %s", x.status, x.body)
 	}
 	waitFor(t, "the confirmed order reserves its stock", func() bool {
-		n := 0
-		r.inCompany(t, func(tx pgx.Tx) error {
-			return tx.QueryRow(t.Context(), `SELECT count(*) FROM inventory.stock_movements WHERE source_reference = $1 AND type = 'reservation'`, o.orderID).Scan(&n)
-		})
-		return n == len(batches)
+		n, _ := r.movementsOf(t, o.orderID, "reservation")
+		return n == int64(len(batches))
 	})
 	ensureStockHeld(t, r.f, r.tok, o.orderPath)
 	if x := r.f.authedJSON(t, http.MethodPost, o.orderPath+"/pack", r.tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500}); x.status != http.StatusOK {
@@ -217,48 +218,30 @@ func (r txRig) world(t *testing.T, o readyOrder) string {
 	t.Helper()
 	var b strings.Builder
 	r.inCompany(t, func(tx pgx.Tx) error {
-		rows, err := tx.Query(t.Context(), `SELECT quantity_on_hand, quantity_reserved, version FROM inventory.batches WHERE id::text = ANY($1) ORDER BY id`, o.batches)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var onHand, reserved, version int64
-			if err := rows.Scan(&onHand, &reserved, &version); err != nil {
+		for _, id := range slices.Sorted(slices.Values(o.batches)) {
+			onHand, reserved, version, err := inventorytest.BatchStock(t.Context(), tx, id)
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(&b, "batch[%d/%d v%d] ", onHand, reserved, version)
 		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		mrows, err := tx.Query(t.Context(), `SELECT type, count(*), sum(quantity) FROM inventory.stock_movements WHERE source_reference = $1 GROUP BY type ORDER BY type`, o.orderID)
+		totals, err := inventorytest.MovementTotals(t.Context(), tx, tenant.ID(r.tid), o.orderID)
 		if err != nil {
 			return err
 		}
-		for mrows.Next() {
-			var typ string
-			var n, sum int64
-			if err := mrows.Scan(&typ, &n, &sum); err != nil {
-				return err
-			}
-			fmt.Fprintf(&b, "%s[%dx %d] ", typ, n, sum)
+		for _, m := range totals {
+			fmt.Fprintf(&b, "%s[%dx %d] ", m.Type, m.Rows, m.Sum)
 		}
-		mrows.Close()
-		if err := mrows.Err(); err != nil {
-			return err
-		}
-		var state string
-		var dispatched bool
-		if err := tx.QueryRow(t.Context(), `SELECT state, dispatched_at IS NOT NULL FROM orders.orders WHERE id = $1`, o.orderID).Scan(&state, &dispatched); err != nil {
+		state, dispatched, err := orderstest.OrderState(t.Context(), tx, o.orderID)
+		if err != nil {
 			return err
 		}
 		fmt.Fprintf(&b, "order[%s dispatched=%v] ", state, dispatched)
-		var status, docket string
-		if err := tx.QueryRow(t.Context(), `SELECT status, docket_number FROM dispatch.consignment_notes WHERE id = $1`, o.noteID).Scan(&status, &docket); err != nil {
+		n, err := dispatchtest.NoteByID(t.Context(), tx, o.noteID)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(&b, "note[%s %q] ", status, docket)
+		fmt.Fprintf(&b, "note[%s %q] ", n.Status, n.DocketNumber)
 		return nil
 	})
 	return b.String()
@@ -267,8 +250,9 @@ func (r txRig) world(t *testing.T, o readyOrder) string {
 // stockOf is a batch's on-hand and reserved units.
 func (r txRig) stockOf(t *testing.T, batchID string) (onHand, reserved int64) {
 	t.Helper()
-	r.inCompany(t, func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT quantity_on_hand, quantity_reserved FROM inventory.batches WHERE id = $1`, batchID).Scan(&onHand, &reserved)
+	r.inCompany(t, func(tx pgx.Tx) (err error) {
+		onHand, reserved, _, err = inventorytest.BatchStock(t.Context(), tx, batchID)
+		return err
 	})
 	return onHand, reserved
 }
@@ -276,8 +260,9 @@ func (r txRig) stockOf(t *testing.T, batchID string) (onHand, reserved int64) {
 // movementsOf is the sum of an order's movement rows of one type.
 func (r txRig) movementsOf(t *testing.T, orderID, typ string) (rows, sum int64) {
 	t.Helper()
-	r.inCompany(t, func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT count(*), COALESCE(sum(quantity), 0) FROM inventory.stock_movements WHERE source_reference = $1 AND type = $2`, orderID, typ).Scan(&rows, &sum)
+	r.inCompany(t, func(tx pgx.Tx) (err error) {
+		rows, sum, _, err = inventorytest.MovementsOfTypes(t.Context(), tx, tenant.ID(r.tid), orderID, typ)
+		return err
 	})
 	return rows, sum
 }
@@ -287,11 +272,7 @@ func (r txRig) ageBatch(t *testing.T, batchID string) {
 	t.Helper()
 	now := time.Now().UTC()
 	r.inCompany(t, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(t.Context(), `UPDATE inventory.batches SET expiry_date = $2 WHERE id = $1`, batchID, expiry.MonthEnd(now.Year(), now.Month()-1))
-		if err == nil && tag.RowsAffected() != 1 {
-			err = errors.New("the batch was not aged")
-		}
-		return err
+		return inventorytest.SetBatchExpiry(t.Context(), tx, batchID, expiry.MonthEnd(now.Year(), now.Month()-1))
 	})
 }
 
@@ -320,7 +301,7 @@ func (r txRig) waitNote(t *testing.T, noteID, status string) dispatchports.Consi
 	return n
 }
 
-// scalar reads one value of the company's rows.
+// scalar reads one value of the company's rows; the caller supplies the statement.
 func (r txRig) scalar(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var out string
@@ -330,17 +311,35 @@ func (r txRig) scalar(t *testing.T, query string, args ...any) string {
 
 func (r txRig) orderState(t *testing.T, orderID string) string {
 	t.Helper()
-	return r.scalar(t, `SELECT state FROM orders.orders WHERE id = $1`, orderID)
+	var state string
+	r.inCompany(t, func(tx pgx.Tx) (err error) {
+		state, _, err = orderstest.OrderState(t.Context(), tx, orderID)
+		return err
+	})
+	return state
+}
+
+func (r txRig) noteRow(t *testing.T, noteID string) dispatchdb.DispatchConsignmentNote {
+	t.Helper()
+	var n dispatchdb.DispatchConsignmentNote
+	r.inCompany(t, func(tx pgx.Tx) (err error) {
+		n, err = dispatchtest.NoteByID(t.Context(), tx, noteID)
+		return err
+	})
+	return n
 }
 
 func (r txRig) noteStatus(t *testing.T, noteID string) string {
 	t.Helper()
-	return r.scalar(t, `SELECT status FROM dispatch.consignment_notes WHERE id = $1`, noteID)
+	return r.noteRow(t, noteID).Status
 }
 
 func (r txRig) attemptOf(t *testing.T, noteID string) string {
 	t.Helper()
-	return r.scalar(t, `SELECT COALESCE(dispatch_attempt_id::text, '') FROM dispatch.consignment_notes WHERE id = $1`, noteID)
+	if a := r.noteRow(t, noteID).DispatchAttemptID; a.Valid {
+		return pgconv.UUIDFromPg(a).String()
+	}
+	return ""
 }
 
 // dispatched is a dispatch that must be taken: 200 with the note as its GET shows it.
@@ -380,8 +379,7 @@ func (r txRig) release(t *testing.T, orderID string) {
 func (r txRig) reviveBatch(t *testing.T, batchID string) {
 	t.Helper()
 	r.inCompany(t, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `UPDATE inventory.batches SET expiry_date = $2 WHERE id = $1`, batchID, validBatchExpiry())
-		return err
+		return inventorytest.SetBatchExpiry(t.Context(), tx, batchID, validBatchExpiry())
 	})
 }
 
@@ -389,10 +387,7 @@ func (r txRig) reviveBatch(t *testing.T, batchID string) {
 func (r txRig) tamper(t *testing.T, orderID, typ string, qty int) {
 	t.Helper()
 	r.inCompany(t, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `INSERT INTO inventory.stock_movements (id, batch_id, product_id, tenant_id, type, quantity, quantity_on_hand_after, reason, actor_membership_id, source_reference, occurred_at)
-			SELECT gen_random_uuid(), batch_id, product_id, tenant_id, $2, $3, quantity_on_hand_after, 'test: tampered ledger', actor_membership_id, source_reference, now()
-			FROM inventory.stock_movements WHERE source_reference = $1 AND type = 'reservation' LIMIT 1`, orderID, typ, qty)
-		return err
+		return inventorytest.TamperMovement(t.Context(), tx, tenant.ID(r.tid), orderID, typ, int64(qty))
 	})
 }
 
@@ -779,8 +774,7 @@ func TestE2E_DispatchSaga_AStalledDispatchIsSentAgain(t *testing.T) {
 	attempt := r.attemptOf(t, o.noteID)
 	// No answer for longer than the bound: the note shows it, and nothing else moved.
 	r.inCompany(t, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `UPDATE dispatch.consignment_notes SET dispatch_requested_at = now() - interval '6 minutes' WHERE id = $1`, o.noteID)
-		return err
+		return dispatchtest.BackdateDispatchRequest(t.Context(), tx, o.noteID, 6*time.Minute)
 	})
 	if n := r.note(t, o.noteID); n.Status != "dispatching" || !n.Stalled {
 		t.Fatalf("an unanswered request: status %q stalled %v; want dispatching and stalled", n.Status, n.Stalled)
@@ -996,7 +990,12 @@ func TestE2E_DispatchSaga_CarriesTheActorAndTheImpersonationClaim(t *testing.T) 
 		}
 	}
 	// The stock the saga moved is booked to the one who asked.
-	if got := r.scalar(t, `SELECT string_agg(DISTINCT actor_membership_id::text, ',') FROM inventory.stock_movements WHERE source_reference = $1 AND type IN ('release', 'outbound')`, o.orderID); got != requester.String() {
+	var actors []string
+	r.inCompany(t, func(tx pgx.Tx) (err error) {
+		_, _, actors, err = inventorytest.MovementsOfTypes(t.Context(), tx, tenant.ID(r.tid), o.orderID, "release", "outbound")
+		return err
+	})
+	if got := strings.Join(actors, ","); got != requester.String() {
 		t.Fatalf("the movements are booked to %q; want the requester %s", got, requester)
 	}
 }
@@ -1227,9 +1226,10 @@ func TestE2E_DispatchSaga_ALateOrReplayedOrderPackedChangesNoStock(t *testing.T)
 	if onHand, reserved := stock(); onHand != 20 || reserved != 10 {
 		t.Fatalf("after the replayed pack event: on hand %v reserved %v; want 20 and 10", onHand, reserved)
 	}
-	var movements int
-	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), reg.TenantID, func(_ context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT count(*) FROM inventory.stock_movements WHERE source_reference = $1 AND type IN ('release','outbound')`, orderID).Scan(&movements)
+	var movements int64
+	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), reg.TenantID, func(_ context.Context, tx pgx.Tx) (err error) {
+		movements, _, _, err = inventorytest.MovementsOfTypes(t.Context(), tx, tenant.ID(reg.TenantID), orderID, "release", "outbound")
+		return err
 	}); err != nil {
 		t.Fatalf("movements: %v", err)
 	}
@@ -1386,8 +1386,13 @@ func TestE2E_DispatchSaga_AFaultInTheShippingStepCommitsNothingAndTheRetryShipsO
 	if out, _ := r.movementsOf(t, o.orderID, "outbound"); out != 0 {
 		t.Fatalf("after the fault: %d outbound rows; want none", out)
 	}
-	if got := r.scalar(t, `SELECT count(*)::text FROM inventory.stock_requests WHERE id = $1`, attempt); got != "0" {
-		t.Fatalf("after the fault: %s ledger rows; want none (the request was not decided)", got)
+	var decided bool
+	r.inCompany(t, func(tx pgx.Tx) (err error) {
+		decided, err = inventorytest.StockRequestExists(t.Context(), tx, tenant.ID(r.tid), attempt)
+		return err
+	})
+	if decided {
+		t.Fatal("after the fault: the stock request was decided; want none (the request was not decided)")
 	}
 	quiet(t)
 	if len(r.bus.sagaOf("OrderStockShippedV1", o.orderID)) != 0 || len(r.bus.sagaOf("OrderStockShipRefusedV1", o.orderID)) != 0 {

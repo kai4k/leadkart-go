@@ -25,6 +25,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	crmadapters "github.com/leadkart/leadkart-go/internal/crm/adapters"
 	crmcommand "github.com/leadkart/leadkart-go/internal/crm/app/command"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	crmreminder "github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
@@ -92,6 +93,18 @@ func (f platformE2E) count(t *testing.T, b registeredTenant, query string, args 
 	return n
 }
 
+// firstCalls is how many pending first-call reminders the member holds.
+func (f platformE2E) firstCalls(t *testing.T, b registeredTenant, membershipID string) (n int) {
+	t.Helper()
+	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), b.TenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+		n, err = crmtest.PendingRemindersOfType(ctx, tx, tenant.ID(b.TenantID), membershipID, "first_call")
+		return err
+	}); err != nil {
+		t.Fatalf("first-call reminders: %v", err)
+	}
+	return n
+}
+
 // A bought lead nobody was named for is given by the rules to the member they pick, and the first-call reminder follows.
 func TestE2E_Distribution_PurchasedLeadIsRouted(t *testing.T) {
 	f := newPlatformE2E(t)
@@ -109,9 +122,9 @@ func TestE2E_Distribution_PurchasedLeadIsRouted(t *testing.T) {
 		a, ok := f.crmLead(t, b, id)
 		return ok && a == rep.membershipID
 	})
-	if n := f.count(t, b, `SELECT count(*) FROM crm.reminders WHERE type = 'first_call' AND assigned_to_membership_id = $1 AND state = 'pending'`, rep.membershipID); n != 1 {
+	if n := f.firstCalls(t, b, rep.membershipID); n != 1 {
 		waitFor(t, "the first-call reminder", func() bool {
-			return f.count(t, b, `SELECT count(*) FROM crm.reminders WHERE type = 'first_call' AND assigned_to_membership_id = $1 AND state = 'pending'`, rep.membershipID) == 1
+			return f.firstCalls(t, b, rep.membershipID) == 1
 		})
 	}
 }
@@ -202,6 +215,6 @@ func TestE2E_Distribution_AssignedOnPurchaseGetsTheFirstCallReminder(t *testing.
 	named := createdID(t, f.id.authedJSON(t, http.MethodPost, "/api/v1/marketplace/purchases", b.AccessToken, platformports.RequestPurchaseBody{LeadID: f.verifiedLead(t, op, "Named Call Pharma"), AssignToMembershipID: other.membershipID}))
 	f.waitPurchase(t, b, named, "confirmed")
 	waitFor(t, "the named colleague's first-call reminder", func() bool {
-		return f.count(t, b, `SELECT count(*) FROM crm.reminders WHERE type = 'first_call' AND assigned_to_membership_id = $1 AND state = 'pending'`, other.membershipID) == 1
+		return f.firstCalls(t, b, other.membershipID) == 1
 	})
 }

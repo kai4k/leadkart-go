@@ -3,9 +3,8 @@
 // arch-test:no-timeout-needed — startWiredPostgresForHTTP uses context.WithTimeout(90s)
 //   internally; per-request HTTP uses t.Context().
 //
-// arch-test:raw-sql-reason — the account kinds a login can meet (deactivated,
-//   suspended) have no HTTP path in this module; they are set by UPDATE, and the
-//   idempotency table is read to prove nothing was stored.
+// arch-test:raw-sql-reason — the idempotency table is read to prove nothing was stored; no
+//   typed query counts its rows (the store only answers a lookup by caller, key and body hash).
 
 // ADR 0068 D11/D12 through the REAL public chain (buildPublicChain, the constructor
 // main uses): the other e2e fixtures serve the bare mux and never see the limiters,
@@ -37,6 +36,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/identity/app/argon2"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	inventoryapp "github.com/leadkart/leadkart-go/internal/inventory/app"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -147,15 +147,9 @@ func seedLoginKinds(t *testing.T, f e2eFixture) []loginKind {
 	known := f.registerOnly(t, "known")
 	deactivated := f.registerOnly(t, "deact")
 	suspended := f.registerOnly(t, "susp")
-	for _, q := range []struct{ sql, email string }{
-		{`UPDATE identity.persons SET is_active = false WHERE email = $1`, deactivated.Email},
-		// A global suspension (fix round 13, item 1): the person is "active", the flag is the ban.
-		{`UPDATE identity.persons SET is_globally_suspended = true, global_suspension_reason = 'parity', globally_suspended_at = now() WHERE email = $1`, suspended.Email},
-	} {
-		if _, err := f.Pool.Exec(t.Context(), q.sql, q.email); err != nil {
-			t.Fatalf("seed kind: %v", err)
-		}
-	}
+	identitytest.SetPersonFlags(t.Context(), t, f.Pool, deactivated.Email, false, false, "")
+	// A global suspension (fix round 13, item 1): the person is "active", the flag is the ban.
+	identitytest.SetPersonFlags(t.Context(), t, f.Pool, suspended.Email, true, true, "parity")
 	// A person with no membership at all (off-boarded): added through the repository. They hold
 	// no login (a login is a company's, ADR 0079 amendment), so any password is a wrong one.
 	const noMemberPassword = "Correct-Horse-Battery-9!x"

@@ -27,6 +27,7 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -38,6 +39,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	dispatchadapters "github.com/leadkart/leadkart-go/internal/dispatch/adapters"
 	dispatchcommand "github.com/leadkart/leadkart-go/internal/dispatch/app/command"
+	"github.com/leadkart/leadkart-go/internal/dispatch/dispatchtest"
 	"github.com/leadkart/leadkart-go/internal/dispatch/domain/consignmentnote"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
@@ -46,6 +48,7 @@ import (
 	inventoryquery "github.com/leadkart/leadkart-go/internal/inventory/app/query"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/stockmovement"
+	"github.com/leadkart/leadkart-go/internal/inventory/inventorytest"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
@@ -55,6 +58,7 @@ import (
 	"github.com/leadkart/leadkart-go/internal/orders/domain/invoice"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/payment"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/receipt"
+	"github.com/leadkart/leadkart-go/internal/orders/orderstest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 	orderssubscribers "github.com/leadkart/leadkart-go/internal/orders/ports/subscribers"
 )
@@ -335,13 +339,7 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 
 	// The batch's printed month passes while the units sit reserved.
 	last := expiry.MonthEnd(now.Year(), now.Month()-1)
-	inCompany(func(tx pgx.Tx) error {
-		tag, err := tx.Exec(t.Context(), `UPDATE inventory.batches SET expiry_date = $2 WHERE id = $1`, batchID, last)
-		if err == nil && tag.RowsAffected() != 1 {
-			err = errors.New("the batch was not aged")
-		}
-		return err
-	})
+	inCompany(func(tx pgx.Tx) error { return inventorytest.SetBatchExpiry(t.Context(), tx, batchID, last) })
 
 	ensureStockHeld(t, f, tok, orderPath)
 	pack := f.authedJSON(t, http.MethodPost, orderPath+"/pack", tok, ordersports.PackOrderRequest{CarrierName: "BlueDart", BoxCount: 2, WeightGrams: 1500})
@@ -361,12 +359,13 @@ func TestE2E_Orders_AnOrderHoldingExpiredStockCannotBePackedInvoicedOrDispatched
 	if r := f.authedJSON(t, http.MethodGet, orderPath+"/invoice", tok, nil); r.status != http.StatusNotFound {
 		t.Fatalf("invoice read: %d %s; want 404", r.status, r.body)
 	}
-	var notes int
-	inCompany(func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT count(*) FROM dispatch.consignment_notes WHERE order_id = $1`, orderID).Scan(&notes)
+	var noteFound bool
+	inCompany(func(tx pgx.Tx) (err error) {
+		_, noteFound, err = dispatchtest.NoteOfOrder(t.Context(), tx, orderID)
+		return err
 	})
-	if notes != 0 {
-		t.Fatalf("%d consignment notes; want none", notes)
+	if noteFound {
+		t.Fatal("a consignment note exists; want none")
 	}
 	if onHand, reserved := stock(); onHand != 20 || reserved != 10 {
 		t.Fatalf("stock on hand %v reserved %v; want 20 and 10, untouched", onHand, reserved)
@@ -430,13 +429,7 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 	}
 	// The printed month ends, then the events arrive.
 	last := expiry.MonthEnd(now.Year(), now.Month()-1)
-	inCompany(func(tx pgx.Tx) error {
-		tag, err := tx.Exec(t.Context(), `UPDATE inventory.batches SET expiry_date = $2 WHERE id = $1`, batchID, last)
-		if err == nil && tag.RowsAffected() != 1 {
-			err = errors.New("the batch was not aged")
-		}
-		return err
-	})
+	inCompany(func(tx pgx.Tx) error { return inventorytest.SetBatchExpiry(t.Context(), tx, batchID, last) })
 	stack.resume()
 
 	waitFor(t, "the auto-invoice is refused and dead-lettered", func() bool {
@@ -463,7 +456,12 @@ func TestE2E_Orders_AnInvoiceEventArrivingAfterTheExpiryIssuesNoInvoice(t *testi
 	// Review G2d B1: the pending note the late pack event created cannot leave the building.
 	var noteID string
 	inCompany(func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT id::text FROM dispatch.consignment_notes WHERE order_id = $1`, orderID).Scan(&noteID)
+		n, found, err := dispatchtest.NoteOfOrder(t.Context(), tx, orderID)
+		if err == nil && !found {
+			err = errors.New("the late pack event made no note")
+		}
+		noteID = uuid.UUID(n.ID.Bytes).String()
+		return err
 	})
 	dispatchRefusedWith(t, f, tok, noteID, "BDX-1", "order_not_invoiced")
 	if r := f.authedJSON(t, http.MethodPost, orderPath+"/cancel", tok, ordersports.CancelOrderRequest{Reason: "stock expired", Money: "keep_as_advance"}); r.status != http.StatusOK {
@@ -513,7 +511,7 @@ func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testin
 	go func() {
 		defer close(held)
 		_ = pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), reg.TenantID, func(_ context.Context, tx pgx.Tx) error { // arch-test:ignore-err — a failure shows as the timeout below
-			if _, err := tx.Exec(t.Context(), `SELECT 1 FROM orders.orders WHERE id = $1 FOR UPDATE`, orderID); err != nil {
+			if err := orderstest.LockOrder(t.Context(), tx, orderID); err != nil {
 				return err
 			}
 			close(locked)
@@ -536,13 +534,7 @@ func TestE2E_Orders_AnInvoiceWaitingOnTheOrderLockIsJudgedAfterTheLock(t *testin
 
 	// The printed month ends while it waits; then the lock is released.
 	last := expiry.MonthEnd(now.Year(), now.Month()-1)
-	inCompany(func(tx pgx.Tx) error {
-		tag, err := tx.Exec(t.Context(), `UPDATE inventory.batches SET expiry_date = $2 WHERE id = $1`, batchID, last)
-		if err == nil && tag.RowsAffected() != 1 {
-			err = errors.New("the batch was not aged")
-		}
-		return err
-	})
+	inCompany(func(tx pgx.Tx) error { return inventorytest.SetBatchExpiry(t.Context(), tx, batchID, last) })
 	close(release)
 	<-held
 

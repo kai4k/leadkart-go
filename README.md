@@ -8,7 +8,7 @@ Go rebuild of LeadKart (multi-tenant Indian PCD pharma SaaS). Reference port fro
 
 For the wave-by-wave delivery history (Phase 1.5 + Waves 1–9), see [`CLAUDE.md`](CLAUDE.md) § *Current state*. Before a production deploy, read the [production checklist](docs/deploy/production-checklist.md). For architecture decisions, see [`docs/adr/`](docs/adr/) (50 ADRs through 0067, Michael Nygard format).
 
-**Next:** Phase 2 — Platform bounded context (marketplace + lead credits + verification calls). See [`BRD.md`](BRD.md) + the master plan.
+**Next:** Phase 2 — Platform bounded context (marketplace + lead credits + verification calls). See [`BRD.md`](docs/BRD.md) + the master plan.
 
 ## Stack
 

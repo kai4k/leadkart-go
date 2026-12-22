@@ -1,6 +1,6 @@
 # LeadKart — Business Requirements Document
 
-> **Status:** Placeholder. The authoritative business spec lives at [`d:\Development\LeadKart\BRD.md`](../LeadKart/BRD.md) (the .NET LeadKart repo). For the Go rebuild, treat that document as the source of truth for product behaviour.
+> **Status:** Placeholder. The authoritative business spec lives at [`d:\Development\LeadKart\BRD.md`](../../LeadKart/BRD.md) (the .NET LeadKart repo). For the Go rebuild, treat that document as the source of truth for product behaviour.
 >
 > When the Go port stabilises (post-Identity v0.1), port the canonical sections here so the Go repo is independently buildable from spec.
 

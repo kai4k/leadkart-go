@@ -1,9 +1,6 @@
 //go:build integration
 
 // arch-test:no-timeout-needed — every request carries t.Context().
-//
-// arch-test:raw-sql-reason — counting the refresh families of a person and
-//   reading the stored reset-attempt counter have no HTTP surface.
 
 // Fix round 13, item 1: a globally suspended person is "no account" on every path
 // that would give them a session or a credential, and lifting the suspension
@@ -15,8 +12,10 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/person"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -39,11 +38,11 @@ func (f e2eFixture) lift(t *testing.T, personID string) {
 
 func (f e2eFixture) familyCount(t *testing.T, personID string) int {
 	t.Helper()
-	var n int
-	if err := f.Pool.QueryRow(t.Context(), `SELECT count(*) FROM identity.refresh_token_families WHERE person_id = $1`, personID).Scan(&n); err != nil {
+	n, err := db.New(f.Pool).CountFamiliesForPerson(t.Context(), identitytest.UUID(t, personID))
+	if err != nil {
 		t.Fatalf("count families: %v", err)
 	}
-	return n
+	return int(n)
 }
 
 func TestE2E_SuspendedPerson_CannotLogInOrRefresh_AndLiftRestores(t *testing.T) {

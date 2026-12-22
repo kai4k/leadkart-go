@@ -5,10 +5,8 @@
 //
 // arch-test:no-synctest — the proof runs the real outbox forwarder and router against a real Postgres.
 //
-// arch-test:raw-sql-reason — the leaver's book (leads, reminders, tasks and the tasks' lead owners) is
-// seeded in single statements, as rows the API has no way to create in one call (a lead purchase, a
-// reminder and a task on someone else's lead); the history rows the hand-over wrote are read back by
-// batch id, which no API answers; and the hand-over is aged as the database owner to reach its bound.
+// arch-test:raw-sql-reason — the hand-over is aged as the database owner to reach its bound (no query
+// moves member_handovers.created_at), and its retry rows are counted (no count query exists).
 
 // LVR-I12 (ADR 0077): the whole hand-over chain on the wired API and the worker's own subscribers,
 // with nothing faked: a deactivation through HTTP (auto, by platform staff, with a reason in Hindi) →
@@ -23,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"sync"
@@ -34,12 +33,15 @@ import (
 	"github.com/ThreeDotsLabs/watermill/components/cqrs"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	crmsubscribers "github.com/leadkart/leadkart-go/internal/crm/ports/subscribers"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/role"
@@ -49,10 +51,12 @@ import (
 	notificationsadapters "github.com/leadkart/leadkart-go/internal/notifications/adapters"
 	notificationscommand "github.com/leadkart/leadkart-go/internal/notifications/app/command"
 	"github.com/leadkart/leadkart-go/internal/notifications/domain/notification"
+	"github.com/leadkart/leadkart-go/internal/notifications/notificationstest"
 	notificationssubscribers "github.com/leadkart/leadkart-go/internal/notifications/ports/subscribers"
 	tasksadapters "github.com/leadkart/leadkart-go/internal/tasks/adapters"
 	taskscommand "github.com/leadkart/leadkart-go/internal/tasks/app/command"
 	taskssubscribers "github.com/leadkart/leadkart-go/internal/tasks/ports/subscribers"
+	"github.com/leadkart/leadkart-go/internal/tasks/taskstest"
 )
 
 // handoverStack is the worker's hand-over path on the fixture's database: the outbox forwarder and a
@@ -159,50 +163,34 @@ func newHandoverWorld(t *testing.T, f e2eFixture, name string) handoverWorld {
 	f.seedLeadAssignedTo(t, tid, w.mate1.membershipID) // the colleague is the busier teammate
 	w.remA, w.remC = uuid.NewString(), uuid.NewString()
 	w.taskFree, w.taskA, w.taskC = uuid.NewString(), uuid.NewString(), uuid.NewString()
-	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tid, func(ctx context.Context, tx pgx.Tx) error {
-		for _, r := range []struct{ id, lead string }{{w.remA, w.leadA}, {w.remC, w.leadC}} {
-			if _, err := tx.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, type, state, due_at, created_at)
-				VALUES ($1, $2, $3, $4, 'manual', 'pending', now() + interval '1 day', now())`, r.id, tid, r.lead, w.leaver.membershipID); err != nil {
-				return err
-			}
-		}
-		task := func(id, holder string, lead *string) error {
-			_, err := tx.Exec(ctx, `INSERT INTO tasks.work_items (id, tenant_id, type, priority, state, title, assigned_to_membership_id, assigned_by_membership_id, due_at, created_at, created_by_membership_id, lead_id)
-				VALUES ($1, $2, 'follow_up', 'medium', 'pending', 'Call', $3, $4, now() + interval '1 day', now(), $4, $5)`, id, tid, holder, w.owner.MembershipID, lead)
-			return err
-		}
-		for _, x := range []struct {
-			id, holder string
-			lead       *string
-		}{{w.taskFree, w.leaver.membershipID, nil}, {w.taskA, w.leaver.membershipID, &w.leadA}, {w.taskC, w.leaver.membershipID, &w.leadC}, {uuid.NewString(), w.mate1.membershipID, nil}} {
-			if err := task(x.id, x.holder, x.lead); err != nil {
-				return err
-			}
-		}
-		// each lead's owner of record, as the lead-assigned events leave it in Tasks
-		for _, o := range []struct{ lead, owner string }{{w.leadA, w.leaver.membershipID}, {w.leadB, w.leaver.membershipID}, {w.leadC, w.mate1.membershipID}} {
-			if _, err := tx.Exec(ctx, `INSERT INTO tasks.lead_owner (tenant_id, lead_id, assignee_membership_id, assignment_version, assigned_at) VALUES ($1, $2, $3, 0, now())`,
-				tid, o.lead, o.owner); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("seed the leaver's book: %v", err)
+	ctx := t.Context()
+	for _, r := range []struct{ id, lead string }{{w.remA, w.leadA}, {w.remC, w.leadC}} {
+		crmtest.SeedPendingReminder(ctx, t, f.Pool, tenant.ID(tid), r.id, r.lead, w.leaver.membershipID, time.Now().Add(24*time.Hour), "", nil, time.Now())
+	}
+	for _, x := range []struct {
+		id, holder string
+		lead       *string
+	}{{w.taskFree, w.leaver.membershipID, nil}, {w.taskA, w.leaver.membershipID, &w.leadA}, {w.taskC, w.leaver.membershipID, &w.leadC}, {uuid.NewString(), w.mate1.membershipID, nil}} {
+		taskstest.SeedPendingFollowUp(ctx, t, f.Pool, tenant.ID(tid), x.id, x.holder, w.owner.MembershipID, x.lead)
+	}
+	// each lead's owner of record, as the lead-assigned events leave it in Tasks
+	for _, o := range []struct{ lead, owner string }{{w.leadA, w.leaver.membershipID}, {w.leadB, w.leaver.membershipID}, {w.leadC, w.mate1.membershipID}} {
+		taskstest.SeedLeadOwner(ctx, t, f.Pool, tenant.ID(tid), o.lead, o.owner)
 	}
 	return w
 }
 
-// scalar reads one value inside the company's row-level security.
-func (w handoverWorld) scalar(t *testing.T, sql string, args ...any) (out string) {
+// holderOf reads who holds a lead, reminder or task now.
+func (w handoverWorld) holderOf(t *testing.T, kind, id string) string {
 	t.Helper()
-	if err := pg.NewTransactor(w.f.Pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, sql, args...).Scan(&out)
-	}); err != nil {
-		t.Fatalf("%s: %v", sql, err)
+	tid, ctx := w.owner.TenantID, t.Context()
+	switch kind {
+	case "lead":
+		return crmtest.LeadAssignee(ctx, t, w.f.Pool, tenant.ID(tid), id)
+	case "reminder":
+		return pgconv.UUIDFromPg(crmtest.Reminder(ctx, t, w.f.Pool, tenant.ID(tid), id).AssignedToMembershipID).String()
 	}
-	return out
+	return pgconv.UUIDFromPg(taskstest.WorkItem(ctx, t, w.f.Pool, tenant.ID(tid), id).AssignedToMembershipID).String()
 }
 
 func (w handoverWorld) handover(t *testing.T) *ports.UserHandoverDto {
@@ -243,27 +231,47 @@ func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing
 
 	// the work moved: the leads (and the reminder on one) to the lighter teammate; what the leaver held
 	// on the colleague's lead to that lead's owner; the task on the leaver's own lead followed its lead
-	holder := func(table, id string) string {
-		col := map[string]string{"crm.crm_leads": "assignee_membership_id", "crm.reminders": "assigned_to_membership_id", "tasks.work_items": "assigned_to_membership_id"}[table]
-		return w.scalar(t, `SELECT `+col+`::text FROM `+table+` WHERE id = $1`, id)
-	}
-	waitFor(t, "the task on the leaver's lead follows the lead", func() bool { return holder("tasks.work_items", w.taskA) == w.mate2.membershipID })
+	holder := w.holderOf
+	waitFor(t, "the task on the leaver's lead follows the lead", func() bool { return holder(t, "task", w.taskA) == w.mate2.membershipID })
 	for what, c := range map[string]struct{ table, id, want string }{
-		"lead A": {"crm.crm_leads", w.leadA, w.mate2.membershipID}, "lead B": {"crm.crm_leads", w.leadB, w.mate2.membershipID},
-		"the reminder on lead A": {"crm.reminders", w.remA, w.mate2.membershipID}, "the reminder on the colleague's lead": {"crm.reminders", w.remC, w.mate1.membershipID},
-		"the task on no lead": {"tasks.work_items", w.taskFree, w.mate2.membershipID}, "the task on the colleague's lead": {"tasks.work_items", w.taskC, w.mate1.membershipID},
+		"lead A": {"lead", w.leadA, w.mate2.membershipID}, "lead B": {"lead", w.leadB, w.mate2.membershipID},
+		"the reminder on lead A": {"reminder", w.remA, w.mate2.membershipID}, "the reminder on the colleague's lead": {"reminder", w.remC, w.mate1.membershipID},
+		"the task on no lead": {"task", w.taskFree, w.mate2.membershipID}, "the task on the colleague's lead": {"task", w.taskC, w.mate1.membershipID},
 	} {
-		if got := holder(c.table, c.id); got != c.want {
+		if got := holder(t, c.table, c.id); got != c.want {
 			t.Errorf("%s is with %s, want %s", what, got, c.want)
 		}
 	}
 
 	// every history row of the hand-over carries its id, the reason and the operator (never a member)
 	reason := "Left the company: " + leaverReason
-	for table, want := range map[string]string{"crm.assignment_history": "2", "crm.reminder_assignment_history": "2", "tasks.work_item_assignment_history": "2"} {
-		got := w.scalar(t, `SELECT count(*)::text FROM `+table+` WHERE batch_id = $1 AND reason = $2 AND act_operator_id = $3 AND assigned_by_membership_id IS NULL`, hid, reason, operator)
-		if got != want {
-			t.Errorf("%s: %s rows of the hand-over stamped with the operator and the reason, want %s", table, got, want)
+	stamped := func(batch pgtype.UUID, reasonOf string, by pgtype.UUID, op pgtype.UUID) bool {
+		return batch == pgtype.UUID{Bytes: hid, Valid: true} && reasonOf == reason && op == pgtype.UUID{Bytes: uuid.MustParse(operator), Valid: true} && !by.Valid
+	}
+	got := map[string]int{}
+	ctx, tid := t.Context(), w.owner.TenantID
+	for _, lead := range []string{w.leadA, w.leadB, w.leadC} {
+		for _, r := range crmtest.LeadAssignmentHistory(ctx, t, f.Pool, tenant.ID(tid), lead) {
+			if stamped(r.BatchID, r.Reason, r.AssignedByMembershipID, r.ActOperatorID) {
+				got["crm.assignment_history"]++
+			}
+		}
+		for _, r := range crmtest.LeadReminderHistory(ctx, t, f.Pool, tenant.ID(tid), lead) {
+			if stamped(r.BatchID, r.Reason, r.AssignedByMembershipID, r.ActOperatorID) {
+				got["crm.reminder_assignment_history"]++
+			}
+		}
+	}
+	for _, task := range []string{w.taskFree, w.taskA, w.taskC} {
+		for _, r := range taskstest.WorkItemHistory(ctx, t, f.Pool, tenant.ID(tid), task) {
+			if stamped(r.BatchID, r.Reason, r.AssignedByMembershipID, r.ActOperatorID) {
+				got["tasks.work_item_assignment_history"]++
+			}
+		}
+	}
+	for _, table := range []string{"crm.assignment_history", "crm.reminder_assignment_history", "tasks.work_item_assignment_history"} {
+		if got[table] != 2 {
+			t.Errorf("%s: %d rows of the hand-over stamped with the operator and the reason, want 2", table, got[table])
 		}
 	}
 
@@ -274,8 +282,15 @@ func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing
 		t.Fatalf("%d completions, want exactly 1", n)
 	}
 	notices := func(who, category string) int {
-		n := w.scalar(t, `SELECT count(*)::text FROM notifications.notifications WHERE recipient_membership_id = $1 AND category = $2`, who, category)
-		return map[string]int{"0": 0, "1": 1, "2": 2, "3": 3}[n]
+		var n int
+		if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(ctx, tid, func(ctx context.Context, tx pgx.Tx) error {
+			var err error
+			n, err = notificationstest.CountOfCategory(ctx, tx, tenant.ID(tid), who, category)
+			return err
+		}); err != nil {
+			t.Fatalf("count %s notices: %v", category, err)
+		}
+		return n
 	}
 	waitFor(t, "the receiver's digests", func() bool { return notices(w.mate2.membershipID, "member_handover") == 2 })
 	if n := notices(w.mate2.membershipID, "lead_assigned"); n != 0 {
@@ -334,10 +349,13 @@ func TestE2E_LeaverHandover_AStalledHandoverNeedsAttentionAndARetryFinishesIt(t 
 	waitFor(t, "the retried hand-over settles", func() bool { h := w.handover(t); return h != nil && h.Status == "done" })
 	hid := uuid.MustParse(gone.Handover.ID)
 	waitFor(t, "the completion", func() bool { return stack.completed(hid) == 1 })
-	if got := w.scalar(t, `SELECT assignee_membership_id::text FROM crm.crm_leads WHERE id = $1`, w.leadA); got != w.mate2.membershipID {
+	if got := w.holderOf(t, "lead", w.leadA); got != w.mate2.membershipID {
 		t.Errorf("lead A is with %s, want the named member", got)
 	}
-	if got := w.scalar(t, `SELECT count(*)::text FROM identity.member_handover_retries WHERE handover_id = $1 AND created_by_membership_id = $2`, hid, w.owner.MembershipID); got != "1" {
+	var got string
+	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), w.owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*)::text FROM identity.member_handover_retries WHERE handover_id = $1 AND created_by_membership_id = $2`, hid, w.owner.MembershipID).Scan(&got)
+	}); err != nil || got != "1" {
 		t.Errorf("%s retry rows, want the one that re-sent the plan", got)
 	}
 }

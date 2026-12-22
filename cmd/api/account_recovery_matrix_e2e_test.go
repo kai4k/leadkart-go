@@ -6,11 +6,6 @@
 //
 // arch-test:no-synctest — HTTP round trips and Postgres; the races are real concurrency, and
 // the notices travel command -> outbox -> forwarder -> router -> subscriber.
-//
-// arch-test:raw-sql-reason — reads a request's stored state where no route shows it (a
-// cancelled or a non-decider's request), seeds a pending request in a company the person left
-// (a state no route can leave behind any more), and counts the holders of an address after a
-// race; all in a platform-scope transaction.
 
 package main
 
@@ -26,7 +21,6 @@ import (
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/cmd/internal/bridges"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -34,7 +28,9 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	"github.com/leadkart/leadkart-go/internal/common/slug"
+	"github.com/leadkart/leadkart-go/internal/identity/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
@@ -105,38 +101,15 @@ func (f e2eFixture) askEmailChange(t *testing.T, tok, newEmail string) ports.Ema
 	return decodeInto[ports.EmailChangeRequestDto](t, r.body)
 }
 
-// asPlatform runs fn in a platform-scope transaction of the test's pool (RLS binds it too)
-// and commits.
-func (f e2eFixture) asPlatform(t *testing.T, fn func(tx pgx.Tx) error) {
-	t.Helper()
-	tx, err := f.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`); err != nil {
-		t.Fatalf("platform scope: %v", err)
-	}
-	if err := fn(tx); err != nil {
-		t.Fatalf("platform transaction: %v", err)
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-}
-
 // storedRequest reads a request's state and cancel cause from the table, so a test reads a
 // row no route would show it.
 func (f e2eFixture) storedRequest(t *testing.T, id string) (state, cancelCause string) {
 	t.Helper()
-	var cause *string
-	f.asPlatform(t, func(tx pgx.Tx) error {
-		return tx.QueryRow(t.Context(), `SELECT state, cancel_cause FROM identity.email_change_requests WHERE id = $1`, id).Scan(&state, &cause)
-	})
-	if cause != nil {
-		cancelCause = *cause
+	r := identitytest.EmailChangeRequestByID(t.Context(), t, f.Pool, id)
+	if r.CancelCause != nil {
+		cancelCause = *r.CancelCause
 	}
-	return state, cancelCause
+	return r.State, cancelCause
 }
 
 // staffTokenOf mints a platform-operator token for a company's owner (the stamp of their login
@@ -381,12 +354,13 @@ func TestE2E_AccountRecovery_SupersedeLeaverAndPendingElsewhere(t *testing.T) {
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users/"+mover.membershipID+"/departures", other.AccessToken, ports.MarkUserLeftRequest{Reason: "moved"}); r.status != http.StatusOK {
 		t.Fatalf("deactivate the mover: %d %s", r.status, r.body)
 	}
-	f.asPlatform(t, func(tx pgx.Tx) error {
-		_, err := tx.Exec(t.Context(), `INSERT INTO identity.email_change_requests
-			(id, tenant_id, created_by_membership_id, person_id, current_email, new_email, reason, approver, state, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, 'seeded', 'company', 'pending', now(), now())`,
-			ids.NewV7().String(), other.TenantID, mover.membershipID, mover.personID, mover.email, freshAddress("stale"))
-		return err
+	identitytest.MustAsPlatform(t.Context(), t, f.Pool, func(ctx context.Context, q *db.Queries) error {
+		return q.InsertEmailChangeRequest(ctx, db.InsertEmailChangeRequestParams{
+			ID: identitytest.UUID(t, ids.NewV7().String()), TenantID: identitytest.UUID(t, other.TenantID),
+			CreatedByMembershipID: identitytest.UUID(t, mover.membershipID), PersonID: identitytest.UUID(t, mover.personID),
+			CurrentEmail: mover.email, NewEmail: freshAddress("stale"), Reason: "seeded", Approver: "company",
+			CreatedAt: pgconv.PgRequiredTimestamp(time.Now()),
+		})
 	})
 	if r := f.authedJSON(t, http.MethodPost, "/api/v1/users", w.owner.AccessToken,
 		ports.CreateUserRequest{Email: mover.email, Password: mover.password, FirstName: "mover", LastName: "Member"}); r.status != http.StatusCreated {
@@ -631,13 +605,24 @@ func TestE2E_AccountRecovery_TwoCompaniesApprovingOneAddress_TheSecondIsRefused(
 	if state, _ := f.storedRequest(t, loserReq); state != "pending" {
 		t.Fatalf("the refused request is %s, want still pending (its approver may deny it)", state)
 	}
+	// identity.persons.email is unique, so finding the person is holding the address once.
 	var holders, members int
-	f.asPlatform(t, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.persons WHERE email = $1`, addr).Scan(&holders); err != nil {
+	identitytest.MustAsPlatform(t.Context(), t, f.Pool, func(ctx context.Context, q *db.Queries) error {
+		p, err := q.GetPersonByEmail(ctx, addr)
+		if err != nil {
 			return err
 		}
-		return tx.QueryRow(t.Context(), `SELECT count(*) FROM identity.tenant_memberships m JOIN identity.persons p ON p.id = m.person_id
-			WHERE p.email = $1 AND m.id = ANY($2::uuid[])`, addr, []string{a.exec.membershipID, b.exec.membershipID}).Scan(&members)
+		holders = 1
+		for _, id := range []string{a.exec.membershipID, b.exec.membershipID} {
+			m, err := q.GetMembershipByID(ctx, identitytest.UUID(t, id))
+			if err != nil {
+				return err
+			}
+			if m.PersonID == p.ID {
+				members++
+			}
+		}
+		return nil
 	})
 	if holders != 1 || members != 1 {
 		t.Fatalf("persons with the address: %d, memberships moved to them: %d; want 1 and 1", holders, members)

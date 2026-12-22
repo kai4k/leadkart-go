@@ -3,8 +3,6 @@
 // arch-test:no-timeout-needed — one test over newE2EFixture, which bounds its own startup; per-request
 // HTTP uses t.Context().
 
-// arch-test:raw-sql-reason — plants STALE data (a managed name on a role and on an override) that the routes now refuse to write (G2m S1a); no typed helper can produce it.
-
 // G2m S1 (ADR 0073 addendum): identity.roles.create/update/manage mean nothing outside the platform
 // tenant, so nobody (LeadKart included) may put them on a company role or a company member's override,
 // and a company can always take them off again.
@@ -13,11 +11,13 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -78,32 +78,12 @@ func TestE2E_PlatformManagedNames_NeverOnACompany_AlwaysRemovable(t *testing.T) 
 	}
 
 	// Plant the state an earlier build allowed: the role carries a name and the member holds one as an override.
-	tx, err := f.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	if _, err := tx.Exec(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`); err != nil {
-		t.Fatalf("platform scope: %v", err)
-	}
-	if _, err := tx.Exec(t.Context(), `UPDATE identity.roles SET permissions = permissions || to_jsonb($1::text) WHERE id = $2 AND tenant_id = $3`,
-		p.Roles.Update, role, owner.TenantID); err != nil {
-		t.Fatalf("plant role permission: %v", err)
-	}
-	if _, err := tx.Exec(t.Context(), `INSERT INTO identity.membership_permission_overrides (membership_id, permission_name, kind, tenant_id, updated_at)
-		VALUES ($1, $2, 'granted', $3, now())`, member.membershipID, p.Roles.Manage, owner.TenantID); err != nil {
-		t.Fatalf("plant override: %v", err)
-	}
+	identitytest.AddRolePermission(t.Context(), t, f.Pool, role, p.Roles.Update)
+	identitytest.GrantOverride(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), member.membershipID, p.Roles.Manage, "granted")
 	// A second member with a STALE managed revoke (G2n S1).
 	other := f.createMember(t, owner, "stale")
 	otherPath := "/api/v1/users/" + other.membershipID + "/permission-overrides"
-	if _, err := tx.Exec(t.Context(), `INSERT INTO identity.membership_permission_overrides (membership_id, permission_name, kind, tenant_id, updated_at)
-		VALUES ($1, $2, 'revoked', $3, now())`, other.membershipID, p.Roles.Update, owner.TenantID); err != nil {
-		t.Fatalf("plant revoke: %v", err)
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
+	identitytest.GrantOverride(t.Context(), t, f.Pool, tenant.ID(owner.TenantID), other.membershipID, p.Roles.Update, "revoked")
 
 	// Assigning a role that carries a managed name to a company member is refused (G2m M3).
 	third := f.createMember(t, owner, "assignee")

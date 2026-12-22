@@ -38,6 +38,7 @@ import (
 	purchaseadapters "github.com/leadkart/leadkart-go/internal/purchase/adapters"
 	"github.com/leadkart/leadkart-go/internal/purchase/domain/openingpayable"
 	purchaseports "github.com/leadkart/leadkart-go/internal/purchase/ports"
+	"github.com/leadkart/leadkart-go/internal/purchase/purchasetest"
 )
 
 // creditBills books 60 units in against an order and enters one bill per qty (50.00 a unit + 5% IGST, dated
@@ -100,9 +101,9 @@ func num(body map[string]any, key string) float64 {
 // creditRows counts the source's applications and reversals.
 func (r purchaseRig) creditRows(t *testing.T, source string) (applications, reversals int) {
 	t.Helper()
-	err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE reverses_id IS NULL), count(*) FILTER (WHERE reverses_id IS NOT NULL)
-			FROM purchase.credit_applications WHERE tenant_id = $1 AND source_id = $2`, r.reg.TenantID, source).Scan(&applications, &reversals)
+	err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+		applications, reversals, err = purchasetest.CreditRowsOfSource(ctx, tx, tenant.ID(r.reg.TenantID), source)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("count the applications of %s: %v", source, err)
@@ -114,11 +115,9 @@ func (r purchaseRig) creditRows(t *testing.T, source string) (applications, reve
 func (r purchaseRig) liveApplication(t *testing.T, source, target string) string {
 	t.Helper()
 	var id string
-	err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT a.id::text FROM purchase.credit_applications a
-			WHERE a.tenant_id = $1 AND a.source_id = $2 AND a.target_id = $3 AND a.reverses_id IS NULL
-			  AND NOT EXISTS (SELECT 1 FROM purchase.credit_applications v WHERE v.tenant_id = a.tenant_id AND v.reverses_id = a.id)`,
-			r.reg.TenantID, source, target).Scan(&id)
+	err := pg.NewTransactor(r.f.Pool).WithinTxPgxTenant(t.Context(), r.reg.TenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+		id, err = purchasetest.LiveApplicationOf(ctx, tx, tenant.ID(r.reg.TenantID), source, target)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("the live application of %s to %s: %v", source, target, err)

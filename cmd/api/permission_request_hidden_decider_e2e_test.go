@@ -11,18 +11,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
 	"github.com/leadkart/leadkart-go/internal/identity/adapters"
 	"github.com/leadkart/leadkart-go/internal/identity/app/command"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 )
 
@@ -63,10 +64,7 @@ func TestE2E_PermissionRequestDecision_HiddenFromADeciderAnswers204(t *testing.T
 			if id == "" {
 				return
 			}
-			err := tx.WithinTxPgxTenant(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-				_, err := tx.Exec(ctx, `UPDATE identity.tenant_memberships SET status = 'left', left_at = now() WHERE id = $1`, id)
-				return err
-			})
+			err := identitytest.LeaveMembership(ctx, pool, tenant.ID(tenantID), id)
 			if err != nil {
 				t.Errorf("hook: deactivate decider: %v", err)
 			}

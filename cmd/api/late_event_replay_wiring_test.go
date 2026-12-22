@@ -38,6 +38,8 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/expiry"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/dispatch/dispatchtest"
 	dispatchsubscribers "github.com/leadkart/leadkart-go/internal/dispatch/ports/subscribers"
 	inventorysubscribers "github.com/leadkart/leadkart-go/internal/inventory/ports/subscribers"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
@@ -130,7 +132,11 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 		}
 		w.state, w.invoiceID = ord.State, ord.InvoiceID
 		inCompany(func(tx pgx.Tx) error {
-			return tx.QueryRow(t.Context(), `SELECT count(*) FROM dispatch.consignment_notes WHERE order_id = $1`, s.orderID).Scan(&w.notes)
+			_, found, err := dispatchtest.NoteOfOrder(t.Context(), tx, s.orderID)
+			if found {
+				w.notes = 1 // a note per order
+			}
+			return err
 		})
 		return w
 	}
@@ -214,7 +220,11 @@ func TestE2E_Orders_ALateEventIsNeverReplayedOntoAnOrderThatMovedOn(t *testing.T
 		waitFor(t, "the consignment note exists", func() bool {
 			found := false
 			inCompany(func(tx pgx.Tx) error {
-				found = tx.QueryRow(t.Context(), `SELECT id::text FROM dispatch.consignment_notes WHERE order_id = $1`, s.orderID).Scan(&noteID) == nil
+				note, ok, err := dispatchtest.NoteOfOrder(t.Context(), tx, s.orderID)
+				found = ok && err == nil
+				if found {
+					noteID = pgconv.UUIDFromPg(note.ID).String()
+				}
 				return nil
 			})
 			return found

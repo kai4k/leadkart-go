@@ -1,7 +1,7 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — // reads the audit row back where no route shows it (the stored action, user,
-// tenant, failure reason) and one import edit stamp the inbox response omits.
+// arch-test:raw-sql-reason — reads the audit row back where no route shows it (the stored action, user,
+// tenant, failure reason); no typed query lists rows by the route in their payload.
 // arch-test:no-timeout-needed — newE2EFixture* → startWiredPostgresForHTTP uses
 // context.WithTimeout(90s) internally + testcontainers wait strategy bounds
 // container startup; per-request HTTP uses t.Context() (auto-canceled on test end).
@@ -33,13 +33,16 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
 	crmapp "github.com/leadkart/leadkart-go/internal/crm/app"
 	crmports "github.com/leadkart/leadkart-go/internal/crm/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/app/jwt"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/impersonation"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/permission"
+	"github.com/leadkart/leadkart-go/internal/identity/identitytest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
 	"github.com/leadkart/leadkart-go/internal/identity/ports/authn"
+	importsdb "github.com/leadkart/leadkart-go/internal/imports/adapters/db"
 	importsports "github.com/leadkart/leadkart-go/internal/imports/ports"
 	inventorycommand "github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	ordersapp "github.com/leadkart/leadkart-go/internal/orders/app"
@@ -265,17 +268,16 @@ func TestE2E_WriteAudit_AnInboxEditLeavesOneRowAndItsEditor(t *testing.T) {
 		t.Errorf("inbox edit row = %+v, want one api.write with the command and correlation ids", row)
 	}
 
-	var editor, operator *string
-	var editedAt *time.Time
-	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
-SELECT edited_by_membership_id::text, edited_by_operator_person_id::text, edited_at
-FROM   imports.inbox_rows WHERE id = $1`, held.ID).Scan(&editor, &operator, &editedAt)
+	var inbox importsdb.ImportsInboxRow
+	err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) (err error) {
+		inbox, err = importsdb.New(tx).GetInboxRow(ctx, importsdb.GetInboxRowParams{TenantID: identitytest.UUID(t, owner.TenantID), ID: identitytest.UUID(t, held.ID)})
+		return err
 	})
 	if err != nil {
 		t.Fatalf("read the inbox row: %v", err)
 	}
-	if editor == nil || *editor != owner.MembershipID || operator != nil || editedAt == nil {
+	editor, operator, editedAt := inbox.EditedByMembershipID, inbox.EditedByOperatorPersonID, inbox.EditedAt
+	if !editor.Valid || pgconv.UUIDFromPg(editor).String() != owner.MembershipID || operator.Valid || !editedAt.Valid {
 		t.Errorf("inbox row editor columns = %v %v %v, want the owner's membership and a time", editor, operator, editedAt)
 	}
 }

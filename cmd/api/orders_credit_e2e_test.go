@@ -42,6 +42,7 @@ import (
 	ordersadapters "github.com/leadkart/leadkart-go/internal/orders/adapters"
 	orderscommand "github.com/leadkart/leadkart-go/internal/orders/app/command"
 	"github.com/leadkart/leadkart-go/internal/orders/domain/openingreceivable"
+	"github.com/leadkart/leadkart-go/internal/orders/orderstest"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
 
@@ -910,17 +911,12 @@ func TestE2E_OrdersDismissesAFailedOrderStep(t *testing.T) {
 	if again.status != http.StatusOK || again.header.Get("X-Idempotent-Replay") != "true" || string(again.body) != string(first.body) {
 		t.Fatalf("the same command id again: %d replay=%q, want the first answer replayed", again.status, again.header.Get("X-Idempotent-Replay"))
 	}
-	tx, err := f.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	var rows int
-	if err := tx.QueryRow(t.Context(), `SELECT set_config('app.is_platform', 'true', true)`).Scan(new(string)); err != nil {
-		t.Fatalf("platform scope: %v", err)
-	}
-	if err := tx.QueryRow(t.Context(), `SELECT count(*) FROM orders.receipt_effect_dismissals WHERE receipt_id = $1`, token).Scan(&rows); err != nil || rows != 1 {
-		t.Fatalf("dismissals written for the receipt: %d (%v), want 1", rows, err)
+	var dismissed bool
+	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), tenantOfToken(t, tok), func(ctx context.Context, tx pgx.Tx) (err error) {
+		dismissed, err = orderstest.ReceiptEffectDismissed(ctx, tx, tenant.ID(tenantOfToken(t, tok)), token)
+		return err
+	}); err != nil || !dismissed {
+		t.Fatalf("dismissal written for the receipt: %v (%v), want one", dismissed, err)
 	}
 	if r := send(uuid.NewString()); r.status != http.StatusConflict || errorCode(t, r.body) != "not_pending" {
 		t.Fatalf("dismiss again under another command id: %d %s, want 409 not_pending", r.status, r.body)

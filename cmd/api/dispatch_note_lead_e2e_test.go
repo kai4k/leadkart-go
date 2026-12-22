@@ -24,6 +24,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/leadkart/leadkart-go/internal/common/pg"
+	"github.com/leadkart/leadkart-go/internal/common/pgconv"
+	"github.com/leadkart/leadkart-go/internal/dispatch/dispatchtest"
 	dispatchports "github.com/leadkart/leadkart-go/internal/dispatch/ports"
 	ordersports "github.com/leadkart/leadkart-go/internal/orders/ports"
 )
@@ -51,8 +53,9 @@ func TestE2E_Dispatch_AManualNoteCarriesItsOrdersCustomerLead(t *testing.T) {
 
 	var lead string
 	if err := pg.NewTransactor(f.Pool).WithinTxPgxTenant(t.Context(), owner.TenantID, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT customer_lead_id::text FROM dispatch.consignment_notes WHERE tenant_id = $1 AND id = $2`,
-			owner.TenantID, created.ConsignmentNoteID).Scan(&lead)
+		n, err := dispatchtest.NoteByID(ctx, tx, created.ConsignmentNoteID)
+		lead = pgconv.UUIDFromPg(n.CustomerLeadID).String()
+		return err
 	}); err != nil {
 		t.Fatalf("read the note: %v", err)
 	}
