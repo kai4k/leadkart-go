@@ -96,13 +96,11 @@ func TestStockAnswers_RefusedBatchLeavesTheOrderAwaiting(t *testing.T) {
 func TestBatchAllocations_CurrentReadUsesThePartialIndex(t *testing.T) {
 	ctx := bounded(t, t.Context())
 	const seed = "oba"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	const table = "orders.order_batch_allocations"
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-		tail.Rows(table))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.order_batch_allocations (tenant_id, reservation_request_id, order_id, product_id, batch_id,

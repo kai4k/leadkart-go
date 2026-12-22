@@ -99,16 +99,12 @@ func TestMemberHandoverPG_LatestOfAPage(t *testing.T) {
 // of 30,000 handovers over 20 companies: never a scan of either table.
 func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := `tenant_id IN (SELECT md5('hx' || g)::uuid FROM generate_series(0, 19) g)`
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from company 0
 	tail := pgtest.Tail{Seed: "hx", From: 20, To: 5019, Each: 1, Like: pgtest.Company("hx", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.member_handover_retries", Where: seeded}, tail.Rows("identity.member_handover_retries"),
-		pgtest.Rows{Table: "identity.member_handover_results", Where: seeded}, tail.Rows("identity.member_handover_results"),
-		pgtest.Rows{Table: "identity.member_handovers", Where: seeded}, tail.Rows("identity.member_handovers"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// 20 companies x 1,500 handovers over 1,000 members each (a few left twice)
@@ -164,7 +160,7 @@ func TestLatestMemberHandovers_UseTheirIndexesUnderCustomAndGenericPlans(t *test
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
+			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			got, err := plan(tx)
 			require.NoError(t, tx.Rollback(ctx))

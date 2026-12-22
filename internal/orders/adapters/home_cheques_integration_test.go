@@ -34,14 +34,11 @@ import (
 func seedChequeCompanies(t *testing.T) (*pgx.Conn, uuid.UUID) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := "tenant_id IN (SELECT md5('hc' || g)::uuid FROM generate_series(0, 4) g)"
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one cheque
 	tail := pgtest.Tail{Seed: "hc", From: 5, To: 5004, Each: 1, Like: pgtest.Company("hc", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.cheque_returns", Where: seeded}, pgtest.Rows{Table: "orders.cheques", Where: seeded},
-		tail.Rows("orders.cheque_returns"), tail.Rows("orders.cheques"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// states by g % 25: 20 cleared, 2 in hand, 1 deposited, 1 bounced, 1 returned

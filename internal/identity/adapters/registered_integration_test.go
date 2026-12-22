@@ -44,7 +44,6 @@ func registeredEvents(t *testing.T, fix *outboxFixture) []integrationevents.Memb
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestMembershipRepository_Add_DrainsOneRegisteredEvent(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	r := newImportRig(t, fix.pool)
 	tid := r.tn
@@ -64,7 +63,6 @@ func TestMembershipRepository_Add_DrainsOneRegisteredEvent(t *testing.T) {
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestMembershipRepository_AddMany_DrainsOneBatchedRegisteredEvent(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	r := newImportRig(t, fix.pool)
 	imp := ids.NewV7().String()

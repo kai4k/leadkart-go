@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 )
@@ -67,10 +66,9 @@ func TestFollowUps_MineIsTheAssignedAndTheStoodInForOnce(t *testing.T) {
 	both := w.assigned(t, lead, me, at(3))
 	w.assigned(t, lead, other, at(4)) // not mine
 	w.assigned(t, lead, other, at(3)) // not mine, and ties with `both` on the due time
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: "tenant_id = $1", Args: []any{w.tid.String()}}, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{w.tid.String()}})
 	_, err = owner.Exec(ctx, `UPDATE crm.reminders SET responsible_membership_id = $2 WHERE id = ANY($1)`, []string{stoodIn.String(), both.String()}, me)
 	require.NoError(t, err)
 

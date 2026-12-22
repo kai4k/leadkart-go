@@ -103,7 +103,7 @@ func TestUnassignedLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	pgtest.Seeded(t, owner, "crm.crm_leads")
 	var tenantID uuid.UUID
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('pt0')::uuid`).Scan(&tenantID))
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{leadWalkRow(t, "the pool", leadWalkGates[0], tenantID, "idx_crm_leads_tenant_unassigned_created",
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{leadWalkRow(t, "the pool", leadWalkGates[0], tenantID, "idx_crm_leads_tenant_unassigned_created",
 		map[string]any{"walk": "pool", "owner_restricted": true, "owner_pool": true}, 0)})
 }
 
@@ -114,18 +114,12 @@ func TestUnassignedLeadsRead_WalksItsPartialIndex(t *testing.T) {
 func crmSeedOwner(t *testing.T, seed string, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	if len(tables) == 0 {
 		tables = []string{"crm.crm_leads"}
 	}
-	back := make([]pgtest.Rows, 0, 2*len(tables))
-	for _, table := range tables {
-		back = append(back, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`, Args: []any{seed}},
-			crmTail(seed, 6).Rows(table))
-	}
-	sharedPG.GiveBack(t, back...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner
@@ -154,7 +148,7 @@ func TestManualLeadsRead_WalksItsPartialIndex(t *testing.T) {
 		rows = append(rows, leadWalkRow(t, "manual "+company, leadWalkGates[0], tenantID, "idx_crm_leads_tenant_manual_created",
 			map[string]any{"walk": "manual", "has_residual": true, "source_set": true, "want_manual": true}, 0))
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // crmTail is the long tail of small companies every crm plan gate plans beside (lane CR): 5,000

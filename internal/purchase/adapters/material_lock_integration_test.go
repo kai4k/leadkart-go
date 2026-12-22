@@ -75,7 +75,7 @@ func TestMaterialLock_SecondWriterQueues(t *testing.T) {
 		close(proceeded)
 		second <- err
 	}()
-	queued := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%purchase.materials:%", pid, proceeded)
+	queued := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%purchase.materials:%", pid, proceeded)
 	close(release)
 	errFirst, errSecond := <-first, <-second
 

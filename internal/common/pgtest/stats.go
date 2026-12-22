@@ -42,30 +42,24 @@ var (
 	began   = map[string]int64{}                // test name -> the transaction id the shared database had reached when the test began (see [RecordStart])
 )
 
-// RecordStart notes the transaction id the database has reached now, as the start of the test: [Seeded] then accepts only statistics written after it
-// (ANALYZE rewrites a table's pg_statistic rows, so their xmin is the analysing transaction), which makes "this test analysed it" something the
-// database proves instead of something the caller says. [Container.GiveBack] calls it, as every seeding test does before it seeds.
-func RecordStart(t testing.TB, owner OwnerDB) {
+// recordStartAs notes the transaction id the test's database has reached now, as the start of the test named name: [Seeded] then accepts only
+// statistics written after it (ANALYZE rewrites a table's pg_statistic rows, so their xmin is the analysing transaction), which makes "this test
+// analysed it" something the database proves instead of something the caller says. The [Container] calls it when it clones the test's database.
+func recordStartAs(t testing.TB, name string, owner OwnerDB) {
 	t.Helper()
 	rows, err := owner.Query(t.Context(), `SELECT (txid_current() % 4294967296)::bigint`)
 	if err != nil {
-		t.Fatalf("pgtest.RecordStart: %v", err)
+		t.Fatalf("pgtest: record start: %v", err)
 		return
 	}
 	xid, err := pgx.CollectOneRow(rows, pgx.RowTo[int64])
 	if err != nil {
-		t.Fatalf("pgtest.RecordStart: %v", err)
+		t.Fatalf("pgtest: record start: %v", err)
 		return
 	}
 	ownedMu.Lock()
-	began[t.Name()] = xid
+	began[name] = xid
 	ownedMu.Unlock()
-	name := t.Name()
-	t.Cleanup(func() {
-		ownedMu.Lock()
-		delete(began, name)
-		ownedMu.Unlock()
-	})
 }
 
 // startOf is the recorded start of the test named name or of the nearest test above it, and whether there is one.

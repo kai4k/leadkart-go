@@ -74,7 +74,6 @@ func newTenant(t *testing.T) *tenant.Tenant {
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 
@@ -132,7 +131,6 @@ func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 //
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate.
 func TestTenantRepository_UpdateByID_PersistsActivatedOutboxEventInSameTx(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 

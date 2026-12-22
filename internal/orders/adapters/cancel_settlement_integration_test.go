@@ -914,7 +914,7 @@ func TestReleaseEarmark_ReadsTheOrderWithoutItsRowLock(t *testing.T) {
 	refused := ordersOutboxOf[integrationevents.OrderTokenRefusedV1](t, b.tid)
 	require.Len(t, refused, 1)
 
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
 	holder, err := owner.Begin(b.ctx)

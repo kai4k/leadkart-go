@@ -26,7 +26,7 @@ import (
 // lead's open tasks and the bulk transfer of a leaver's tasks read and write through the real
 // repository (the lead and open-only list filters, the per-task transaction, the by-state count).
 func TestWorkItems_LeadLinkMoveBulkAndCounts(t *testing.T) {
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	ctx := t.Context()
 	repo := adapters.NewWorkItemRepository(pool, pg.NewTransactor(pool))
 	owner := adapters.NewLeadOwnershipPG(pool, pg.NewTransactor(pool))

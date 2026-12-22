@@ -96,7 +96,7 @@ func TestDoNotContact_AMarkRacingACreateOfTheNumber(t *testing.T) {
 		_, err := rig.create.Handle(t.Context(), command.CreateUnverifiedContactCommand{Form: contactForm(t, "Zed Pharma", mobile), CreatedBy: agent})
 		createDone <- err
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.mobile:%", <-holder, createRan); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.mobile:%", <-holder, createRan); err != nil {
 		close(release)
 		t.Fatalf("the create must queue behind the mark's lock on the number: %v", err)
 	}

@@ -338,10 +338,9 @@ func TestOpeningPayableRepo_AppliedRoundTrips(t *testing.T) {
 // Never a sequential scan.
 func TestCreditApplicationReads_UseTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "purchase.credit_applications", Where: `tenant_id IN (SELECT md5('cpk' || g)::uuid FROM generate_series(0, 4) g)`})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	for _, s := range []string{
@@ -523,7 +522,7 @@ func TestApplyCredit_ConcurrentWritersOfOneSourceQueue(t *testing.T) {
 		close(proceeded)
 		secondDone <- err
 	}()
-	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded); err != nil {
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded); err != nil {
 		close(release)
 		t.Fatalf("the second writer must queue behind the first's lock on the supplier's money: %v", err)
 	}
@@ -694,7 +693,7 @@ func TestApplyCredit_ACreditOpeningNamedAsATargetNeverDeadlocksItsOwnApply(t *te
 		close(aEnded)
 		aDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, holderB, aEnded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, holderB, aEnded)
 	close(resume)
 	errA, errB := <-aDone, <-bDone
 

@@ -80,7 +80,7 @@ func TestMain(m *testing.M) {
 // t.Parallel().
 func repoFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // seedTenant inserts a tenant row via identity.TenantRepository,

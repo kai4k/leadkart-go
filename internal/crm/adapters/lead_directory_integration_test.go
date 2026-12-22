@@ -100,7 +100,7 @@ func TestLeadDirectory_SearchKeyAndBoundsAgree(t *testing.T) {
 	ctx := t.Context()
 	dir := adapters.NewLeadDirectory(pool, pg.NewTransactor(pool))
 	tid := ids.NewV7().String()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	add := func(name string) string {
@@ -141,7 +141,7 @@ var leadByIDKeys = []string{"crm_leads_pkey", "uq_crm_leads_id_tenant"}
 // leakproof: measured on this schema, the plan fell back to a bitmap scan of the whole company).
 func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -149,7 +149,6 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	// The rows land in the package's shared table, whose statistics every later plan gate reads: they go
 	// away with the test, and the statistics are gathered again without them.
 	tail := crmTail("dt", 6)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: `tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g)`}, tail.Rows("crm.crm_leads"))
 	// 6 companies x 50,000 leads, each company's leads spread over its 50 members (member k works in
 	// company k % 6), so a rep holds about 1,000 leads and a sixteenth of them start with "store a".
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
@@ -213,7 +212,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 		return named
 	}
 	// the contacts read each asked lead by a probe of one of its keys, never the company's leads
-	leadKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "crm.crm_leads", "id")
+	leadKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "crm.crm_leads", "id")
 	probes := func(t *testing.T, plan, what string) { t.Helper(); leadKeys.RequireProbes(t, plan, what) }
 	// the relink's locked reads also lock each customer where they probe it, in id order (one lock order with
 	// every batch writer)
@@ -276,7 +275,7 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 			"custom":  func(tx pgx.Tx) (string, error) { return tc.st.Plan(ctx, tx, tc.args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return tc.st.GenericPlan(ctx, tx, tc.args...) },
 		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
+			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 			got, err := plan(tx)

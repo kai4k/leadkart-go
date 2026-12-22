@@ -7,6 +7,7 @@ package pgtest
 import (
 	"context"
 	"errors"
+	"testing"
 )
 
 // QueuedBehind exposes one probe of [RequireQueued] to the package's tests: a negative check that
@@ -60,3 +61,7 @@ func (s *Server) StartEmpty() error {
 	defer cancel()
 	return s.startOwn(ctx)
 }
+
+// RecordStart marks now as the start of t, as the [Container] does when it clones the test's database,
+// for a test that holds its own owner connection.
+func RecordStart(t testing.TB, owner OwnerDB) { recordStartAs(t, t.Name(), owner) }

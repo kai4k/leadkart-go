@@ -35,10 +35,9 @@ func TestLeadWalks_ResumeAfterABudgetInASegmentAndAtTheNullBoundary(t *testing.T
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at, last_contacted_at)
 		SELECT gen_random_uuid(), $1, 'new', 'warm', CASE WHEN g % 240 = 0 THEN 'Pick ' || g ELSE 'Other ' || g END,
 		       '+9198' || lpad(g::text, 8, '0'), now() - (g || ' minutes')::interval,
@@ -86,7 +85,7 @@ func TestLeadWalks_ResumeAfterABudgetInASegmentAndAtTheNullBoundary(t *testing.T
 // while there are at most 1000 / (page + 1) of them; past either edge the company's walk runs alone with the team as a residual. Both sides of each edge.
 func TestLeadWalks_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 	counter := pgtest.NewQueryCounter()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -94,8 +93,7 @@ func TestLeadWalks_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 	t.Cleanup(pool.Close)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := uuid.New()
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(t.Context()) })
 	_, err = owner.Exec(t.Context(), `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at, assignee_membership_id)
@@ -151,12 +149,11 @@ func TestLeadWalks_ANullSegmentEndingExactlyOnTheBudgetIssuesACursorThatOpens(t 
 	pool := crmRepoFixture(t)
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	for _, nulls := range []int{1000, 2000} {
 		tid := uuid.New()
-		sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
 		_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, created_at, last_contacted_at)
 			SELECT gen_random_uuid(), $1, 'new', 'warm', CASE WHEN g > $2 AND g % 10 = 0 THEN 'Pick ' || g ELSE 'Other ' || g END, '+9198' || lpad(g::text, 8, '0'), now() - (g || ' minutes')::interval,
 			       CASE WHEN g > $2 THEN now() - (g || ' hours')::interval END

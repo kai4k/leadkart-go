@@ -70,7 +70,6 @@ func newPerson(t *testing.T, addr string) *person.Person {
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	repo := adapters.NewPersonRepository(fix.pool, pg.NewTransactor(fix.pool))
 

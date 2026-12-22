@@ -27,13 +27,10 @@ import (
 func TestAuditFeed_UsesItsIndexPerFilter(t *testing.T) {
 	const seed = "adt"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	companies.Table = "common.audit_log_entry"
-	sharedPG.GiveBack(t, companies, tail.Rows("common.audit_log_entry"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// the gated company holds 20,000 rows of 200 members, one a minute, over 2,000 leads (ten rows each)
@@ -117,7 +114,7 @@ func TestAuditFeed_UsesItsIndexPerFilter(t *testing.T) {
 			}
 		}
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 
@@ -126,7 +123,7 @@ func TestAuditFeed_UsesItsIndexPerFilter(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	t.Run("the rows of a record and the page's rows by id", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 			// Custom only: the reader plans this statement with the record's value
 			{Name: "by record", Statement: pgtest.ShippedStatement(t, "sql/audit.sql", "ListAuditEventIDsByRecord"),
 				Named: map[string]any{"tenant_id": tid, "record": heavy, "modules": []string{}, "actor_person_id": nil,

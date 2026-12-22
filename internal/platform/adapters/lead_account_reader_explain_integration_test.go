@@ -24,9 +24,7 @@ import (
 // exactly its own index, with no Seq Scan and no Sort (ADR 00NN, list sort and filter).
 func TestListLeadAccountsPage_UsesItsSortIndex(t *testing.T) {
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the table
-	sharedPG.Isolate(t)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.lead_accounts", Where: "true"})
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}

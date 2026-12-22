@@ -149,7 +149,7 @@ func TestOrderReopen_TheFirstPacksCreateQueuesBehindTheWithdrawAndLandsWithdrawn
 		close(proceeded)
 		createDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%dispatch.order_notes:%", pid, proceeded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%dispatch.order_notes:%", pid, proceeded)
 	close(release)
 	require.NoError(t, <-withdrawDone)
 	require.NoError(t, <-createDone)

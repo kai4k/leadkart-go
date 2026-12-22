@@ -37,9 +37,7 @@ func TestCountOpenLeadsByMember_ReadsPicksOfTheWaitingLeadsOnly(t *testing.T) {
 	// Another company's waiting leads: the planner takes company and "unassigned" as independent, so it then expects thousands
 	// of this company's leads to be waiting. The probe by primary key must not rest on that estimate.
 	other := uuid.NewString()
-	seeded := "tenant_id IN ('" + tid.String() + "', '" + other + "')"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.distribution_picks", Where: seeded}, pgtest.Rows{Table: "crm.crm_leads", Where: seeded})
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)

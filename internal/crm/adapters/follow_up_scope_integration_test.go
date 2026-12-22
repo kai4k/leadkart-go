@@ -34,7 +34,7 @@ func seedScopedReminders(t *testing.T, prefix string) uuid.UUID {
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
 		FROM generate_series(1, 60000) g`)
 	var tenantID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(t.Context(), `SELECT md5($1::text || 't0')::uuid`, prefix).Scan(&tenantID))
+	require.NoError(t, sharedPG.Pool(t).QueryRow(t.Context(), `SELECT md5($1::text || 't0')::uuid`, prefix).Scan(&tenantID))
 	return tenantID
 }
 
@@ -43,7 +43,7 @@ func ownerIDs(t *testing.T, prefix string, n int) []string {
 	out := make([]string, n)
 	for i := range n {
 		var id uuid.UUID
-		require.NoError(t, sharedPG.Pool().QueryRow(t.Context(), `SELECT md5($1::text)::uuid`, fmt.Sprint(prefix, "a", i)).Scan(&id))
+		require.NoError(t, sharedPG.Pool(t).QueryRow(t.Context(), `SELECT md5($1::text)::uuid`, fmt.Sprint(prefix, "a", i)).Scan(&id))
 		out[i] = id.String()
 	}
 	return out
@@ -59,7 +59,7 @@ func ownerIDs(t *testing.T, prefix string, n int) []string {
 func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 	tenantID := seedScopedReminders(t, "fp")
 	counter := pgtest.NewQueryCounter()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -108,7 +108,7 @@ func TestFollowUps_SeveralWalksAreOneBatchOrTheCompanyWalk(t *testing.T) {
 // 200 with a type nothing has (every walk spends its whole share) read 20 x 202 = 4,040 index entries when each walk was its own share of at least a page.
 func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T) {
 	tenantID := seedScopedReminders(t, "fb")
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.MaxConns = 1
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -152,7 +152,7 @@ func TestFollowUps_OneRequestWithAResidualReadsAtMostTheScanBudget(t *testing.T)
 func TestFollowUps_OneRequestWithNoResidualReadsEachWalksPageAndNoMore(t *testing.T) {
 	tenantID := seedScopedReminders(t, "fe")
 	counter := pgtest.NewQueryCounter()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Tracer = counter
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)

@@ -316,7 +316,7 @@ func pair(t *testing.T, b moneyBooks, queryLike string, first func(pg.UnitOfWork
 		close(proceeded)
 		secondDone <- err
 	}()
-	queued = pgtest.RequireQueued(b.ctx, sharedPG.OwnerDSN(), queryLike, pid, proceeded)
+	queued = pgtest.RequireQueued(b.ctx, sharedPG.OwnerDSN(t), queryLike, pid, proceeded)
 	close(release)
 	return queued, <-firstDone, <-secondDone
 }
@@ -376,7 +376,7 @@ func TestMoneyLock_RefreshWithoutTheLockIsRefused(t *testing.T) {
 // tracedMoneyBooks is [newMoneyBooks] on a pool of the test's own whose statements are counted by name.
 func tracedMoneyBooks(t *testing.T) (moneyBooks, *pgtest.QueryCounter) {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	counter := pgtest.NewQueryCounter()
 	cfg.ConnConfig.Tracer = counter
@@ -434,7 +434,7 @@ func TestMoneyLock_RefreshComputesWhatApplicationsMoved(t *testing.T) {
 	billed, _ := b.receivable(inv)
 	opening := postOpening(t, b, lead, "OB-1", 50_000)
 
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
 	// a projection that says 3,000 more was set against the invoice than its token's application, and 1,000 of its own
@@ -792,7 +792,7 @@ func TestInvoiceIssue_ByAnOperatorStoresThePersonOnEveryRow(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, b.openReceivable(b.tx, o, inv))
 
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
 	type author struct {
@@ -942,7 +942,7 @@ func TestFillOpeningNumber_ChangesOnlyTheNumber(t *testing.T) {
 	b := newMoneyBooks(t)
 	lead := uuid.NewString()
 	id := postOpening(t, b, lead, "", 30_000)
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
 	_, err = owner.Exec(b.ctx, `UPDATE orders.receivables SET applied_in_paise = 4000, outstanding_paise = outstanding_paise - 4000
@@ -994,7 +994,7 @@ func TestMoneyLock_ChequeSlipAndApprovalRowLocksLetForeignKeysThrough(t *testing
 	slip, err := create.Handle(b.ctx, command.CreateDepositSlipCommand{TenantID: b.tid, BankAccountID: bank, ChequeIDs: []string{chq.String()}, By: b.actor})
 	require.NoError(t, err)
 	approvalID := uuid.NewString()
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
 	_, err = owner.Exec(b.ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, order_id, invoice_id, requested_value,
@@ -1052,7 +1052,7 @@ func TestMoneyLock_RecordNeverOutlivesItsTransaction(t *testing.T) {
 			lead := uuid.NewString()
 			o, _ := b.invoicedAndOpen(lead)
 
-			cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+			cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 			require.NoError(t, err)
 			cfg.MaxConns = 1
 			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)

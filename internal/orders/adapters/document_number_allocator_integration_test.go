@@ -31,7 +31,7 @@ func nextDocSeq() int64 { return docSeq.Add(1) }
 
 func allocateDoc(t *testing.T, tx *pg.Transactor, tid tenant.ID, kind documentnumber.Kind) int64 {
 	t.Helper()
-	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool())
+	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 	var got int64
 	require.NoError(t, tx.WithinTx(tenantCtx(t, tid), pg.TxScopeTenant, func(ctx context.Context) error {
 		n, err := alloc.Allocate(ctx, tid, kind)
@@ -71,7 +71,7 @@ func TestDocumentNumberAllocator_EveryKindIsCounted(t *testing.T) {
 // document takes it and the sequence has no hole.
 func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.T) {
 	tx := pg.NewTransactor(ordersPool(t))
-	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool())
+	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 	tid := tenant.ID(uuid.NewString())
 
 	require.EqualValues(t, 1, allocateDoc(t, tx, tid, documentnumber.KindQuotation))
@@ -88,7 +88,7 @@ func TestDocumentNumberAllocator_ARolledBackCreateGivesItsNumberBack(t *testing.
 
 // Allocating outside a transaction would leak a number on any later rollback, so it is refused.
 func TestDocumentNumberAllocator_NeedsATransaction(t *testing.T) {
-	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool())
+	alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 	_, err := alloc.Allocate(t.Context(), tenant.ID(uuid.NewString()), documentnumber.KindSalesOrder)
 	require.ErrorIs(t, err, adapters.ErrNoTx)
 }
@@ -104,7 +104,7 @@ func TestDocumentNumberAllocator_ConcurrentCreatesAreUniqueAndGapFree(t *testing
 	var wg sync.WaitGroup
 	for range racers {
 		wg.Go(func() {
-			alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool())
+			alloc := adapters.NewDocumentNumberAllocator(sharedPG.Pool(t))
 			for range perRacer {
 				err := tx.WithinTx(tenantCtx(t, tid), pg.TxScopeTenant, func(ctx context.Context) error {
 					n, aerr := alloc.Allocate(ctx, tid, documentnumber.KindSalesOrder)

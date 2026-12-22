@@ -110,13 +110,11 @@ func TestLeadNoteRepository_AddsPagesAndKeepsAReplayedImportRowOnce(t *testing.T
 // shipped statement, planned custom and generic as the application role under RLS, on 20 companies of 2,000 leads.
 func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
-	seeded := `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 19) g)`
 	tail := crmTail("nt", 20)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.lead_notes", Where: seeded}, tail.Rows("crm.lead_notes"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.lead_notes (id, tenant_id, lead_id, body, created_by_membership_id, created_at)
@@ -146,7 +144,7 @@ func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 			WantIndexes: []string{"idx_lead_notes_tenant_lead_created"},
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 		row("first page", nil),
 		row("after a cursor", map[string]any{"cursor_created_at": time.Now().Add(-time.Hour), "cursor_id": uuid.New()}),
 	})

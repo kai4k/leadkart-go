@@ -18,7 +18,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/reminder"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -29,10 +28,9 @@ import (
 // page is empty. The seed has five in each arm and three in both, the last three (read by both arms, counted once: six rows read, three reminders, the end of the list).
 func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: "tenant_id = md5($1::text)::uuid", Args: []any{"mp"}})
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.reminders (id, tenant_id, lead_id, assigned_to_membership_id, responsible_membership_id, type, state, due_at, created_at)
@@ -47,7 +45,7 @@ func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5('mp'), md5('mp-member')`).Scan(&tid, &member))
 	tid = tenant.ID(uuid.MustParse(string(tid)).String())
 	member = uuid.MustParse(member).String()
-	repo := adapters.NewReminderRepository(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool()))
+	repo := adapters.NewReminderRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	tctx := withTenantCtxFromString(ctx, tid.String())
 
 	for _, dir := range []listquery.Dir{listquery.Asc, listquery.Desc} {

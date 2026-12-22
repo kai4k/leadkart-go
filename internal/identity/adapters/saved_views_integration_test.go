@@ -170,19 +170,18 @@ func TestSavedViews_ListReadWalksTheOwnerIndex(t *testing.T) {
 	w := newViewWorld(t)
 	// the rows, their pages and their statistics go back: 20,000 views of one company would price every
 	// later read of this table, and the gate plans on the compact table it seeded
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.saved_views", Where: "tenant_id = $1::uuid", Args: []any{w.owner.TenantID}})
 	mine := w.owner.MembershipID
 	w.mustOwnerExec(t, `INSERT INTO identity.saved_views
 		(id, tenant_id, created_by_membership_id, list_key, name, visibility, payload, created_at, updated_at)
 		SELECT gen_random_uuid(), $1::uuid, CASE WHEN g <= 40 THEN $2::uuid ELSE gen_random_uuid() END,
 		       $3, 'v' || g, 'private', '{}', now(), now()
 		FROM generate_series(1, 20000) g`, w.owner.TenantID, mine, savedViewList)
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	pgtest.Analyze(t, owner, "identity.saved_views")
 
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{
 		Name: "visible", Statement: pgtest.ShippedStatement(t, "sql/saved_views.sql", "ListVisibleSavedViews"),
 		Named:  map[string]any{"tenant_id": w.owner.TenantID, "owner_ids": []string{mine}, "list_key": savedViewList, "owner_id": mine},
 		Tenant: w.owner.TenantID, Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
@@ -208,7 +207,7 @@ func TestSavedViews_StorageHoldsOneNamePerListAndTheDefaultInItsCompany(t *testi
 	require.NoError(t, w.commands.Update(w.ctx, rename), "an archived view's name is free")
 
 	// a default names a view of its own company
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	_, err = owner.Exec(t.Context(), `INSERT INTO identity.saved_view_defaults

@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -32,10 +31,9 @@ func TestListLeads_FiltersReturnExactlyTheirRows(t *testing.T) {
 	ctx := t.Context()
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid, other := uuid.New(), uuid.New()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = ANY($1)", Args: []any{[]uuid.UUID{tid, other}}})
 
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 6, 0, 0, 0, time.UTC) }
 	alice, bob := uuid.New(), uuid.New()

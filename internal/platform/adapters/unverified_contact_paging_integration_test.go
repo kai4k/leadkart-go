@@ -85,7 +85,6 @@ func sortOf(key string, dir listquery.Dir) listquery.Sort { return listquery.Sor
 // Contact" but at the rare positions "Rare Pharma", in the states verified and rejected three to one.
 func seedTied(t *testing.T, n int, rare []int) {
 	t.Helper()
-	sharedPG.Isolate(t)
 	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
 			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), CASE WHEN g % 4 = 0 THEN 'rejected' ELSE 'verified' END, CASE WHEN g = ANY($2::int[]) THEN 'Rare Pharma' ELSE 'Plain Contact' END,
@@ -212,7 +211,6 @@ func TestContactList_CallbackDueIsAResidualOfTheCreatedWalk(t *testing.T) {
 // The holders of one number, sixty of them with the live one last, are paged in both created orders, each once.
 func TestContactList_TheHoldersOfANumberPageInEitherOrder(t *testing.T) {
 	// arch-test:no-parallel — owns the table (Isolate)
-	sharedPG.Isolate(t)
 	seedMobileHolders(t, gateSixtyHolders, 60)
 	sharedPG.Analyze(t, "platform.unverified_contacts")
 	pool := platformPool(t)
@@ -243,7 +241,6 @@ func TestContactList_TheHoldersOfANumberPageInEitherOrder(t *testing.T) {
 // that row's place in the queue, with no repeat and no skip. A cursor taken from the re-read row would have carried its created_at.
 func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *testing.T) {
 	// arch-test:no-parallel — owns the table (Isolate)
-	sharedPG.Isolate(t)
 	seedBusyContacts(t, 120)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
@@ -293,7 +290,6 @@ func TestContactList_ACallbackThatChangesBetweenPagesDoesNotMoveTheCursor(t *tes
 // times (a mistyped number on a whole import) does not make one record read answer sixty rows.
 func TestContactDetail_TheHoldersOfANumberAreCapped(t *testing.T) {
 	// arch-test:no-parallel — owns the table (Isolate)
-	sharedPG.Isolate(t)
 	seedMobileHolders(t, gateSixtyHolders, 60)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))

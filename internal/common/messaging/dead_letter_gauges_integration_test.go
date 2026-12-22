@@ -22,7 +22,7 @@ import (
 // and one 31 days old are not counted.
 func TestDeadLetterGauges_CountsOnlyUnreplayedInTheWindow(t *testing.T) {
 	ctx := t.Context()
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	handler := "gauge.window." + uuid.NewString()
 

@@ -136,7 +136,7 @@ func TestReminderRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	}()
 	// Deterministic, no timing window: either the second writer reads the row (no lock: fail at once) or
 	// Postgres shows its load statement queued on the first writer's lock.
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%crm.reminders%FOR UPDATE%", <-holder, secondRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%crm.reminders%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
 		t.Fatalf("the second writer must queue behind the first's row lock (UpdateByID locks the row): %v", err)
 	}

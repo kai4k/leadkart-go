@@ -7,10 +7,11 @@ package pgtest
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,62 +53,100 @@ const (
 // discipline (no password fields on non-input DTOs).
 type Config struct{}
 
-// Container wraps the package's database + the app-role pool.
-// Created once per package via RunMain; returned by Pool() to every
-// test. Closed automatically when TestMain exits.
+// Container is a test package's source of databases. Every test that touches Postgres asks it
+// for its own: [Container.Pool], [Container.AppDSN] and [Container.OwnerDSN] take the test, and the
+// first call of a test (or of any of its subtests) clones the migrated template into a database
+// that test alone uses and drops it when the test ends. Later calls, from helpers or subtests,
+// return the same database, so a test's rows are seen by its helpers and never by another test.
 type Container struct {
-	pool     *pgxpool.Pool
-	server   *Server
-	ownerDSN string
-	appDSN   string
-	cfg      Config
+	server *Server
+	cfg    Config
+
+	mu   sync.Mutex
+	live map[string]*testDB // root test name -> its database
 }
 
-// Pool returns the shared app-role pgxpool. Safe to call from every
-// test in the package — pgxpool is goroutine-safe and the underlying
-// connections multiplex per-tx via Acquire().
-func (c *Container) Pool() *pgxpool.Pool { return c.pool }
+// testDB is one test's database while the test, or any of its subtests, is running.
+type testDB struct {
+	db   Database
+	pool *pgxpool.Pool
+	refs int
+}
 
-// AppDSN returns the connection string used by the app role. Useful
-// for tests that need a raw *sql.DB or a second pool with different
-// pool config.
-func (c *Container) AppDSN() string { return c.appDSN }
+// rootOf is the name of the top-level test t belongs to: a subtest shares its parent's database.
+func rootOf(t testing.TB) string {
+	root, _, _ := strings.Cut(t.Name(), "/")
+	return root
+}
 
-// OwnerDSN returns the connection string used by the owner (superuser)
-// role. Useful for TRUNCATE / bypass-RLS reads in test helpers.
-func (c *Container) OwnerDSN() string { return c.ownerDSN }
-
-// Isolate gives t a database of its own for the length of t: a clone of the migrated template, so every
-// table starts as the migrations left it and its storage is its own. It is what [Container.Isolate]
-// was for (cross-tenant "no rows anywhere" assertions, a plan gate pricing the pages its own rows write),
-// without the ACCESS EXCLUSIVE lock, the dead pages a TRUNCATE leaves in the cluster-wide xmin, or the
-// rows a sibling test seeded. [Container.Pool], [Container.AppDSN] and [Container.OwnerDSN] point at the
-// clone until t ends, then at the package's database again.
-//
-// Serial tests only (requireSerial): the swap is the package's, so a parallel test reading the shared
-// pool beside it would land in the clone. Go runs a package's serial tests before it releases any
-// parallel one, which is what makes the swap safe.
-func (c *Container) Isolate(t testing.TB) {
+// of returns t's database, cloning it on the first call and dropping it when the last test using it ends.
+func (c *Container) of(t testing.TB) *testDB {
 	t.Helper()
-	requireSerial(t, "Isolate")
-	db := c.server.Database(t)
+	root := rootOf(t)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d, ok := c.live[root]
+	if !ok {
+		d = c.open(t, root)
+		c.live[root] = d
+	}
+	d.refs++
+	t.Cleanup(func() { c.release(t, root, d) })
+	return d
+}
+
+func (c *Container) open(t testing.TB, root string) *testDB {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	db, err := c.server.clone(ctx)
+	if err != nil {
+		t.Fatalf("pgtest: clone the template: %v", err)
+	}
 	poolCfg, err := pgxpool.ParseConfig(db.AppDSN)
 	if err != nil {
-		t.Fatalf("pgtest.Isolate: parse app DSN: %v", err)
+		t.Fatalf("pgtest: parse app DSN: %v", err)
 	}
 	poolCfg.AfterRelease = resetSession
-	pool, err := pgxpool.NewWithConfig(t.Context(), poolCfg)
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
-		t.Fatalf("pgtest.Isolate: open pool: %v", err)
+		t.Fatalf("pgtest: open pool: %v", err)
 	}
-	shared := *c
-	c.pool, c.ownerDSN, c.appDSN = pool, db.OwnerDSN, db.AppDSN
-	// Registered after Database's drop, so it runs first: the pool closes before DROP DATABASE.
-	t.Cleanup(func() {
-		pool.Close()
-		c.pool, c.ownerDSN, c.appDSN = shared.pool, shared.ownerDSN, shared.appDSN
-	})
+	owner, err := pgx.Connect(ctx, db.OwnerDSN)
+	if err != nil {
+		t.Fatalf("pgtest: connect as owner: %v", err)
+	}
+	defer func() { _ = owner.Close(ctx) }()
+	recordStartAs(t, root, owner)
+	return &testDB{db: db, pool: pool}
 }
+
+// release ends one test's use of its database; the last one closes the pool and drops it.
+func (c *Container) release(t testing.TB, root string, d *testDB) {
+	c.mu.Lock()
+	d.refs--
+	last := d.refs == 0
+	if last {
+		delete(c.live, root)
+	}
+	c.mu.Unlock()
+	if !last {
+		return
+	}
+	d.pool.Close()
+	c.server.drop(t, d.db.Name)
+}
+
+// Pool is t's application-role pool, on the database t alone uses.
+func (c *Container) Pool(t testing.TB) *pgxpool.Pool { t.Helper(); return c.of(t).pool }
+
+// AppDSN is the application role's connection string for t's database, for a raw *sql.DB or a
+// second pool with its own settings.
+func (c *Container) AppDSN(t testing.TB) string { t.Helper(); return c.of(t).db.AppDSN }
+
+// OwnerDSN is the schema owner's (superuser) connection string for t's database, for the reads and
+// schema changes the application role may not make.
+func (c *Container) OwnerDSN(t testing.TB) string { t.Helper(); return c.of(t).db.OwnerDSN }
 
 // RunMain is the canonical TestMain entry point. Spins ONE postgres
 // container, applies migrations, provisions the leadkart_app role with
@@ -146,7 +185,6 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 	if err := c.server.Close(); err != nil {
 		fmt.Fprintf(os.Stderr, "pgtest.RunMain: close: %v\n", err)
 	}
-	c.pool.Close()
 
 	return code
 }
@@ -162,35 +200,9 @@ func RunMain(m *testing.M, cfg Config, setup func(*Container)) int {
 // (Container.Analyze) and gives its rows, pages and statistics back (Container.GiveBack); nothing
 // else in a test run needs vacuuming.
 func setupContainer(ctx context.Context, cfg Config) (*Container, error) {
-	bootCtx, cancel := context.WithTimeout(ctx, serverWorkLimit)
-	defer cancel()
-
-	server := NewServer()
-	db, err := server.clone(bootCtx)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("bootstrap: %w", err), server.Close())
-	}
-
-	poolCfg, err := pgxpool.ParseConfig(db.AppDSN)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.ParseConfig: %w", err), server.Close())
-	}
-	poolCfg.AfterRelease = resetSession
-	pool, err := pgxpool.NewWithConfig(bootCtx, poolCfg)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("pgxpool.NewWithConfig: %w", err), server.Close())
-	}
-
-	return &Container{
-		pool:     pool,
-		server:   server,
-		ownerDSN: db.OwnerDSN,
-		appDSN:   db.AppDSN,
-		cfg:      cfg,
-	}, nil
+	return &Container{server: NewServer(), cfg: cfg, live: map[string]*testDB{}}, nil
 }
 
-// startPostgres boots the harness's Postgres container; args are added to the server's command.
 func startPostgres(ctx context.Context, args ...string) (*postgres.PostgresContainer, error) {
 	c, err := postgres.Run(ctx,
 		"postgres:17-alpine",

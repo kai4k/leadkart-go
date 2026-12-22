@@ -29,13 +29,11 @@ import (
 // beside 5,000 companies of one account).
 func TestBankAccounts_List_UsesItsIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one account
 	tail := pgtest.Tail{Seed: "ba", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ba", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "companysettings.bank_accounts", Where: `tenant_id IN (SELECT md5('ba' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("companysettings.bank_accounts"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO companysettings.bank_accounts (id, tenant_id, name, bank, branch, ifsc, account_number, active, created_at, updated_at, created_by_membership_id)

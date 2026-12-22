@@ -27,25 +27,12 @@ func TestMemberIDReads_ProbeEachMemberBesideATail(t *testing.T) {
 	tid := w.owner.TenantID
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
-	mine := pgtest.Rows{Where: "tenant_id = $1::uuid", Args: []any{tid}}
 	tail := pgtest.Tail{Seed: "mi-tail", From: 1, To: 5000, Each: 1, Like: tid}
 	tailed := []string{"identity.tenant_memberships", "identity.roles", "identity.role_assignments", "identity.membership_permission_overrides"}
-	giveBack := []pgtest.Rows{
-		{Table: "identity.membership_logins", Where: "membership_id IN (SELECT id FROM identity.tenant_memberships WHERE tenant_id = $1::uuid)", Args: []any{tid}},
-		{Table: "identity.membership_permission_overrides", Where: mine.Where, Args: mine.Args},
-		{Table: "identity.role_assignments", Where: mine.Where, Args: mine.Args},
-	}
-	// the big company's memberships and the persons of its members: without them the tree's 5,000 rows
-	// (and their pages, which the next gate's plan is priced on) outlive the test
-	giveBack = append(giveBack, bigTreeRows(tid)...)
-	for _, table := range tailed {
-		giveBack = append(giveBack, tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, giveBack...)
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// every member holds the company's role (the owner already holds it), an override and a login

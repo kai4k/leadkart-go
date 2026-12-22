@@ -213,7 +213,7 @@ func TestRoleRepository_UpdateByID_Deactivate_KeepsTheRowAndDropsItFromTheResolv
 	}
 
 	// The physical row survives with is_active=false (an owner-DSN read, outside the adapter).
-	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
+	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN(t))
 	if openErr != nil {
 		t.Fatalf("open owner DB: %v", openErr)
 	}

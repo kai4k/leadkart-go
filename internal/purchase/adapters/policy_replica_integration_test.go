@@ -99,7 +99,7 @@ func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 // second pooled connection would deadlock, and the read sees the caller's uncommitted write.
 func TestPolicyReplica_ReadsInsideTheCallersTransactionWithoutASecondConnection(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.MaxConns = 1
 	one, err := pgxpool.NewWithConfig(t.Context(), cfg)

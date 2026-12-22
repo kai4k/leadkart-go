@@ -26,13 +26,12 @@ import (
 // scan. Checked on the shipped ListWorkItemsPage, as the orders list indexes were.
 func TestWorkItemList_AssignedByArmUsesTheTenantAssignerIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
 	tid, assigner := uuid.NewString(), uuid.NewString()
 	// the rows, their pages and their statistics go back: the other plan gates of the package read the table
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id = $1::uuid", Args: []any{tid}})
 	// 20,000 open tasks of one company: 400 assignees and 400 assigners; the assigner asked for owns 50
 	_, err = owner.Exec(ctx, `INSERT INTO tasks.work_items
 		(id, tenant_id, type, priority, state, title, assigned_to_membership_id, assigned_by_membership_id, due_at, created_at, created_by_membership_id)
@@ -55,7 +54,7 @@ func TestWorkItemList_AssignedByArmUsesTheTenantAssignerIndex(t *testing.T) {
 	})
 	// the OR arm keeps an index only under a custom plan: a generic plan cannot simplify "self_assignees IS NULL"
 	// away, so the whole arm is TRUE and the company's ordered index answers instead
-	tx, err := sharedPG.Pool().Begin(ctx)
+	tx, err := sharedPG.Pool(t).Begin(ctx)
 	require.NoError(t, err)
 	rlstest.SetSessionTenant(t, ctx, tx, tid)
 	plan, err := st.Plan(ctx, tx, args...)

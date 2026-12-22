@@ -245,22 +245,9 @@ const realisticOrders = 10000
 func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	// The pages this gate's plans are priced on are the pages its own rows write, so it takes the tables' storage
-	// as well as their rows: TRUNCATE, because a give-back's VACUUM FULL cannot reclaim a page while any
-	// transaction of any package's database is open (measured 2026-12-22) — the cluster-wide oldest xmin pins
-	// the dead rows, they stay visible, and a gate that ran a moment earlier is priced at several times its size
-	// (the run this fixes: 4,499 pages priced for a table holding 740's worth of live rows).
-	sharedPG.Isolate(t)
-	// the rows, their pages and their statistics go back: a deleted row's page is still priced by the next plan gate
-	seeded := pgtest.Rows{Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)", Args: []any{tid.String()}}
-	var giveBack []pgtest.Rows
-	for _, table := range []string{"orders.target_plan_lines", "orders.target_plans", "orders.receivables", "orders.sales_ledger", "orders.receipts", "orders.payments", "orders.invoices", "orders.orders"} {
-		seeded.Table = table
-		giveBack = append(giveBack, seeded)
-	}
 	// the long tail of small companies beside them: the generic plan prices the company at 1 / n_distinct(tenant_id). A
 	// small company has payments as it has orders, so both tables carry the tail: a tail on the orders alone priced the
 	// company at a few orders beside thousands of payments, a lopsided estimate no real table has.
@@ -270,10 +257,6 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// their indexes cheapest); analysed empty, a Seq Scan of no pages won.
 	// The receipts are tailed like the payments (plan 2 Task 11: the Home's money arms read both).
 	tailed := []string{"orders.orders", "orders.payments", "orders.receipts", "orders.target_plans", "orders.target_plan_lines"}
-	for _, table := range tailed {
-		giveBack = append(giveBack, tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, giveBack...)
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`, // no foreign keys: the rows are the statistics, not the graph
 		`INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, confirmed_items, subtotal_paise, tax_paise, grand_total_paise, number_seq,

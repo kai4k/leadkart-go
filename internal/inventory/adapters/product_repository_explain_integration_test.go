@@ -67,7 +67,7 @@ func TestKeysetProductsPage_UsesIndexUnderRLS(t *testing.T) {
 			"cursor_id":         pgconv.PgUUID(cursor.id),
 			"limit":             51,
 		})
-		for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid.String(), args...) {
+		for mode, plan := range st.PlanBoth(t, sharedPG.Pool(t), tid.String(), args...) {
 			require.NotContains(t, plan, `"Node Type": "Seq Scan"`, "%s plan, %s, scans the whole table:\n%s", mode, name, plan)
 			require.Contains(t, plan, "idx_products_tenant_created_keyset", "%s plan, %s, does not use the keyset index:\n%s", mode, name, plan)
 			require.NotContains(t, plan, `"Node Type": "Sort"`, "%s plan, %s, sorts what the index already orders:\n%s", mode, name, plan)

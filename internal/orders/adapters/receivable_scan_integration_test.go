@@ -188,7 +188,7 @@ func TestReceivableScan_AnInvoiceCoveredByAChequeInHandIsNotChased(t *testing.T)
 // scan) under a custom and a generic plan, with realistic statistics (5 companies, 12,000 receivables each).
 func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// the seeded rows and pages go back: the Home's plan gates share the table
@@ -198,10 +198,6 @@ func TestReceivableScan_CandidatesUseTheDueDateIndex(t *testing.T) {
 	// gate owns their statistics too. It once seeded none and passed only while that table had never been
 	// analysed (the 10-page default made the key probe cheapest); after an earlier gate gave the table back
 	// analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("orders.receivables"),
-		pgtest.Rows{Table: "orders.opening_receivables", Where: `tenant_id IN (SELECT md5('rs' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("orders.opening_receivables"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,

@@ -29,7 +29,6 @@ import (
 // inventory topic, correct event_type, tenant metadata, and V1 payload.
 func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 	// arch-test:no-parallel — cross-tenant scan; uses Isolate
-	sharedPG.Isolate(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
@@ -96,7 +95,6 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 // library forwarder's concern (ADR 0064).
 func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
 	// arch-test:no-parallel — cross-tenant scan; uses Isolate
-	sharedPG.Isolate(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)

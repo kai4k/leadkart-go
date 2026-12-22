@@ -96,7 +96,7 @@ func race(ctx context.Context, t *testing.T, b openingBooks, first func(pg.Tenan
 		close(proceeded)
 		secondDone <- err
 	}()
-	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded); err != nil {
+	if err := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded); err != nil {
 		close(release)
 		t.Fatalf("the second writer must queue behind the first's lock on the supplier's money: %v", err)
 	}

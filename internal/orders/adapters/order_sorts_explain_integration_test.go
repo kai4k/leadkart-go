@@ -33,10 +33,9 @@ var orderStatementOf = map[string]string{
 // by that customer's or that scope's rows (as TestListPages_WalkTheirIndexes).
 func TestOrderSorts_ReadTheirIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('os' || g)::uuid FROM generate_series(0, 57) g)"})
 	// 58 companies of 2,000 orders in three states, a tenth of each company's for its large customer and the rest for a
 	// hundred others; half are dispatched
 	for _, stmt := range []string{
@@ -120,5 +119,5 @@ func TestOrderSorts_ReadTheirIndex(t *testing.T) {
 			})
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 }

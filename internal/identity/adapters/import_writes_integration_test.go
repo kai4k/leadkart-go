@@ -193,7 +193,7 @@ func TestImportWrites_AddManyRoundTrip(t *testing.T) {
 
 func TestImportWrites_AddManyIsOneStatementPerTable(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	counter := pgtest.NewQueryCounter()
 	cfg.ConnConfig.Tracer = counter

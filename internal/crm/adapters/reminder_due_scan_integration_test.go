@@ -119,14 +119,14 @@ func TestReminderDueScan_StatementReadsItsOwnIndex(t *testing.T) {
 		       'manual', 'pending', now() + ((g - 30000) || ' minutes')::interval, now(), CASE WHEN g % 5 = 0 THEN now() END
 		FROM generate_series(1, 60000) g`)
 	// a tenth of the leads are lost: the scan skips their reminders
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE tenant_id IN (SELECT md5('dt' || g)::uuid FROM generate_series(0, 5) g) AND abs(hashtext(id::text)) % 10 = 0`)
 	pgtest.Analyze(t, owner, "crm.crm_leads") // after the update: the gate's statistics are the ones its own seed left
 	var tenantID string
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('dt0')::text::uuid::text`).Scan(&tenantID))
-	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool()}, []pgtest.SortGateRow{{
+	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx, `SELECT md5('dt0')::text::uuid::text`).Scan(&tenantID))
+	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool(t)}, []pgtest.SortGateRow{{
 		Name:      "due candidates",
 		Statement: pgtest.ShippedStatement(t, "sql/reminders.sql", "ListRemindersDueToNotifyAllTenants"),
 		Named:     map[string]any{"cutoff": time.Now().Add(reminder.DueNoticeLead), "row_limit": int32(jobs.ReminderDueScanLimit)},

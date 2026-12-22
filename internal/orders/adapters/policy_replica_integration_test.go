@@ -127,7 +127,7 @@ func TestPolicyReplica_RowLevelSecurityIsolatesTenants(t *testing.T) {
 // C1's shape), and the read sees the caller's uncommitted write.
 func TestPolicyReplica_ReadsInsideTheCallersTransactionWithoutASecondConnection(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

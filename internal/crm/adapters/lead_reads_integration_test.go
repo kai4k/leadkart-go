@@ -17,7 +17,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters/db"
 	"github.com/leadkart/leadkart-go/internal/crm/app/query"
@@ -32,7 +31,6 @@ func TestCrmReaders_UnderRLS(t *testing.T) {
 	ctx := t.Context()
 	tid, other := ids.NewV7().String(), ids.NewV7().String()
 	pool := crmRepoFixture(t)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = ANY($1::uuid[])", Args: []any{[]string{tid, other}}})
 	rep, elsewhere := ids.NewV7().String(), ids.NewV7().String()
 	assigned, unassigned := ids.NewV7().String(), ids.NewV7().String()
 	customer, foreign := ids.NewV7().String(), ids.NewV7().String()
@@ -99,7 +97,6 @@ func TestCrmReaders_RowLevelSecurityConfinesACompany(t *testing.T) {
 	ctx := t.Context()
 	a, b := ids.NewV7().String(), ids.NewV7().String()
 	pool := crmRepoFixture(t)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = ANY($1::uuid[])", Args: []any{[]string{a, b}}})
 	memberA, memberB := ids.NewV7().String(), ids.NewV7().String()
 	leadA, leadB := ids.NewV7().String(), ids.NewV7().String()
 	crmtest.SeedLeads(ctx, t, pool,

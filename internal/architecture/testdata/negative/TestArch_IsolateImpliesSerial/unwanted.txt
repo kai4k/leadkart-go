@@ -1,5 +1,0 @@
-internal/crm/adapters/shared_fixture_test.go:TestSerialReset
-internal/crm/adapters/shared_fixture_test.go:TestTruncateThenParallelReads
-internal/crm/adapters/shared_fixture_test.go:TestParallelWithoutReset
-internal/crm/adapters/shared_fixture_test.go:seedAndGiveBack
-internal/crm/adapters/shared_fixture_test.go:wipeAll

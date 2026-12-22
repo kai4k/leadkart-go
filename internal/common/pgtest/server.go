@@ -205,22 +205,25 @@ func (s *Server) database(name string) (Database, error) {
 
 // dropAfter drops the database, then the roles, when t ends.
 func (s *Server) dropAfter(t testing.TB, name string, roles []string) {
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
-		defer cancel()
-		// FORCE ends whatever connection the test left open.
-		stmts := []string{"DROP DATABASE IF EXISTS " + name + " WITH (FORCE)"}
-		for _, role := range roles {
-			stmts = append(stmts, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize())
-		}
-		if err := s.admin(ctx, stmts...); err != nil {
-			t.Errorf("pgtest.Server: %v", err)
-			return
-		}
-		s.mu.Lock()
-		delete(s.clones, name)
-		s.mu.Unlock()
-	})
+	t.Cleanup(func() { s.drop(t, name, roles...) })
+}
+
+// drop drops the database, then the roles, at once; a failure fails t.
+func (s *Server) drop(t testing.TB, name string, roles ...string) {
+	ctx, cancel := context.WithTimeout(context.Background(), serverWorkLimit)
+	defer cancel()
+	// FORCE ends whatever connection the test left open.
+	stmts := []string{"DROP DATABASE IF EXISTS " + name + " WITH (FORCE)"}
+	for _, role := range roles {
+		stmts = append(stmts, "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize())
+	}
+	if err := s.admin(ctx, stmts...); err != nil {
+		t.Errorf("pgtest.Server: %v", err)
+		return
+	}
+	s.mu.Lock()
+	delete(s.clones, name)
+	s.mu.Unlock()
 }
 
 // startOwn starts a server whose roles the caller may change.

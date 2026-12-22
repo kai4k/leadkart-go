@@ -24,7 +24,7 @@ type tailRow struct {
 
 // The tail copies the template company's rows into every tail company: Each rows per company, taken in
 // turn over the template (never one row repeated), every uuid but tenant_id renamed per company, NULLs
-// kept, identity columns left to their defaults; its give-back takes exactly those rows back.
+// kept, identity columns left to their defaults.
 func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
 	owner := ownerConn(t)
 	ctx := t.Context()
@@ -107,16 +107,6 @@ func TestSeedTail_CopiesTheTemplateSpreadAndRenamedPerCompany(t *testing.T) {
 	}
 	if total != int64(tail.Each*(tail.To-tail.From+1)) || outside != 0 {
 		t.Fatalf("tail rows %d (%d outside the tail's companies), want %d", total, outside, tail.Each*(tail.To-tail.From+1))
-	}
-
-	// The tail's Rows name exactly the rows SeedTail wrote.
-	r := tail.Rows(table)
-	tag, err := owner.Exec(ctx, `DELETE FROM `+r.Table+` WHERE `+r.Where, r.Args...)
-	if err != nil {
-		t.Fatalf("give back: %v", err)
-	}
-	if tag.RowsAffected() != total {
-		t.Fatalf("Rows deleted %d rows, want the tail's %d", tag.RowsAffected(), total)
 	}
 }
 

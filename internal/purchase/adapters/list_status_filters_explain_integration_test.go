@@ -24,16 +24,11 @@ import (
 // (bounded by the company's open challans, not by its history).
 func TestListPages_StatusFiltersPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tables := []string{"suppliers", "goods_receipts", "bills", "jobwork_challans"}
 	tail := pgtest.Tail{Seed: "pk", From: 5, To: 5004, Each: 1, Like: pgtest.Company("pk", 0)}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`}, tail.Rows("purchase."+table))
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 

@@ -55,7 +55,7 @@ func TestListPermissionRequestUnder_AnswersOnlyTheTransactionsCompany(t *testing
 		t.Fatalf("assign manager: %v", err)
 	}
 
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("owner connect: %v", err)
 	}

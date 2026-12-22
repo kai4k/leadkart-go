@@ -71,7 +71,7 @@ func TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot(t *testing.T) {
 			return true, request(l)
 		})
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.platform_leads%FOR UPDATE%", <-holder, secondRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.platform_leads%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
 		t.Fatalf("the second request must queue behind the first's row lock (the lead is locked FOR UPDATE): %v", err)
 	}
@@ -97,7 +97,6 @@ func TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot(t *testing.T) {
 
 // A company with one free purchase left spends it once: the second purchase's answer waits for the first's, then is declined.
 func TestLeadAccountRepository_UpdateByIDLocksTheAllowance(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewLeadAccountRepository(pool, tx)
@@ -137,7 +136,7 @@ func TestLeadAccountRepository_UpdateByIDLocksTheAllowance(t *testing.T) {
 			return err == nil, err
 		})
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.lead_accounts%FOR UPDATE%", <-holder, secondRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.lead_accounts%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
 		t.Fatalf("the second answer must queue behind the first's row lock (the account is locked FOR UPDATE): %v", err)
 	}

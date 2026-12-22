@@ -22,7 +22,7 @@ import (
 
 func ownerConn(t *testing.T) *pgx.Conn {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	return owner
@@ -82,10 +82,6 @@ func TestDueScan_ChallansDueBackPlan(t *testing.T) {
 	// with the challans' job_worker_id and costs a merge join that stops early, which hides the by-date index.
 	suppliers := tail
 	suppliers.Each = 20
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "purchase.jobwork_challans", Where: `tenant_id = md5($1::text || '0')::uuid`, Args: []any{seed}},
-		pgtest.Rows{Table: "purchase.suppliers", Where: `tenant_id = md5($1::text || '0')::uuid`, Args: []any{seed}},
-		tail.Rows("purchase.jobwork_challans"), suppliers.Rows("purchase.suppliers"))
 	_, err := owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO purchase.suppliers (id, tenant_id, name, kind, state_code, is_active, version, created_at, updated_at, created_by_membership_id)

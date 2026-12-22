@@ -33,17 +33,12 @@ import (
 // among them, beside 5,000 companies of one document).
 func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	lines := reachableLines(t)
 	tables := []string{"goods_receipts", "debit_notes"}
 	tail := pgtest.Tail{Seed: "st", From: 5, To: 5004, Each: 1, Like: pgtest.Company("st", 0)}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('st' || g)::uuid FROM generate_series(0, 4) g)`}, tail.Rows("purchase."+table))
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// one document in 500 still pending, half of those past the stall bound; each carries the lines the product
@@ -100,7 +95,7 @@ func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 			"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 			"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
 		} {
-			dbtx, err := sharedPG.Pool().Begin(ctx)
+			dbtx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
 			got, err := plan(dbtx)

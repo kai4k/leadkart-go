@@ -113,7 +113,7 @@ func TestBatchLeadsRead_UsesTheBatchIndexUnderCustomAndGenericPlans(t *testing.T
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom": func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, company.String())
 		got, err := plan(tx)

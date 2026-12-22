@@ -28,10 +28,9 @@ import (
 // bounded by that customer's or that scope's cheques.
 func TestChequeSorts_ReadTheirIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.cheques", Where: "tenant_id IN (SELECT md5('cs' || g)::uuid FROM generate_series(0, 57) g)"})
 	// 58 companies of 2,000 cheques, mostly cleared; a tenth of each company's for its large customer and the rest for
 	// a hundred others
 	for _, stmt := range []string{
@@ -89,7 +88,7 @@ func TestChequeSorts_ReadTheirIndex(t *testing.T) {
 			WantIndexes: []string{index}, WantIndexCond: map[string]string{index: c.keyset}, MinRows: 1,
 		})
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 
 	for _, c := range []struct {
 		sort      listquery.Sort

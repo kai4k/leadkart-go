@@ -40,7 +40,7 @@ func TestPaymentList_TheWalkAndThePageReadOneSnapshot(t *testing.T) {
 			}))
 		}
 	}
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.ConnConfig.Tracer = pgtest.NewBeforeStatement("ListSupplierPaymentsByIDs", cancelAll)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

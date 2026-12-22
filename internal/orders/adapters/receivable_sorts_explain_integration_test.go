@@ -33,10 +33,9 @@ func TestReceivableSorts_OrderAndPagesAgree(t *testing.T) {
 	store := adapters.NewReceivableStore(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receivables", Where: "tenant_id = '" + tid.String() + "'"})
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// number, opening?, billed, outstanding, in cheques, issued day, due day (days from 2027-01-01)
@@ -170,5 +169,5 @@ func TestReceivableSorts_ReadTheirIndex(t *testing.T) {
 			})
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 }

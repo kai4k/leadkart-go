@@ -71,7 +71,6 @@ func seedPlatformLead(t *testing.T, leadRepo *adapters.PlatformLeadRepository, c
 // no-double-buy guard fires.
 func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) {
 	// arch-test:no-parallel — uses Isolate
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)
@@ -118,7 +117,6 @@ func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) 
 // adapter translates to ErrAlreadyOwned when the in-memory check is stale.
 func TestPlatformLeadRepository_DuplicatePurchase_UniqueViolation(t *testing.T) {
 	// arch-test:no-parallel — uses Isolate
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)

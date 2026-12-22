@@ -19,7 +19,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/assignmenthistory"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
@@ -80,7 +79,7 @@ func TestStaffStamp_LeadAndReminderHistoryRoundTrip(t *testing.T) {
 // never neither.
 func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -89,7 +88,6 @@ func TestStaffStamp_TheHistoryTablesRequireExactlyOneActor(t *testing.T) {
 	lead := uuid.New()
 	tenantID := uuid.New()
 	// the two valid rows go back with the test (this test seeds no lead, so it does not use crmSeedOwner)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.assignment_history", Where: "tenant_id = $1", Args: []any{tenantID}})
 	for name, tc := range map[string]struct {
 		by, op *uuid.UUID
 		ok     bool

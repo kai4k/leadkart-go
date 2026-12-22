@@ -44,7 +44,7 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 	company := uuid.NewSHA1(uuid.NameSpaceOID, []byte("oldest-pending-company"))
 	manager := uuid.NewSHA1(uuid.NameSpaceOID, []byte("oldest-pending-manager"))
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// Each company's catalogue: the Company Owner (0), Administrator (10), Sales Manager (20),
@@ -99,15 +99,6 @@ func TestListOldestPendingPermissionRequests_ReadsOneWindowThroughThePendingInde
 	// each table, copied from the company
 	tail := pgtest.Tail{Seed: "opx", From: 1, To: 5000, Each: 1, Like: company.String()}
 	// the rows, their pages, their B-tree heights and their statistics go back with the test
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.role_assignments", Where: `membership_id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)
-			   OR membership_id IN (SELECT md5('opom' || g)::uuid FROM generate_series(1, 60000) g)`},
-		pgtest.Rows{Table: "identity.roles", Where: `id IN (SELECT md5('opr' || t || '-' || k)::uuid
-			   FROM (SELECT 'c' AS t UNION ALL SELECT g::text FROM generate_series(0, 19) g) ts, generate_series(1, 6) k)`},
-		pgtest.Rows{Table: "identity.permission_requests", Where: `id IN (SELECT md5('opc' || g)::uuid FROM generate_series(1, 3300) g)
-			   OR id IN (SELECT md5('opo' || g)::uuid FROM generate_series(1, 60000) g)`},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('opcm' || g)::uuid FROM generate_series(1, 3000) g)`},
-		tail.Rows("identity.permission_requests"), tail.Rows("identity.tenant_memberships"), tail.Rows("identity.roles"), tail.Rows("identity.role_assignments"))
 	pgtest.SeedTail(t, owner, tail, "identity.permission_requests", "identity.tenant_memberships", "identity.roles", "identity.role_assignments")
 
 	tid := tenant.ID(company.String())

@@ -171,14 +171,14 @@ func TestProductKeyProbes_HoldTheKeyBesideOneProductCompanies(t *testing.T) {
 func requireKeyProbePlans(t *testing.T, tenantID uuid.UUID, name string, named map[string]any, others []string) {
 	t.Helper()
 	ctx := t.Context()
-	productKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(), "inventory.products", "id")
+	productKeys := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), "inventory.products", "id")
 	st := pgtest.ShippedStatement(t, "sql/products.sql", name)
 	args := st.Args(t, nil, named)
 	for mode, plan := range map[string]func(pgx.Tx) (string, error){
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := plan(tx)

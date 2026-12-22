@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 // pass or fail by test order.
 func TestPool_HandsAReleasedConnectionBackWithDefaultSettings(t *testing.T) {
 	ctx := t.Context()
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
@@ -86,7 +86,7 @@ func TestPool_HandsAReleasedConnectionBackWithDefaultSettings(t *testing.T) {
 // planned on a snapshot that kept every row the run had deleted visible.
 func TestPool_HandsAConnectionLeftInATransactionBackWithoutIt(t *testing.T) {
 	ctx := t.Context()
-	conn, err := sharedPG.Pool().Acquire(ctx)
+	conn, err := sharedPG.Pool(t).Acquire(ctx)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}

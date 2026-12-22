@@ -70,7 +70,7 @@ type importIntegrationRig struct {
 
 func newImportIntegrationRig(t *testing.T, configure func(*pgxpool.Config)) *importIntegrationRig {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

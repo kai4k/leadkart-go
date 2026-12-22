@@ -45,14 +45,10 @@ import (
 func TestReceiptReads_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	const seed = "rcl"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	receiptRows, orderRows, effectRows := companies, companies, companies
-	receiptRows.Table, orderRows.Table, effectRows.Table = "orders.receipts", "orders.orders", "orders.receipt_order_effects"
-	sharedPG.GiveBack(t, effectRows, receiptRows, orderRows, tail.Rows("orders.receipts"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// order g of company 0 when g is even, else of one of the other four. One in twelve is the order the receipt g is earmarked

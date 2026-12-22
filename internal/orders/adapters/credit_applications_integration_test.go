@@ -308,7 +308,7 @@ func requireOnlyThroughIndexes(t *testing.T, plan, what, table string, want map[
 func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	const seed = "crg"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// every table the gated statements read, so the gate plans on its own statistics whatever ran before it (the
@@ -317,12 +317,6 @@ func TestCreditReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	tables := []string{"orders.credit_applications", "orders.advance_refunds", "orders.receivables", "orders.opening_receivables", "orders.invoices",
 		"orders.orders", "orders.payments", "orders.credit_notes", "orders.write_offs", "orders.cheques", "orders.cheque_allocations", "orders.cheque_returns"}
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	var give []pgtest.Rows
-	for _, table := range tables {
-		give = append(give, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-			tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, give...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// document g is company g % 5's, of customer md5(seed || 'c' || g % 400): invoice md5(seed || 'inv' || g) of order

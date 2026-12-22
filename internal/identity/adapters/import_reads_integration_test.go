@@ -35,7 +35,7 @@ import (
 // tracedRig is an import rig on a pool of the test's own whose statements are counted.
 func tracedRig(t *testing.T) (importRig, *pgtest.QueryCounter) {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	counter := pgtest.NewQueryCounter()
 	cfg.ConnConfig.Tracer = counter
@@ -125,7 +125,7 @@ func TestImportReads_DepthIsCappedPastTheLimit(t *testing.T) {
 	})
 	require.NoError(t, r.writeChunk(t, ps, ms, nil))
 	loop := ms[n:]
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
 	_, err = owner.Exec(t.Context(), "SET session_replication_role = replica")

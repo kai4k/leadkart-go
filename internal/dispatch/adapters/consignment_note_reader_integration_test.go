@@ -124,7 +124,7 @@ func TestConsignmentNoteReader_ListPagesNarrowsAndStaysInTheCompany(t *testing.T
 	}
 
 	// A docket stored with spaces around it is found by its number all the same.
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	_, err = owner.Exec(t.Context(), `UPDATE dispatch.consignment_notes SET docket_number = '  Pad-7 ' WHERE id = $1`, n2.ID().String())
@@ -230,7 +230,7 @@ func TestConsignmentNoteReader_ListByDatePagesIntoTheNotesWithoutIt(t *testing.T
 // beside five companies of 4,000; a rep's own scope holds 40 leads, a team lead's 3,000.
 func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -239,8 +239,6 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	// away with the test, and the statistics are gathered again without them.
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one note
 	tail := pgtest.Tail{Seed: "nt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("nt", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('nt' || g)::uuid FROM generate_series(0, 5) g)`},
-		tail.Rows("dispatch.consignment_notes"))
 	_, err = owner.Exec(ctx, `INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, box_count, weight_grams, created_at, created_by_membership_id, packed_at, docket_number, dispatched_at, expected_delivery_at)
 		SELECT gen_random_uuid(), md5('nt0')::uuid, gen_random_uuid(), md5('nl' || (g % 5000))::uuid,
 		       (ARRAY['pending','dispatched','in_transit','delivered','failed'])[1 + g % 5], 'BlueDart', 1, 1000,
@@ -288,7 +286,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	}
 	nothing := walk("a carrier nobody used", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", map[string]any{"carriers": []string{"DTDC"}, "has_residual": true})
 	nothing.MinMatched, nothing.PageReads, nothing.ScanAtLeast = 0, 0, pagination.ScanBudget
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 		walk("company", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", nil),
 		walk("a later page", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", map[string]any{"cursor_at": time.Now().UTC().AddDate(0, 0, -5), "cursor_id": uuid.NewString()}),
 		walk("a range of days", "WalkNotesCreatedDesc", "idx_cn_tenant_created_keyset", map[string]any{"created_from": time.Now().UTC().AddDate(0, 0, -9), "cursor_at": time.Now().UTC().AddDate(0, 0, -2), "cursor_id": uuid.Nil.String()}),
@@ -299,7 +297,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	for i := range ids51 {
 		ids51[i] = uuid.NewString()
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 		{Name: "the page's rows by id", Statement: pgtest.ShippedStatement(t, "sql/consignment_notes.sql", "ListConsignmentNotesByIDs"),
 			Named: map[string]any{"tenant_id": tenantID.String(), "ids": ids51}, Tenant: tenantID.String(),
 			Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic}, WantIndexes: []string{"consignment_notes_pkey"}},
@@ -326,7 +324,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 	unexpected := bySort("by expected delivery, none expected", "WalkNotesNoExpectedDeliveryAsc", "idx_dispatch_consignment_notes_tenant_no_expected", "id >", map[string]any{"cursor_id": uuid.Nil.String()})
 	delete(notSent.Named, "cursor_at")
 	delete(unexpected.Named, "cursor_at")
-	pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 		bySort("by dispatched", "WalkNotesDispatchedDesc", "idx_dispatch_consignment_notes_tenant_dispatched", "ROW(dispatched_at, id) <", nil),
 		notSent,
 		bySort("by expected delivery", "WalkNotesExpectedDeliveryAsc", "idx_dispatch_consignment_notes_tenant_expected", "ROW(expected_delivery_at, id) >", soonest),
@@ -346,7 +344,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 			"cursor_at": by.first, "cursor_id": by.id, "row_limit": 51}
 		ofDocket := maps.Clone(named)
 		ofDocket["docket"], ofDocket["match_cap"] = "d1234", 2000
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{
 			{Name: by.statement + " of a docket", Statement: pgtest.ShippedStatement(t, "sql/consignment_note_sorts.sql", by.statement+"OfDocket"),
 				Named: ofDocket, Tenant: tenantID.String(), Modes: []pgtest.PlanMode{pgtest.Custom, pgtest.Generic},
 				WantIndexes: []string{"idx_dispatch_consignment_notes_tenant_docket"}, WantSorts: 1, SortBound: "the docket's matches", SortRows: 11, MinRows: 11},
@@ -359,7 +357,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 				"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 			} {
-				tx, err := sharedPG.Pool().Begin(ctx)
+				tx, err := sharedPG.Pool(t).Begin(ctx)
 				require.NoError(t, err)
 				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 				got, err := plan(tx)
@@ -409,7 +407,7 @@ func TestConsignmentNotesList_UsesItsOwnIndexForEveryScopeUnderCustomAndGenericP
 			{"custom", tc.custom, func(tx pgx.Tx) (string, error) { return tc.st.Plan(ctx, tx, args...) }},
 			{"generic", tc.generc, func(tx pgx.Tx) (string, error) { return tc.st.GenericPlan(ctx, tx, args...) }},
 		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
+			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 			got, err := p.plan(tx)

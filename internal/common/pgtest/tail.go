@@ -30,15 +30,6 @@ type Tail struct {
 	Like     string
 }
 
-// Rows are the tail's rows of table, for the gate's one give-back.
-func (tl Tail) Rows(table string) Rows {
-	return Rows{
-		Table: table,
-		Where: `tenant_id IN (SELECT md5($1::text || k)::uuid FROM generate_series($2::int, $3::int) k)`,
-		Args:  []any{tl.Seed, tl.From, tl.To},
-	}
-}
-
 // SeedTail fills each table, through the schema owner's connection, with the tail: for every company of
 // the tail, a copy of tail.Each rows of the company tail.Like, which the gate has already seeded:
 // company k copies Like's rows k * Each .. k * Each + Each - 1 (by physical order, modulo the rows Like
@@ -55,8 +46,7 @@ func (tl Tail) Rows(table string) Rows {
 //
 // Foreign keys and triggers are off for the session (session_replication_role = replica): the rows are
 // the statistics, not the graph. That is a session setting, so owner is one connection, never a pool.
-// The tables are analysed after, as the owner, and recorded as the test's own ([Analyze]). The gate's give-back takes the rows back through
-// [Tail.Rows]; SeedTail fails the test when a table does not get Each rows per company.
+// The tables are analysed after, as the owner, and recorded as the test's own ([Analyze]). SeedTail fails the test when a table does not get Each rows per company.
 func SeedTail(t testing.TB, owner *pgx.Conn, tail Tail, tables ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), ownerWorkLimit)

@@ -32,19 +32,14 @@ import (
 func TestProductSorts_UseTheirIndexes(t *testing.T) {
 	const seed = "psw"
 	ctx := t.Context()
-	sharedPG.Isolate(t) // before the owner connection: it must open on the clone
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	companies := pgtest.Rows{Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}}
-	productRows, factRows, batchRows := companies, companies, companies
-	productRows.Table, factRows.Table, batchRows.Table = "inventory.products", "inventory.product_stock_facts", "inventory.batches"
 	// The pages these walks are priced on are the pages this seed writes, so the gate takes the tables' storage too:
 	// TRUNCATE, because a give-back's VACUUM FULL cannot reclaim a page while any transaction of any package's
 	// database is open (measured 2026-12-22) and the walks below then lose to a plan priced at several times the
 	// live size (this gate failed exactly so, 11 rows of it, beside the other packages' transactions).
-	sharedPG.GiveBack(t, productRows, factRows, batchRows, tail.Rows("inventory.products"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,
 		// medicine g of the gated company when g < 8,000, else of one of the four others
@@ -154,7 +149,7 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 			rows = append(rows, spent)
 		}
 		t.Run(s.name, func(t *testing.T) { // arch-test:serial — shares one seeded company
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 
@@ -163,7 +158,7 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	t.Run("the page's rows by id", func(t *testing.T) { // arch-test:serial — shares one seeded company
-		pgtest.SortGate(t, sharedPG.Pool(), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/products.sql", "ListProductStockByIDs"),
+		pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{{Name: "by id", Statement: pgtest.ShippedStatement(t, "sql/products.sql", "ListProductStockByIDs"),
 			Named: map[string]any{"tenant_id": tid, "ids": ids, "min_sellable": day}, Tenant: tid, Modes: []pgtest.PlanMode{pgtest.Custom},
 			WantIndexes: []string{"uq_batches_product_number", "uq_products_id_tenant"}}})
 	})

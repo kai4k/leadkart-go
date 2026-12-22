@@ -94,15 +94,11 @@ func TestListPages_WalkTheirIndexes(t *testing.T) {
 	// owner with the foreign keys off (the plan, not the quotation graph, is under test). The statistics
 	// are gathered as the owner too: the application role does not own the tables, and PostgreSQL skips
 	// its ANALYZE with only a warning. The rows go back after: the Home's plan gates share the tables.
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	seeded := pgtest.Rows{Where: "tenant_id IN (SELECT md5('lp' || g)::uuid FROM generate_series(0, 57) g)"}
-	ordersRows, quotationRows := seeded, seeded
-	ordersRows.Table, quotationRows.Table = "orders.orders", "orders.quotations"
-	sharedPG.GiveBack(t, ordersRows, quotationRows)
 	// company g % 58, created g minutes after 2026-01-01 (a company's rows 58 minutes apart over 80 days);
 	// its large customer takes every tenth of its rows, the hundred others the rest
 	const lead = `CASE WHEN (g / 58) % 10 = 0 THEN md5('big' || (g % 58)) ELSE md5('lc' || (g % 5800)) END::uuid`
@@ -197,7 +193,7 @@ func quotationFilterOf(f query.OrderListFilter) query.QuotationListFilter {
 // statement is planned with its values, a custom plan).
 func listPlan(t *testing.T, tenantID tenant.ID, file, name string, params any) string {
 	t.Helper()
-	tx, err := sharedPG.Pool().Begin(t.Context())
+	tx, err := sharedPG.Pool(t).Begin(t.Context())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
@@ -265,12 +261,11 @@ func namedParams(params any) map[string]any {
 // TestListPages_WalkTheirIndexes). Only the custom plan is pinned: the reader never plans the catch-all statement
 // generic, and a generic plan cannot use a partial index behind a parameter.
 func TestOrdersList_StockShortReadsItsPartialIndex(t *testing.T) {
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('sk' || g)::uuid FROM generate_series(0, 57) g)"})
 	// 58 companies of 2,000 orders, one in four short (many pages of 51); a tenth of a company's orders are its large
 	// customer's, the rest a hundred others'
 	for _, stmt := range []string{

@@ -266,7 +266,6 @@ func TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "lock-event@example.test")
 	before := len(drainOutboxRows(t, fix))
@@ -412,7 +411,6 @@ func registerAggregate(l *login.Login, now time.Time) person.LockoutOutcome {
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_AnUndoneLockLeavesNoEvent(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "revert-event@example.test")
 	for i := range person.MaxFailedLogins - 1 {
@@ -449,7 +447,6 @@ func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_AnUndoneLockLeavesNoEvent
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnnounced(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	lift := map[string]func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time){
 		"undone by the attempt's acceptance": func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time) {
@@ -571,7 +568,6 @@ func TestPhantomLockoutRepository_StoresNoEmailOnlyAnHMAC(t *testing.T) {
 // arch-test:no-parallel — purges the shared table, so it must not overlap other
 // tests' rows; uses Isolate.
 func TestPhantomLockoutRepository_PurgeExpired_DeletesOnlyDeadRowsInBatches(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := repoFixture(t)
 	repo := adapters.NewPhantomLockoutRepository(pool, pg.NewTransactor(pool), []byte("phantom-purge-secret-0123456789a"))
 	mk := func(name string) email.Address {

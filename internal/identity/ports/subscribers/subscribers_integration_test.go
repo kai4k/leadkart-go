@@ -85,7 +85,7 @@ type fixture struct {
 // tenant.ID (via seedTenant) so RLS prevents cross-test reads.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 
 	tx := pg.NewTransactor(pool)
 	persons := adapters.NewPersonRepository(pool, tx)

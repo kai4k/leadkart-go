@@ -46,13 +46,10 @@ import (
 func seedReminderCompanies(t *testing.T, prefix, reminders string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	companies := "tenant_id IN (SELECT md5($1::text ||'t' || g)::uuid FROM generate_series(0, 5) g)"
 	tail := crmTail(prefix+"t", 6)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: companies, Args: []any{prefix}}, tail.Rows("crm.reminders"),
-		pgtest.Rows{Table: "crm.crm_leads", Where: companies, Args: []any{prefix}}, tail.Rows("crm.crm_leads"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.crm_leads (id, tenant_id, stage, temperature, contact_name, phone_e164, assignee_membership_id, created_at)
@@ -73,7 +70,7 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now()
 		FROM generate_series(1, 60000) g`)
 	var tenantID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('gt0')::uuid`).Scan(&tenantID))
+	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx, `SELECT md5('gt0')::uuid`).Scan(&tenantID))
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListPendingRemindersPage")
 	args := st.Args(t, []any{tenantID}, map[string]any{"lead_unassigned": false, "page_size": 51})
@@ -81,7 +78,7 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := plan(tx)
@@ -100,7 +97,7 @@ func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testi
 		       'manual', 'sent', now() + (g || ' minutes')::interval, now(), now() - (g || ' minutes')::interval, md5($1::text ||'a' || (g % 400))::uuid
 		FROM generate_series(1, 60000) g`)
 	var tenantID, leadID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('ct0')::uuid, md5('cl0')::uuid`).Scan(&tenantID, &leadID))
+	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx, `SELECT md5('ct0')::uuid, md5('cl0')::uuid`).Scan(&tenantID, &leadID))
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListClosedRemindersPageByLead")
 	args := st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
@@ -108,7 +105,7 @@ func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testi
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := plan(tx)
@@ -177,10 +174,10 @@ func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
 		       CASE WHEN (g % 3000) % 10 <> 0 THEN md5($1::text ||'a' || ((g % 3000) % 400))::uuid END
 		FROM generate_series(1, 60000) g`)
 	var tenantID, mine, owner, lead, leadOwner, otherLeadOwner uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid, md5('ra0')::uuid, md5('rl0')::uuid, md5('ra6')::uuid, md5('ra12')::uuid`).
+	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx, `SELECT md5('rt0')::uuid, md5('rs0')::uuid, md5('ra0')::uuid, md5('rl0')::uuid, md5('ra6')::uuid, md5('ra12')::uuid`).
 		Scan(&tenantID, &mine, &owner, &lead, &leadOwner, &otherLeadOwner))
 	ownersOf := func(n int) []uuid.UUID { // the assignees a team filter names: most of the team's reminders belong to others
-		rows, err := sharedPG.Pool().Query(ctx, `SELECT md5('ra' || k)::uuid FROM generate_series(0, $1::int - 1) k`, n)
+		rows, err := sharedPG.Pool(t).Query(ctx, `SELECT md5('ra' || k)::uuid FROM generate_series(0, $1::int - 1) k`, n)
 		require.NoError(t, err)
 		out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 		require.NoError(t, err)
@@ -214,7 +211,7 @@ func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
 		// a search that found leads is one walk per lead, on that lead's own range of the lead index (every state: the pending state is its residual)
 		add("a lead", byLead, map[string]any{"walk": "lead", "walk_lead": lead, "has_residual": true}, false)
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // Fix wave 2 F1 and F2: the follow-ups read is bounded by the page, not by the company or the team. A company with
@@ -230,7 +227,7 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 		       CASE WHEN (g % 500) IN (0, 10, 20) THEN now() + interval '1000 days' + (g || ' minutes')::interval ELSE now() + (g || ' minutes')::interval END,
 		       now()
 		FROM generate_series(1, 100000) g`)
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// three pool leads in company 0 (its leads 0, 60 and 120); the other 497 are given to 200 members; each reminder carries its lead's owner
@@ -282,10 +279,10 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 			rows[i].MinMatched = 1
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 
 	// through the adapter: the team and the pool in one page, in the order the database would give them
-	repo := adapters.NewReminderRepository(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool()))
+	repo := adapters.NewReminderRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	scope := append(slices.Collect(func(yield func(string) bool) {
 		for _, m := range members {
 			if !yield(m.String()) {
@@ -324,11 +321,11 @@ func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
 		       'manual', 'pending', now() + (g || ' minutes')::interval, now(), NULL, NULL
 		FROM generate_series(1, 60000) g`)
 	var tenantID uuid.UUID
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx, `SELECT md5('qt0')::uuid`).Scan(&tenantID))
+	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx, `SELECT md5('qt0')::uuid`).Scan(&tenantID))
 	// company 0's leads are those l with l % 6 = 0 (3,000 of them, with 10,000 reminders); a search names 25 or 100 of them, the ones a name or a phone
 	// starts: a handful of the company's leads, as a search is
 	leadsOf := func(n int) []uuid.UUID {
-		rows, err := sharedPG.Pool().Query(ctx, `SELECT md5('ql' || (g * 6))::uuid FROM generate_series(0, $1::int - 1) g`, n)
+		rows, err := sharedPG.Pool(t).Query(ctx, `SELECT md5('ql' || (g * 6))::uuid FROM generate_series(0, $1::int - 1) g`, n)
 		require.NoError(t, err)
 		leads, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 		require.NoError(t, err)
@@ -341,5 +338,5 @@ func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
 				map[string]any{"seek_leads": leadsOf(n), "has_residual": true}, n == 25))
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }

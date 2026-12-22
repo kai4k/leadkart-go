@@ -21,7 +21,7 @@ import (
 // company, so no row can ever name another company's reminder or lead.
 func TestReminderAssignmentHistory_CannotNameAnotherCompanysReminderOrLead(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 

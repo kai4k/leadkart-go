@@ -76,7 +76,7 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	// Real statistics: the owner gathers them (the application role does not own the table, and PostgreSQL
 	// then skips it with only a warning). Twenty other companies of 200 stand beside this one, so its
 	// share of the table is the small slice a company's is; they go away with the test.
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -93,9 +93,6 @@ func TestKeysetMembershipsPage_UsesIndexUnderRLS(t *testing.T) {
 	require.NoError(t, err)
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one member
 	tail := pgtest.Tail{Seed: "kt", From: 20, To: 5019, Each: 1, Like: pgtest.Company("kt", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.tenant_memberships", Where: `tenant_id IN (SELECT md5('kt' || g)::uuid FROM generate_series(0, 19) g)`},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: `id IN (SELECT md5('ka' || g)::uuid FROM generate_series(1, 3000) g)`},
-		tail.Rows("identity.tenant_memberships"))
 	pgtest.SeedTail(t, owner, tail, "identity.tenant_memberships") // and analysed
 
 	// EXPLAIN under RLS scope --------------------------------------------

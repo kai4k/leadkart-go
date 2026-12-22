@@ -164,7 +164,7 @@ func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := plan(tx)

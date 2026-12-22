@@ -22,14 +22,12 @@ import (
 func TestRenditions_KeyReadUsesItsIndex(t *testing.T) {
 	const seed, table = "rnd", "documents.renditions"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
 	tid := pgtest.Company(seed, 0)
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: tid}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-		tail.Rows(table))
 	_, err = owner.Exec(ctx, `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, params_key,
 	        number, template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
 	   SELECT md5($1::text || (g % 5))::uuid, md5($1::text || 'r' || g)::uuid, 'invoice', md5($1::text || 's' || (g / 2))::uuid, 1,
@@ -52,8 +50,8 @@ func TestRenditions_KeyReadUsesItsIndex(t *testing.T) {
 		{"GetRenditionByID", "id", map[string]any{"tenant_id": tid, "id": id}},
 	} {
 		st := pgtest.ShippedStatement(t, "sql/renditions.sql", tc.name)
-		key := pgtest.UniqueKeysWith(t, sharedPG.Pool(), table, tc.column)
-		for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid, st.Args(t, nil, tc.named)...) {
+		key := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), table, tc.column)
+		for mode, plan := range st.PlanBoth(t, sharedPG.Pool(t), tid, st.Args(t, nil, tc.named)...) {
 			key.RequireProbes(t, plan, tc.name+" "+mode)
 		}
 	}

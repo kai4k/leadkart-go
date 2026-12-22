@@ -22,7 +22,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/messaging"
 	"github.com/leadkart/leadkart-go/internal/common/messaging/messagingtest"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
 	"github.com/leadkart/leadkart-go/internal/inventory/app/command"
 	"github.com/leadkart/leadkart-go/internal/inventory/domain/batch"
@@ -280,9 +279,6 @@ func (c *countingBatches) UpdateByIDs(ctx context.Context, tid tenant.ID, ids []
 // (500 records at most), not one transaction per record, so it fits one handler attempt on any runner.
 func TestLinkMakers_TwoThousandProductsAndBatchesFitOneHandlerAttempt(t *testing.T) {
 	rig := newStockRig(t)
-	company := pgtest.Rows{Where: "tenant_id = $1::uuid", Args: []any{rig.tid.String()}}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "inventory.batches", Where: company.Where, Args: company.Args},
-		pgtest.Rows{Table: "inventory.products", Where: company.Where, Args: company.Args})
 	const n = 2000
 	products := make([]*product.Product, 0, n)
 	for range n {

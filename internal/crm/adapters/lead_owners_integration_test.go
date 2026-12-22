@@ -12,7 +12,6 @@ import (
 
 	"github.com/leadkart/leadkart-go/internal/common/ids"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/crmtest"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -30,11 +29,6 @@ func TestLeadOwners_AreTheCurrentAssignees_OfThisCompany(t *testing.T) {
 		crmtest.Lead{TenantID: tid, Name: "Lead", Phone: "+919800000002", Assignee: rep},
 		crmtest.Lead{TenantID: other, Name: "Lead", Phone: "+919800000003", Assignee: elsewhere},
 	)
-	sharedPG.GiveBack(t, pgtest.Rows{
-		Table: "crm.crm_leads",
-		Where: "tenant_id = ANY($1::uuid[])",
-		Args:  []any{[]string{tid, other}},
-	})
 	got, err := adapters.NewLeadOwners(pool, pg.NewTransactor(pool)).Holding(ctx, tenant.ID(tid), []string{rep, idle, elsewhere})
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{rep: true}, got)

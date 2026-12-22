@@ -17,7 +17,7 @@ import (
 // ownerConn is a connection as the schema owner, closed with the test.
 func ownerConn(t *testing.T) *pgx.Conn {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}

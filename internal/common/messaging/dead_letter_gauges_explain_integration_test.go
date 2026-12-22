@@ -27,12 +27,9 @@ import (
 // dead letters (most of them replayed, all but a few hundred older than the window).
 func TestDeadLetterGauges_PlanUsesTheTimeIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "common.dead_letter_replay", Where: `handler_name LIKE 'plan.gate.%'`},
-		pgtest.Rows{Table: "common.dead_letter", Where: `handler_name LIKE 'plan.gate.%'`})
 	_, err = owner.Exec(ctx, `INSERT INTO common.dead_letter (id, topic, handler_name, message_id, reason, payload, metadata, dead_lettered_at)
 		SELECT md5('dl' || g)::uuid, 'plan.events', 'plan.gate.' || (g % 40), 'm' || g, 'boom', '\x7b7d', '{}',
 		       CASE WHEN g % 1000 = 0 THEN now() - (g / 1000) * interval '12 hours' ELSE now() - interval '31 days' - g * interval '1 minute' END
@@ -50,7 +47,7 @@ func TestDeadLetterGauges_PlanUsesTheTimeIndex(t *testing.T) {
 		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
 	} {
-		dbtx, err := sharedPG.Pool().Begin(ctx)
+		dbtx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		got, err := plan(dbtx)
 		require.NoError(t, dbtx.Rollback(ctx))

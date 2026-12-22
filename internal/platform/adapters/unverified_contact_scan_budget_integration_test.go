@@ -21,7 +21,6 @@ import (
 // the positions in rare, named "Rare Pharma". Position g has mobile +9166 + g.
 func seedBudgetContacts(t *testing.T, n int, rare []int) {
 	t.Helper()
-	sharedPG.Isolate(t)
 	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
 			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), 'verified', CASE WHEN g = ANY($2::int[]) THEN 'Rare Pharma' ELSE 'Plain Contact' END,

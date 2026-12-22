@@ -46,7 +46,7 @@ func TestMain(m *testing.M) {
 // fresh tenant_ids + RLS, not per-test database state.
 func dispatchPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // nowUTC is a deterministic pinned timestamp for tests.

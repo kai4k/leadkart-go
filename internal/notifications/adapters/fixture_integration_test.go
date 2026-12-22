@@ -47,7 +47,7 @@ func TestMain(m *testing.M) {
 
 func repoFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // seedTenant inserts a tenant row via identity.TenantRepository, satisfying the

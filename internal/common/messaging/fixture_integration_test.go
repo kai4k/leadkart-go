@@ -46,5 +46,5 @@ func TestMain(m *testing.M) {
 // Signature preserved so existing test bodies don't change.
 func inboxFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }

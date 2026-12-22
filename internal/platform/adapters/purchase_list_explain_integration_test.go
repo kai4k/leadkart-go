@@ -22,12 +22,6 @@ import (
 func TestPurchaseListStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — plans on one owner connection and ANALYZEs the tables
 	w := newPurchaseWorld(t) // the real rows to copy: a company's purchases and ledger lines
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "platform.lead_account_entries", Where: "true"},
-		pgtest.Rows{Table: "platform.lead_purchases", Where: "true"},
-		pgtest.Rows{Table: "platform.platform_leads", Where: "true"},
-		pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"},
-		pgtest.Rows{Table: "platform.lead_accounts", Where: "true"})
 	owner := ownerConn(t)
 	tenant := w.tenant.String()
 	execAll(t, owner, tenant, bulkLeadStatements(3000)...)

@@ -31,7 +31,7 @@ import (
 func TestImpersonationSessionReads_UseTheirIndexes(t *testing.T) {
 	pool := repoFixture(t)
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// 40,000 ended sessions of 300 operators over the years, 40 open ones, live
@@ -44,8 +44,6 @@ func TestImpersonationSessionReads_UseTheirIndexes(t *testing.T) {
 		       CASE WHEN g > 40 THEN 'ended_by_operator' END
 		FROM generate_series(1, 40000) g`)
 	require.NoError(t, err)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "identity.impersonation_sessions",
-		Where: `id IN (SELECT md5('isx' || g)::uuid FROM generate_series(1, 40000) g)`})
 	sharedPG.Analyze(t, "identity.impersonation_sessions")
 
 	// The open sessions are few by nature (four hours at most, and the janitor ends an expired one within

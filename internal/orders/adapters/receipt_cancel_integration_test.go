@@ -443,18 +443,12 @@ func TestReceiptOrderEffectRepo_RoundTrip(t *testing.T) {
 func TestOrderMoneyReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	const seed = "omr"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tables := []string{"orders.orders", "orders.receivables", "orders.receipts", "orders.payments", "orders.credit_applications", "orders.cheques",
 		"orders.cheque_allocations", "orders.receipt_order_effects"}
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	var give []pgtest.Rows
-	for _, table := range tables {
-		give = append(give, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-			tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, give...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// order g is company g % 5's, of customer md5(seed || 'c' || g % 400), invoiced by md5(seed || 'inv' || g)

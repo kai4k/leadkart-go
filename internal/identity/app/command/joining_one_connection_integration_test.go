@@ -42,7 +42,7 @@ import (
 // active-membership re-check) runs on the join's transaction.
 func TestRegisterTenant_ReturningOwnerIsReadAgainOnTheJoinsOwnConnection(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

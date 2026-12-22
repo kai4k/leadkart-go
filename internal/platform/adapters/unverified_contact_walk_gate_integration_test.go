@@ -42,7 +42,6 @@ func seedGateTable(t *testing.T) {
 // seedGateRows is the rows of [seedGateTable] with no VACUUM and no ANALYZE.
 func seedGateRows(t *testing.T) {
 	t.Helper()
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	seedNewContacts(t, pool, 200)
 	seedHandledContacts(t, 60000)
@@ -407,7 +406,7 @@ func contactGateAfterUpdates(t *testing.T, analyseAfter bool) int {
 	t.Helper()
 	seedGateTable(t)
 	ctx := t.Context()
-	pin, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	pin, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect the pinning snapshot: %v", err)
 	}

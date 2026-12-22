@@ -66,16 +66,6 @@ func seedCreditDocuments(t *testing.T, owner *pgx.Conn, seed string) {
 	}
 }
 
-// creditGateRows are the rows a credit gate seeded in tables: its 5 companies' and its tail's, for its one give-back.
-func creditGateRows(seed string, tail pgtest.Tail, tables ...string) []pgtest.Rows {
-	var out []pgtest.Rows
-	for _, table := range tables {
-		out = append(out, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-			tail.Rows(table))
-	}
-	return out
-}
-
 // creditTail is the long tail of 5,000 small companies a credit gate plans beside, one row of each table apiece,
 // copied from the gate's first company.
 func creditTail(seed string) pgtest.Tail {
@@ -111,12 +101,11 @@ func requireIndexReads(t *testing.T, plan, what string, want []string, keys ...s
 func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	const seed = "cal"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := creditTail(seed)
 	tables := append([]string{"purchase.credit_applications"}, creditDocumentTables...)
-	sharedPG.GiveBack(t, creditGateRows(seed, tail, tables...)...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	seedCreditDocuments(t, owner, seed)
@@ -211,11 +200,10 @@ func TestCreditApplicationLists_UseTheirIndexUnderCustomAndGenericPlans(t *testi
 func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
 	ctx := t.Context()
 	const seed = "crd"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := creditTail(seed)
-	sharedPG.GiveBack(t, creditGateRows(seed, tail, creditDocumentTables...)...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	seedCreditDocuments(t, owner, seed)
@@ -251,11 +239,10 @@ func TestSupplierCredits_ReadsThePartialIndexes(t *testing.T) {
 func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	const seed = "tsp"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := creditTail(seed)
-	sharedPG.GiveBack(t, creditGateRows(seed, tail, creditDocumentTables...)...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	seedCreditDocuments(t, owner, seed)
@@ -288,11 +275,10 @@ func TestTargetSuppliers_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) 
 func TestTargetBalances_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	const seed = "tbl"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := creditTail(seed)
-	sharedPG.GiveBack(t, creditGateRows(seed, tail, creditDocumentTables...)...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	seedCreditDocuments(t, owner, seed)
@@ -326,12 +312,11 @@ func TestTargetBalances_ProbeTheirKeysUnderCustomAndGenericPlans(t *testing.T) {
 func TestLiveCreditApplicationsBySource_ProbeTheirReversalsUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
 	const seed = "lca"
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := creditTail(seed)
 	const table = "purchase.credit_applications"
-	sharedPG.GiveBack(t, creditGateRows(seed, tail, table)...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	for _, s := range []string{

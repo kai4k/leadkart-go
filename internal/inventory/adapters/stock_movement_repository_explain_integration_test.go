@@ -40,10 +40,6 @@ func TestKeysetStockMovementsPage_UsesIndexUnderRLS(t *testing.T) {
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	// the rows, their pages and their statistics go back: the package's other plan gates read these tables
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "inventory.stock_movements", Where: "tenant_id = $1::uuid", Args: []any{tid.String()}},
-		pgtest.Rows{Table: "inventory.batches", Where: "tenant_id = $1::uuid", Args: []any{tid.String()}},
-		pgtest.Rows{Table: "inventory.products", Where: "tenant_id = $1::uuid", Args: []any{tid.String()}})
 	ctx := tenantCtx(t, tid)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

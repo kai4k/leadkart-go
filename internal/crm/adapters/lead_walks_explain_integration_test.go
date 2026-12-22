@@ -227,7 +227,7 @@ func TestLeadWalks_ReadTheirIndex(t *testing.T) {
 		}
 		rows = append(rows, leadWalkRow(t, "name prefix as a residual", g, tenantID, g.company, map[string]any{"has_residual": true, "name_prefix": "lead 0"}, 0))
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // rowQuerier is what segmentCount needs of the owner's connection.

@@ -25,13 +25,11 @@ import (
 // the cursor predicate (issued_at, id) > (…) and the ORDER BY are the index's own order.
 func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one write-off
 	tail := pgtest.Tail{Seed: "wo", From: 5, To: 5004, Each: 1, Like: pgtest.Company("wo", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.write_offs", Where: "tenant_id IN (SELECT md5('wo' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.write_offs"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.write_offs (id, tenant_id, order_id, invoice_id, number_seq, amount_paise, reason,
@@ -75,13 +73,11 @@ func TestWriteOffPage_UsesTheOrderIndexUnderCustomAndGenericPlans(t *testing.T) 
 // revision, created_at, id) WHERE discount.
 func TestApprovalBoxes_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one request
 	tail := pgtest.Tail{Seed: "ap", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ap", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.approval_requests", Where: "tenant_id IN (SELECT md5('ap' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.approval_requests"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.approval_requests (id, tenant_id, kind, quotation_id, revision_number,

@@ -24,7 +24,7 @@ import (
 
 func projectionOf(t *testing.T, lead string) (last, next *time.Time) {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
 	require.NoError(t, owner.QueryRow(t.Context(), `SELECT last_contacted_at, next_follow_up_at FROM crm.crm_leads WHERE id = $1::uuid`, lead).Scan(&last, &next))
@@ -34,7 +34,7 @@ func projectionOf(t *testing.T, lead string) (last, next *time.Time) {
 func TestLastContacted_KeepsTheLatest(t *testing.T) {
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
-	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
+	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
 	lead := f.lead(t, ctx)
 	late, early := f.now.Add(48*time.Hour), f.now.Add(24*time.Hour)
 
@@ -48,7 +48,7 @@ func TestLastContacted_KeepsTheLatest(t *testing.T) {
 func TestNextFollowUp_NoPendingIsNull(t *testing.T) {
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
-	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
+	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
 	lead := f.lead(t, ctx)
 	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, lead))
 	_, next := projectionOf(t, lead.String())
@@ -58,7 +58,7 @@ func TestNextFollowUp_NoPendingIsNull(t *testing.T) {
 func TestNextFollowUp_RecomputeIgnoresEventOrder(t *testing.T) {
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
-	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
+	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
 	lead := f.lead(t, ctx)
 	assignee := uuid.NewString()
 	r1 := f.reminder(t, ctx, lead, assignee) // due now+1h
@@ -81,12 +81,12 @@ func TestNextFollowUp_RecomputeIgnoresEventOrder(t *testing.T) {
 func TestNextFollowUp_ReminderMovedRecomputesBothLeadsInState(t *testing.T) {
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
-	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
+	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
 	a, b := f.lead(t, ctx), f.lead(t, ctx)
 	r := f.reminder(t, ctx, a, uuid.NewString())
 	require.NoError(t, proj.RecomputeNextFollowUp(ctx, f.tid, a))
 
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
@@ -108,7 +108,7 @@ func TestNextFollowUp_ReminderMovedRecomputesBothLeadsInState(t *testing.T) {
 func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
 	f := newReminderLockFixture(t)
 	ctx := withTenantCtxFromString(t.Context(), f.tid.String())
-	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(), f.tx)
+	proj := adapters.NewLeadProjectionPG(sharedPG.Pool(t), f.tx)
 	lost, converted := f.lead(t, ctx), f.lead(t, ctx)
 	assignee := uuid.NewString()
 	// the test's own clock, years before every other test's reminders: the scan lists every company's due reminders in due order under one row limit
@@ -121,7 +121,7 @@ func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
 		return r
 	}
 	rLost, rConverted := mk(lost), mk(converted)
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
 	_, err = owner.Exec(t.Context(), `UPDATE crm.crm_leads SET stage = 'lost', lost_reason = 'x', lost_at = now() WHERE id = $1::uuid`, lost.String())
@@ -136,7 +136,7 @@ func TestLostLead_HasNoFollowUpAndItsRemindersEnd(t *testing.T) {
 	require.Nil(t, nextLost, "a lost lead has no next follow-up")
 	require.NotNil(t, nextConverted, "a converted lead keeps its follow-ups: a customer is called again")
 
-	listed, err := adapters.NewReminderDueScannerPG(sharedPG.Pool(), f.tx).DueReminders(t.Context(), due.Add(time.Minute), jobs.ReminderDueScanLimit)
+	listed, err := adapters.NewReminderDueScannerPG(sharedPG.Pool(t), f.tx).DueReminders(t.Context(), due.Add(time.Minute), jobs.ReminderDueScanLimit)
 	require.NoError(t, err)
 	var ours []reminder.ID
 	for _, c := range listed {

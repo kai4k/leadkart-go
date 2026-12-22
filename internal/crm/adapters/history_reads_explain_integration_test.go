@@ -27,16 +27,13 @@ import (
 // lead-detail open scans every company's rows. Checked as the app role under RLS on the shipped SQL.
 func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
 	// 20 companies x 100 leads, 20 rows per lead in each table. Foreign keys are skipped for the bulk
 	// seed. The rows go back after, with their pages and statistics.
-	seeded := `tenant_id IN (SELECT md5('t' || g)::uuid FROM generate_series(0, 19) g)`
 	tail := crmTail("t", 20)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.call_logs", Where: seeded}, tail.Rows("crm.call_logs"),
-		pgtest.Rows{Table: "crm.assignment_history", Where: seeded}, tail.Rows("crm.assignment_history"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO crm.call_logs (id, tenant_id, lead_id, outcome, logged_by_membership_id, logged_at, import_id, source_key)
@@ -81,7 +78,7 @@ func TestLeadHistoryReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 			}
 			for mode, plan := range plans {
-				tx, err := sharedPG.Pool().Begin(ctx)
+				tx, err := sharedPG.Pool(t).Begin(ctx)
 				require.NoError(t, err)
 				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 				got, err := plan(tx)

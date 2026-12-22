@@ -35,14 +35,10 @@ import (
 func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UUID, cands []string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	// the seed goes back with its pages and statistics: the plan gates that run later see the tables as they were
-	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`
 	tail := crmTail(seed, 6)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{seed}}, tail.Rows("crm.reminders"),
-		pgtest.Rows{Table: "crm.assignment_history", Where: seeded, Args: []any{seed}}, tail.Rows("crm.assignment_history"),
-		pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{seed}}, tail.Rows("crm.crm_leads"))
 	t.Cleanup(func() {
 		done := context.WithoutCancel(ctx)
 		_ = owner.Close(done)
@@ -106,7 +102,7 @@ func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
+			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionTenant(t, ctx, tx, company.String())
 			got, err := plan(tx)
@@ -131,7 +127,7 @@ func TestHandoverLeadReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 func TestHandoverLeadReads_AnswerWhatTheRowsSay(t *testing.T) {
 	ctx := t.Context()
 	company, batch, leaver, cands := seedHandoverBook(t, "hr")
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	reads := adapters.NewHandoverReadsPG(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(company.String())
 

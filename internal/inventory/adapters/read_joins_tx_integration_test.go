@@ -29,7 +29,7 @@ func TestProductRepository_GetByID_ReadsThroughTheSurroundingTx(t *testing.T) {
 	t.Parallel()
 	tid := seedTenant(t, repoFixture(t))
 
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

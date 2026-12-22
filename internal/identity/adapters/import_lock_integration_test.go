@@ -55,7 +55,7 @@ func TestGetManyByEmail_PersonWritersGoOnAndAnEmailChangeWaits(t *testing.T) {
 				return p.ChangeEmail(moved, person.EmailChange{By: person.ID(ids.NewV7().String())}, testNow)
 			})
 		}()
-		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%UPDATE identity.persons%", holder.Conn().PgConn().PID(), changedDone); err != nil {
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%UPDATE identity.persons%", holder.Conn().PgConn().PID(), changedDone); err != nil {
 			return fmt.Errorf("an email change must wait for the import that read the person: %w", err)
 		}
 		return nil

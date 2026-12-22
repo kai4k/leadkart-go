@@ -20,7 +20,7 @@ func TestProductCategoryReader_ListsTheReferenceTableInCategoryOrder(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	got, err := inventoryadapters.NewProductCategoryReader(sharedPG.Pool()).ListProductCategories(ctx)
+	got, err := inventoryadapters.NewProductCategoryReader(sharedPG.Pool(t)).ListProductCategories(ctx)
 	require.NoError(t, err)
 
 	seen := make(map[string]bool, len(got))

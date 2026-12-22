@@ -188,7 +188,7 @@ func TestOwnerWaits_TheSchemaHoldsTheRules(t *testing.T) {
 	l := waitingCustomer(t, tid, "Waiting", "+919876500121", uuid.NewString(), crmlead.OwnerKeys{Mobile: "+919829000121"})
 	require.NoError(t, repo.AddMany(ctx, tid, []*crmlead.CrmLead{l}))
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	for name, tc := range map[string]struct{ set, constraint string }{

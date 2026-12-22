@@ -60,7 +60,7 @@ func TestAuthorityLockPG_SerialisesSameTenantWriters(t *testing.T) {
 			defer close(queuedDone)
 			queued <- attempt(tA)
 		}()
-		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%identity.authority:%", holder.Conn().PgConn().PID(), queuedDone); err != nil {
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%identity.authority:%", holder.Conn().PgConn().PID(), queuedDone); err != nil {
 			return fmt.Errorf("a second transaction of tenant A must queue behind the first's lock: %w", err)
 		}
 		if err := attempt(tB); err != nil {

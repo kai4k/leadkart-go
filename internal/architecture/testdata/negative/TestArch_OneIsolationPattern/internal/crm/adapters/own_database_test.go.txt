@@ -1,0 +1,10 @@
+package adapters_test
+
+import (
+	"os"
+	"testing"
+)
+
+func TestFindsItsOwnDatabase(t *testing.T) {
+	_ = os.Getenv("LK_TEST_DATABASE_URL")
+}

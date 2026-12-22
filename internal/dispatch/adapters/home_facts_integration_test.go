@@ -147,16 +147,13 @@ const (
 func seedRealisticNotes(t *testing.T, tid string) (lead func(k int) string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one note.
 	// Given back before the seed: the compaction is what prices the plan below, and it cannot see rows
 	// written after it.
 	tail := pgtest.Tail{Seed: "dh", From: 1, To: 5000, Each: 1, Like: tid}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes",
-		Where: `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('do' || k)::uuid FROM generate_series(1, 20) k)`, Args: []any{tid}},
-		tail.Rows("dispatch.consignment_notes"))
 	_, err = owner.Exec(ctx, `
 		INSERT INTO dispatch.consignment_notes (id, tenant_id, order_id, customer_lead_id, status, carrier_name, docket_number, box_count, weight_grams,
 		                                        expected_delivery_at, dispatched_at, created_at, created_by_membership_id, packed_at)

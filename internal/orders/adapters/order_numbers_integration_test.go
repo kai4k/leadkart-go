@@ -47,7 +47,7 @@ func TestOrderNumbers_NamesThePageOfOrdersOfTheCompany(t *testing.T) {
 // (a company of 30,000 orders beside 10,000 of other companies), never a scan of a company's orders.
 func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
@@ -56,7 +56,6 @@ func TestOrderNumbers_UseThePrimaryKeyUnderCustomAndGenericPlans(t *testing.T) {
 	// long tail of 5,000 one-order companies (md5('on' || 5..5004), lane CR): there a generic plan of
 	// `tenant_id = $1 AND id = ANY($2)` walked the company's orders through idx_orders_orders_tenant_created.
 	tail := pgtest.Tail{Seed: "on", From: 5, To: 5004, Each: 1, Like: pgtest.Company("on", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.orders", Where: "tenant_id IN (SELECT md5('on' || g)::uuid FROM generate_series(0, 4) g)"}, tail.Rows("orders.orders"))
 	_, err = owner.Exec(ctx, `INSERT INTO orders.orders (id, tenant_id, approved_quotation_id, customer_lead_id, state, created_at, created_by_membership_id, number_seq, seller_membership_id,
 		                           company_state_code, place_of_supply, round_off_rule)
 		SELECT gen_random_uuid(), CASE WHEN g <= 30000 THEN md5('on0')::uuid ELSE md5('on' || (1 + g % 4))::uuid END,

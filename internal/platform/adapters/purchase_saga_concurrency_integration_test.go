@@ -131,7 +131,7 @@ func TestChargeAccount_ARetryRacingTheOriginalDeliveryChargesOnce(t *testing.T) 
 	go func() {
 		secondDone <- r.charge(signallingAccounts{Repository: r.accounts, passed: passed}).Handle(t.Context(), r.cmd())
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.lead_accounts%FOR UPDATE%", <-hold.holder, passed); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.lead_accounts%FOR UPDATE%", <-hold.holder, passed); err != nil {
 		close(hold.release)
 		t.Fatalf("the retry must queue behind the original delivery's account lock: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestLeadAccount_StaffCreatingTheAccountWhileTheRegistrationDoesLeavesOne(t 
 		})
 		close(done)
 	}()
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.lead_accounts%", <-holder, done); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.lead_accounts%", <-holder, done); err != nil {
 		close(release)
 		t.Fatalf("staff's insert must queue behind the registration's: %v", err)
 	}

@@ -41,7 +41,6 @@ func newSampleContact(t *testing.T) (*unverifiedcontact.UnverifiedContact, unver
 // (platform-scoped; ADR 0059, C3).
 func TestUnverifiedContactRepository_Add_DrainsCreatedEventToOutbox(t *testing.T) {
 	// arch-test:no-parallel — cross-tenant scan; uses Isolate
-	sharedPG.Isolate(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	_ = ctx // arch-test:integration-timeout-anchor

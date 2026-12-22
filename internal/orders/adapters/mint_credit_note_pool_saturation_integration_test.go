@@ -55,7 +55,7 @@ func TestMintCreditNote_AtPoolSaturation_NeverWaitsForASecondConnection(t *testi
 	otherTenant := tenant.ID(uuid.NewString())
 	otherInv := seedInvoiceGraph(t, seedTx, otherTenant, actor)
 
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	cfg.MaxConns = poolSize
 	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)

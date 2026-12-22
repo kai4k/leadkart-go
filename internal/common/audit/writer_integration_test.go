@@ -51,7 +51,7 @@ func (*statementCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryE
 // tracedPool is a pool of the application role whose statements are counted.
 func tracedPool(t *testing.T) (*pgxpool.Pool, *statementCount) {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 	if got := statements.n.Load(); got != 1 {
 		t.Fatalf("%d statements for %d rows, want one", got, len(entries))
 	}
-	if got := audittest.CountByAction(t, sharedPG.Pool(), action); got != int64(len(entries)) {
+	if got := audittest.CountByAction(t, sharedPG.Pool(t), action); got != int64(len(entries)) {
 		t.Fatalf("%d rows written, want %d", got, len(entries))
 	}
 
@@ -100,7 +100,7 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 	}); err == nil {
 		t.Fatal("a batch with an unwritable row answered success")
 	}
-	if got := audittest.CountByAction(t, sharedPG.Pool(), broken); got != 0 {
+	if got := audittest.CountByAction(t, sharedPG.Pool(t), broken); got != 0 {
 		t.Fatalf("%d rows of a failed batch written, want none", got)
 	}
 	statements.n.Store(0)
@@ -115,7 +115,7 @@ func TestWriteStrictMany_WritesEveryRowInOneStatementOrNone(t *testing.T) {
 func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	w := audit.NewWriter(sharedPG.Pool(), slog.New(slog.DiscardHandler), time.Now)
+	w := audit.NewWriter(sharedPG.Pool(t), slog.New(slog.DiscardHandler), time.Now)
 	action := "test.batch.resend." + uuid.NewString()
 	first := []audit.Entry{
 		{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true, Payload: []byte(`{"suppressed":3}`)},
@@ -127,14 +127,14 @@ func TestWriteStrictMany_ASecondSendOfNamedRowsWritesNothingTwice(t *testing.T) 
 	if err := w.WriteStrictMany(ctx, first); err != nil {
 		t.Fatalf("re-send: %v", err)
 	}
-	if got := audittest.CountByAction(t, sharedPG.Pool(), action); got != int64(len(first)) {
+	if got := audittest.CountByAction(t, sharedPG.Pool(t), action); got != int64(len(first)) {
 		t.Fatalf("%d rows after the re-send, want %d", got, len(first))
 	}
 	more := append(slices.Clone(first), audit.Entry{ID: uuid.New(), Action: action, UserID: uuid.New(), Succeeded: true})
 	if err := w.WriteStrictMany(ctx, more); err != nil {
 		t.Fatalf("a re-send with a new row: %v", err)
 	}
-	if got := audittest.CountByAction(t, sharedPG.Pool(), action); got != int64(len(first)+1) {
+	if got := audittest.CountByAction(t, sharedPG.Pool(t), action); got != int64(len(first)+1) {
 		t.Fatalf("%d rows, want the two once and the new one", got)
 	}
 }

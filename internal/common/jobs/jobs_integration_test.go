@@ -58,8 +58,8 @@ func TestRiverWorkerRunsAsApplicationRoleWithoutCreateOnPublic(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 
-	appPool := sharedPG.Pool()
-	ownerPool, err := pgxpool.New(ctx, sharedPG.OwnerDSN())
+	appPool := sharedPG.Pool(t)
+	ownerPool, err := pgxpool.New(ctx, sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("owner pool: %v", err)
 	}

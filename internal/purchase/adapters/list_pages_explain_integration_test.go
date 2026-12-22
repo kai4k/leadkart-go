@@ -68,16 +68,11 @@ import (
 // master data lists (masterData) are exempt by the controller's ruling of round 1c.
 func TestPurchaseListPages_ReadTheirPageInOrder(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tables := []string{"bill_receipts", "purchase_orders", "goods_receipts", "item_last_purchases", "bills", "supplier_payments", "debit_notes", "jobwork_challans", "opening_payables", "suppliers", "materials"}
 	tail := pgtest.Tail{Seed: "pk", From: 5, To: 5004, Each: 1, Like: pgtest.Company("pk", 0)}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id IN (SELECT md5('pk' || g)::uuid FROM generate_series(0, 4) g)`}, tail.Rows("purchase."+table))
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 
@@ -543,14 +538,9 @@ func TestPurchaseListReaders_PlanCustom(t *testing.T) {
 func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 	ctx := t.Context()
 	pool := purchasePool(t)
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	var seeded []pgtest.Rows
-	for _, table := range []string{"bills", "supplier_payments", "debit_notes", "goods_receipts", "purchase_orders", "opening_payables", "jobwork_challans", "suppliers"} {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id = md5('pw0')::uuid`})
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// three suppliers; document g of every kind is supplier g % 3's, created two a minute from one fixed time
@@ -743,15 +733,10 @@ func TestPurchaseSupplierPages_ReadEveryDocumentOnce(t *testing.T) {
 // LIMIT discounts it), so the walk holds at the gate's estimate and at these.
 func TestPurchaseSupplierSeeks_WalkAtDenserEstimates(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tables := []string{"bills", "supplier_payments", "debit_notes", "goods_receipts", "purchase_orders", "opening_payables", "jobwork_challans", "suppliers"}
-	var seeded []pgtest.Rows
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: "purchase." + table, Where: `tenant_id = md5('pd0')::uuid OR tenant_id IN (SELECT md5('pdt' || g)::uuid FROM generate_series(0, 49) g)`})
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// the suppliers of a SaaS table: pd0's and 20,000 of 50 other companies (the page's names are probed by key)

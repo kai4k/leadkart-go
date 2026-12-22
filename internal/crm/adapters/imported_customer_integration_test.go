@@ -77,7 +77,7 @@ func TestLeadRepository_TwoImportedCustomersWithoutPhoneBothLand(t *testing.T) {
 	require.NoError(t, err)
 
 	var def string
-	require.NoError(t, sharedPG.Pool().QueryRow(ctx,
+	require.NoError(t, sharedPG.Pool(t).QueryRow(ctx,
 		`SELECT indexdef FROM pg_indexes WHERE schemaname = 'crm' AND indexname = 'uq_crm_leads_tenant_manual_phone'`).Scan(&def))
 	require.Contains(t, def, "UNIQUE")
 	require.Contains(t, def, "source_purchase_id IS NULL")
@@ -172,7 +172,7 @@ func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
 		rows = append(rows, leadWalkRow(t, "customers missing "+missing, leadWalkGates[0], tenantID, customers,
 			map[string]any{"walk": "stage", "walk_stage": "converted", "missing": missing, "has_residual": true}, 0))
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // A lead that no import brought always has a phone: the database refuses one without, whatever the
@@ -180,7 +180,7 @@ func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
 func TestLeadRepository_ANonImportedLeadWithoutAPhoneIsRefusedByTheDatabase(t *testing.T) {
 	ctx := t.Context()
 	tid := ids.NewV7().String()
-	tx, err := sharedPG.Pool().Begin(ctx)
+	tx, err := sharedPG.Pool(t).Begin(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
 	rlstest.SetSessionTenant(t, ctx, tx, tid)
@@ -289,7 +289,7 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 		"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 		"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := plan(tx)
@@ -330,7 +330,6 @@ func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
 //
 // arch-test:no-parallel — outbox-observing test; uses Isolate.
 func TestCrmLeadRepository_AddMany_OneRegisteredEventPerChunk(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(ids.NewV7().String())

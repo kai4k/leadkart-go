@@ -24,13 +24,11 @@ import (
 // with realistic statistics (5 companies, 6,000 notes each over 2,000 invoices).
 func TestCreditNotesOfAnInvoice_UseTheirIndexUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one credit note
 	tail := pgtest.Tail{Seed: "cn", From: 5, To: 5004, Each: 1, Like: pgtest.Company("cn", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.credit_notes", Where: "tenant_id IN (SELECT md5('cn' || g)::uuid FROM generate_series(0, 4) g)"},
-		tail.Rows("orders.credit_notes"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.credit_notes (id, tenant_id, invoice_id, number_kind, number_financial_year, number_seq, number_display,

@@ -217,7 +217,7 @@ func TestEdgeRepository_GetActiveByChild_FiltersSoftDeleted(t *testing.T) {
 	}
 
 	// Part 1: direct SELECT via OWNER DSN proves the row survives.
-	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
+	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN(t))
 	if openErr != nil {
 		t.Fatalf("open owner DB: %v", openErr)
 	}

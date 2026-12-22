@@ -36,7 +36,6 @@ import (
 
 // An upload round trips its chunks and its one approval, and the reader counts its contacts by state and pages what is still open.
 func TestContactUpload_RoundTripAndReader(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	uploads := adapters.NewContactUploadRepository(pool, tx)
@@ -105,15 +104,13 @@ func TestContactUpload_RoundTripAndReader(t *testing.T) {
 
 // Both walks of the uploads list read idx_cu_uploaded in order beside a realistic table: no Seq Scan, no Sort.
 func TestContactUploadStatements_WalkTheirIndex(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
 	seed, err := contactupload.New(contactupload.ID(ids.NewV7().String()), "seed.xlsx", staff, nowUTC())
 	require.NoError(t, err)
 	require.NoError(t, adapters.NewContactUploadRepository(pool, tx).Add(t.Context(), seed))
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.contact_uploads", Where: "true"})
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
 	_, err = owner.Exec(t.Context(), `INSERT INTO platform.contact_uploads
@@ -148,7 +145,6 @@ func TestContactUploadStatements_WalkTheirIndex(t *testing.T) {
 
 // Two first chunks of one import race: the second insert is the retryable ErrExists, not an anonymous failure.
 func TestContactUpload_ASecondFirstChunkIsErrExists(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	uploads := adapters.NewContactUploadRepository(pool, pg.NewTransactor(pool))
 	staff := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -199,7 +195,6 @@ type uploadScene struct {
 
 func newUploadScene(t *testing.T, createdAt ...time.Time) uploadScene {
 	t.Helper()
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	s := uploadScene{

@@ -105,12 +105,10 @@ func TestAuditReaderPG_TenantFeedFilters(t *testing.T) {
 func TestAuditReaderPG_ActorFilterUsesTheTenantUserIndex(t *testing.T) { // serial: it ANALYZEs a shared table
 	pool := repoFixture(t)
 	tn, member, user := ids.NewV7(), ids.NewV7(), ids.NewV7()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	// the rows, their pages and their statistics go back with the test
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "common.audit_log_entry", Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('af' || k)::uuid FROM generate_series(1, 30) k)", Args: []any{tn}},
-		pgtest.Rows{Table: "identity.tenant_memberships", Where: "id = $1::uuid OR tenant_id IN (SELECT md5('af' || k)::uuid FROM generate_series(1, 30) k)", Args: []any{member}})
 	// 3,000 rows: one company, 30 acting persons, spread over time; the member asked for is one of them.
 	// Beside it thirty other companies of 1,000 rows by 100 acting members each: the company is a small
 	// part of the log, a person acts many times (with one actor per row, every person's rows looked like

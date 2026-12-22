@@ -140,7 +140,7 @@ func TestDepositSlip_LifecycleAndTheOneOpenSlipRule(t *testing.T) {
 func seedSlipLists(t *testing.T, account string) uuid.UUID {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one deposit slip.
@@ -149,9 +149,6 @@ func seedSlipLists(t *testing.T, account string) uuid.UUID {
 	// been analysed (the 10-page default made the key probe cheapest); analysed empty, a Seq Scan of no pages won.
 	tail := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ds", 0)}
 	cheques := pgtest.Tail{Seed: "ds", From: 5, To: 5004, Each: 3, Like: pgtest.Company("ds", 0)}
-	seeded := "tenant_id IN (SELECT md5('ds' || g)::uuid FROM generate_series(0, 4) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.deposit_slip_cheques", Where: seeded}, cheques.Rows("orders.deposit_slip_cheques"),
-		pgtest.Rows{Table: "orders.deposit_slips", Where: seeded}, tail.Rows("orders.deposit_slips"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.deposit_slips (id, tenant_id, number_seq, bank_account_id, bank_label, state, deposit_on, created_by_membership_id, created_at, updated_at)

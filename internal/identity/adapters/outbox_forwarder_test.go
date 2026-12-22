@@ -34,7 +34,6 @@ import (
 // registering a tenant writes exactly one enveloped row to common.outbox
 // with the correct event_type, tenant_id, destination topic, and V1 payload.
 func TestOutbox_TenantRegistered_EnqueuesEnvelopedEvent(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 
 	tenants := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
@@ -81,7 +80,6 @@ func TestOutbox_TenantRegistered_EnqueuesEnvelopedEvent(t *testing.T) {
 // per registration. Drain idempotency is the forwarder's DeleteOnAck concern
 // (ADR 0064).
 func TestOutbox_TenantRegistered_EnqueuesExactlyOnce(t *testing.T) {
-	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 
 	tenants := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))

@@ -51,7 +51,7 @@ func TestReminderCustody_SkipsAReminderThatIsBusyInAnotherTransaction(t *testing
 	}
 	free, busy := mk(), mk()
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	lock, err := owner.Begin(ctx)

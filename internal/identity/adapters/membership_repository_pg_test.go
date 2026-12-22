@@ -237,7 +237,7 @@ func TestMembershipRepository_UpdateByID_MarkLeftRewritesStatus(t *testing.T) {
 
 	// SQL-contract part 1: direct SELECT via OWNER DSN proves the UPDATE
 	// wrote status='left' (freeing the partial-index slot).
-	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN())
+	ownerDB, openErr := sql.Open("pgx", sharedPG.OwnerDSN(t))
 	if openErr != nil {
 		t.Fatalf("open owner DB: %v", openErr)
 	}

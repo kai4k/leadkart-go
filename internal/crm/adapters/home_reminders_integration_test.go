@@ -82,7 +82,7 @@ func TestHomeReminders_Agenda_IsTheCallersPendingReminders_DueByTheEndOfToday(t 
 func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	companies := `(SELECT $1::uuid AS id, 2000 AS leads, 40 AS members UNION ALL SELECT md5('ho' || k)::uuid, 200, 2 FROM generate_series(1, 20) k)`
@@ -108,11 +108,8 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 		_, err = owner.Exec(ctx, stmt, args...)
 		require.NoError(t, err, stmt)
 	}
-	seeded := `tenant_id = $1::uuid OR tenant_id IN (SELECT md5('ho' || k)::uuid FROM generate_series(1, 20) k)`
 	// beside a long tail of 5,000 one-lead companies (md5('ho' || 21..5020)), each with one reminder
 	tail := pgtest.Tail{Seed: "ho", From: 21, To: 5020, Each: 1, Like: tid}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.reminders", Where: seeded, Args: []any{tid}}, tail.Rows("crm.reminders"),
-		pgtest.Rows{Table: "crm.crm_leads", Where: seeded, Args: []any{tid}}, tail.Rows("crm.crm_leads"))
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.reminders")
 	for _, table := range []string{"crm.crm_leads", "crm.reminders"} {
 		_, err = owner.Exec(ctx, "ANALYZE "+table)

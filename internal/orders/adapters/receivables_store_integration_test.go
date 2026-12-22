@@ -157,15 +157,10 @@ func TestReceivablesList_UsesTheOpenDueIndex(t *testing.T) {
 // earlier gate gave the table back analysed and empty, a Seq Scan of no pages priced at 0 replaced the probe.
 func seedReceivableBook(t *testing.T) (*pgx.Conn, string, time.Time, []string) {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(t.Context())) })
 	tail := pgtest.Tail{Seed: "rl", From: 60, To: 5059, Each: 1, Like: pgtest.Company("rl", 0)}
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "orders.receivables", Where: "tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)"},
-		tail.Rows("orders.receivables"),
-		pgtest.Rows{Table: "orders.opening_receivables", Where: "tenant_id IN (SELECT md5('rl' || g)::uuid FROM generate_series(0, 59) g)"},
-		tail.Rows("orders.opening_receivables"))
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(t.Context(), `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,

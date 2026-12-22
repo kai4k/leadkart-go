@@ -43,7 +43,7 @@ import (
 
 // sharedPG is the per-package Postgres container + app-role pool. Set
 // by TestMain; consumed by every test via crmRepoFixture /
-// sharedPG.Pool().
+// sharedPG.Pool(t).
 //
 // nolint:gochecknoglobals // canonical TestMain shared-fixture pattern
 var sharedPG *pgtest.Container
@@ -87,7 +87,7 @@ func TestMain(m *testing.M) {
 // add t.Parallel() at the top.
 func crmRepoFixture(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // withTenantCtx attaches a tenant ID to the context so the

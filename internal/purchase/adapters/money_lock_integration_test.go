@@ -88,7 +88,7 @@ func TestMoneyLock_TwoMoneyWritesOfOneSupplierQueue(t *testing.T) {
 		close(proceeded)
 		secondDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded)
 	close(release)
 	errFirst, errSecond := <-firstDone, <-secondDone
 
@@ -115,7 +115,7 @@ func TestMoneyLock_TwoSuppliersNeverWait(t *testing.T) {
 		close(proceeded)
 		secondDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", pid, proceeded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", pid, proceeded)
 	errSecond := <-secondDone
 	close(release)
 
@@ -144,7 +144,7 @@ func TestMoneyLock_ARowOfAnotherSupplierIsNeverWaitedFor(t *testing.T) {
 		close(proceeded)
 		done <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", pid, proceeded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", pid, proceeded)
 	err := <-done
 	close(release)
 
@@ -326,7 +326,7 @@ func TestMoneyLock_AMoneyWriteNeverWaitsForASupplierEdit(t *testing.T) {
 		close(proceeded)
 		done <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", pid, proceeded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", pid, proceeded)
 	if queued == nil { // the payment waits for the edit: free it, so the test ends
 		close(release)
 		<-done
@@ -415,7 +415,7 @@ func TestMoneyLock_ADuplicateNumberFillNeverWaitsForAMoneyWrite(t *testing.T) {
 		close(fEnded)
 		fDone <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), "%", holder, fEnded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), "%", holder, fEnded)
 	close(resume)
 	errF, errW := <-fDone, <-wDone
 
@@ -448,7 +448,7 @@ func TestMoneyLock_IsCheckedOncePerTransactionAndSupplier(t *testing.T) {
 	other.supplier = b.newSupplier()
 	x1, x2, y := b.billOwing(1, 8_000), b.billOwing(2, 8_000), other.billOwing(3, 8_000)
 
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	require.NoError(t, err)
 	checks := &heldChecks{}
 	cfg.ConnConfig.Tracer = checks
@@ -508,7 +508,7 @@ func TestMoneyLock_MemoNeverOutlivesItsTransaction(t *testing.T) {
 			b := newOpeningBooks(t)
 			x := b.billOwing(1, 8_000)
 
-			cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+			cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 			require.NoError(t, err)
 			cfg.MaxConns = 1
 			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
@@ -675,7 +675,7 @@ func TestMoneyLock_ADebitNoteFailureAndAnApplyOfItQueue(t *testing.T) {
 				close(proceeded)
 				secondDone <- err
 			}()
-			queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded)
+			queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded)
 			close(release)
 			errFirst, errSecond := <-firstDone, <-secondDone
 			errFail, errApply := errFirst, errSecond

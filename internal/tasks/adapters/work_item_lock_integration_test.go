@@ -25,7 +25,7 @@ import (
 
 func newLockFixture(t *testing.T) (*adapters.WorkItemRepository, tenant.ID, workitem.ID, string, time.Time) {
 	t.Helper()
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	repo := adapters.NewWorkItemRepository(pool, pg.NewTransactor(pool))
 	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
 	tid := tenant.ID(uuid.NewString())
@@ -72,7 +72,7 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 	holder := make(chan uint32, 1)
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- pg.NewTransactor(sharedPG.Pool()).WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
+		firstDone <- pg.NewTransactor(sharedPG.Pool(t)).WithinTenantTx(t.Context(), tid.String(), func(ctx context.Context) error {
 			tx, _ := pg.TxFromContext(ctx)
 			holder <- tx.Conn().PgConn().PID()
 			return repo.UpdateByID(ctx, tid, id, func(w *workitem.WorkItem) (bool, error) {
@@ -99,7 +99,7 @@ func TestWorkItemRepository_UpdateByIDLocksTheRow(t *testing.T) {
 
 	// Deterministic, no timing window: either the second writer reads the row (no lock: fail at once) or
 	// Postgres shows its load statement queued on the first writer's lock.
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%tasks.work_items%FOR UPDATE%", <-holder, secondRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%tasks.work_items%FOR UPDATE%", <-holder, secondRead); err != nil {
 		close(release)
 		t.Fatalf("the second writer must queue behind the first's row lock (UpdateByID locks the row): %v", err)
 	}

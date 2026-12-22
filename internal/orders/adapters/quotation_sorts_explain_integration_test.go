@@ -34,11 +34,9 @@ var quotationStatementOf = map[string]string{
 // TestListPages_WalkTheirIndexes).
 func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := "tenant_id IN (SELECT md5('qs' || g)::uuid FROM generate_series(0, 57) g)"
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.quotations", Where: seeded}, pgtest.Rows{Table: "orders.approval_requests", Where: seeded})
 	// 58 companies of 2,000 quotations in three states, a tenth of each company's for its large customer and the rest for
 	// a hundred others; one draft in ten waits for a discount approval, beside as many decided requests
 	const lead = `CASE WHEN (g / 58) % 10 = 0 THEN md5('qsbig' || (g % 58)) ELSE md5('qsc' || (g % 5800)) END::uuid`
@@ -137,5 +135,5 @@ func TestQuotationSorts_ReadTheirIndex(t *testing.T) {
 			gate = append(gate, row)
 		}
 	}
-	pgtest.SortGate(t, sharedPG.Pool(), gate)
+	pgtest.SortGate(t, sharedPG.Pool(t), gate)
 }

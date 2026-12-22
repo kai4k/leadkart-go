@@ -104,7 +104,7 @@ func TestImportCreditDocuments_ReadsOnlyThisImport(t *testing.T) {
 // kind of document an import's proposal must never read.
 func invoiceReceivableOf(t *testing.T, tid tenant.ID, lead string) {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(t.Context()) }()
 	_, err = owner.Exec(t.Context(), `SET session_replication_role = replica`)
@@ -125,16 +125,10 @@ var importGateTables = []string{"orders.opening_receivables", "orders.receivable
 func seedImportGate(t *testing.T, seed string) (*pgx.Conn, string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	var give []pgtest.Rows
-	for _, table := range importGateTables {
-		give = append(give, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`, Args: []any{seed}},
-			tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, give...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	const rows = `(SELECT g, g % 3 AS m, (g / 3) % 600 AS j, (g / 1800) % 3 AS i, g / 5400 AS k FROM generate_series(0, 26999) g) s`

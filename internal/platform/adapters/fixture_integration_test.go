@@ -59,7 +59,7 @@ func TestMain(m *testing.M) {
 // must call sharedPG.Isolate(t) and opt out of t.Parallel().
 func platformPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // fixtureForm returns a valid leadform.Form for seeding.

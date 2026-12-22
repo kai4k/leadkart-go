@@ -34,14 +34,12 @@ func TestInbox_TheLiveListWalksThePartialIndexUnderCustomAndGenericPlans(t *test
 	tid := seedTenant(t, pool)
 	heavy := uuid.New()
 
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// the company's 60,040 rows go back with their pages and statistics: the package's other gates share the table
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one notification
 	tail := pgtest.Tail{Seed: "ntx", From: 1, To: 5000, Each: 1, Like: tid.String()}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "notifications.notifications", Where: `tenant_id = $1::uuid`, Args: []any{tid.String()}},
-		tail.Rows("notifications.notifications"))
 	_, err = owner.Exec(ctx, `INSERT INTO notifications.notifications (id, tenant_id, recipient_membership_id, category, title, state, created_at)
 		SELECT gen_random_uuid(), $1::uuid, $2::uuid, 'stock_expiring', 'Batch expiring',
 		       CASE WHEN g % 750 = 0 THEN 'unread' ELSE 'dismissed' END, timestamptz '2026-01-01' + g * interval '17 minutes'

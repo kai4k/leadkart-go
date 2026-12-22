@@ -26,14 +26,12 @@ import (
 // cannot fold its lead predicate into a "$n IS NULL OR ..." catch-all.
 func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// the rows, their pages and their statistics go back: the other plan gates of the package read the table
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one task
 	tail := pgtest.Tail{Seed: "wt", From: 6, To: 5005, Each: 1, Like: pgtest.Company("wt", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id IN (SELECT md5('wt' || g)::uuid FROM generate_series(0, 5) g)"},
-		tail.Rows("tasks.work_items"))
 
 	// 6 companies x 10,000 tasks; 1 in 10 is open (the rest are finished), 3,000 leads
 	_, err = owner.Exec(ctx, `INSERT INTO tasks.work_items
@@ -71,7 +69,7 @@ func TestWorkItemWebReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.T
 				"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 			}
 			for mode, plan := range modes {
-				tx, err := sharedPG.Pool().Begin(ctx)
+				tx, err := sharedPG.Pool(t).Begin(ctx)
 				require.NoError(t, err)
 				rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 				got, err := plan(tx)

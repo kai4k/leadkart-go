@@ -116,7 +116,7 @@ type receivableColumns struct{ received, appliedIn, appliedOut, outstanding int6
 // receivableOf reads the receivable of the document (an invoice or an opening receivable) as the schema owner.
 func (b moneyBooks) receivableOf(documentID string) receivableColumns {
 	b.t.Helper()
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(b.t))
 	require.NoError(b.t, err)
 	defer func() { _ = owner.Close(context.WithoutCancel(b.ctx)) }()
 	var c receivableColumns
@@ -266,12 +266,10 @@ func TestReceiptRepo_EarmarkedReadsUseTheirIndex(t *testing.T) {
 
 	const seed = "rer"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "orders.receipts", Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`,
-		Args: []any{seed}}, tail.Rows("orders.receipts"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// receipt g of company g % 5: a third with no order; the rest each the one token of its own order (md5(seed || 'o' ||
@@ -401,7 +399,7 @@ func TestReceiptRepo_UpdateRefusedWithoutMoneyLockBeforeTheRowLock(t *testing.T)
 	rc := b.newReceipt(lead, nil)
 	b.addReceipt(rc)
 
-	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(b.ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(b.ctx)) })
 	holder, err := owner.Begin(b.ctx)

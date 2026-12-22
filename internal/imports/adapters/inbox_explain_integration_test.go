@@ -35,13 +35,11 @@ import (
 // Under a custom and a generic plan, never a scan of the company's inbox.
 func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row
 	tail := pgtest.Tail{Seed: "ib", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ib", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('ib' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("imports.inbox_rows"))
 	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
 			reasons, waiting_for_kind, waiting_for_key, status, record_id, resolved_state, created_by_membership_id, created_at, updated_at)
 		SELECT gen_random_uuid(), md5('ib' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'batches', 'B' || g,
@@ -113,13 +111,11 @@ func TestInbox_ReadsByParentAndIDUseTheirIndexes(t *testing.T) {
 // 500 held rows against a company of 20,000, under a custom and a generic plan, never a scan.
 func TestInbox_ListOpenTwinsUsesTheTwinIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row
 	tail := pgtest.Tail{Seed: "tw", From: 5, To: 5004, Each: 1, Like: pgtest.Company("tw", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "imports.inbox_rows", Where: `tenant_id IN (SELECT md5('tw' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("imports.inbox_rows"))
 	_, err = owner.Exec(ctx, `INSERT INTO imports.inbox_rows (id, tenant_id, import_id, last_import_id, kind, source_key, fingerprint, payload,
 			reasons, status, created_by_membership_id, created_at, updated_at)
 		SELECT gen_random_uuid(), md5('tw' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, md5('imp' || (g % 5))::uuid, 'products', 'P' || g,

@@ -59,7 +59,7 @@ func deviceRow(t *testing.T, m membership.ID, d login.DeviceDigest) (person.Lock
 		last   *time.Time
 		locked *time.Time
 	)
-	err := sharedPG.Pool().QueryRow(t.Context(), `SELECT failed_count, last_failed_at, locked_until
+	err := sharedPG.Pool(t).QueryRow(t.Context(), `SELECT failed_count, last_failed_at, locked_until
 		FROM identity.login_device_failures WHERE membership_id = $1::uuid AND device_key = $2`, m.String(), d[:]).
 		Scan(&s.FailedCount, &last, &locked)
 	if err != nil {
@@ -77,7 +77,7 @@ func deviceRow(t *testing.T, m membership.ID, d login.DeviceDigest) (person.Lock
 func deviceRowCount(t *testing.T, m membership.ID) int {
 	t.Helper()
 	var n int
-	if err := sharedPG.Pool().QueryRow(t.Context(), `SELECT count(*) FROM identity.login_device_failures WHERE membership_id = $1::uuid`, m.String()).Scan(&n); err != nil {
+	if err := sharedPG.Pool(t).QueryRow(t.Context(), `SELECT count(*) FROM identity.login_device_failures WHERE membership_id = $1::uuid`, m.String()).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -262,7 +262,7 @@ func TestDeviceCounts_TwoConcurrentAttemptsOnOneRowAreCountedTwice(t *testing.T)
 			got, err := counter.UpdateByIDsOnFailedLogins(t.Context(), []membership.ID{m.ID()}, login.StandardLockoutPolicy(), lockoutBase.Add(time.Second))
 			queued <- result{got[m.ID()], err}
 		}()
-		return pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%login_device_failures%", holder.Conn().PgConn().PID(), queuedDone)
+		return pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%login_device_failures%", holder.Conn().PgConn().PID(), queuedDone)
 	})
 	if err != nil {
 		t.Fatalf("holder: %v", err)

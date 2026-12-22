@@ -31,16 +31,12 @@ import (
 func seedHandoverTasks(t *testing.T, seed string) (company, batch, leaver uuid.UUID, cands []string) {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 5) g)`
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from company 0
 	tail := pgtest.Tail{Seed: seed, From: 6, To: 5005, Each: 1, Like: pgtest.Company(seed, 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_item_assignment_history", Where: seeded, Args: []any{seed}}, tail.Rows("tasks.work_item_assignment_history"),
-		pgtest.Rows{Table: "tasks.lead_owner", Where: seeded, Args: []any{seed}}, tail.Rows("tasks.lead_owner"),
-		pgtest.Rows{Table: "tasks.work_items", Where: seeded, Args: []any{seed}}, tail.Rows("tasks.work_items"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	require.NoError(t, owner.QueryRow(ctx, `SELECT md5($1::text || '0')::uuid, md5($1::text || 'batch')::uuid, md5($1::text || 'leaver')::uuid`, seed).Scan(&company, &batch, &leaver))
@@ -108,7 +104,7 @@ func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 			"custom":  func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) },
 			"generic": func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) },
 		} {
-			tx, err := sharedPG.Pool().Begin(ctx)
+			tx, err := sharedPG.Pool(t).Begin(ctx)
 			require.NoError(t, err)
 			rlstest.SetSessionTenant(t, ctx, tx, company.String())
 			got, err := plan(tx)
@@ -125,7 +121,7 @@ func TestHandoverTaskReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing.
 func TestHandoverTaskReads_AnswerWhatTheRowsSay(t *testing.T) {
 	ctx := t.Context()
 	company, batch, leaver, cands := seedHandoverTasks(t, "tr")
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	reads := adapters.NewHandoverReadsPG(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(company.String())
 

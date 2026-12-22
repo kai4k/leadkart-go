@@ -52,7 +52,7 @@ func requirePlans(t *testing.T, tenantID uuid.UUID, st pgtest.Statement, args []
 		{"custom", custom, func(tx pgx.Tx) (string, error) { return st.Plan(ctx, tx, args...) }},
 		{"generic", generic, func(tx pgx.Tx) (string, error) { return st.GenericPlan(ctx, tx, args...) }},
 	} {
-		tx, err := sharedPG.Pool().Begin(ctx)
+		tx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionTenant(t, ctx, tx, tenantID.String())
 		got, err := p.plan(tx)
@@ -85,14 +85,9 @@ func ledgerIndexes(t *testing.T, mode string, got []string) {
 func seedOwner(t *testing.T, tenantSeed string, companies int, tables ...string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := make([]pgtest.Rows, 0, len(tables))
-	for _, table := range tables {
-		seeded = append(seeded, pgtest.Rows{Table: table, Where: `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, $2::int - 1) g)`, Args: []any{tenantSeed, companies}})
-	}
-	sharedPG.GiveBack(t, seeded...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	return owner

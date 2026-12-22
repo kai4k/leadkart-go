@@ -35,7 +35,6 @@ type leadFixture struct {
 
 func newLeadFixture(t *testing.T) leadFixture {
 	t.Helper()
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)

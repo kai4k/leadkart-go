@@ -32,7 +32,7 @@ import (
 )
 
 func TestRenditionRepository_RoundTripAndFirstWins(t *testing.T) {
-	repo := adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool()))
+	repo := adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool(t)))
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
 	key := rendition.Key{Kind: kind.Invoice, SourceID: uuid.NewString(), SourceVersion: 3, Variant: rendition.VariantShare, ParamsKey: "a..b"}
 	build := func() *rendition.Rendition {
@@ -110,7 +110,7 @@ func TestRender_TwoRacersShareOneRendition(t *testing.T) {
 		Pages:      world,
 		Renderer:   world,
 		Store:      &sharedObjects{bytes: map[string]string{}},
-		Renditions: adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool())),
+		Renditions: adapters.NewRenditionRepository(pg.NewTransactor(sharedPG.Pool(t))),
 		Now:        time.Now,
 		NewID:      func() rendition.ID { return rendition.ID(uuid.NewString()) },
 		Meter:      noop.NewMeterProvider().Meter("test"),

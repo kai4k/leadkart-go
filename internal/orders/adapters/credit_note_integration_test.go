@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leadkart/leadkart-go/internal/common/gsttax"
@@ -98,7 +99,7 @@ func mintNote(t *testing.T, tx *pg.Transactor, repo *adapters.CreditNoteReposito
 	actor := membership.ID(uuid.NewString())
 	ctx := tenancy.WithID(t.Context(), tenancy.ID(tid.String()))
 	return tx.WithinTx(ctx, pg.TxScopeTenant, func(ctx context.Context) error {
-		if err := lockInvoiceCustomer(ctx, tx, tid, invID); err != nil {
+		if err := lockInvoiceCustomer(ctx, ordersPool(t), tx, tid, invID); err != nil {
 			return err
 		}
 		num, err := alloc.Allocate(ctx, tid, nowUTC(), kind)
@@ -189,8 +190,7 @@ func mintNoteSeqProbe(t *testing.T, tx *pg.Transactor, tid tenant.ID) (int64, er
 
 // lockInvoiceCustomer takes the money lock of the customer of the invoice's order in the transaction on ctx, as every
 // money writer does before it writes (a credit note refreshes the invoice's receivable, which checks the lock).
-func lockInvoiceCustomer(ctx context.Context, tx *pg.Transactor, tid tenant.ID, invID invoice.ID) error {
-	pool := sharedPG.Pool()
+func lockInvoiceCustomer(ctx context.Context, pool *pgxpool.Pool, tx *pg.Transactor, tid tenant.ID, invID invoice.ID) error {
 	inv, err := adapters.NewInvoiceRepository(pool, tx).GetByID(ctx, tid, invID)
 	if err != nil {
 		return err

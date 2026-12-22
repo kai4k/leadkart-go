@@ -138,10 +138,6 @@ func seedBrowseGate(t *testing.T) platformlead.TenantID {
 	f.seed(seedSpec{})
 	tenantSeed := newTenant()
 	f.buy(f.firstLead(t), tenantSeed) // a real purchase row to copy
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "platform.lead_purchases", Where: "true"},
-		pgtest.Rows{Table: "platform.platform_leads", Where: "true"},
-		pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
 	owner := ownerConn(t)
 	execAll(t, owner, tenantSeed.String(), bulkLeadStatements(5000)...)
 	// purchases: a fifth of the leads by the browsing company, the rest by others

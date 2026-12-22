@@ -50,7 +50,7 @@ func ringEntry(id string, fill byte) string {
 // status counts per key id; the secret opens under the new keyring after the old key leaves it.
 func TestMfaKeys_ResealMovesEveryFactorToTheFrontKeyAudited(t *testing.T) {
 	ctx := t.Context()
-	pool := sharedPG.Pool()
+	pool := sharedPG.Pool(t)
 	old, err := keyring(ringEntry("k0", 1))
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestMfaKeys_ResealMovesEveryFactorToTheFrontKeyAudited(t *testing.T) {
 		}
 		factorIDs = append(factorIDs, f.ID())
 	}
-	env := map[string]string{"LEADKART_POSTGRES__DSN": sharedPG.AppDSN(), "LEADKART_IDENTITY__MFA_KEYS": ringEntry("k1", 2) + "," + ringEntry("k0", 1)}
+	env := map[string]string{"LEADKART_POSTGRES__DSN": sharedPG.AppDSN(t), "LEADKART_IDENTITY__MFA_KEYS": ringEntry("k1", 2) + "," + ringEntry("k0", 1)}
 	getenv := func(k string) string { return env[k] }
 
 	if err := run(ctx, []string{"reseal", "--reason", "short"}, &bytes.Buffer{}, getenv); err == nil {

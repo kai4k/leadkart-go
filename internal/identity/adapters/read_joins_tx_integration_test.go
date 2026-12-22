@@ -32,7 +32,7 @@ import (
 // request of every tenant.
 func TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurroundingTx(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestRoleHierarchyEdgeRepository_GetActiveByChild_ReadsThroughTheSurrounding
 // person row; that read uses the guard's transaction, never a second pooled connection.
 func TestPersonRepository_GetByEmail_ReadsThroughTheSurroundingTx(t *testing.T) {
 	t.Parallel()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

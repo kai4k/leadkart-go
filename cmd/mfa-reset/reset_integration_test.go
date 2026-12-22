@@ -78,7 +78,7 @@ func ok(t *testing.T, err error) {
 // open session, and answers the membership and the factor's id.
 func seedOwner(t *testing.T) (*membership.Membership, string) {
 	t.Helper()
-	ctx, pool, now := t.Context(), sharedPG.Pool(), time.Now().UTC()
+	ctx, pool, now := t.Context(), sharedPG.Pool(t), time.Now().UTC()
 	tx := pg.NewTransactor(pool)
 	addr := must(email.New(ownerEmail))(t)
 	tn := must(tenant.New(tenant.ID(ids.NewV7().String()), must(slug.New("mfa-reset-co"))(t), "Reset Test Pvt Ltd", "Reset Test", addr, now))(t)
@@ -112,13 +112,13 @@ func seedOwner(t *testing.T) (*membership.Membership, string) {
 // factor, the codes' lock, the stamps and the sessions through the staff reset's own code, keeps the
 // password, leaves an audit row with no actor, and prints no email, secret or reason.
 func TestMfaReset_ResetsOnePersonAndLeavesThePasswordAlone(t *testing.T) {
-	ctx, pool := t.Context(), sharedPG.Pool()
+	ctx, pool := t.Context(), sharedPG.Pool(t)
 	tx := pg.NewTransactor(pool)
 	m, factorID := seedOwner(t)
 	who := m.PersonID().String()
 	logins := adapters.NewLoginRepository(pool, tx)
 	before := must(logins.GetByID(ctx, m.ID()))(t)
-	getenv := func(k string) string { return map[string]string{"LEADKART_POSTGRES__DSN": sharedPG.AppDSN()}[k] }
+	getenv := func(k string) string { return map[string]string{"LEADKART_POSTGRES__DSN": sharedPG.AppDSN(t)}[k] }
 
 	for name, args := range map[string][]string{
 		"no email":      {"--reason", why},
@@ -142,7 +142,7 @@ func TestMfaReset_ResetsOnePersonAndLeavesThePasswordAlone(t *testing.T) {
 	if !strings.Contains(out.String(), "Sole Owner ("+who+")") || !strings.Contains(out.String(), factorID) || !strings.Contains(out.String(), "password is unchanged") {
 		t.Fatalf("it said %q, want the person by name and id, the factor and that the password stands", out.String())
 	}
-	for _, private := range []string{ownerEmail, why, sharedPG.AppDSN(), before.SecurityStamp().String()} {
+	for _, private := range []string{ownerEmail, why, sharedPG.AppDSN(t), before.SecurityStamp().String()} {
 		if strings.Contains(strings.ToLower(out.String()), strings.ToLower(private)) {
 			t.Fatalf("it printed %q", private)
 		}

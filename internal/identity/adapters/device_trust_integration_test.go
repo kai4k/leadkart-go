@@ -36,7 +36,7 @@ import (
 func trustRowCount(t *testing.T, m membership.ID) int {
 	t.Helper()
 	var n int
-	require.NoError(t, sharedPG.Pool().QueryRow(t.Context(), `SELECT count(*) FROM identity.login_device_trust WHERE membership_id = $1::uuid`, m.String()).Scan(&n))
+	require.NoError(t, sharedPG.Pool(t).QueryRow(t.Context(), `SELECT count(*) FROM identity.login_device_trust WHERE membership_id = $1::uuid`, m.String()).Scan(&n))
 	return n
 }
 
@@ -129,7 +129,7 @@ func TestDeviceTrust_PurgeKeepsTheRenewedAndIsBounded(t *testing.T) {
 func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
 	pool := repoFixture(t)
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	// The foreign keys point at logins this gate does not create: the owner session skips them (a
@@ -150,9 +150,6 @@ func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
 		_, err = owner.Exec(ctx, stmt)
 		require.NoError(t, err)
 	}
-	sharedPG.GiveBack(t,
-		pgtest.Rows{Table: "identity.login_device_failures", Where: `device_key IN (SELECT sha256(('dpk' || g)::bytea) FROM generate_series(1, 60000) g)`},
-		pgtest.Rows{Table: "identity.login_device_trust", Where: `device_key IN (SELECT sha256(('dpt' || g)::bytea) FROM generate_series(1, 60000) g)`})
 	sharedPG.Analyze(t, "identity.login_device_failures")
 	sharedPG.Analyze(t, "identity.login_device_trust")
 

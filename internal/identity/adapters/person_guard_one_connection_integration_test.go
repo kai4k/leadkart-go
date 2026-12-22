@@ -104,7 +104,7 @@ type smallPool struct {
 
 func newSmallPool(t *testing.T, n int32) smallPool {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN())
+	cfg, err := pgxpool.ParseConfig(sharedPG.AppDSN(t))
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}

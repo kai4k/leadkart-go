@@ -293,7 +293,7 @@ func TestFamilyUpdate_RotationAndRevocationSerialiseOnTheFamilyRow(t *testing.T)
 	}()
 	// Deterministic, no timing window: either the revocation reads the family while the rotation holds
 	// it (no row lock: fail at once) or Postgres shows its load queued on the rotation's lock.
-	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%GetRefreshTokenFamilyByIDForUpdate%", <-holder, revocationRead); err != nil {
+	if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%GetRefreshTokenFamilyByIDForUpdate%", <-holder, revocationRead); err != nil {
 		t.Fatalf("the revocation must queue behind the rotation's row lock: %v", err)
 	}
 	free()

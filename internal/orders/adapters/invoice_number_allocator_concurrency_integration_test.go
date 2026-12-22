@@ -140,7 +140,7 @@ func TestInvoiceNumberAllocator_ThePrefixIsReadAfterTheCounterLock(t *testing.T)
 		aDone <- answer{got, err}
 	}()
 	// A is queued on B's counter row lock (Postgres reports it waiting on B's pid).
-	require.NoError(t, pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%invoice_number_sequences%", pid, aProceeded))
+	require.NoError(t, pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%invoice_number_sequences%", pid, aProceeded))
 
 	p.Doc.InvoicePrefix = "TAX"
 	stored, err := replica.StoreIfNewer(t.Context(), tid, commercepolicy.Versioned{Version: 2, Policy: p})

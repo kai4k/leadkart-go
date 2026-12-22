@@ -41,7 +41,7 @@ func tenantCtx(t *testing.T, tid tenant.ID) context.Context {
 // stashes the pgx.Tx in ctx, which is what the allocator reads.
 func allocate(t *testing.T, tx *pg.Transactor, tid tenant.ID, at time.Time, kind invoicenumber.Kind) invoicenumber.Number {
 	t.Helper()
-	alloc := adapters.NewInvoiceNumberAllocator(sharedPG.Pool())
+	alloc := adapters.NewInvoiceNumberAllocator(sharedPG.Pool(t))
 	var got invoicenumber.Number
 	err := tx.WithinTx(tenantCtx(t, tid), pg.TxScopeTenant, func(ctx context.Context) error {
 		n, aerr := alloc.Allocate(ctx, tid, at, kind)

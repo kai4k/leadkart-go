@@ -87,7 +87,7 @@ func TestCustomerAccount_RoundTripHistoryAndVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, b.Version())
 
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
 	var rows int
@@ -275,19 +275,13 @@ func TestCustomerAccounts_FiltersReturnExactlyTheirRows(t *testing.T) {
 // indexes, fixing the company and the customer.
 func TestCustomerAccounts_ListUsesItsIndexesUnderCustomAndGenericPlans(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := "tenant_id IN (SELECT md5('ca' || g)::uuid FROM generate_series(0, 4) g)"
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from company 0
 	tables := []string{"orders.receivables", "orders.customer_accounts", "orders.receipts"}
 	tail := pgtest.Tail{Seed: "ca", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ca", 0)}
-	var giveBack []pgtest.Rows
-	for _, table := range tables {
-		giveBack = append(giveBack, pgtest.Rows{Table: table, Where: seeded}, tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, giveBack...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -565,19 +559,13 @@ func TestCustomerExposure_NetsTheCreditToApplyAndTheHeldTokens(t *testing.T) {
 // never inlined, so its body is planned here too, on this gate's statistics: both arms on their partial indexes.
 func TestCustomerExposure_PlanGate(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
-	seeded := "tenant_id IN (SELECT md5('ce' || g)::uuid FROM generate_series(0, 4) g)"
 	// beside the long tail of small companies a SaaS table holds (lane CR): 5,000 companies of one row of
 	// each table, copied from company 0
 	tables := []string{"orders.receivables", "orders.orders", "orders.payments", "orders.receipts"}
 	tail := pgtest.Tail{Seed: "ce", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ce", 0)}
-	var giveBack []pgtest.Rows
-	for _, table := range tables {
-		giveBack = append(giveBack, pgtest.Rows{Table: table, Where: seeded}, tail.Rows(table))
-	}
-	sharedPG.GiveBack(t, giveBack...)
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	_, err = owner.Exec(ctx, `INSERT INTO orders.receivables (tenant_id, invoice_id, order_id, customer_lead_id, invoice_number, issued_at,
@@ -719,7 +707,7 @@ func TestCustomerAccount_AddManyImported(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, got.Version(), "the rolled-back account is not stored")
 
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
 	var imported, operatorRows, total int

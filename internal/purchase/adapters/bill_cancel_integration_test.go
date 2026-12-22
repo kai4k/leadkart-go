@@ -35,7 +35,7 @@ func TestCancelBill_QueuesBehindApplyCreditOnTheMoneyLock(t *testing.T) {
 		close(proceeded)
 		done <- err
 	}()
-	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(), queuedOnMoneyLock, pid, proceeded)
+	queued := pgtest.RequireQueued(ctx, sharedPG.OwnerDSN(t), queuedOnMoneyLock, pid, proceeded)
 	close(release)
 	errApply, errCancel := <-applied, <-done
 

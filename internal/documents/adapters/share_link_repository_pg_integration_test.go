@@ -33,7 +33,7 @@ import (
 )
 
 func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
-	tx := pg.NewTransactor(sharedPG.Pool())
+	tx := pg.NewTransactor(sharedPG.Pool(t))
 	repo := adapters.NewShareLinkRepository(tx)
 	tid, other := tenant.ID(uuid.NewString()), tenant.ID(uuid.NewString())
 	at := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
@@ -77,16 +77,12 @@ func TestShareLinkRepository_RoundTripAndRevoke(t *testing.T) {
 func TestShareLinks_ReadsUseTheirIndexes(t *testing.T) {
 	const seed, renditions, table = "shl", "documents.renditions", "documents.share_links"
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 
 	tid := pgtest.Company(seed, 0)
-	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: tid}
-	seeded := `tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)`
 	// Given back in this order: the links refer to the renditions.
-	sharedPG.GiveBack(t, pgtest.Rows{Table: table, Where: seeded, Args: []any{seed}}, tail.Rows(table),
-		pgtest.Rows{Table: renditions, Where: seeded, Args: []any{seed}}, tail.Rows(renditions))
 	_, err = owner.Exec(ctx, `INSERT INTO documents.renditions (tenant_id, id, kind, source_id, source_version, variant, params_key,
 	        number, template_version, object_key, sha256, size_bytes, page_count, trigger, rendered_at)
 	   SELECT md5($1::text || CASE WHEN g < 3000 THEN g % 5 ELSE g - 2995 END)::uuid, md5($1::text || 'r' || g)::uuid, 'invoice', md5($1::text || 's' || g)::uuid, 1,
@@ -109,14 +105,14 @@ func TestShareLinks_ReadsUseTheirIndexes(t *testing.T) {
 		Scan(&source, &hash))
 
 	byToken := pgtest.ShippedStatement(t, "sql/share_links.sql", "GetShareLinkByTokenHash")
-	key := pgtest.UniqueKeysWith(t, sharedPG.Pool(), table, "token_sha256")
-	for mode, plan := range byToken.PlanBoth(t, sharedPG.Pool(), tid, byToken.Args(t, nil, map[string]any{"token_sha256": hash})...) {
+	key := pgtest.UniqueKeysWith(t, sharedPG.Pool(t), table, "token_sha256")
+	for mode, plan := range byToken.PlanBoth(t, sharedPG.Pool(t), tid, byToken.Args(t, nil, map[string]any{"token_sha256": hash})...) {
 		key.RequireProbes(t, plan, "GetShareLinkByTokenHash "+mode)
 	}
 
 	bySource := pgtest.ShippedStatement(t, "sql/share_links.sql", "ListShareLinksBySource")
 	args := bySource.Args(t, nil, map[string]any{"tenant_id": tid, "kind": "invoice", "source_id": source, "page_limit": 100})
-	for mode, plan := range bySource.PlanBoth(t, sharedPG.Pool(), tid, args...) {
+	for mode, plan := range bySource.PlanBoth(t, sharedPG.Pool(t), tid, args...) {
 		assert.Equal(t, []string{"idx_documents_share_links_source"}, pgtest.IndexNames(plan), mode)
 		assert.NotContains(t, plan, `"Node Type": "Sort"`, mode)
 	}

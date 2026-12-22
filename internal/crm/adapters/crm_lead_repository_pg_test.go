@@ -75,7 +75,6 @@ func newSnapshot(t *testing.T, purchaseID, platformLeadID, buyer string) crmlead
 //
 // arch-test:no-parallel — subscriber-fixture test; uses Isolate.
 func TestCrmLeadRepository_Add_PersistsAndEmitsOutbox(t *testing.T) {
-	sharedPG.Isolate(t)
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 

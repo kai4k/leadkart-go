@@ -34,11 +34,9 @@ import (
 // A contact's calls are walked in either order on one index.
 func TestContactCallStatements_WalkTheirIndex(t *testing.T) {
 	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	ids := seedNewContacts(t, pool, 5)
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.verification_calls", Where: "true"})
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
@@ -77,7 +75,6 @@ func TestContactCallStatements_WalkTheirIndex(t *testing.T) {
 // told apart by the handler (ports tests).
 func TestUnverifiedContactReader_PagesEverySortAndFilters(t *testing.T) {
 	// arch-test:no-parallel — owns the table (Isolate)
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	newIDs := seedNewContacts(t, pool, 3) // oldest first
@@ -138,10 +135,8 @@ func TestUnverifiedContactReader_PagesEverySortAndFilters(t *testing.T) {
 // busy contacts: callback_at orders them, callback_due keeps those whose window began.
 func TestUnverifiedContactReader_CallbackQueue(t *testing.T) {
 	// arch-test:no-parallel — owns the table (Isolate)
-	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
 	seedBusyContacts(t, 6) // callbacks one hour apart from 2026-06-01 00:00 UTC
 	byCallback := listquery.Sort{Key: query.SortContactCallbackAt, Dir: listquery.Asc}
 	now := time.Date(2026, 6, 1, 2, 30, 0, 0, time.UTC) // callbacks 0:00, 1:00, 2:00 are due
@@ -224,8 +219,7 @@ func seedNewContacts(t *testing.T, pool *pgxpool.Pool, n int) []string {
 // less than the walk, and the gate held only because the application role's ANALYZE was skipped.
 func seedHandledContacts(t *testing.T, n int) {
 	t.Helper()
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}
@@ -259,7 +253,7 @@ func padDigits(n, width int) string {
 // hour long), on top of what the table holds; the test owns the table (Isolate).
 func seedBusyContacts(t *testing.T, n int) {
 	t.Helper()
-	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN(t))
 	if err != nil {
 		t.Fatalf("connect as owner: %v", err)
 	}

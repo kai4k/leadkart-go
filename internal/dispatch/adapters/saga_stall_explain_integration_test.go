@@ -28,12 +28,10 @@ import (
 // among them, beside 5,000 companies of one).
 func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: "ss", From: 5, To: 5004, Each: 1, Like: pgtest.Company("ss", 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "dispatch.consignment_notes", Where: `tenant_id IN (SELECT md5('ss' || g)::uuid FROM generate_series(0, 4) g)`},
-		tail.Rows("dispatch.consignment_notes"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	// the open notes are the mix a live book carries: one note in 100 waiting to be sent (never requested, so no
@@ -62,7 +60,7 @@ func TestSagaStallPG_PlanReadsOnlyThePendingIndex(t *testing.T) {
 		"custom":  func(dbtx pgx.Tx) (string, error) { return st.Plan(ctx, dbtx, args...) },
 		"generic": func(dbtx pgx.Tx) (string, error) { return st.GenericPlan(ctx, dbtx, args...) },
 	} {
-		dbtx, err := sharedPG.Pool().Begin(ctx)
+		dbtx, err := sharedPG.Pool(t).Begin(ctx)
 		require.NoError(t, err)
 		rlstest.SetSessionPlatformLocal(t, ctx, dbtx)
 		got, err := plan(dbtx)

@@ -85,13 +85,13 @@ func TestLeadRepository_ImportedLeadsKeepTheirStateAndNextStep(t *testing.T) {
 func TestImportedLeadsRead_SpreadOverManyOwners(t *testing.T) {
 	rows := importedSliceRows(t, "il", `md5('ia' || ((g / 10) % 8))::uuid`)
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
 	rows := importedSliceRows(t, "ic", `CASE WHEN (g / 10) % 10 < 8 THEN md5('ia0')::uuid ELSE md5('ia' || ((g / 10) % 30))::uuid END`)
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // A member holding less than a page of imported leads (thirty members share the slice): the walk is the same plan, never the
@@ -99,7 +99,7 @@ func TestImportedLeadsRead_ConcentratedOnOneOwner(t *testing.T) {
 func TestImportedLeadsRead_ASmallBookWalksUnderAPage(t *testing.T) {
 	rows := importedSliceRows(t, "is", `md5('ia' || ((g / 30) % 60))::uuid`)
 	require.Len(t, rows, 2, "the company read and the member-scoped read")
-	pgtest.SortGate(t, sharedPG.Pool(), rows)
+	pgtest.SortGate(t, sharedPG.Pool(t), rows)
 }
 
 // importedSliceRows seeds six companies of 10,000 leads under tag, a tenth imported with owners by assignee (SQL over
@@ -216,7 +216,7 @@ func TestImportedLeadsRead_AMembersBookPagesNewestFirst(t *testing.T) {
 	}
 	require.NoError(t, repo.AddMany(ctx, tid, batch))
 	// the import step assigns an imported lead to its owner; here the creating member is the owner
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	_, err = owner.Exec(ctx, `UPDATE crm.crm_leads SET assignee_membership_id = created_by_membership_id WHERE tenant_id = $1`, tid.String())

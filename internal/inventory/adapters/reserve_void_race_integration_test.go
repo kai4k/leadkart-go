@@ -92,7 +92,7 @@ func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
 			close(proceeded)
 			voidDone <- err
 		}()
-		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(), stockRequestsWait, pid, proceeded)
+		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(t), stockRequestsWait, pid, proceeded)
 		close(release)
 		require.NoError(t, <-reserveDone)
 		voidErr := <-voidDone
@@ -135,7 +135,7 @@ func TestReserveAgainstTheReopenVoid_QueueOnTheRequestKey(t *testing.T) {
 			reserveDone <- res
 			reserveErr <- err
 		}()
-		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(), stockRequestsWait, pid, proceeded)
+		queued := pgtest.RequireQueued(rig.ctx, sharedPG.OwnerDSN(t), stockRequestsWait, pid, proceeded)
 		close(release)
 		require.NoError(t, <-voidDone)
 		res, err := <-reserveDone, <-reserveErr

@@ -105,7 +105,7 @@ func TestKeysetBatchesPage_UsesIndexUnderRLS(t *testing.T) {
 				"product_id": productID, "no_expiry_cursor_id": c.after, "min_expiry": min,
 				"cursor_expiry_date": c.expiry, "cursor_id": c.id, "limit": page,
 			})
-			for mode, plan := range st.PlanBoth(t, sharedPG.Pool(), tid.String(), args...) {
+			for mode, plan := range st.PlanBoth(t, sharedPG.Pool(t), tid.String(), args...) {
 				t.Run(fmt.Sprintf("%d per region/%s/%s", size, name, mode), func(t *testing.T) { // arch-test:serial — shares the seeded tenant and one pooled connection
 					pgtest.RequireSeekWalk(t, plan, "idx_batches_product", []string{c.noExpiryKey, c.datedKey}, readBack[mode])
 				})

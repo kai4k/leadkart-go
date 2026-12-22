@@ -44,7 +44,7 @@ func TestMain(m *testing.M) {
 
 func pool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	return sharedPG.Pool()
+	return sharedPG.Pool(t)
 }
 
 // seedTenant inserts a tenant row (the FK target of every companysettings table).

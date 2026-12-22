@@ -32,12 +32,10 @@ import (
 func seedWalkTasks(t *testing.T, seed string) *pgx.Conn {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	tail := pgtest.Tail{Seed: seed, From: 5, To: 5004, Each: 1, Like: pgtest.Company(seed, 0)}
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "tasks.work_items", Where: "tenant_id IN (SELECT md5($1::text || g)::uuid FROM generate_series(0, 4) g)",
-		Args: []any{seed}}, tail.Rows("tasks.work_items"))
 	_, err = owner.Exec(ctx, `SET session_replication_role = replica`)
 	require.NoError(t, err)
 	const insert = `INSERT INTO tasks.work_items
@@ -149,7 +147,7 @@ func TestWorkItemSorts_EveryWalkUsesItsIndex(t *testing.T) {
 				add("nothing matches", min(pagination.ScanBudget, map[string]int{"Company": 20000, "Assignee": 500, "Assigner": 2000, "Lead": 100}[arm.name]),
 					order.first, map[string]any{"states": []string{"cancelled"}, "has_residual": true})
 			}
-			pgtest.SortGate(t, sharedPG.Pool(), rows)
+			pgtest.SortGate(t, sharedPG.Pool(t), rows)
 		})
 	}
 }
@@ -160,7 +158,7 @@ func TestWorkItemSorts_PagingAnswersEveryRowOnceInOrder(t *testing.T) {
 	const seed = "wkq"
 	owner := seedWalkTasks(t, seed)
 	ctx := t.Context()
-	repo := adapters.NewWorkItemRepository(sharedPG.Pool(), pg.NewTransactor(sharedPG.Pool()))
+	repo := adapters.NewWorkItemRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	large, small := tenant.ID(pgtest.Company(seed, 0)), tenant.ID(pgtest.Company(seed, 1))
 	a0, a1, a2 := walkID(t, owner, seed, "a0"), walkID(t, owner, seed, "a1"), walkID(t, owner, seed, "a2")
 	b1, lead, batch := walkID(t, owner, seed, "b1"), walkID(t, owner, seed, "l3"), walkID(t, owner, seed, "batch")

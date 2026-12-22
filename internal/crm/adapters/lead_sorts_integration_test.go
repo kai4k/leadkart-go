@@ -23,7 +23,6 @@ import (
 	"github.com/leadkart/leadkart-go/internal/common/listquery"
 	"github.com/leadkart/leadkart-go/internal/common/pagination"
 	"github.com/leadkart/leadkart-go/internal/common/pg"
-	"github.com/leadkart/leadkart-go/internal/common/pgtest"
 	"github.com/leadkart/leadkart-go/internal/crm/adapters"
 	"github.com/leadkart/leadkart-go/internal/crm/domain/crmlead"
 	"github.com/leadkart/leadkart-go/internal/identity/domain/tenant"
@@ -110,10 +109,9 @@ func seedSortedLeads(t *testing.T, tid uuid.UUID, members []uuid.UUID) []sortedL
 func seedSortedLeadsNamed(t *testing.T, tid uuid.UUID, members []uuid.UUID, names []string) []sortedLead {
 	t.Helper()
 	ctx := t.Context()
-	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
+	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(ctx) })
-	sharedPG.GiveBack(t, pgtest.Rows{Table: "crm.crm_leads", Where: "tenant_id = $1", Args: []any{tid}})
 	base := time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC)
 	at := func(h int) *time.Time { x := base.Add(time.Duration(h) * time.Hour); return &x }
 	temps := []string{"hot", "warm", "cold", "dead"}

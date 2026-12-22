@@ -103,7 +103,7 @@ func TestMobileClaim_TwoCreatesOfOneNumberCannotBothPass(t *testing.T) {
 			_, err := rig.create.Handle(cctx, command.CreateUnverifiedContactCommand{Form: contactForm(t, "Second", mobile), CreatedBy: agent})
 			second <- err
 		}()
-		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.mobile:%", holderTx.Conn().PgConn().PID(), secondDone); err != nil {
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.mobile:%", holderTx.Conn().PgConn().PID(), secondDone); err != nil {
 			return fmt.Errorf("the second create must queue behind the first's claim: %w", err)
 		}
 		c, err := unverifiedcontact.New(unverifiedcontact.ID(ids.NewV7().String()), contactForm(t, "First", mobile), agent, nowUTC())
@@ -148,7 +148,7 @@ func TestMobileClaim_TwoEditsOntoOneNumberCannotBothPass(t *testing.T) {
 			defer cancel()
 			second <- rig.edit.Handle(cctx, command.EditUnverifiedContactCommand{ContactID: b, Form: contactForm(t, "Beta Pharma", target), EditedBy: agent})
 		}()
-		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(), "%platform.mobile:%", holderTx.Conn().PgConn().PID(), secondDone); err != nil {
+		if err := pgtest.RequireQueued(t.Context(), sharedPG.OwnerDSN(t), "%platform.mobile:%", holderTx.Conn().PgConn().PID(), secondDone); err != nil {
 			return fmt.Errorf("the second edit must queue behind the first's claim: %w", err)
 		}
 		return rig.contacts.UpdateByID(ctx, a, func(c *unverifiedcontact.UnverifiedContact) (bool, error) {
