@@ -18,7 +18,7 @@
 // stays in keyset_explain_integration_test.go.
 //
 // PARALLELISM POLICY: outbox-observing tests use newCrmOutboxFixture
-// + sharedPG.TruncateAll(t) + NO t.Parallel (strict-TDL outbox rule).
+// + sharedPG.Isolate(t) + NO t.Parallel (strict-TDL outbox rule).
 
 package adapters_test
 
@@ -73,9 +73,9 @@ func newSnapshot(t *testing.T, purchaseID, platformLeadID, buyer string) crmlead
 // the outbox + the in-process Watermill subscriber receives the event.
 // Strict TDL canon per ADR 0062 Amendment 1.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll.
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate.
 func TestCrmLeadRepository_Add_PersistsAndEmitsOutbox(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 

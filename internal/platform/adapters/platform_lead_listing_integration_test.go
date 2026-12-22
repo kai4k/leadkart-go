@@ -35,7 +35,7 @@ type leadFixture struct {
 
 func newLeadFixture(t *testing.T) leadFixture {
 	t.Helper()
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)
@@ -61,7 +61,7 @@ func (f leadFixture) visibleTo(tenant platformlead.TenantID) bool {
 }
 
 func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	// arch-test:no-parallel — uses Isolate
 	f := newLeadFixture(t)
 	got, err := f.repo.GetByID(t.Context(), f.id)
 	if err != nil {
@@ -88,7 +88,7 @@ func TestPlatformLeadRepository_WritesListingColumns(t *testing.T) {
 }
 
 func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	// arch-test:no-parallel — uses Isolate
 	f := newLeadFixture(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
 	member := unverifiedcontact.MembershipID(ids.NewV7().String())
@@ -137,7 +137,7 @@ func TestPlatformLeadRepository_PurchaseSagaRoundTrip(t *testing.T) {
 }
 
 func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	// arch-test:no-parallel — uses Isolate
 	f := newLeadFixture(t)
 	owner := platformlead.TenantID(ids.NewV7().String())
 	other := platformlead.TenantID(ids.NewV7().String())
@@ -166,7 +166,7 @@ func TestRLS_UnlistedLeadInvisibleToNonOwner(t *testing.T) {
 }
 
 func TestRLS_SoldOutLeadVisibleToItsBuyer(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	// arch-test:no-parallel — uses Isolate
 	f := newLeadFixture(t)
 	buyer := platformlead.TenantID(ids.NewV7().String())
 	other := platformlead.TenantID(ids.NewV7().String())
@@ -212,7 +212,7 @@ func TestRLS_SoldOutLeadVisibleToItsBuyer(t *testing.T) {
 }
 
 func TestPlatformLeadRepository_ListingChangeIsPublished(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	// arch-test:no-parallel — uses Isolate
 	f := newLeadFixture(t)
 	now := time.Now().UTC() // arch-test:wall-clock — integration fixture; no assertion pins it
 	if err := f.update(func(l *platformlead.PlatformLead) error { return l.Unlist("duplicate", now) }); err != nil {
@@ -243,7 +243,7 @@ func requireCountIsNonFailedRows(t *testing.T, after string) {
 // The member a buyer named and the buyer's confirmation survive the round trip: the confirm step reloads the purchase from the row and
 // the purchased event carries what the row held.
 func TestPlatformLeadRepository_PurchaseKeepsItsAssignee(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
+	// arch-test:no-parallel — uses Isolate
 	f := newLeadFixture(t)
 	tenant := platformlead.TenantID(ids.NewV7().String())
 	member := unverifiedcontact.MembershipID(ids.NewV7().String())

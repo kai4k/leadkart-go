@@ -10,7 +10,7 @@
 //
 // arch-test:parallel-safe — every test mints a FRESH tenant_id and the table
 // is RLS-scoped, so tests are isolated by tenant (the canon RLS-parallel
-// pattern; no TruncateAll, no process-global mutation, own testcontainer).
+// pattern; no Isolate, no process-global mutation, own testcontainer).
 
 package adapters_test
 

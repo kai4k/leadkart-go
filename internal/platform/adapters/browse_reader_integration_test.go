@@ -46,7 +46,7 @@ type seedSpec struct {
 
 func newBrowseFixture(t *testing.T) *browseFixture {
 	t.Helper()
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	reader := adapters.NewBrowseReader(pool, tx)

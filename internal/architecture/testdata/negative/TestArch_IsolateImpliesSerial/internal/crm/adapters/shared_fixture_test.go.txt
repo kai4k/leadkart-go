@@ -21,11 +21,11 @@ func TestGiveBackThroughHelper(t *testing.T) {
 	})
 }
 
-// TruncateAll runs where it is called, so after the pause it wipes the tables in Phase 2.
+// Isolate runs where it is called, so after the pause it wipes the tables in Phase 2.
 func TestTruncateAfterThePause(t *testing.T) {
 	t.Run("wipe", func(t *testing.T) {
 		t.Parallel()
-		sharedPG.TruncateAll(t)
+		sharedPG.Isolate(t)
 	})
 }
 
@@ -58,5 +58,5 @@ func seedAndGiveBack(t *testing.T) {
 // Allowed: a helper is not a test; the gate flags its caller, never this.
 func wipeAll(t *testing.T) {
 	t.Helper()
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 }

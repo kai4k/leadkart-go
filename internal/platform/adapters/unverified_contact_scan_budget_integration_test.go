@@ -21,7 +21,7 @@ import (
 // the positions in rare, named "Rare Pharma". Position g has mobile +9166 + g.
 func seedBudgetContacts(t *testing.T, n int, rare []int) {
 	t.Helper()
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	if _, err := ownerConn(t).Exec(t.Context(), `INSERT INTO platform.unverified_contacts (id, state, contact_name, mobile_e164, pincode, city, district, state_geo,
 			has_drug_licence, has_gst, has_pan, business_type, medicine_system, order_value, buy_timeline, created_at, created_by_membership_id)
 		SELECT gen_random_uuid(), 'verified', CASE WHEN g = ANY($2::int[]) THEN 'Rare Pharma' ELSE 'Plain Contact' END,
@@ -36,7 +36,7 @@ func seedBudgetContacts(t *testing.T, n int, rare []int) {
 // A read that spends its scan budget before the page fills answers the rows it found, even none, and resumes after the last key it
 // SCANNED: walked page by page, every match comes once and none is skipped, in both created_at orders.
 func TestContactList_ABudgetSpentBeforeThePageFillsResumesAfterTheLastKeyScanned(t *testing.T) {
-	// arch-test:no-parallel — owns the table (TruncateAll)
+	// arch-test:no-parallel — owns the table (Isolate)
 	const total = 2300
 	rare := []int{1150, 1250} // none in the first thousand rows scanned from either end, both in the second
 	seedBudgetContacts(t, total, rare)
@@ -80,7 +80,7 @@ func TestContactList_ABudgetSpentBeforeThePageFillsResumesAfterTheLastKeyScanned
 // The resume key is the last row scanned, not the last row returned: a page that found a match early still resumes at the end of its
 // thousand, so the next page does not read the same rows again.
 func TestContactList_TheResumeKeyIsTheLastRowScannedNotTheLastReturned(t *testing.T) {
-	// arch-test:no-parallel — owns the table (TruncateAll)
+	// arch-test:no-parallel — owns the table (Isolate)
 	seedBudgetContacts(t, 1500, []int{10})
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
@@ -101,7 +101,7 @@ func TestContactList_TheResumeKeyIsTheLastRowScannedNotTheLastReturned(t *testin
 // A number is answered by a lookup of its holders: the live contact and the closed twins before it, in the sort's order, with the
 // other filters applied; a number nobody holds is an empty page that ends the list.
 func TestContactList_AMobileIsALookupOfItsHolders(t *testing.T) {
-	// arch-test:no-parallel — owns the table (TruncateAll)
+	// arch-test:no-parallel — owns the table (Isolate)
 	seedBudgetContacts(t, 1500, nil)
 	owner := ownerConn(t)
 	if _, err := owner.Exec(t.Context(), `UPDATE platform.unverified_contacts SET mobile_e164 = '+919000000001', state = 'rejected' WHERE mobile_e164 = '+916600000100'`); err != nil {

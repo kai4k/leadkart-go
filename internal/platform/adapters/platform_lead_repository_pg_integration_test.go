@@ -70,8 +70,8 @@ func seedPlatformLead(t *testing.T, leadRepo *adapters.PlatformLeadRepository, c
 // and a subsequent load re-hydrates the buyer set from the DB so the
 // no-double-buy guard fires.
 func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — uses Isolate
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)
@@ -117,8 +117,8 @@ func TestPlatformLeadRepository_Purchase_PersistsAndHydratesBuyer(t *testing.T) 
 // the same (lead, tenant) raise SQLSTATE 23505 — the race-condition guard the
 // adapter translates to ErrAlreadyOwned when the in-memory check is stale.
 func TestPlatformLeadRepository_DuplicatePurchase_UniqueViolation(t *testing.T) {
-	// arch-test:no-parallel — uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — uses Isolate
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewPlatformLeadRepository(pool, tx)

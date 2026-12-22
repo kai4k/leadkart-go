@@ -133,14 +133,14 @@ Every CI number in this section is read from the workflow, not measured on a run
   (`gotenberg/gotenberg:8-chromium`) and
   `objectstore_s3_integration_test.go` (`cgr.dev/chainguard/minio`). **Corrected
   2026-12-22 (Wave 1):** an earlier read of this list counted one such shard.
-- **`TruncateAll` and `t.Parallel()` no longer coexist unguarded.** Wave 1 added
-  `pgtest.requireSerial`, called at the top of `TruncateAll` and `GiveBack`: it probes the
+- **`Isolate` and `t.Parallel()` no longer coexist unguarded.** Wave 1 added
+  `pgtest.requireSerial`, called at the top of `Isolate` and `GiveBack`: it probes the
   testing package's own refusal and fails the calling test when the test, or any test
   containing it, runs in parallel. The published `GiveBack` doc comment now says the
   refusal is executable, not a convention.
 - **~661 `CREATE DATABASE … TEMPLATE` + DROP** per `cmd/api` run (186 of 258 files call
   `newE2EFixture`).
-- **Latent race, not a present bug.** `TruncateAll` and `t.Parallel()` coexist in the
+- **Latent race, not a present bug.** `Isolate` and `t.Parallel()` coexist in the
   crm / identity / inventory / platform fixture files, and `GiveBack` runs
   `VACUUM FULL ANALYZE` (ACCESS EXCLUSIVE) in cleanup. Both are guarded by documented
   convention only — `pgtest/giveback.go:40` says "give back only from serial tests" —
@@ -362,7 +362,7 @@ Ordered by value per unit of risk.
 1. **Set `LK_TEST_DATABASE_URL` in CI** — removes ~33 container boots and ~33 full
    migration replays. Largest single win; the mechanism already exists and is proven
    locally.
-2. **Add a real harness guard** so `TruncateAll` / `GiveBack` fail fast when called from a
+2. **Add a real harness guard** so `Isolate` / `GiveBack` fail fast when called from a
    `t.Parallel()` test. Today the rule is prose enforced by nothing.
 3. **Define and wire the exception metric.** The <1% cap is currently unmeasurable.
    Cheapest honest definition: allowlisted entries ÷ units each gate examines, reported
@@ -406,7 +406,7 @@ so the next reader can check rather than trust.
    `go test -c` output), so the listing's compile is the run's compile. `ci:test:int` and
    `test:int:cmdapi` also stopped running `cmd/api` as one binary.
 3. **Harness guard — landed.** `internal/common/pgtest/serial.go` adds `requireSerial`, which
-   `TruncateAll` and `GiveBack` call. It probes the testing package's refusal rather than
+   `Isolate` and `GiveBack` call. It probes the testing package's refusal rather than
    inspecting flags, and fails closed on an unrecognised panic. `serial_test.go` covers the
    accepted serial case, the refused parallel case against the real `*testing.T`, the
    fail-closed case, and the pass-through. Blast radius measured before landing: one function

@@ -28,8 +28,8 @@ import (
 // creating a product writes one enveloped row to common.outbox with the
 // inventory topic, correct event_type, tenant metadata, and V1 payload.
 func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — cross-tenant scan; uses Isolate
+	sharedPG.Isolate(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)
@@ -95,8 +95,8 @@ func TestInventoryOutbox_ProductCreated_EnqueuesEnvelopedEvent(t *testing.T) {
 // producer writes exactly one row per create. Drain idempotency is the
 // library forwarder's concern (ADR 0064).
 func TestInventoryOutbox_ProductCreated_EnqueuesExactlyOnce(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — cross-tenant scan; uses Isolate
+	sharedPG.Isolate(t)
 	pool := repoFixture(t)
 	tid := seedTenant(t, pool)
 	ctx := tenantCtx(t, tid)

@@ -3,7 +3,7 @@
 // container anti-pattern (15s per test × 60 tests = 15min) with the
 // canon Go+Postgres pattern: ONE container per package, applied via
 // TestMain; tests get isolation via RLS-tenant partitioning (the
-// preferred path, parallel-safe) or TruncateAll (the fallback for
+// preferred path, parallel-safe) or Isolate (the fallback for
 // cross-tenant tests).
 //
 // CANON SOURCES:
@@ -15,7 +15,7 @@
 //     RLS-tenant partitioning where possible because our domain is
 //     already tenant-sharded.
 //   - mattermost-server — postgres TRUNCATE per test (used here as
-//     fallback via TruncateAll).
+//     fallback via Isolate).
 //   - pgx test suite (Jack Christensen) — shared container + tx rollback.
 //
 // USAGE in a test package (its files carry the integration build tag; the container and the helpers

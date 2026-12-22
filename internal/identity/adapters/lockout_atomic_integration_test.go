@@ -124,7 +124,7 @@ func registerOne(t *testing.T, logins *adapters.LoginRepository, m membership.ID
 // what stops them drifting.
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestLoginRepository_RegisterFailedLogins_MatchesTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	for name, offsets := range lockoutSequences() {
@@ -149,7 +149,7 @@ func TestLoginRepository_RegisterFailedLogins_MatchesTheAggregatePolicy(t *testi
 // The phantom statement follows the same policy as well.
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestPhantomLockoutRepository_RegisterFailure_MatchesTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -181,7 +181,7 @@ func TestPhantomLockoutRepository_RegisterFailure_MatchesTheAggregatePolicy(t *t
 // and everything after it reports the same lock.
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -263,10 +263,10 @@ func TestRegisterFailedLogins_ConcurrentAttemptsAreSerialisedOnTheRow(t *testing
 // after an ambiguous commit, fix round 4, R3-3) records nothing more. A clear after it records the
 // unlock.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "lock-event@example.test")
 	before := len(drainOutboxRows(t, fix))
@@ -311,7 +311,7 @@ func TestLoginRepository_TheLockIsAnnouncedOnceByAddLockEvents(t *testing.T) {
 // touches the other (fix round 1, C1).
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestLoginRepository_EachLoginCountsAndClearsOnItsOwnRow(t *testing.T) {
 	t.Parallel()
 	logins, x := seedLogin(t, "two-x-"+ids.NewV7().String()[24:]+"@example.test")
@@ -342,7 +342,7 @@ func TestLoginRepository_EachLoginCountsAndClearsOnItsOwnRow(t *testing.T) {
 // lifted and anyone else's kept.
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_MatchesTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	for name, offsets := range lockoutSequences() {
@@ -409,10 +409,10 @@ func registerAggregate(l *login.Login, now time.Time) person.LockoutOutcome {
 // A revert that lifts the attempt's own lock records nothing (fix round 3, N4): the registration
 // announced no lock, so the attempt's net effect is none.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_AnUndoneLockLeavesNoEvent(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	logins, m := seedLogin(t, "revert-event@example.test")
 	for i := range person.MaxFailedLogins - 1 {
@@ -446,10 +446,10 @@ func TestLoginRepository_UpdateByIDOnAcceptedElsewhere_AnUndoneLockLeavesNoEvent
 // or an admin's reset cleared it): nothing is announced, so the company never reads a lock after
 // its unlock.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnnounced(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	lift := map[string]func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time){
 		"undone by the attempt's acceptance": func(t *testing.T, logins *adapters.LoginRepository, id membership.ID, o person.LockoutOutcome, at time.Time) {
@@ -490,7 +490,7 @@ func TestLoginRepository_AddLockEvents_ALockLiftedBeforeTheAnnouncementIsNotAnno
 }
 
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestLoginRepository_UpdateByIDOnSuccessfulLogin_UnknownLoginIsNotFound(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -509,7 +509,7 @@ func TestLoginRepository_UpdateByIDOnSuccessfulLogin_UnknownLoginIsNotFound(t *t
 // or unsalted hash of it, and a different server secret gives a different key.
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestPhantomLockoutRepository_StoresNoEmailOnlyAnHMAC(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -569,9 +569,9 @@ func TestPhantomLockoutRepository_StoresNoEmailOnlyAnHMAC(t *testing.T) {
 // no more than the batch size per call.
 //
 // arch-test:no-parallel — purges the shared table, so it must not overlap other
-// tests' rows; uses TruncateAll.
+// tests' rows; uses Isolate.
 func TestPhantomLockoutRepository_PurgeExpired_DeletesOnlyDeadRowsInBatches(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	pool := repoFixture(t)
 	repo := adapters.NewPhantomLockoutRepository(pool, pg.NewTransactor(pool), []byte("phantom-purge-secret-0123456789a"))
 	mk := func(name string) email.Address {
@@ -652,7 +652,7 @@ func policySequences(p login.LockoutPolicy) map[string][]time.Duration {
 // under that same policy, whatever the policy is (M1: the SQL has no knobs of its own).
 //
 // arch-test:parallel-safe — shared pgtest container; every case owns a unique email (person row or
-// phantom key), so rows never overlap; no TruncateAll, no process-global state.
+// phantom key), so rows never overlap; no Isolate, no process-global state.
 func TestLockout_SQLMatchesTheAggregatePolicy(t *testing.T) {
 	t.Parallel()
 	policies := map[string]login.LockoutPolicy{

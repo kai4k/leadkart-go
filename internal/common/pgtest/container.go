@@ -1,18 +1,16 @@
 //go:build integration
 
-// arch-test:raw-sql-reason — the container fixture: creates the app role, truncates the shared tables and resets a connection
+// arch-test:raw-sql-reason — the container fixture: creates the app role and resets a connection
 //   before it goes back to the pool. Schema and session administration, not row access.
 
 package pgtest
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,16 +51,12 @@ const (
 // Not exposed via Config to keep the surface tight + satisfy arch-test
 // discipline (no password fields on non-input DTOs).
 type Config struct {
-	// TruncateSchemas is the list of schemas TruncateAll wipes (the module's
-	// own schema, plus identity when its tests seed tenants or persons). The
-	// shared "common" schema is always included.
+	// TruncateSchemas is legacy: Isolate clones the template and wipes nothing,
+	// so it is read by no test run. Delete it with its callers.
 	TruncateSchemas []string
 
-	// PreserveTables are migration-seeded config/reference tables
-	// (qualified "schema.table") that TruncateAll must NOT wipe — e.g.
-	// platform.lead_tiers, whose seed rows the marketplace availability
-	// check depends on. Production never truncates these; the test
-	// harness mirrors that.
+	// PreserveTables is legacy for the same reason: a clone keeps every
+	// migration-seeded row.
 	PreserveTables []string
 }
 
@@ -91,76 +85,36 @@ func (c *Container) AppDSN() string { return c.appDSN }
 // role. Useful for TRUNCATE / bypass-RLS reads in test helpers.
 func (c *Container) OwnerDSN() string { return c.ownerDSN }
 
-// TruncateAll wipes data from every table in the configured TruncateSchemas
-// schemas (preserving the goose_db_version migration ledger). Two uses:
+// Isolate gives t a database of its own for the length of t: a clone of the migrated template, so every
+// table starts as the migrations left it and its storage is its own. It is what [Container.Isolate]
+// was for (cross-tenant "no rows anywhere" assertions, a plan gate pricing the pages its own rows write),
+// without the ACCESS EXCLUSIVE lock, the dead pages a TRUNCATE leaves in the cluster-wide xmin, or the
+// rows a sibling test seeded. [Container.Pool], [Container.AppDSN] and [Container.OwnerDSN] point at the
+// clone until t ends, then at the package's database again.
 //
-//   - cross-tenant isolation — outbox forwarder tests, platform-scope reads,
-//     "expect zero rows globally" assertions. Most tests do not need this: a
-//     fresh tenant_id per test is isolated by RLS already.
-//   - a PLAN GATE taking the storage of the tables it prices, as the first
-//     statement of the test, before it seeds them. A give-back returns a
-//     table's pages at the end of the test ([GiveBack]), but a table a test
-//     seeds without giving back keeps its rows, and its rows are what the
-//     next gate's plan is priced on. TRUNCATE is the only statement that takes
-//     the storage whatever any other session holds (see [GiveBack] for the
-//     measurement), so it is what a gate whose plan is priced on a table a
-//     sibling test bulk-seeds should call first.
-//
-// Discovers tables via pg_tables at call time (no hardcoded list — safe
-// across schema evolution). Uses the owner-role DSN to bypass RLS.
-// It takes an ACCESS EXCLUSIVE lock on every table, so it is for serial tests
-// only (requireSerial) and must come BEFORE the test seeds its fixtures.
-func (c *Container) TruncateAll(t testing.TB) {
+// Serial tests only (requireSerial): the swap is the package's, so a parallel test reading the shared
+// pool beside it would land in the clone. Go runs a package's serial tests before it releases any
+// parallel one, which is what makes the swap safe.
+func (c *Container) Isolate(t testing.TB) {
 	t.Helper()
-	requireSerial(t, "TruncateAll")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	db, err := sql.Open("pgx", c.ownerDSN)
+	requireSerial(t, "Isolate")
+	db := c.server.Database(t)
+	poolCfg, err := pgxpool.ParseConfig(db.AppDSN)
 	if err != nil {
-		t.Fatalf("pgtest.TruncateAll: open owner DB: %v", err)
+		t.Fatalf("pgtest.Isolate: parse app DSN: %v", err)
 	}
-	defer func() { _ = db.Close() }()
-
-	preserve := make(map[string]bool, len(c.cfg.PreserveTables))
-	for _, p := range c.cfg.PreserveTables {
-		preserve[p] = true
-	}
-
-	schemaList := "'" + strings.Join(c.cfg.TruncateSchemas, "','") + "'"
-	q := `SELECT schemaname, tablename
-	      FROM pg_tables
-	      WHERE schemaname IN (` + schemaList + `)
-	        AND tablename NOT LIKE 'goose_%'`
-	rows, err := db.QueryContext(ctx, q)
+	poolCfg.AfterRelease = resetSession
+	pool, err := pgxpool.NewWithConfig(t.Context(), poolCfg)
 	if err != nil {
-		t.Fatalf("pgtest.TruncateAll: list tables: %v", err)
+		t.Fatalf("pgtest.Isolate: open pool: %v", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	var tables []string
-	for rows.Next() {
-		var schema, table string
-		if err := rows.Scan(&schema, &table); err != nil {
-			t.Fatalf("pgtest.TruncateAll: scan: %v", err)
-		}
-		if preserve[schema+"."+table] {
-			continue // migration-seeded config table — leave its rows intact
-		}
-		tables = append(tables, `"`+schema+`"."`+table+`"`)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("pgtest.TruncateAll: iterate: %v", err)
-	}
-	if len(tables) == 0 {
-		return
-	}
-
-	stmt := "TRUNCATE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE"
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		t.Fatalf("pgtest.TruncateAll: TRUNCATE failed: %v\nstmt: %s", err, stmt)
-	}
+	shared := *c
+	c.pool, c.ownerDSN, c.appDSN = pool, db.OwnerDSN, db.AppDSN
+	// Registered after Database's drop, so it runs first: the pool closes before DROP DATABASE.
+	t.Cleanup(func() {
+		pool.Close()
+		c.pool, c.ownerDSN, c.appDSN = shared.pool, shared.ownerDSN, shared.appDSN
+	})
 }
 
 // RunMain is the canonical TestMain entry point. Spins ONE postgres

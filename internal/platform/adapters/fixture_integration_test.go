@@ -6,7 +6,7 @@
 //   - ONE Postgres testcontainer per package, bootstrapped in TestMain.
 //   - ONE shared pgxpool (goroutine-safe; per-tx conns via Acquire).
 //   - Per-test isolation via fresh tenant_id + RLS for tenant-scoped tests;
-//     cross-tenant tests call sharedPG.TruncateAll(t) and opt out of
+//     cross-tenant tests call sharedPG.Isolate(t) and opt out of
 //     t.Parallel().
 
 package adapters_test
@@ -35,10 +35,10 @@ var sharedPG *pgtest.Container
 // wraps m.Run() with goleak's leak check.
 func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{
-		// Schemas TruncateAll wipes.
+		// Schemas Isolate wipes.
 		TruncateSchemas: []string{"identity", "platform"},
 		// Migration-seeded marketplace tier config — availability checks
-		// depend on its rows; TruncateAll must not wipe it (ADR 0065).
+		// depend on its rows; Isolate must not wipe it (ADR 0065).
 		PreserveTables: []string{"platform.lead_tiers"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
@@ -58,7 +58,7 @@ func TestMain(m *testing.M) {
 
 // platformPool returns the shared package-scoped pool; isolation comes from
 // fresh tenant_ids + RLS, not per-test database state. Cross-tenant tests
-// must call sharedPG.TruncateAll(t) and opt out of t.Parallel().
+// must call sharedPG.Isolate(t) and opt out of t.Parallel().
 func platformPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	return sharedPG.Pool()

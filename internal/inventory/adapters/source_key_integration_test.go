@@ -88,8 +88,8 @@ func TestBatchRepository_SourceKeyIsUnique(t *testing.T) {
 
 // A chunk of imported products is one Registered event, written with the rows: never one per product.
 func TestProductRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — cross-tenant scan; uses Isolate
+	sharedPG.Isolate(t)
 	rig := newStockRig(t)
 	imp := uuid.New()
 	ps := make([]*product.Product, 3)
@@ -112,8 +112,8 @@ func TestProductRepository_AddManyDrainsOneRegisteredEvent(t *testing.T) {
 
 // A chunk of imported batches is one Registered event carrying each batch's opening stock.
 func TestBatchRepository_AddManyDrainsOneRegisteredEventWithOpeningStock(t *testing.T) {
-	// arch-test:no-parallel — cross-tenant scan; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — cross-tenant scan; uses Isolate
+	sharedPG.Isolate(t)
 	rig := newStockRig(t)
 	pid := rig.product(t, product.Spec{DosageForm: "Tablet"})
 	messagingtest.DrainOutbox(t.Context(), t, repoFixture(t)) // the product's own event

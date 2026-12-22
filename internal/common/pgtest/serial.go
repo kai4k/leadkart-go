@@ -19,7 +19,7 @@ const parallelDenial = "can not use t.Parallel"
 type setenv interface{ Setenv(key, value string) }
 
 // requireSerial fails t when t, or any test containing it, runs in parallel, and names the caller's
-// operation in the message (what, e.g. "TruncateAll"). [Container.TruncateAll] and
+// operation in the message (what, e.g. "Isolate"). [Container.Isolate] and
 // [Container.GiveBack] call it first: both need the package's database to themselves — one wipes
 // every table of it, the other VACUUM FULLs under an ACCESS EXCLUSIVE lock — while a parallel test
 // of the same binary is reading it, so a call from a parallel test corrupts another test's rows, and

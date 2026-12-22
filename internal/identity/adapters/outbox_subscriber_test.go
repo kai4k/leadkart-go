@@ -27,7 +27,7 @@ func drainOutboxRows(t *testing.T, f *outboxFixture) []messagingtest.OutboxRow {
 }
 
 // outboxFixture holds the shared package pool.
-// Usage: TruncateAll(t) → newOutboxFixture(t) → drive repo → forwardAndWait.
+// Usage: Isolate(t) → newOutboxFixture(t) → drive repo → forwardAndWait.
 type outboxFixture struct {
 	pool *pgxpool.Pool
 }

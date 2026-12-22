@@ -25,7 +25,7 @@
 //
 // PARALLELISM POLICY: tests that read outbox emissions via the
 // per-package subscriber fixture (newOutboxFixture) are SERIAL + use
-// sharedPG.TruncateAll(t). Tests that only touch person/tenant rows
+// sharedPG.Isolate(t). Tests that only touch person/tenant rows
 // stay t.Parallel() under RLS isolation.
 
 package adapters_test
@@ -67,10 +67,10 @@ func newPerson(t *testing.T, addr string) *person.Person {
 // same tx as the person row, verified end-to-end via the production
 // forwarder + an in-process Watermill subscriber.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	repo := adapters.NewPersonRepository(fix.pool, pg.NewTransactor(fix.pool))
 
@@ -104,7 +104,7 @@ func TestPersonRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
 // arch-test:parallel-safe — shared pgtest container; persons are written
 // under the platform-tenant sentinel but each test uses a unique email
 // (the test owns its address); the duplicate collision is self-contained.
-// No TruncateAll, no cross-tenant scan, no process-global mutation.
+// No Isolate, no cross-tenant scan, no process-global mutation.
 func TestPersonRepository_Add_DuplicateEmail_ReturnsErrEmailTaken(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -128,7 +128,7 @@ func TestPersonRepository_Add_DuplicateEmail_ReturnsErrEmailTaken(t *testing.T) 
 // approximates by normalising in-memory).
 //
 // arch-test:parallel-safe — shared pgtest container; each test owns a
-// unique email so the lookup is self-contained. No TruncateAll, no
+// unique email so the lookup is self-contained. No Isolate, no
 // cross-tenant scan, no process-global mutation.
 func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
 	t.Parallel()
@@ -156,7 +156,7 @@ func TestPersonRepository_GetByEmail_ResolvesViaGeneratedColumn(t *testing.T) {
 // refusal, translated to person.ErrEmailTaken, and writes nothing.
 //
 // arch-test:parallel-safe — shared pgtest container; the test owns its two persons
-// (unique emails) and touches no other row. No TruncateAll, no cross-tenant scan, no
+// (unique emails) and touches no other row. No Isolate, no cross-tenant scan, no
 // process-global mutation.
 func TestPersonRepository_UpdateByID_EmailChangeRoundTripAndTakenAddress(t *testing.T) {
 	t.Parallel()
@@ -213,7 +213,7 @@ func mustEmailAddr(t *testing.T, s string) email.Address {
 // person has none ('{}').
 //
 // arch-test:parallel-safe — shared pgtest container; the test owns its person (a
-// unique email) and touches no other row. No TruncateAll, no cross-tenant scan, no
+// unique email) and touches no other row. No Isolate, no cross-tenant scan, no
 // process-global mutation.
 func TestPersonRepository_UpdateByID_CurrentSessionsRoundTrip(t *testing.T) {
 	t.Parallel()

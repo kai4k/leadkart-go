@@ -97,7 +97,7 @@ func TestPlatformLeadRepository_UpdateByIDLocksTheLastSlot(t *testing.T) {
 
 // A company with one free purchase left spends it once: the second purchase's answer waits for the first's, then is declined.
 func TestLeadAccountRepository_UpdateByIDLocksTheAllowance(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	tx := pg.NewTransactor(pool)
 	repo := adapters.NewLeadAccountRepository(pool, tx)

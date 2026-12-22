@@ -33,8 +33,8 @@ import (
 
 // A contact's calls are walked in either order on one index.
 func TestContactCallStatements_WalkTheirIndex(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	ids := seedNewContacts(t, pool, 5)
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.verification_calls", Where: "true"})
@@ -76,8 +76,8 @@ func TestContactCallStatements_WalkTheirIndex(t *testing.T) {
 // The reader pages every sort, each contact once; the filters narrow it; the first page and the cursor of another sort are
 // told apart by the handler (ports tests).
 func TestUnverifiedContactReader_PagesEverySortAndFilters(t *testing.T) {
-	// arch-test:no-parallel — owns the table (TruncateAll)
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — owns the table (Isolate)
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	newIDs := seedNewContacts(t, pool, 3) // oldest first
@@ -137,8 +137,8 @@ func TestUnverifiedContactReader_PagesEverySortAndFilters(t *testing.T) {
 
 // busy contacts: callback_at orders them, callback_due keeps those whose window began.
 func TestUnverifiedContactReader_CallbackQueue(t *testing.T) {
-	// arch-test:no-parallel — owns the table (TruncateAll)
-	sharedPG.TruncateAll(t)
+	// arch-test:no-parallel — owns the table (Isolate)
+	sharedPG.Isolate(t)
 	pool := platformPool(t)
 	reader := adapters.NewUnverifiedContactReader(pool, pg.NewTransactor(pool))
 	sharedPG.GiveBack(t, pgtest.Rows{Table: "platform.unverified_contacts", Where: "true"})
@@ -219,7 +219,7 @@ func seedNewContacts(t *testing.T, pool *pgxpool.Pool, n int) []string {
 
 // seedHandledContacts writes n already verified or rejected contacts (created in 2025, before every
 // new one) as the schema owner, and gives the whole table back when the test ends: the tests that call
-// it own the table (TruncateAll). Realistic statistics: the queue of new contacts is a small part of
+// it own the table (Isolate). Realistic statistics: the queue of new contacts is a small part of
 // every contact ever received. Planned on 200 rows that all matched the filter, a scan and a sort cost
 // less than the walk, and the gate held only because the application role's ANALYZE was skipped.
 func seedHandledContacts(t *testing.T, n int) {
@@ -256,7 +256,7 @@ func padDigits(n, width int) string {
 }
 
 // seedBusyContacts writes n busy contacts as the schema owner, callbacks one hour apart from 2026-06-01 00:00 UTC (each window an
-// hour long), on top of what the table holds; the test owns the table (TruncateAll).
+// hour long), on top of what the table holds; the test owns the table (Isolate).
 func seedBusyContacts(t *testing.T, n int) {
 	t.Helper()
 	owner, err := pgx.Connect(t.Context(), sharedPG.OwnerDSN())
@@ -281,7 +281,7 @@ func seedBusyContacts(t *testing.T, n int) {
 // no residual (a LIMIT of the page) and with one (a LIMIT of the scan budget): a keyset kept as a Filter would re-read every earlier page
 // on each page, and a residual's longer walk is where the planner is tempted to Sort.
 func TestContactListStatements_SeekAtAMidListCursor(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
 	seedGateTable(t)
 	pool := platformPool(t)
 	conn, err := pool.Acquire(t.Context())
@@ -350,7 +350,7 @@ func TestContactListStatements_SeekAtAMidListCursor(t *testing.T) {
 // one: a city, a geo state, a mobile number and a state each walk their own index at a cursor taken from the middle of their rows (the
 // value chosen is the commonest one of its column), the keyset in that index's Index Cond, no Sort, with and without a residual.
 func TestContactListStatements_SeekAtAMidListCursorOfEachWalk(t *testing.T) {
-	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses TruncateAll
+	// arch-test:no-parallel — full-table EXPLAIN + ANALYZE; uses Isolate
 	seedGateTable(t)
 	pool := platformPool(t)
 	conn, err := pool.Acquire(t.Context())

@@ -253,7 +253,7 @@ func seedRealisticOrders(t *testing.T, tid tenant.ID) {
 	// transaction of any package's database is open (measured 2026-12-22) — the cluster-wide oldest xmin pins
 	// the dead rows, they stay visible, and a gate that ran a moment earlier is priced at several times its size
 	// (the run this fixes: 4,499 pages priced for a table holding 740's worth of live rows).
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	// the rows, their pages and their statistics go back: a deleted row's page is still priced by the next plan gate
 	seeded := pgtest.Rows{Where: "tenant_id = $1::uuid OR tenant_id IN (SELECT md5('go' || k)::uuid FROM generate_series(1, 20) k)", Args: []any{tid.String()}}
 	var giveBack []pgtest.Rows

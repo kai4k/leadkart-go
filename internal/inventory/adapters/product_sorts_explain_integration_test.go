@@ -32,6 +32,7 @@ import (
 func TestProductSorts_UseTheirIndexes(t *testing.T) {
 	const seed = "psw"
 	ctx := t.Context()
+	sharedPG.Isolate(t) // before the owner connection: it must open on the clone
 	owner, err := pgx.Connect(ctx, sharedPG.OwnerDSN())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
@@ -43,7 +44,6 @@ func TestProductSorts_UseTheirIndexes(t *testing.T) {
 	// TRUNCATE, because a give-back's VACUUM FULL cannot reclaim a page while any transaction of any package's
 	// database is open (measured 2026-12-22) and the walks below then lose to a plan priced at several times the
 	// live size (this gate failed exactly so, 11 rows of it, beside the other packages' transactions).
-	sharedPG.TruncateAll(t)
 	sharedPG.GiveBack(t, productRows, factRows, batchRows, tail.Rows("inventory.products"))
 	for _, stmt := range []string{
 		`SET session_replication_role = replica`,

@@ -29,7 +29,7 @@ func TestProbe(t *testing.T) {
 
 	t.Run("a parallel test is denied, with the testing package's own reason", func(t *testing.T) {
 		t.Parallel()
-		// This subtest is parallel, so the real t denies the probe — the same check TruncateAll
+		// This subtest is parallel, so the real t denies the probe — the same check Isolate
 		// and GiveBack now run, against the real testing package rather than a fake.
 		reason, denied := probe(t)
 		if !denied {
@@ -62,7 +62,7 @@ func TestRequireSerial_SerialTestPasses(t *testing.T) {
 	if denied {
 		t.Fatalf("probe denied a serial top-level test: %s", reason)
 	}
-	requireSerial(t, "TruncateAll")
+	requireSerial(t, "Isolate")
 	requireSerial(t, "GiveBack")
 }
 

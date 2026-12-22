@@ -385,7 +385,7 @@ var rawSQLInTestsAllowList = map[string]int{
 	"internal/common/pg/rlstest/rlstest.go": 3,
 	// internal/common/pgtest
 	"internal/common/pgtest/bloat_integration_test.go":    15,
-	"internal/common/pgtest/container.go":                 3,
+	"internal/common/pgtest/container.go":                 1,
 	"internal/common/pgtest/explain_test.go":              17,
 	"internal/common/pgtest/export_test.go":               1,
 	"internal/common/pgtest/giveback.go":                  2,

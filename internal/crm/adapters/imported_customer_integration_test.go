@@ -328,9 +328,9 @@ func TestCrmLeadRepository_SourceKeyIsUnique(t *testing.T) {
 // A chunk's customers are registered by ONE integration event, however many the chunk lands (design §4.8):
 // the Registered events of AddMany reach the outbox in the chunk's transaction as one batch.
 //
-// arch-test:no-parallel — outbox-observing test; uses TruncateAll.
+// arch-test:no-parallel — outbox-observing test; uses Isolate.
 func TestCrmLeadRepository_AddMany_OneRegisteredEventPerChunk(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	pool := crmRepoFixture(t)
 	repo := adapters.NewCrmLeadRepository(pool, pg.NewTransactor(pool))
 	tid := tenant.ID(ids.NewV7().String())

@@ -20,7 +20,7 @@
 //
 // PARALLELISM POLICY: tests that read outbox emissions via the
 // per-package subscriber fixture (newOutboxFixture) are SERIAL + use
-// sharedPG.TruncateAll(t) — the forwarder reads across every tenant
+// sharedPG.Isolate(t) — the forwarder reads across every tenant
 // + parallel fixtures would race on FOR UPDATE SKIP LOCKED. Tests that
 // only touch tenant-scoped rows stay t.Parallel() under RLS isolation.
 
@@ -71,10 +71,10 @@ func newTenant(t *testing.T) *tenant.Tenant {
 // Watermill subscriber — same code path as production. The aggregate
 // round-trip (slug / status) is covered by tenanttest.FakeRepository.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate
 // (strict-TDL outbox-observation rule per ADR 0062 Amendment 1).
 func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 
@@ -99,7 +99,7 @@ func TestTenantRepository_Add_PersistsOutboxEventInSameTx(t *testing.T) {
 //
 // arch-test:parallel-safe — shared pgtest container + fresh tenant_id
 // per test (newTenant uses ids.NewV7); RLS isolates rows by tenant so
-// the duplicate-slug collision is self-contained. No TruncateAll, no
+// the duplicate-slug collision is self-contained. No Isolate, no
 // cross-tenant scan, no process-global mutation.
 func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 	t.Parallel()
@@ -130,9 +130,9 @@ func TestTenantRepository_Add_DuplicateSlug_ReturnsErrSlugTaken(t *testing.T) {
 // in the same tx as the row UPDATE. Watermill-sql two-row-per-mutation
 // invariant for both INSERT and UPDATE paths — verified subscriber-side.
 //
-// arch-test:no-parallel — subscriber-fixture test; uses TruncateAll.
+// arch-test:no-parallel — subscriber-fixture test; uses Isolate.
 func TestTenantRepository_UpdateByID_PersistsActivatedOutboxEventInSameTx(t *testing.T) {
-	sharedPG.TruncateAll(t)
+	sharedPG.Isolate(t)
 	fix := newOutboxFixture(t)
 	repo := adapters.NewTenantRepository(fix.pool, pg.NewTransactor(fix.pool))
 

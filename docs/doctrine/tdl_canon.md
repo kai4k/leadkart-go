@@ -241,7 +241,7 @@ The SQL-contract vs business-rule split is load-bearing: SQL tests assert what o
 - Integration-testing business rules (testing "training can't be rescheduled twice" through the SQL adapter) — slow, redundant with domain tests.
 - Domain-testing through the SQL layer ("I'll just round-trip it through Postgres to be sure") — same problem.
 - Cleanup-based isolation (truncate-between-tests) — slow, race-prone. TDL prefers unique UUIDs per test for parallel isolation.
-- `t.Parallel()` plus shared-fixture truncation in the same suite — LeadKart already has `TestArch_TruncateAllImpliesSerial`. Keep it.
+- `t.Parallel()` plus shared-fixture truncation in the same suite — LeadKart already has `TestArch_IsolateImpliesSerial`. Keep it.
 - `sleep()` for synchronization — TDL: *"Never use sleep(); synchronize with channels or sync.WaitGroup."*
 
 ### How to enforce

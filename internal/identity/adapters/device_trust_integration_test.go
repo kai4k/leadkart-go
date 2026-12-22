@@ -43,7 +43,7 @@ func trustRowCount(t *testing.T, m membership.ID) int {
 // A trust is read back at the password epoch it was written at, a login the browser is not trusted on is
 // absent, a renewal moves the epoch, and a login with no row is skipped.
 //
-// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no TruncateAll.
+// arch-test:parallel-safe — shared pgtest container; fresh logins and digests; no Isolate.
 func TestDeviceTrust_RoundTripsTheEpochAndRenews(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -75,7 +75,7 @@ func TestDeviceTrust_RoundTripsTheEpochAndRenews(t *testing.T) {
 // A right password deletes the browser's counter row: a counter is not a record, and a deleted row leaves
 // no zero row for the purge to sort.
 //
-// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no TruncateAll.
+// arch-test:parallel-safe — shared pgtest container; fresh login and digest; no Isolate.
 func TestDeviceCounts_ARightPasswordDeletesTheRow(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)
@@ -191,7 +191,7 @@ func TestDeviceCounts_ThePurgesUseTheirAgeIndexes(t *testing.T) {
 // re-review N6): the token's own life is renewed by any login's sign-in, so a login whose trust was last
 // renewed long ago must not count while the worker is down.
 //
-// arch-test:parallel-safe — shared pgtest container; fresh login and digests; no TruncateAll.
+// arch-test:parallel-safe — shared pgtest container; fresh login and digests; no Isolate.
 func TestDeviceTrust_TheReadIgnoresATrustOlderThanTheTokensLife(t *testing.T) {
 	t.Parallel()
 	pool := repoFixture(t)

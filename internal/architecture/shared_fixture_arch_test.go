@@ -10,7 +10,7 @@
 //                     siblings — RLS isolates rows by tenant.
 //   - Cross-tenant:   reads/writes across tenants (outbox forwarder,
 //                     platform-scope queries, count-all-rows asserts).
-//                     Calls sharedPG.TruncateAll(t) to reset state; runs
+//                     Calls sharedPG.Isolate(t) to reset state; runs
 //                     in Phase 1 SERIAL (NO t.Parallel).
 //
 // Go's testing package executes ALL non-parallel tests first (Phase 1)
@@ -21,7 +21,7 @@
 // while sibling tests read it. When that happens depends on the reset,
 // because the two run at different times:
 //
-//   - TruncateAll wipes every table where it is called. A test that
+//   - Isolate wipes every table where it is called. A test that
 //     truncates at its top level and THEN parallelizes read-only subtests
 //     is safe: a parent's body runs to its end — every t.Run returns once
 //     its subtest pauses — before the paused subtests resume. Only a wipe
@@ -44,13 +44,13 @@ import (
 	"testing"
 )
 
-// TestArch_TruncateAllImpliesSerial asserts that no test resets the package's shared Postgres
+// TestArch_IsolateImpliesSerial asserts that no test resets the package's shared Postgres
 // container from Phase 2 — no test that runs t.Parallel() itself or whose subtests do. The reset is
-// pgtest.Container.TruncateAll or pgtest.Container.GiveBack, called directly or through a
+// pgtest.Container.Isolate or pgtest.Container.GiveBack, called directly or through a
 // same-directory helper that calls one.
-func TestArch_TruncateAllImpliesSerial(t *testing.T) {
+func TestArch_IsolateImpliesSerial(t *testing.T) {
 	t.Parallel()
-	runGate(t, "TestArch_TruncateAllImpliesSerial", checkNoParallelSharedFixtureReset)
+	runGate(t, "TestArch_IsolateImpliesSerial", checkNoParallelSharedFixtureReset)
 }
 
 // resetWhen tells when a container reset does its work relative to the test that asked for it.
@@ -62,10 +62,10 @@ const (
 )
 
 // sharedFixtureReset reports whether name is a method that resets the package's shared test
-// container — pgtest.Container.TruncateAll and pgtest.Container.GiveBack — and when it does its work.
+// container — pgtest.Container.Isolate and pgtest.Container.GiveBack — and when it does its work.
 func sharedFixtureReset(name string) (resetWhen, bool) {
 	switch name {
-	case "TruncateAll":
+	case "Isolate":
 		return resetAtCall, true
 	case "GiveBack":
 		return resetAtClean, true

@@ -18,7 +18,7 @@
 //     partitioning makes this safe.
 //   - For tests that NEED cross-tenant isolation (subscriber-driven
 //     bus tests that share a Watermill topic across parallel runs):
-//     call sharedPG.TruncateAll(t) at the top + DON'T call t.Parallel.
+//     call sharedPG.Isolate(t) at the top + DON'T call t.Parallel.
 //
 // Per-file factories (withTenantCtx, newSnapshot) stay in the files
 // that own them — this fixture only owns the shared infrastructure
@@ -56,7 +56,7 @@ var sharedPG *pgtest.Container
 // discipline lives in one file).
 func TestMain(m *testing.M) {
 	code := pgtest.RunMain(m, pgtest.Config{
-		// Schemas TruncateAll wipes.
+		// Schemas Isolate wipes.
 		TruncateSchemas: []string{"identity", "crm"},
 	}, func(c *pgtest.Container) {
 		sharedPG = c
@@ -81,7 +81,7 @@ func TestMain(m *testing.M) {
 // fresh tenant_ids + RLS, NOT from per-test database state.
 //
 // Tests that NEED cross-tenant isolation should call
-// sharedPG.TruncateAll(t) explicitly + opt out of t.Parallel().
+// sharedPG.Isolate(t) explicitly + opt out of t.Parallel().
 //
 // Function signature preserved from the previous per-test-container
 // shape so existing tests don't need to change their call sites — just
