@@ -1,0 +1,1 @@
+internal/crm/ports/subscribers/ok.go:platform.x.v1

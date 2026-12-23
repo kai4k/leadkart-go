@@ -1,0 +1,3 @@
+package subscribers
+
+func ok(h headers) bool { return h.Get(HeaderEventType) == "platform.x.v1" }

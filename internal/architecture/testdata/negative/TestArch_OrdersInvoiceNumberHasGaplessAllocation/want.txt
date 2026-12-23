@@ -1,0 +1,2 @@
+internal/orders/adapters/sql/invoice_number_sequences.sql:nextval(
+internal/orders/adapters/sql/invoice_number_sequences.sql:allocate

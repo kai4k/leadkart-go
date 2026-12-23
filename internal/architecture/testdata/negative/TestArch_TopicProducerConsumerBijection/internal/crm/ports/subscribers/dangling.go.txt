@@ -1,0 +1,3 @@
+package subscribers
+
+func dangling(h headers) bool { return h.Get(HeaderEventType) == "platform.dangling.v1" }

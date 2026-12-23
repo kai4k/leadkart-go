@@ -20,10 +20,14 @@ const healthcheckTimeout = 3 * time.Second
 // on HTTP 200, error otherwise. Reads LEADKART_LISTEN__ADMIN to discover
 // where the admin listener is bound — same env var the runtime config
 // loader consumes, so probe + listener can never disagree.
-func Healthcheck() error {
-	addr := os.Getenv("LEADKART_LISTEN__ADMIN")
+func Healthcheck() error { return HealthcheckAt("LEADKART_LISTEN__ADMIN", ":9090") }
+
+// HealthcheckAt is Healthcheck for a listener bound by another env var
+// (the worker's admin port) with its own default address.
+func HealthcheckAt(envVar, defaultAddr string) error {
+	addr := os.Getenv(envVar)
 	if addr == "" {
-		addr = ":9090"
+		addr = defaultAddr
 	}
 	if !strings.HasPrefix(addr, ":") {
 		// Allow `9090` shorthand alongside `:9090` — some PaaS hosts

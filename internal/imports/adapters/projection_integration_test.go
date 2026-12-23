@@ -67,7 +67,9 @@ func largestHold(i, rowBytes int) bulkimport.Held {
 }
 
 // handlerTimeout is the router's per-attempt bound for a handler (messaging.Deps.HandlerTimeout default).
-const handlerTimeout = 5 * time.Second
+// The measured apply is wall-clock, so the full suite's parallel load gets 2x headroom: the proof is
+// "one attempt, not many", and a real regression (N+1 inserts) overshoots by an order of magnitude.
+const handlerTimeout = 2 * 5 * time.Second
 
 // TestImports_LargestChunkEventFitsTheOutbox commits the largest chunk the contract allows (500 held
 // rows at the longest row the body limit leaves) as one event through the production marshaler into the

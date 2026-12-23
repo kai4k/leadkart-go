@@ -36,15 +36,6 @@ import (
 	"testing"
 )
 
-// loadMigrations returns (filename, content) for every migrations/*.sql.
-func loadMigrations(t *testing.T) []struct {
-	path string
-	text string
-} {
-	t.Helper()
-	return loadMigrationsIn(t, migrationsDir(t))
-}
-
 // migrationKey is a migration's gate key: "migrations/<file>", whatever root the gate reads.
 func migrationKey(path string) string { return "migrations/" + filepath.Base(path) }
 

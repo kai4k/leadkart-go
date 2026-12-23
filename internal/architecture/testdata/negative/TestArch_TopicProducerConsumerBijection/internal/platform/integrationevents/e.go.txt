@@ -1,0 +1,5 @@
+package integrationevents
+
+type X struct{}
+
+func (X) Topic() string { return "platform.x.v1" }

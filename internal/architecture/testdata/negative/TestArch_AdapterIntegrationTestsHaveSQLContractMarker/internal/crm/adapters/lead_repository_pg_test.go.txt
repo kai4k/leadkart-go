@@ -1,0 +1,8 @@
+package adapters
+
+import "testing"
+
+func TestLead_Unmarked(t *testing.T) {}
+
+// SQL-contract: pins the insert shape.
+func TestLead_Marked(t *testing.T) {}

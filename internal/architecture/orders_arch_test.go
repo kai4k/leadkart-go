@@ -86,27 +86,25 @@ func checkOrdersAggregatesDoNotImportPgx(t *testing.T, root, ext string) []findi
 // numbers on rollback, breaking the GSTR-1 gapless invoice-number rule.
 //
 // Per ADR 0063 §3 + BRD §A-014.
-//
-// arch-test:no-negative-fixture — reads the one live SQL file by fixed path; not yet re-rooted for runGate (follow-up: take a root and plant a nextval() file).
 func TestArch_OrdersInvoiceNumberHasGaplessAllocation(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_OrdersInvoiceNumberHasGaplessAllocation", checkOrdersInvoiceNumberGapless)
+}
 
-	path := filepath.Join(internalDir(t), "orders", "adapters", "sql", "invoice_number_sequences.sql")
-	raw, err := os.ReadFile(path) //nolint:gosec // arch-test fixture path
+func checkOrdersInvoiceNumberGapless(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	const rel = "internal/orders/adapters/sql/invoice_number_sequences.sql"
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // arch-test path
 	if err != nil {
-		t.Fatalf("read %s: %v — the gapless-allocation SQL is the rule's own subject; an unreadable file is the violation", path, err)
+		return []finding{{rel, "unreadable: " + err.Error() + " — the gapless-allocation SQL is the rule's own subject"}}
 	}
 	body := string(raw)
+	var out []finding
 
 	// Negative rule — no nextval() / no SEQUENCE allocation.
-	bannedShapes := []string{
-		"nextval(",
-		"CREATE SEQUENCE",
-		"CREATE TEMP SEQUENCE",
-	}
-	for _, b := range bannedShapes {
+	for _, b := range []string{"nextval(", "CREATE SEQUENCE", "CREATE TEMP SEQUENCE"} {
 		if strings.Contains(body, b) {
-			t.Errorf("%s contains forbidden %q — gapless allocation MUST use row-UPDATE-RETURNING per ADR 0063 §3, NOT a SEQUENCE (non-transactional → gaps on rollback → GSTR-1 audit fail)", filepath.Base(path), b)
+			out = append(out, finding{rel + ":" + b, "contains forbidden " + b + " — gapless allocation MUST use row-UPDATE-RETURNING per ADR 0063 §3, NOT a SEQUENCE (non-transactional → gaps on rollback → GSTR-1 audit fail)"})
 		}
 	}
 
@@ -114,6 +112,7 @@ func TestArch_OrdersInvoiceNumberHasGaplessAllocation(t *testing.T) {
 	// statement, so an unrelated UPDATE elsewhere in the file cannot satisfy it.
 	allocate := regexp.MustCompile(`(?is)UPDATE\s+orders\.invoice_number_sequences\s+SET\s+last_used\s*=\s*last_used\s*\+\s*1\b[^;]*RETURNING\s+last_used`)
 	if !allocate.MatchString(body) {
-		t.Errorf("%s missing the gapless allocation shape — ADR 0063 §3 requires `UPDATE orders.invoice_number_sequences SET last_used = last_used + 1 ... RETURNING last_used`", filepath.Base(path))
+		out = append(out, finding{rel + ":allocate", "missing the gapless allocation shape — ADR 0063 §3 requires `UPDATE orders.invoice_number_sequences SET last_used = last_used + 1 ... RETURNING last_used`"})
 	}
+	return out
 }

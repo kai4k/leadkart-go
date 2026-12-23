@@ -18,7 +18,7 @@ on every run.
 
 **384 top-level tests in this package: 338 `TestArch_*`, 10 `TestMeta_*`, 36 supporting.**
 
-**Negative-fixture catalog — 297 directories under `testdata/negative/`: 297 live, 0 stubs.**
+**Negative-fixture catalog — 301 directories under `testdata/negative/`: 301 live, 0 stubs.**
 
 Both lines are read by `TestArch_KnownViolationsCountsMatchTheCode`, so each
 stays on one line and neither can rot the way this file's old "230 tests total"
@@ -28,7 +28,7 @@ one anywhere else.
 
 | State | Count | What it proves |
 |---|---|---|
-| Live | 297 | The directory holds the fixture its test reads. 294 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 3 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
+| Live | 301 | The directory holds the fixture its test reads. 298 of these are driven by `runGate`, which reports the fixture's `want.txt` keys and none in `unwanted.txt`, so the gate is shown to bite before it is run on the repo. The other 3 carry a bespoke fixture their own test reads (a golden file, a `gate.go.txt`, a pair of raw `.go` sources). |
 | Stub | 0 | A `PLACEHOLDER.md` and nothing else. Satisfies `TestMeta_EveryFitnessFunctionHasNegativeFixture`'s presence check and proves nothing about the gate. Filling one means writing a fixture the test is shown to fail on. |
 
 The stubs are counted, not hidden: `TestMeta_EveryFitnessFunctionHasNegativeFixture`
