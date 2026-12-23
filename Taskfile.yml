@@ -144,12 +144,15 @@ tasks:
   # for the dorny/test-reporter Checks annotation.
 
   ci:test:
-    desc: 'Unit tests with race + shuffle + coverage + JUnit XML (CI flavor). Skips TestArch_* / TestMeta_*.'
+    desc: 'Unit tests with race + shuffle + coverage + JUnit XML (CI flavor). Skips TestArch_* / TestMeta_*. BASE=<rev> runs only the packages the change since <rev> affects (scripts/testaffected).'
     vars:
       # CI passes RACE=-race on the push to main only (ci.yml); a pull request skips it.
       RACE: '{{.RACE | default ""}}'
+      # CI passes BASE on a pull request only; empty means every package.
+      BASE: '{{.BASE | default ""}}'
     cmds:
-      - go tool gotestsum --junitfile=junit-unit.xml --format=testname -- {{.RACE}} -shuffle=on -coverprofile={{.COVER_OUT}} -skip "^Test(Arch|Meta)_" ./...
+      # Chained with &&: a failed selection fails the job instead of testing nothing.
+      - '{{if .BASE}}PKGS="$(go run ./scripts/testaffected -base={{.BASE}})" && {{end}}go tool gotestsum --junitfile=junit-unit.xml --format=testname -- {{.RACE}} -shuffle=on -coverprofile={{.COVER_OUT}} -skip "^Test(Arch|Meta)_" {{if .BASE}}$PKGS{{else}}./...{{end}}'
 
   ci:test:arch:
     desc: 'Architecture tests + JUnit XML (CI flavor). Same package list as task test:arch via shared ARCH_TEST_PACKAGES var.'

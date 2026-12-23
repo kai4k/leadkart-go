@@ -5,9 +5,9 @@ name: Release
 #   - tag push matching v*.*.* (canonical SemVer release)
 #   - workflow_dispatch (manual re-run for retries / staging cuts)
 #
-# CI is NOT re-run here — branch protection on `main` requires `ci.yml`
-# green before merge, so by tag-push time CI has already passed. Mirrors
-# .NET LeadKart deploy.yml + Marten/Wolverine canonical release pattern.
+# CI is NOT re-run here. The `ci-green` job holds the release until ci.yml's
+# run for the push of this commit to main (every unit test, with -race) has
+# passed; a commit without such a run is not published.
 #
 # Per ADR 0024:
 #   Final base = cgr.dev/chainguard/static (signed, SBOM-attested upstream)
@@ -44,7 +44,33 @@ env:
   IMAGE_NAMESPACE: ghcr.io/${{ github.repository_owner }}/leadkart-go
 
 jobs:
+  ci-green:
+    name: Require green CI on this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the main CI run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 80); do
+            state=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&branch=main&event=push" \
+              --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"')
+            echo "attempt ${attempt}: ${state}"
+            case "${state}" in
+              "completed success") exit 0 ;;
+              completed*) break ;;
+              "null null") [ "${attempt}" -lt 5 ] || break ;;
+            esac
+            sleep 30
+          done
+          echo "::error::no green CI run of a push to main for ${GITHUB_SHA}: not publishing"
+          exit 1
+
   build-and-push:
+    needs: ci-green
     name: Build, Push, Sign, SBOM, Scan
     runs-on: ubuntu-latest
     timeout-minutes: 30

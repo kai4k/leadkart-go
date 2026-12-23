@@ -70,10 +70,11 @@ on:
       - 'LICENSE'
       - '.gitignore'
 
-# Cancel in-progress runs on the same ref to save CI minutes.
+# A new push to a pull request cancels its older run. Runs on main all finish:
+# release.yml publishes a commit only when its own run is green.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Top-level default-restrictive permissions per GitHub's security-
 # hardening guide. Reusable workflows declare their own permissions
@@ -147,11 +148,11 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # unit — shuffle (+ race on the push to main) + coverage + JUnit. Skips arch/meta tests.
+  # A pull request tests only the packages its change affects (scripts/testaffected);
+  # the push to main tests ./... . No `if:`: docker/ and api/ files are read by unit tests too.
   # ---------------------------------------------------------------------------
   unit:
     name: Unit
-    needs: changes
-    if: needs.changes.outputs.go == 'true' || github.event_name == 'push'
     uses: ./.github/workflows/_go-test.yml
     with:
       job-name: unit
@@ -160,6 +161,7 @@ jobs:
       coverage-path: coverage.out
       coverage-artifact-name: coverage-unit
       race: ${{ github.event_name == 'push' && '-race' || '' }}
+      base: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   # ---------------------------------------------------------------------------
   # architecture — TestArch_* + TestMeta_* across all arch-test packages.
