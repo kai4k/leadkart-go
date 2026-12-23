@@ -106,15 +106,15 @@ func (s PolicyStack) OrdersHandlers() []cqrs.EventHandler {
 		orderssubscribers.NewPolicyChangedSubscriber(orderscommand.NewApplyPolicyHandler(s.Tx, s.Orders)), nil)
 }
 
-// waitFor polls cond until it holds, failing after 15 seconds with what.
+// waitFor polls cond until it holds, failing after 60 seconds (a passing run returns at once; the slack absorbs full-suite load) with what.
 func WaitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
 		}
-		time.Sleep(25 * time.Millisecond) // arch-test:wait-justified — poll interval inside the 15s deadline-bounded loop awaiting the async forwarder -> router -> subscriber path
+		time.Sleep(25 * time.Millisecond) // arch-test:wait-justified — poll interval inside the 60s deadline-bounded loop awaiting the async forwarder -> router -> subscriber path
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }

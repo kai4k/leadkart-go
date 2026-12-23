@@ -1,6 +1,6 @@
-// healthcheck.go — the distroless container self-probe (main -healthcheck).
-
-package host
+// Package selfprobe is the distroless container self-probe (main -healthcheck). It sits outside
+// internal/host so cmd/worker can share it without linking every module's HTTP ports.
+package selfprobe
 
 import (
 	"context"
@@ -20,10 +20,14 @@ const healthcheckTimeout = 3 * time.Second
 // on HTTP 200, error otherwise. Reads LEADKART_LISTEN__ADMIN to discover
 // where the admin listener is bound — same env var the runtime config
 // loader consumes, so probe + listener can never disagree.
-func Healthcheck() error {
-	addr := os.Getenv("LEADKART_LISTEN__ADMIN")
+func Healthcheck() error { return Probe("LEADKART_LISTEN__ADMIN", ":9090") }
+
+// Probe is Healthcheck for a listener bound by another env var
+// (the worker's admin port) with its own default address.
+func Probe(envVar, defaultAddr string) error {
+	addr := os.Getenv(envVar)
 	if addr == "" {
-		addr = ":9090"
+		addr = defaultAddr
 	}
 	if !strings.HasPrefix(addr, ":") {
 		// Allow `9090` shorthand alongside `:9090` — some PaaS hosts

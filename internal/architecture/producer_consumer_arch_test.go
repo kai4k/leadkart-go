@@ -70,8 +70,6 @@ import (
 // Orphan PRODUCERS (a Topic() with no consumer yet) are ALLOWED — not
 // every event has a subscriber. They're logged as info only.
 //
-// arch-test:no-negative-fixture — multi-pass scan over every module's integrationevents/ and subscriber filters at once; not yet re-rooted for runGate (follow-up: take a root and plant a dangling consumed topic).
-//
 // arch-test:no-synctest — purely-static analysis test.
 //
 // Scope: production — producers + subscriber filters live in production
@@ -79,6 +77,11 @@ import (
 // topics freely.
 func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_TopicProducerConsumerBijection", checkTopicProducerConsumerBijection)
+}
+
+func checkTopicProducerConsumerBijection(t *testing.T, root, ext string) []finding {
+	t.Helper()
 
 	// 1) Collect every topic-constant VALUE declared anywhere under
 	//    integrationevents/, keyed by the const NAME, so a consumer that
@@ -94,9 +97,11 @@ func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 	topicMethodReturnsConst := map[string]string{} // file:typeName -> const name (for the deferred resolve)
 	topicMethodTypeAtKey := map[string]string{}    // file:typeName -> receiver type name
 
-	for _, mod := range modulesUnderInternal(t) {
-		ieDir := filepath.Join(internalDir(t), mod, "integrationevents")
-		walkGoFiles(t, ieDir, false, func(path string, src []byte) {
+	{
+		walkSources(t, root, "internal", ext, false, func(path string, src []byte) {
+			if !topicLayerFile(path, "integrationevents") {
+				return
+			}
 			_, f := parseFile(t, path, src)
 			// Pass A: const decls (string-valued).
 			for _, decl := range f.Decls {
@@ -182,7 +187,7 @@ func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 	}
 
 	if len(produced) == 0 {
-		t.Fatal("no produced topics discovered under integrationevents/ — repo layout drift?")
+		return []finding{{"internal", "no produced topics discovered under integrationevents/ — repo layout drift?"}}
 	}
 
 	// 3) CONSUMED = the X in `…Get(…HeaderEventType) {==,!=} X` inside
@@ -190,6 +195,11 @@ func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 	//    value; a bare string literal is handled by
 	//    TestArch_EventTypeFilterUsesConstant, but if one appears here we
 	//    take its literal value directly so the bijection still applies.
+	type subFile struct {
+		path string
+		fset *token.FileSet
+		f    *ast.File
+	}
 	type consumed struct {
 		file  string
 		line  int
@@ -257,26 +267,20 @@ func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 		return "", false
 	}
 
-	for _, mod := range modulesUnderInternal(t) {
-		subDir := filepath.Join(internalDir(t), mod, "ports", "subscribers")
-
+	subFilesByMod := map[string][]subFile{}
+	walkSources(t, root, "internal", ext, false, func(path string, src []byte) {
+		if !topicLayerFile(path, "ports/subscribers") {
+			return
+		}
+		fset, f := parseFile(t, path, src)
+		mod := strings.Split(path, "/")[1]
+		subFilesByMod[mod] = append(subFilesByMod[mod], subFile{path: pathToSlash(path), fset: fset, f: f})
+	})
+	for _, files := range subFilesByMod {
 		// Collect every file in the subscriber PACKAGE first — const aliases
 		// (e.g. CRM's `LeadPurchasedTopic = platformevents.TopicLeadPurchasedV1`)
 		// frequently live in a sibling file from the comparison that uses
 		// them, so nameToTopic must be built package-wide, not per-file.
-		type subFile struct {
-			path string
-			fset *token.FileSet
-			f    *ast.File
-		}
-		var files []subFile
-		walkGoFiles(t, subDir, false, func(path string, src []byte) {
-			fset, f := parseFile(t, path, src)
-			files = append(files, subFile{path: pathToSlash(path), fset: fset, f: f})
-		})
-		if len(files) == 0 {
-			continue
-		}
 
 		// Pre-scan (package-wide): build nameToTopic from every const decl +
 		// any `name := <expr>` / `name = <expr>` whose RHS resolves to a
@@ -360,26 +364,15 @@ func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 	}
 
 	// 4) ASSERT CONSUMED ⊆ PRODUCED.
-	type violation struct {
-		file  string
-		line  int
-		topic string
-		why   string
-	}
-	var violations []violation
+	var out []finding
 	for _, c := range consumedList {
+		key := c.file + ":" + c.topic
 		if strings.HasPrefix(c.topic, "<unresolved:") {
-			violations = append(violations, violation{
-				file: c.file, line: c.line, topic: c.topic,
-				why: "consumed topic constant could not be resolved to a value declared under integrationevents/ — the subscriber filters on a const this gate can't find a producer Topic() for",
-			})
+			out = append(out, finding{key, "consumed topic constant could not be resolved to a value declared under integrationevents/ — the subscriber filters on a const this gate can't find a producer Topic() for"})
 			continue
 		}
 		if _, ok := produced[c.topic]; !ok {
-			violations = append(violations, violation{
-				file: c.file, line: c.line, topic: c.topic,
-				why: "consumed topic has NO producer Topic() under integrationevents/ — producer/consumer drift (e.g. underscore↔hyphen) or a dangling subscriber",
-			})
+			out = append(out, finding{key, "consumed topic has NO producer Topic() under integrationevents/ — producer/consumer drift (e.g. underscore↔hyphen) or a dangling subscriber"})
 		}
 	}
 
@@ -402,12 +395,13 @@ func TestArch_TopicProducerConsumerBijection(t *testing.T) {
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Errorf("%d subscriber topic filter(s) violate the producer↔consumer bijection (CONSUMED ⊄ PRODUCED) — the one-sided magic-string gates can't see a two-sided AGREEMENT violation, which is why the underscore/hyphen topic drift escaped:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s:%d — consumes %q — %s", v.file, v.line, v.topic, v.why)
-		}
-	}
+	return out
+}
+
+// topicLayerFile reports whether rel is a production file under internal/<module>/<layer>/.
+func topicLayerFile(rel, layer string) bool {
+	parts := strings.SplitN(rel, "/", 3)
+	return len(parts) == 3 && parts[0] == "internal" && strings.HasPrefix(parts[2], layer+"/")
 }
 
 // topicFromCompositeLitDotTopic resolves the `<Type>{}.Topic()` /
@@ -461,13 +455,15 @@ func topicFromCompositeLitDotTopic(call *ast.CallExpr, producedByTypeName map[st
 //   - only schema qualifiers in the known-app-schema set are considered;
 //   - same-migration references are fine (the CREATE is in the same file).
 //
-// arch-test:no-negative-fixture — reads the live ordered migration set through loadMigrations; not yet re-rooted for runGate (follow-up: take a migrations root and plant a later-schema reference).
-//
 // arch-test:no-synctest — purely-static analysis test.
 func TestArch_MigrationDoesNotReferenceLaterSchema(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_MigrationDoesNotReferenceLaterSchema", checkMigrationDoesNotReferenceLaterSchema)
+}
 
-	migs := loadMigrations(t)
+func checkMigrationDoesNotReferenceLaterSchema(t *testing.T, root, _ string) []finding {
+	t.Helper()
+	migs := loadMigrationsIn(t, filepath.Join(root, "migrations"))
 	// loadMigrations returns os.ReadDir order = lexical = timestamp-prefix
 	// order. Sort defensively so the gate doesn't depend on FS ordering.
 	slices.SortFunc(migs, func(a, b struct {
@@ -497,17 +493,12 @@ func TestArch_MigrationDoesNotReferenceLaterSchema(t *testing.T) {
 	}
 
 	if len(knownSchema) == 0 {
-		t.Fatal("no CREATE SCHEMA found across migrations/ — gate can't establish the known-schema set")
+		return []finding{{"migrations", "no CREATE SCHEMA found across migrations/ — gate can't establish the known-schema set"}}
 	}
 
 	// Pass 2: for each migration, every reference to a known app schema
 	// must be to one created at or before this migration's index.
-	type violation struct {
-		file        string
-		schema      string
-		createdFile string
-	}
-	var violations []violation
+	var out []finding
 	for i, m := range migs {
 		body := stripSQLLiterals(stripSQLComments(m.text))
 		reported := map[string]bool{} // dedup per (file, schema)
@@ -522,21 +513,12 @@ func TestArch_MigrationDoesNotReferenceLaterSchema(t *testing.T) {
 			}
 			if created > i && !reported[schema] {
 				reported[schema] = true
-				violations = append(violations, violation{
-					file:        filepath.Base(m.path),
-					schema:      schema,
-					createdFile: filepath.Base(migs[created].path),
-				})
+				out = append(out, finding{migrationKey(m.path) + ":" + schema, "references schema " + schema + " created later by " + filepath.Base(migs[created].path) + " — the broken-migration class that only a full Docker apply caught before"})
 			}
 		}
 	}
 
-	if len(violations) > 0 {
-		t.Errorf("%d migration(s) reference a schema created by a LATER migration — the broken-migration class that only a full Docker apply caught before; this fails it statically at PR time:", len(violations))
-		for _, v := range violations {
-			t.Errorf("  %s references schema %q created later by %s", v.file, v.schema, v.createdFile)
-		}
-	}
+	return out
 }
 
 // stripSQLLiterals blanks the contents of single-quoted SQL string

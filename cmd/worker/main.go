@@ -37,7 +37,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -50,6 +49,7 @@ import (
 
 	"github.com/riverqueue/river"
 
+	"github.com/leadkart/leadkart-go/cmd/internal/selfprobe"
 	"github.com/leadkart/leadkart-go/internal/common/audit"
 	"github.com/leadkart/leadkart-go/internal/common/cache"
 	"github.com/leadkart/leadkart-go/internal/common/config"
@@ -76,8 +76,6 @@ const (
 	// routerCloseTimeout is the messaging.Router's per-shutdown
 	// CloseTimeout — must be ≤ shutdownTimeout.
 	routerCloseTimeout = 25 * time.Second
-	// healthcheckTimeout caps the distroless self-probe HTTP call.
-	healthcheckTimeout = 3 * time.Second
 )
 
 func main() {
@@ -108,42 +106,7 @@ func main() {
 }
 
 // healthcheck probes the worker admin listener's /alive endpoint.
-// Reads LEADKART_LISTEN__WORKER_ADMIN to discover where the listener
-// is bound — same env var the runtime config loader consumes, so probe
-// + listener can never disagree.
-func healthcheck() error {
-	addr := os.Getenv("LEADKART_LISTEN__WORKER_ADMIN")
-	if addr == "" {
-		addr = ":9091"
-	}
-	if !strings.HasPrefix(addr, ":") {
-		addr = ":" + addr
-	}
-	url := "http://127.0.0.1" + addr + "/alive"
-
-	ctx, cancel := context.WithTimeout(context.Background(), healthcheckTimeout)
-	defer cancel()
-
-	// Loopback-only host (literal "127.0.0.1"); only the port is env-
-	// derived. SSRF impossible for the same reasons documented on
-	// cmd/api/main.go's healthcheck — see that file for the full
-	// gosec annotation rationale.
-	//nolint:gosec // G107: loopback-only host, env-derived port; not SSRF.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return fmt.Errorf("build request: %w", err)
-	}
-	//nolint:gosec // G107: loopback-only host (see NewRequestWithContext above).
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("get %s: %w", url, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("get %s: status %d", url, resp.StatusCode)
-	}
-	return nil
-}
+func healthcheck() error { return selfprobe.Probe("LEADKART_LISTEN__WORKER_ADMIN", ":9091") }
 
 // run is the testable entrypoint per Mat Ryer 2024.
 //

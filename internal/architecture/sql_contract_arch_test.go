@@ -28,14 +28,9 @@
 package architecture_test
 
 import (
-	"cmp"
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -55,59 +50,42 @@ import (
 //     internal/identity/adapters/tenant_repository_pg_test.go's
 //     TestTenantRepository_Add_PersistsOutboxEventInSameTx for the
 //     canonical pattern.
-//
-// arch-test:no-negative-fixture — walks the live adapters/ integration tests with filepath.Walk; not yet re-rooted for runGate (follow-up: take a root and plant an unmarked integration test).
 func TestArch_AdapterIntegrationTestsHaveSQLContractMarker(t *testing.T) {
 	t.Parallel()
+	runGate(t, "TestArch_AdapterIntegrationTestsHaveSQLContractMarker", checkAdapterIntegrationTestsHaveSQLContractMarker)
+}
 
-	root := internalDir(t)
-
-	type unmarkedTest struct {
-		file string
-		fn   string
-		line int
-	}
-	var violations []unmarkedTest
+func checkAdapterIntegrationTestsHaveSQLContractMarker(t *testing.T, root, ext string) []finding {
+	t.Helper()
+	var out []finding
+	examined := 0
 
 	fileLevelMarkerRE := regexp.MustCompile(`(?i)SQL[-_ ]CONTRACT[-_ ]COVERAGE`)
 	perTestMarkerRE := regexp.MustCompile(`(?i)//\s*SQL[-_ ]contract\s*:`)
 
-	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return nil
-		}
-		slash := pathToSlash(path)
+	walkSources(t, root, "internal", ext, true, func(rel string, src []byte) {
 		// Scope: only adapter integration test files.
-		if !strings.Contains(slash, "/adapters/") {
-			return nil
+		if !strings.Contains(rel, "/adapters/") {
+			return
 		}
-		base := filepath.Base(slash)
+		base := filepath.Base(rel)
 		isAdapterIntTest := strings.HasSuffix(base, "_repository_pg_test.go") ||
 			strings.HasSuffix(base, "_pg_integration_test.go") ||
 			(strings.HasSuffix(base, "_pg_test.go") && strings.Contains(base, "repository"))
 		if !isAdapterIntTest {
-			return nil
+			return
 		}
-		raw, rerr := os.ReadFile(path) //nolint:gosec // arch-test fixture path
-		if rerr != nil {
-			t.Errorf("read %s: %v", slash, rerr)
-			return nil
-		}
-		body := string(raw)
+		examined++
+		body := string(src)
 		// File-level marker exempts the whole file — the header
 		// documents the SQL-contract scope.
 		if fileLevelMarkerRE.MatchString(body) {
-			return nil
+			return
 		}
 		// Per-test check: every Test* func MUST have an inline
 		// `// SQL-contract: ...` marker within the test body or its
 		// preceding godoc.
-		fset := token.NewFileSet()
-		f, perr := parser.ParseFile(fset, path, body, parser.SkipObjectResolution|parser.ParseComments)
-		if perr != nil {
-			t.Errorf("parse %s: %v", slash, perr)
-			return nil
-		}
+		_, f := parseFile(t, rel, src)
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
 			if !ok || fd.Body == nil {
@@ -121,45 +99,13 @@ func TestArch_AdapterIntegrationTestsHaveSQLContractMarker(t *testing.T) {
 			// Slice the source from the start of the docblock window
 			// (~400 bytes preceding the func) through the end of the
 			// func body. Any SQL-contract marker in that window counts.
-			start := int(fd.Pos()) - 1
-			windowStart := start - 400
-			if windowStart < 0 {
-				windowStart = 0
-			}
-			end := int(fd.End())
-			if end > len(body) {
-				end = len(body)
-			}
+			windowStart := max(int(fd.Pos())-1-400, 0)
+			end := min(int(fd.End()), len(body))
 			if perTestMarkerRE.MatchString(body[windowStart:end]) {
 				continue
 			}
-			violations = append(violations, unmarkedTest{
-				file: slash,
-				fn:   name,
-				line: fset.Position(fd.Pos()).Line,
-			})
+			out = append(out, finding{rel + ":" + name, "adapter integration test without a `// SQL-contract: <what>` marker or file-level `SQL-CONTRACT COVERAGE` header (ADR 0062) — if it is not SQL-specific, delete it: the aggregate's <aggregate>test.FakeRepository covers it"})
 		}
-		return nil
 	})
-
-	if len(violations) == 0 {
-		return
-	}
-
-	slices.SortFunc(violations, func(a, b unmarkedTest) int {
-		return cmp.Or(cmp.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
-	})
-
-	t.Errorf("%d adapter integration test(s) without SQL-contract justification (ADR 0062):", len(violations))
-	t.Logf("Every test in *_repository_pg_test.go / *_pg_integration_test.go MUST declare:")
-	t.Logf("  (a) File-level: `// SQL-CONTRACT COVERAGE for this file ...` at the top, OR")
-	t.Logf("  (b) Per-test:   `// SQL-contract: <what>` in or above the Test* func.")
-	t.Logf("Reference shapes:")
-	t.Logf("  internal/identity/adapters/role_repository_pg_test.go (file-level)")
-	t.Logf("  internal/identity/adapters/tenant_repository_pg_test.go (per-test)")
-	t.Logf("If the test isn't SQL-specific (round-trip, ErrNotFound, state machine),")
-	t.Logf("delete it — covered by the aggregate's <aggregate>test.FakeRepository.")
-	for _, v := range violations {
-		t.Logf("  %s:%d — %s", v.file, v.line, v.fn)
-	}
+	return append(out, vacuous(examined, "adapter integration test file")...)
 }

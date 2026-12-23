@@ -85,9 +85,8 @@ func checkOutboxSelectsOrderBy(t *testing.T, root, ext string) []finding {
 	t.Helper()
 
 	var out []finding
+	examined, clauses := 0, 0
 
-	// Walk all .sql files under internal/<module>/adapters/sql/ and
-	// the test-helper outboxtest.go which builds queries inline.
 	candidates := collectOutboxQueryFiles(t, root, ext)
 
 	for _, path := range candidates {
@@ -101,6 +100,7 @@ func checkOutboxSelectsOrderBy(t *testing.T, root, ext string) []finding {
 		if !outboxTableRE.MatchString(body) {
 			continue
 		}
+		examined++
 
 		// Find every ORDER BY clause + check its column list ends
 		// with `id` (or includes id as a tiebreaker).
@@ -117,47 +117,73 @@ func checkOutboxSelectsOrderBy(t *testing.T, root, ext string) []finding {
 				lbStart = 0
 			}
 			lookback := body[lbStart:start]
+			// Stay inside this query: a previous statement's outbox mention is not ours.
+			if i := strings.LastIndex(lookback, ";"); i >= 0 {
+				lookback = lookback[i:]
+			}
 			if !outboxTableRE.MatchString(lookback) {
 				continue
 			}
 
+			clauses++
 			if !clauseHasIDTiebreaker(clause) {
 				out = append(out, finding{outboxRel(root, path) + ":" + clause, "ORDER BY " + clause + " — missing `id` tiebreaker (ties produce undefined order)"})
 			}
 		}
 	}
 
-	// No vacuous() check: the outbox is Watermill-owned (common.outbox), so the live tree has no
-	// module-local outbox SQL today; the negative fixture proves the scan, and a module-local
-	// outbox query reappearing is caught.
-	_ = candidates
+	return append(out, outboxScanFloor(ext, examined, clauses)...)
+}
+
+// liveOutboxFileFloor is the least number of files naming `<schema>.outbox` the live tree holds
+// (messaging, obs backlog, testsupport SQL...): fewer means the walk lost its inputs.
+const liveOutboxFileFloor = 3
+
+// outboxScanFloor fails a scan that saw too few outbox files, or (live only) no ORDER BY clause
+// on the outbox at all: a gate that examined nothing proves nothing.
+func outboxScanFloor(ext string, files, clauses int) []finding {
+	live := ext == ".go"
+	floor := 1
+	if live {
+		floor = liveOutboxFileFloor
+	}
+	var out []finding
+	if files < floor {
+		out = vacuous(0, "outbox-referencing file")
+	}
+	if live && clauses == 0 {
+		out = append(out, vacuous(0, "outbox ORDER BY clause")...)
+	}
 	return out
 }
 
-// collectOutboxQueryFiles returns the .sql + Go helper files this gate
-// inspects. Centralised so a future module's outbox.sql lands here
-// automatically when the path glob picks it up.
+// collectOutboxQueryFiles returns every non-test SQL or Go source under internal/ (but not this
+// package) that may hold an outbox query: the outbox is the shared common.outbox, so its
+// queries live in common/, obs/ and testsupport/, not in a per-module outbox.sql.
 func collectOutboxQueryFiles(t *testing.T, root, ext string) []string {
 	t.Helper()
 
-	internal := filepath.Join(root, "internal")
 	var paths []string
-
-	// Production outbox SQL files: internal/<module>/adapters/sql/outbox.sql
-	matches, err := filepath.Glob(filepath.Join(internal, "*", "adapters", "sql", "*outbox*.sql"))
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "architecture" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if strings.HasSuffix(name, ".sql") || (strings.HasSuffix(name, ext) && !strings.HasSuffix(name, "_test"+ext)) {
+			paths = append(paths, path)
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("glob outbox.sql: %v", err)
+		t.Fatalf("walk internal: %v", err)
 	}
-	paths = append(paths, matches...)
-
-	// The sqlc-generated `*.sql.go` files mirror the .sql sources — a
-	// fix to the .sql regenerates the .go. Including them ensures the
-	// gate catches drift if the generated file is hand-edited.
-	genMatches, err := filepath.Glob(filepath.Join(internal, "*", "adapters", "db", "outbox.sql"+ext))
-	if err != nil {
-		t.Fatalf("glob outbox.sql.go: %v", err)
-	}
-	return append(paths, genMatches...)
+	return paths
 }
 
 // outboxRel is path as the stable repo-relative slash key.
@@ -194,7 +220,8 @@ func clauseHasIDTiebreaker(clause string) bool {
 		return false
 	}
 	col := strings.ToLower(tokens[0])
-	return col == "id"
+	// "offset" is common.outbox's own monotonic bigserial key (watermill-sql queue schema).
+	return col == "id" || col == `"offset"`
 }
 
 // TestArch_OutboxDrainUsesSkipLocked asserts every outbox drain query
@@ -221,11 +248,13 @@ func checkOutboxDrainUsesSkipLocked(t *testing.T, root, ext string) []finding {
 	// A drain SELECT: references <schema>.outbox AND filters unforwarded
 	// rows. Match the query body between a `-- name:` header and the next
 	// header (or EOF) so we test each named query independently.
-	unforwardedRE := regexp.MustCompile(`(?i)\b(not\s+forwarded|forwarded\s*=\s*false)\b`)
+	unforwardedRE := regexp.MustCompile(`(?i)\b(not\s+(?:forwarded|acked)|(?:forwarded|acked)\s*=\s*false)\b`)
+	aggregateRE := regexp.MustCompile(`(?i)\b(?:min|max|count)\s*\(`) // a metrics read, not a drain
 	skipLockedRE := regexp.MustCompile(`(?i)for\s+update\s+skip\s+locked`)
 	nameSplitRE := regexp.MustCompile(`(?m)^--\s*name:`)
 
 	var out []finding
+	examined := 0
 	candidates := collectOutboxQueryFiles(t, root, ext)
 	for _, path := range candidates {
 		src, err := os.ReadFile(path) //nolint:gosec // arch-test fixture path under internal/
@@ -236,10 +265,11 @@ func checkOutboxDrainUsesSkipLocked(t *testing.T, root, ext string) []finding {
 		if !outboxTableRE.MatchString(body) {
 			continue
 		}
+		examined++
 		// Split into per-query blocks so a SKIP LOCKED on one query can't
 		// satisfy a different unguarded drain in the same file.
 		for _, block := range nameSplitRE.Split(body, -1) {
-			if !outboxTableRE.MatchString(block) || !unforwardedRE.MatchString(block) {
+			if !outboxTableRE.MatchString(block) || !unforwardedRE.MatchString(block) || aggregateRE.MatchString(block) {
 				continue
 			}
 			// This block is a drain SELECT. It must lock-and-skip.
@@ -249,10 +279,19 @@ func checkOutboxDrainUsesSkipLocked(t *testing.T, root, ext string) []finding {
 		}
 	}
 
-	// No vacuous() check: the outbox is Watermill-owned (common.outbox), so the live tree has no
-	// module-local outbox SQL today; the negative fixture proves the scan, and a module-local
-	// outbox query reappearing is caught.
-	_ = candidates
+	// The live drain is the watermill-sql subscriber (its SELECT carries FOR UPDATE SKIP LOCKED):
+	// pin that the forwarder still uses it over the shared schema, and that the scan saw its inputs.
+	out = append(out, outboxScanFloor(ext, examined, 1)...)
+	if ext == ".go" {
+		const fwdPath = "internal/common/messaging/outbox_forwarder.go"
+		fwd, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(fwdPath))) //nolint:gosec // arch-test path under internal/
+		switch {
+		case err != nil:
+			out = append(out, finding{fwdPath, "outbox forwarder source unreadable: " + err.Error()})
+		case !strings.Contains(string(fwd), "wmsql.NewSubscriber") || !strings.Contains(string(fwd), "OutboxQueueSchema"):
+			out = append(out, finding{fwdPath, "the outbox drain is no longer the watermill-sql subscriber over OutboxQueueSchema (SKIP LOCKED is its guarantee)"})
+		}
+	}
 	return out
 }
 
