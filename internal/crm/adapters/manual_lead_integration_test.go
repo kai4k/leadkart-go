@@ -149,7 +149,7 @@ func TestFindLeadHoldingPhone_UsesItsIndexUnderCustomAndGenericPlans(t *testing.
 	require.NoError(t, seeddb.New(owner).SeedLookupPhoneLeads(ctx, "ph"))
 	pgtest.SeedTail(t, owner, crmTail("ph", 6), "crm.crm_leads")
 	pgtest.Analyze(t, owner, "crm.crm_leads")
-	tenantID := crmtest.MD5UUID("ph0")
+	tenantID := crmtest.SeedUUID("ph0")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "FindLeadHoldingPhone")
 	args := st.Args(t, []any{tenantID}, map[string]any{"phone": "+919800000006"})

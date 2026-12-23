@@ -95,7 +95,7 @@ func seedRealisticReminders(t *testing.T, tid string, now time.Time) string {
 	tail := pgtest.Tail{Seed: "ho", From: 21, To: 5020, Each: 1, Like: tid}
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.reminders")
 	pgtest.Analyze(t, owner, "crm.crm_leads", "crm.reminders")
-	return crmtest.MD5UUID("hm" + tid + "1").String()
+	return crmtest.SeedUUID("hm" + tid + "1").String()
 }
 
 // The Home statements as the application runs them, under RLS, planned custom (the mode the Home reader ships: JoinTxPgxTenantCustomPlans; a generic plan prices a

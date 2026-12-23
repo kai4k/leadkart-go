@@ -37,7 +37,8 @@ func TestE2E_Reminder_RescheduleAnswersTheRowAndReplays(t *testing.T) {
 	lead := f.SeedCrmLead(t, owner.TenantID, owner.MembershipID, "new")
 	id := uuid.NewString()
 	due, notified := time.Now().Add(48*time.Hour).UTC(), time.Now().Add(-time.Hour).UTC()
-	crmtest.SeedPendingReminder(t.Context(), t, f.Pool, tenancy.ID(owner.TenantID), id, lead, owner.MembershipID, due, "call", &notified, time.Now())
+	creator := f.CreateMember(t, owner, "creator")
+	crmtest.SeedPendingReminderBy(t.Context(), t, f.Pool, tenancy.ID(owner.TenantID), id, lead, owner.MembershipID, creator.MembershipID, due, "call", &notified, time.Now())
 	path := "/api/v1/crm/reminders/" + id + "/reschedule"
 	send := func(path string, body any, commandID string) hosttest.HttpResp {
 		t.Helper()
@@ -60,6 +61,9 @@ func TestE2E_Reminder_RescheduleAnswersTheRowAndReplays(t *testing.T) {
 	}
 	rem := crmtest.Reminder(t.Context(), t, f.Pool, tenancy.ID(owner.TenantID), id)
 	stored, armed := pgconv.TimeFromPg(rem.DueAt), !rem.DueNotifiedAt.Valid
+	if by := pgconv.UUIDFromPg(rem.CreatedByMembershipID).String(); by != creator.MembershipID {
+		t.Fatalf("a reschedule changed the creator to %s, want %s", by, creator.MembershipID)
+	}
 	if !stored.Equal(to) || !armed {
 		t.Fatalf("stored due_at %v (want %v), notice armed %v", stored, to, armed)
 	}

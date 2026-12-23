@@ -153,7 +153,7 @@ func TestCustomerLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	require.NoError(t, seeddb.New(owner).SeedCustomerLeads(ctx))
 	pgtest.SeedTail(t, owner, crmTail("cu", 6), "crm.crm_leads")
 	pgtest.Analyze(t, owner, "crm.crm_leads")
-	tenantID := crmtest.MD5UUID("cu0")
+	tenantID := crmtest.SeedUUID("cu0")
 
 	customers := "idx_crm_leads_tenant_customers_created"
 	var rows []pgtest.SortGateRow
@@ -266,7 +266,7 @@ func TestLeadsHoldingPhones_UsesThePhoneIndexUnderCustomAndGenericPlans(t *testi
 	require.NoError(t, seeddb.New(owner).SeedPhoneLeads(ctx, "hp"))
 	pgtest.SeedTail(t, owner, crmTail("hp", 6), "crm.crm_leads")
 	pgtest.Analyze(t, owner, "crm.crm_leads")
-	tenantID := crmtest.MD5UUID("hp0")
+	tenantID := crmtest.SeedUUID("hp0")
 
 	st := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadsHoldingPhones")
 	phones := make([]string, 0, 500) // a chunk's worth

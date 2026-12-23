@@ -42,7 +42,7 @@ func seedBatchBook(t *testing.T, owner *pgx.Conn, seed string) (uuid.UUID, uuid.
 	require.NoError(t, q.SeedBatchHistory(ctx, seed))
 	// beside the long tail of one-lead companies (crmTail), which also gathers both tables' statistics
 	pgtest.SeedTail(t, owner, crmTail(seed, 6), "crm.crm_leads", "crm.assignment_history")
-	return crmtest.MD5UUID(seed + "0"), crmtest.MD5UUID(seed + "handover")
+	return crmtest.SeedUUID(seed + "0"), crmtest.SeedUUID(seed + "handover")
 }
 
 // "The book X left" on a real database: the lead list narrowed by a handover id returns exactly the

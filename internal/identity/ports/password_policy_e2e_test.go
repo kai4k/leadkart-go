@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leadkart/leadkart-go/internal/common/faketest"
 	"github.com/leadkart/leadkart-go/internal/common/obs"
 	"github.com/leadkart/leadkart-go/internal/host/hosttest"
 	"github.com/leadkart/leadkart-go/internal/identity/ports"
@@ -22,8 +23,9 @@ var weakRules = []string{"min_length", "requires_uppercase", "requires_digit", "
 func TestE2E_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
 	owner := f.RegisterAndLogin(t, "pwpol")
-	req := ports.CreateUserRequest{Email: "weak@e2e.test", Password: hosttest.WeakPw, FirstName: "W", LastName: "K"}
+	req := ports.CreateUserRequest{Email: fk.Email("weak"), Password: hosttest.WeakPw, FirstName: "W", LastName: "K"}
 	f.RequirePolicyViolation(t, f.AuthedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken, req), "password", weakRules)
 
 	// Nothing was created: the same address is free for a compliant temporary password.
@@ -36,6 +38,7 @@ func TestE2E_PasswordPolicy_EnforcedOnCreateUser(t *testing.T) {
 func TestE2E_PasswordPolicy_CreateUserUsesTheTargetTenantsPolicy(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
 	lenient := f.RegisterAndLogin(t, "pwlen")
 	strict := f.RegisterAndLogin(t, "pwstr")
 	f.SetPolicy(t, lenient, 8, false)
@@ -44,11 +47,11 @@ func TestE2E_PasswordPolicy_CreateUserUsesTheTargetTenantsPolicy(t *testing.T) {
 	// default (owner ruling 2026-11-21: 8 characters are long enough for the default now,
 	// so only the missing classes refuse it).
 	if r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users", lenient.AccessToken,
-		ports.CreateUserRequest{Email: "len@e2e.test", Password: hosttest.LenientPw, FirstName: "L", LastName: "N"}); r.Status != http.StatusCreated {
+		ports.CreateUserRequest{Email: fk.Email("len"), Password: hosttest.LenientPw, FirstName: "L", LastName: "N"}); r.Status != http.StatusCreated {
 		t.Fatalf("lenient tenant: %d %s", r.Status, r.Body)
 	}
 	r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users", strict.AccessToken,
-		ports.CreateUserRequest{Email: "str@e2e.test", Password: hosttest.LenientPw, FirstName: "S", LastName: "T"})
+		ports.CreateUserRequest{Email: fk.Email("str"), Password: hosttest.LenientPw, FirstName: "S", LastName: "T"})
 	f.RequirePolicyViolation(t, r, "password", []string{"requires_uppercase", "requires_digit", "requires_symbol"})
 }
 
@@ -85,13 +88,15 @@ func TestE2E_PasswordPolicy_ChangePassword(t *testing.T) {
 func TestE2E_PasswordPolicy_ACommonTemporaryPasswordIsRefused(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
+	sprayable := fk.Email("sprayable")
 	owner := f.RegisterAndLogin(t, "pwbreach")
 	r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
-		ports.CreateUserRequest{Email: "sprayable@e2e.test", Password: "Pharma@123", FirstName: "S", LastName: "P"})
+		ports.CreateUserRequest{Email: sprayable, Password: "Pharma@123", FirstName: "S", LastName: "P"})
 	if r.Status != http.StatusUnprocessableEntity || hosttest.ErrCodeOf(r) != "password_breached" {
 		t.Fatalf("create with Pharma@123: %d %s; want 422 password_breached", r.Status, r.Body)
 	}
-	if lr := f.PostJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: "sprayable@e2e.test", Password: "Pharma@123", DeviceLabel: "e2e"}); lr.Status != http.StatusUnauthorized {
+	if lr := f.PostJSON(t, "/api/v1/auth/login", ports.LoginRequest{Email: sprayable, Password: "Pharma@123", DeviceLabel: "e2e"}); lr.Status != http.StatusUnauthorized {
 		t.Fatalf("the refused member signs in: %d %s; want 401 (never created)", lr.Status, lr.Body)
 	}
 }
@@ -101,17 +106,19 @@ func TestE2E_PasswordPolicy_ACommonTemporaryPasswordIsRefused(t *testing.T) {
 func TestE2E_PasswordPolicy_ChangesApplyAtTheNextPasswordSet(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
+	drift := fk.Email("drift")
 	owner := f.RegisterAndLogin(t, "pwdrift")
 	f.SetPolicy(t, owner, 8, false)
 	if r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken,
-		ports.CreateUserRequest{Email: "drift@e2e.test", Password: hosttest.LenientPw, FirstName: "D", LastName: "R"}); r.Status != http.StatusCreated {
+		ports.CreateUserRequest{Email: drift, Password: hosttest.LenientPw, FirstName: "D", LastName: "R"}); r.Status != http.StatusCreated {
 		t.Fatalf("create under the lenient policy: %d %s", r.Status, r.Body)
 	}
 
 	// Strengthen to a stored 12 (a tenant that explicitly carries 12 stays at 12 although the
 	// default is 8 now): the member's existing weak password still signs in.
 	f.SetPolicy(t, owner, 12, true)
-	pair := f.LoginPair(t, "drift@e2e.test", hosttest.LenientPw)
+	pair := f.LoginPair(t, drift, hosttest.LenientPw)
 
 	// The next password they set is held to the stronger policy.
 	r := f.AuthedJSON(t, http.MethodPost, "/api/v1/auth/change-password", pair.AccessToken,
@@ -193,11 +200,12 @@ func TestE2E_BacklogProbes_ReadTheRealTables(t *testing.T) {
 func TestE2E_PasswordPolicy_DefaultIsEightCharactersWithFourClasses(t *testing.T) {
 	t.Parallel()
 	f := hosttest.NewE2EFixture(t)
+	fk := faketest.New(t)
 	owner := f.RegisterAndLogin(t, "pweight")
 	// "Ab1!cdef" is the alphabet run behind a decoration inside: the common-password block refuses it (review PSR-M2)
 	const eight, seven = "Tq7!mzRw", "Tq7!mzR"
 
-	req := ports.CreateUserRequest{Email: "seven@e2e.test", Password: seven, FirstName: "S", LastName: "V"}
+	req := ports.CreateUserRequest{Email: fk.Email("seven"), Password: seven, FirstName: "S", LastName: "V"}
 	f.RequirePolicyViolation(t, f.AuthedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken, req), "password", []string{"min_length"})
 	req.Password = eight
 	if r := f.AuthedJSON(t, http.MethodPost, "/api/v1/users", owner.AccessToken, req); r.Status != http.StatusCreated {

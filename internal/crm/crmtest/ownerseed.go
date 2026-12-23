@@ -6,9 +6,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// MD5UUID is the id the seed queries give a row keyed by s: the first 16 bytes of its SHA-256, as
-// left(encode(sha256(s), 'hex'), 32)::uuid in SQL. (The name is historical.)
-func MD5UUID(s string) uuid.UUID {
+// SeedUUID is the id the seed queries give a row keyed by s: the first 16 bytes of its SHA-256, as
+// left(encode(sha256(s), 'hex'), 32)::uuid in SQL.
+func SeedUUID(s string) uuid.UUID {
 	h := sha256.Sum256([]byte(s))
 	return uuid.UUID(h[:16])
 }

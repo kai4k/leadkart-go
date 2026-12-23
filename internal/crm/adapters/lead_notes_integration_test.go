@@ -122,7 +122,7 @@ func TestLeadNoteReads_UseTheTenantLeadIndexUnderRLS(t *testing.T) {
 	require.NoError(t, q.SeedNotes(ctx))
 	pgtest.SeedTail(t, owner, tail, "crm.lead_notes")
 
-	tenantID, leadID := crmtest.MD5UUID("nt0"), crmtest.MD5UUID("nl20")
+	tenantID, leadID := crmtest.SeedUUID("nt0"), crmtest.SeedUUID("nl20")
 	named := func(over map[string]any) map[string]any {
 		m := map[string]any{"page_size": 51}
 		for k, v := range over {

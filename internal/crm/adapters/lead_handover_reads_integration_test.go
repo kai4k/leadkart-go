@@ -47,12 +47,12 @@ func seedHandoverBook(t *testing.T, seed string) (company, batch, leaver uuid.UU
 	require.NoError(t, q.SeedReplicaRole(ctx))
 	require.NoError(t, q.SeedHandoverLeads(ctx, seed))
 	require.NoError(t, q.SeedHandoverHistory(ctx, seed))
-	company, batch, leaver = crmtest.MD5UUID(seed+"0"), crmtest.MD5UUID(seed+"handover"), crmtest.MD5UUID(seed+"leaver")
+	company, batch, leaver = crmtest.SeedUUID(seed+"0"), crmtest.SeedUUID(seed+"handover"), crmtest.SeedUUID(seed+"leaver")
 	require.NoError(t, q.SeedHandoverReminders(ctx, seed))
 	// beside the long tail of one-lead companies (crmTail), which also gathers the three tables' statistics
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads", "crm.assignment_history", "crm.reminders")
 	for i := range 5 {
-		cands = append(cands, crmtest.MD5UUID(seed+"assignee"+strconv.Itoa(i*6)).String())
+		cands = append(cands, crmtest.SeedUUID(seed+"assignee"+strconv.Itoa(i*6)).String())
 	}
 	return company, batch, leaver, cands
 }

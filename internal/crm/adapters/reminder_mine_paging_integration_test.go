@@ -35,8 +35,8 @@ func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 	q := seeddb.New(owner)
 	require.NoError(t, q.SeedReplicaRole(ctx))
 	require.NoError(t, q.SeedMinePagingReminders(ctx))
-	tid := tenancy.ID(crmtest.MD5UUID("mp").String())
-	member := crmtest.MD5UUID("mp-member").String()
+	tid := tenancy.ID(crmtest.SeedUUID("mp").String())
+	member := crmtest.SeedUUID("mp-member").String()
 	repo := adapters.NewReminderRepository(sharedPG.Pool(t), pg.NewTransactor(sharedPG.Pool(t)))
 	tctx := withTenantCtxFromString(ctx, tid.String())
 
@@ -70,7 +70,7 @@ func TestFollowUps_MineIsPagedAcrossBothArms(t *testing.T) {
 			if dir == listquery.Desc {
 				k = 13 - i
 			}
-			want = append(want, crmtest.MD5UUID("mp-r"+strconv.Itoa(k)).String())
+			want = append(want, crmtest.SeedUUID("mp-r"+strconv.Itoa(k)).String())
 		}
 		require.Equal(t, want, seen, "%v: every reminder once, in order", dir)
 	}

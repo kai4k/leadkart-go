@@ -62,7 +62,7 @@ func TestPendingRemindersList_TenantPredicateKeepsAnIndexUnderCustomAndGenericPl
 	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "g", (*seeddb.Queries).SeedRemindersPending)
-	tenantID := crmtest.MD5UUID("gt0")
+	tenantID := crmtest.SeedUUID("gt0")
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListPendingRemindersPage")
 	args := st.Args(t, []any{tenantID}, map[string]any{"lead_unassigned": false, "page_size": 51})
@@ -86,7 +86,7 @@ func TestClosedLeadRemindersRead_UsesItsIndexUnderCustomAndGenericPlans(t *testi
 	t.Parallel()
 	ctx := t.Context()
 	seedReminderCompanies(t, "c", (*seeddb.Queries).SeedRemindersSent)
-	tenantID, leadID := crmtest.MD5UUID("ct0"), crmtest.MD5UUID("cl0")
+	tenantID, leadID := crmtest.SeedUUID("ct0"), crmtest.SeedUUID("cl0")
 
 	st := pgtest.ShippedStatement(t, "sql/reminders.sql", "ListClosedRemindersPageByLead")
 	args := st.Args(t, []any{tenantID, leadID}, map[string]any{"page_size": 51})
@@ -157,11 +157,11 @@ func TestFollowUps_WalksReadTheirIndex(t *testing.T) {
 	t.Parallel()
 	// 6 companies x 10,000 pending reminders: 400 assignees each, 1 in 20 held for a stand-in
 	seedReminderCompanies(t, "r", (*seeddb.Queries).SeedRemindersWalks)
-	tenantID, mine, owner, lead, leadOwner, otherLeadOwner := crmtest.MD5UUID("rt0"), crmtest.MD5UUID("rs0"), crmtest.MD5UUID("ra0"), crmtest.MD5UUID("rl0"), crmtest.MD5UUID("ra6"), crmtest.MD5UUID("ra12")
+	tenantID, mine, owner, lead, leadOwner, otherLeadOwner := crmtest.SeedUUID("rt0"), crmtest.SeedUUID("rs0"), crmtest.SeedUUID("ra0"), crmtest.SeedUUID("rl0"), crmtest.SeedUUID("ra6"), crmtest.SeedUUID("ra12")
 	ownersOf := func(n int) []uuid.UUID { // the assignees a team filter names: most of the team's reminders belong to others
 		out := make([]uuid.UUID, n)
 		for k := range out {
-			out[k] = crmtest.MD5UUID(fmt.Sprintf("ra%d", k))
+			out[k] = crmtest.SeedUUID(fmt.Sprintf("ra%d", k))
 		}
 		return out
 	}
@@ -216,7 +216,7 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 	require.NoError(t, q.SeedReminderLeadOwners(ctx))
 	require.NoError(t, q.VacuumAnalyzeReminders(ctx))
 	pgtest.Seeded(t, owner, "crm.reminders") // the seed's updates changed the table's pages: the gate records the statistics it plans over
-	tenantID := crmtest.MD5UUID("bt0")
+	tenantID := crmtest.SeedUUID("bt0")
 	memberIDs, err := q.LeadAssigneesOf(ctx, tenantID.String())
 	require.NoError(t, err)
 	members := crmtest.ParseUUIDs(memberIDs)
@@ -284,13 +284,13 @@ func TestFollowUps_EachArmReadsAPageNotTheCompany(t *testing.T) {
 func TestFollowUps_ASearchOfManyLeadsIsOneBoundedRead(t *testing.T) {
 	t.Parallel()
 	seedReminderCompanies(t, "q", (*seeddb.Queries).SeedRemindersManyLeads)
-	tenantID := crmtest.MD5UUID("qt0")
+	tenantID := crmtest.SeedUUID("qt0")
 	// company 0's leads are those l with l % 6 = 0 (3,000 of them, with 10,000 reminders); a search names 25 or 100 of them, the ones a name or a phone
 	// starts: a handful of the company's leads, as a search is
 	leadsOf := func(n int) []uuid.UUID {
 		leads := make([]uuid.UUID, n)
 		for g := range leads {
-			leads[g] = crmtest.MD5UUID(fmt.Sprintf("ql%d", g*6))
+			leads[g] = crmtest.SeedUUID(fmt.Sprintf("ql%d", g*6))
 		}
 		return leads
 	}

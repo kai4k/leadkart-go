@@ -123,7 +123,7 @@ func TestReminderDueScan_StatementReadsItsOwnIndex(t *testing.T) {
 	t.Cleanup(func() { _ = owner.Close(context.WithoutCancel(ctx)) })
 	require.NoError(t, seeddb.New(owner).SeedLeadsOfADueScanLost(ctx))
 	pgtest.Analyze(t, owner, "crm.crm_leads") // after the update: the gate's statistics are the ones its own seed left
-	tenantID := crmtest.MD5UUID("dt0").String()
+	tenantID := crmtest.SeedUUID("dt0").String()
 	pgtest.SortGate(t, platformBeginner{t: t, db: sharedPG.Pool(t)}, []pgtest.SortGateRow{{
 		Name:      "due candidates",
 		Statement: pgtest.ShippedStatement(t, "sql/reminders.sql", "ListRemindersDueToNotifyAllTenants"),

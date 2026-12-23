@@ -210,8 +210,8 @@ func TestE2E_SuspendedTenant_CascadeRevokesLiveSessions(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond) // arch-test:wait-justified — poll interval inside a deadline-bounded loop awaiting the async tenant-suspension cascade (forwarder→router→subscriber)
 	}
-	if reasons := identitytest.CountRevokedAs(t.Context(), t, f.Pool, live, "tenant_suspended"); reasons < 2 {
-		t.Fatalf("%d families revoked as tenant_suspended, want at least 2", reasons)
+	if reasons := identitytest.CountRevokedAs(t.Context(), t, f.Pool, live, "tenant_suspended"); reasons != len(live) {
+		t.Fatalf("%d families revoked as tenant_suspended, want exactly the %d that were live", reasons, len(live))
 	}
 	if f.ActiveFamiliesOfTenant(t, other.TenantID) == 0 {
 		t.Fatal("another tenant's sessions were revoked")

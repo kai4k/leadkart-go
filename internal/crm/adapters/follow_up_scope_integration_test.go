@@ -31,14 +31,14 @@ import (
 func seedScopedReminders(t *testing.T, prefix string) uuid.UUID {
 	t.Helper()
 	seedReminderCompanies(t, prefix, (*seeddb.Queries).SeedRemindersScoped)
-	return crmtest.MD5UUID(prefix + "t0")
+	return crmtest.SeedUUID(prefix + "t0")
 }
 
 func ownerIDs(t *testing.T, prefix string, n int) []string {
 	t.Helper()
 	out := make([]string, n)
 	for i := range n {
-		out[i] = crmtest.MD5UUID(fmt.Sprint(prefix, "a", i)).String()
+		out[i] = crmtest.SeedUUID(fmt.Sprint(prefix, "a", i)).String()
 	}
 	return out
 }

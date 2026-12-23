@@ -165,7 +165,7 @@ func newHandoverWorld(t *testing.T, f hosttest.E2eFixture, name string) handover
 	w.taskFree, w.taskA, w.taskC = uuid.NewString(), uuid.NewString(), uuid.NewString()
 	ctx := t.Context()
 	for _, r := range []struct{ id, lead string }{{w.remA, w.leadA}, {w.remC, w.leadC}} {
-		crmtest.SeedPendingReminder(ctx, t, f.Pool, tenancy.ID(tid), r.id, r.lead, w.leaver.MembershipID, time.Now().Add(24*time.Hour), "", nil, time.Now())
+		crmtest.SeedPendingReminderBy(ctx, t, f.Pool, tenancy.ID(tid), r.id, r.lead, w.leaver.MembershipID, w.owner.MembershipID, time.Now().Add(24*time.Hour), "", nil, time.Now())
 	}
 	for _, x := range []struct {
 		id, holder string
@@ -241,6 +241,12 @@ func TestE2E_LeaverHandover_TheWholeChainMovesTheWorkAndCompletesOnce(t *testing
 	} {
 		if got := holder(t, c.table, c.id); got != c.want {
 			t.Errorf("%s is with %s, want %s", what, got, c.want)
+		}
+	}
+	// a hand-over moves the assignee, never the creator of record
+	for _, id := range []string{w.remA, w.remC} {
+		if by := pgconv.UUIDFromPg(crmtest.Reminder(t.Context(), t, f.Pool, tenancy.ID(w.owner.TenantID), id).CreatedByMembershipID).String(); by != w.owner.MembershipID {
+			t.Errorf("reminder %s is created by %s after the hand-over, want %s", id, by, w.owner.MembershipID)
 		}
 	}
 

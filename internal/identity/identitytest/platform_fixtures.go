@@ -3,6 +3,7 @@ package identitytest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/leadkart/leadkart-go/internal/common/tenancy"
 	"slices"
 	"testing"
@@ -72,9 +73,22 @@ func GrantOverride(ctx context.Context, t testing.TB, pool *pgxpool.Pool, tenant
 				return err
 			}
 		}
-		return q.InsertPermissionOverride(ctx, db.InsertPermissionOverrideParams{
+		if err := q.InsertPermissionOverride(ctx, db.InsertPermissionOverrideParams{
 			MembershipID: mid, PermissionName: permission, Kind: kind, TenantID: tid, UpdatedAt: now,
-		})
+		}); err != nil {
+			return err
+		}
+		// read the planted row back: a stale-data test is only meaningful if the stale row is really there
+		held, err := q.ListPermissionOverridesByMembership(ctx, mid)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(held, func(o db.IdentityMembershipPermissionOverride) bool {
+			return o.PermissionName == permission && o.Kind == kind
+		}) {
+			return fmt.Errorf("override %s/%s of %s was not stored", permission, kind, membershipID)
+		}
+		return nil
 	})
 }
 

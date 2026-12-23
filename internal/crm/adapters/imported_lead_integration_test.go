@@ -114,7 +114,7 @@ func importedSliceRows(t *testing.T, tag, owners string) []pgtest.SortGateRow {
 	require.NoError(t, seeddb.New(owner).SeedImportedSliceLeads(ctx, seeddb.SeedImportedSliceLeadsParams{Tag: tag, Owners: owners}))
 	pgtest.SeedTail(t, owner, crmTail(tag, 6), "crm.crm_leads")
 	pgtest.Analyze(t, owner, "crm.crm_leads")
-	tenantID, member := crmtest.MD5UUID(tag+"0"), crmtest.MD5UUID("ia0")
+	tenantID, member := crmtest.SeedUUID(tag+"0"), crmtest.SeedUUID("ia0")
 	g := leadWalkGates[0] // created:desc
 	return []pgtest.SortGateRow{
 		leadWalkRow(t, "imported company", g, tenantID, "idx_crm_leads_tenant_imported_created",

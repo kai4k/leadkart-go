@@ -161,13 +161,13 @@ func TestLeadDirectoryReads_UseTheirIndexesUnderCustomAndGenericPlans(t *testing
 	require.NoError(t, q.SeedDirectoryPool(ctx))
 	// beside the long tail of one-lead companies (crmTail), which also gathers the statistics
 	pgtest.SeedTail(t, owner, tail, "crm.crm_leads")
-	tenantID := crmtest.MD5UUID("dt0")
+	tenantID := crmtest.SeedUUID("dt0")
 	// a page's worth of customers (the orders and notes lists name 50 rows with one read)
 	page, err := q.NewestLeadIDsOf(ctx, tenantID.String())
 	require.NoError(t, err)
 	var team []string // eight members of company 0
 	for k := 0; k < 48; k += 6 {
-		team = append(team, crmtest.MD5UUID("dm"+strconv.Itoa(k)).String())
+		team = append(team, crmtest.SeedUUID("dm"+strconv.Itoa(k)).String())
 	}
 
 	contacts := pgtest.ShippedStatement(t, "sql/crm_leads.sql", "ListLeadContactsByIDs")

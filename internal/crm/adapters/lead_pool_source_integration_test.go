@@ -96,7 +96,7 @@ func TestUnassignedLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	require.NoError(t, seeddb.New(owner).SeedPoolLeads(ctx))
 	pgtest.SeedTail(t, owner, crmTail("pt", 6), "crm.crm_leads")
 	pgtest.Analyze(t, owner, "crm.crm_leads")
-	tenantID := crmtest.MD5UUID("pt0")
+	tenantID := crmtest.SeedUUID("pt0")
 	pgtest.SortGate(t, sharedPG.Pool(t), []pgtest.SortGateRow{leadWalkRow(t, "the pool", leadWalkGates[0], tenantID, "idx_crm_leads_tenant_unassigned_created",
 		map[string]any{"walk": "pool", "owner_restricted": true, "owner_pool": true}, 0)})
 }
@@ -130,7 +130,7 @@ func TestManualLeadsRead_WalksItsPartialIndex(t *testing.T) {
 	pgtest.Analyze(t, owner, "crm.crm_leads")
 	var rows []pgtest.SortGateRow
 	for _, company := range []string{"ms0", "ms5"} { // a company that buys its leads, 30 of 10,000 typed in; one that types every lead in
-		tenantID := crmtest.MD5UUID(company)
+		tenantID := crmtest.SeedUUID(company)
 		rows = append(rows, leadWalkRow(t, "manual "+company, leadWalkGates[0], tenantID, "idx_crm_leads_tenant_manual_created",
 			map[string]any{"walk": "manual", "has_residual": true, "source_set": true, "want_manual": true}, 0))
 	}
@@ -144,5 +144,5 @@ func TestManualLeadsRead_WalksItsPartialIndex(t *testing.T) {
 // few big companies alone a company-led read looks as dear as it is, beside the tail it looks as cheap
 // as a key (HomeReminderRows walked the company's leads once per reminder).
 func crmTail(seed string, from int) pgtest.Tail {
-	return pgtest.Tail{Seed: seed, From: from, To: from + 4999, Each: 1, Like: crmtest.MD5UUID(seed + "0").String()}
+	return pgtest.Tail{Seed: seed, From: from, To: from + 4999, Each: 1, Like: crmtest.SeedUUID(seed + "0").String()}
 }
